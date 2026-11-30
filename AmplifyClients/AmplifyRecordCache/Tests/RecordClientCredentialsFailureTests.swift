@@ -275,6 +275,38 @@ class RecordClientCredentialsFailureTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(line.contains("DiskFull"), line)
     }
 
+    /// The line a failed retry update logs says what the cache's error was.
+    ///
+    /// - Given: a log sink, and a cache that holds one record and whose retry count update fails with a
+    ///   `RecordCacheError.database`; a sender whose send fails with a plain error
+    /// - When: the client flushes
+    /// - Then:
+    ///    - it logs one error, "Failed to update records for failed request: …", that carries the cache error's
+    ///      own description and its underlying error, not Foundation's "The operation couldn't be completed"
+    func testAFailedSendWhoseRetryUpdateFailsLogsTheCachesError() async throws {
+        struct DiskFull: Error {}
+        struct SendFailed: Error {}
+        let sink = SchedulerLogSink(for: RecordClient.self)
+        AmplifyLogging.addSink(sink)
+        defer { AmplifyLogging.removeSink(sink) }
+        let record = Record(id: 1, streamName: "stream", partitionKey: "key", data: Data([1]), retryCount: 0, createdAt: Date())
+        let failure = RecordCacheError.database("Could not count the retry", "Free some space", DiskFull())
+        // Built after the sink is registered: a logger broadcasts to the sinks registered when it was made.
+        let client = RecordClient(
+            sender: ScriptedSender { _, _ in throw SendFailed() },
+            storage: MockRecordStorage(records: [record], retryUpdateError: failure)
+        )
+
+        _ = try? await client.flush()
+
+        let errors = sink.messages.filter { $0.level == .error }.map(\.content)
+        XCTAssertEqual(errors.count, 1)
+        let line = try XCTUnwrap(errors.first)
+        XCTAssertTrue(line.hasPrefix("Failed to update records for failed request: "), line)
+        XCTAssertTrue(line.contains("Could not count the retry"), line)
+        XCTAssertTrue(line.contains("DiskFull"), line)
+    }
+
     /// The region's shared cache holds every session's records, so one session's `.discard` deletes nothing at
     /// once: the request that failed counts a retry, as any failed send does.
     ///
