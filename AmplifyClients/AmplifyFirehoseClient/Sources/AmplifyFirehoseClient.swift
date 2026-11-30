@@ -107,10 +107,15 @@ public class AmplifyFirehoseClient {
         /// - Use one client per cache in a process. Two clients over one cache file (the same identifier, or none
         ///   in the same region) each flush on their own, so both can send the same records, and one's write can
         ///   meet the other's read and fail with "database is locked" (`FirehoseError.cache`).
+        /// - On macOS, an app that is not sandboxed keeps the file in the user's own Application Support
+        ///   directory, which every such app shares. Two of them with the same region and identifier (each
+        ///   one's default session's `sessionId.stringValue`, say) open one file, as they already share the
+        ///   region's file when neither has an identifier: put the app's bundle identifier in the identifier.
         /// - The identifier does not name the backend. An app that switches backends at run time and uses one
         ///   identifier for both (one named session's `sessionId.stringValue`, say) flushes records cached under
-        ///   the first backend with the second's credentials: include the pool in the identifier, or flush
-        ///   before switching.
+        ///   the first backend with the second's credentials: include the pool in the identifier. A flush
+        ///   before the switch is not enough, since it can keep records (an expired session's, say): if the
+        ///   identifier cannot name the backend, flush, then call `clearCache()`.
         /// - Only a cache with an identifier is discarded when the credentials provider says so: a flush whose
         ///   provider throws a `CredentialsError` with the `.discard` disposition (`flush()`'s
         ///   `FirehoseError.credentials`) deletes everything the cache held when that flush began, records made
@@ -276,9 +281,9 @@ public class AmplifyFirehoseClient {
     ///   Kept this way they do not expire through ``Options/maxRetries``, so the cache can fill to
     ///   ``Options/cacheMaxBytes``, after which `record` throws ``FirehoseError/cacheLimitExceeded(_:_:_:)``.
     /// - `.discard` (the provider has no user to wait for; which states answer it is the provider's contract):
-    ///   with ``Options/cacheIdentifier`` set, the first such flush removes everything the cache held when the
-    ///   flush began, records made while no user was signed in included; records added during the flush are
-    ///   kept. Without an identifier nothing is removed at once, since the region's shared cache holds every
+    ///   with ``Options/cacheIdentifier`` set, each such flush removes everything the cache held when it began,
+    ///   records made while no user was signed in included; records added during it go at the next such
+    ///   flush. Without an identifier nothing is removed at once, since the region's shared cache holds every
     ///   session's records: the records of the request that failed count a retry, exactly as after any failed
     ///   send, and are removed once that request has failed ``Options/maxRetries`` + 1 times.
     ///
@@ -291,7 +296,8 @@ public class AmplifyFirehoseClient {
     /// Any other error from the provider is a failed send, as before: ``FirehoseError/unknown(_:_:_:)``, and a
     /// retry counted.
     ///
-    /// A cancelled flush whose send fails counts no retry and applies no disposition: nothing is discarded.
+    /// A flush whose send fails while its task is cancelled, or whose send throws `CancellationError`, counts no
+    /// retry and applies no disposition: nothing is discarded.
     ///
     /// If a flush is already in progress, the call returns immediately with
     /// `FlushData(recordsFlushed: 0, flushInProgress: true)`.
