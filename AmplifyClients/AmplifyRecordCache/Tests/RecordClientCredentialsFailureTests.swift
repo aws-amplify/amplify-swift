@@ -31,13 +31,22 @@ private actor ScriptedSender: RecordSender {
     }
 }
 
-/// Records the level of every line the auto-flush scheduler logs while it is registered.
+/// Records every line one type's logger logs while it is registered: the auto-flush scheduler's unless told otherwise.
 private final class SchedulerLogSink: LogSinkBehavior, @unchecked Sendable {
     let id = UUID().uuidString
+    private let name: String
     private let lock = NSLock()
-    private var recorded: [LogLevel] = []
+    private var recorded: [LogMessage] = []
+
+    init(for type: Any.Type = AutoFlushScheduler.self) {
+        self.name = String(describing: type)
+    }
 
     var levels: [LogLevel] {
+        messages.map(\.level)
+    }
+
+    var messages: [LogMessage] {
         lock.lock()
         defer { lock.unlock() }
         return recorded
@@ -48,12 +57,12 @@ private final class SchedulerLogSink: LogSinkBehavior, @unchecked Sendable {
     }
 
     func emit(message: LogMessage) {
-        guard message.name == String(describing: AutoFlushScheduler.self) else {
+        guard message.name == name else {
             return
         }
         lock.lock()
         defer { lock.unlock() }
-        recorded.append(message.level)
+        recorded.append(message)
     }
 }
 
@@ -232,6 +241,38 @@ class RecordClientCredentialsFailureTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(deletes, 1)
         let streak = await client.credentialsFailureStreak
         XCTAssertEqual(streak, 0)
+    }
+
+    /// The line a failed discard logs says what the cache's error was.
+    ///
+    /// - Given: a log sink, and a cache of the client's own that holds one record and whose delete of everything
+    ///   cached fails with a `RecordCacheError.database`; a sender that fails with `notSignedIn`
+    /// - When: the client flushes
+    /// - Then:
+    ///    - it logs one error, "Failed to discard the cached records: …", that carries the cache error's own
+    ///      description and its underlying error, not Foundation's "The operation couldn't be completed"
+    func testADiscardWhoseDeleteFailsLogsTheCachesError() async throws {
+        struct DiskFull: Error {}
+        let sink = SchedulerLogSink(for: RecordClient.self)
+        AmplifyLogging.addSink(sink)
+        defer { AmplifyLogging.removeSink(sink) }
+        let record = Record(id: 1, streamName: "stream", partitionKey: "key", data: Data([1]), retryCount: 0, createdAt: Date())
+        let failure = RecordCacheError.database("Could not delete the records", "Free some space", DiskFull())
+        // Built after the sink is registered: a logger broadcasts to the sinks registered when it was made.
+        let client = RecordClient(
+            sender: failing(with: .notSignedIn("signed out", "sign in first")),
+            storage: MockRecordStorage(records: [record], discardError: failure),
+            ownsCache: true
+        )
+
+        _ = await credentialsFailure(of: client)
+
+        let errors = sink.messages.filter { $0.level == .error }.map(\.content)
+        XCTAssertEqual(errors.count, 1)
+        let line = try XCTUnwrap(errors.first)
+        XCTAssertTrue(line.hasPrefix("Failed to discard the cached records: "), line)
+        XCTAssertTrue(line.contains("Could not delete the records"), line)
+        XCTAssertTrue(line.contains("DiskFull"), line)
     }
 
     /// The region's shared cache holds every session's records, so one session's `.discard` deletes nothing at

@@ -171,7 +171,7 @@ package actor RecordClient {
                     try await storage.deleteRecords(upTo: lastId)
                     logger.warn("Discarded the records cached before the flush: \(error.errorDescription)")
                 } catch {
-                    logger.error("Failed to discard the cached records: \(error.localizedDescription)")
+                    logger.error("Failed to discard the cached records: \(String(describing: error))")
                 }
             }
         case .retryAfterReauthentication, .retryWithBackoff, .failLoudly:
@@ -199,7 +199,7 @@ package actor RecordClient {
                 )
             }
         } catch {
-            logger.error("Failed to update records for failed request: \(error.localizedDescription)")
+            logger.error("Failed to update records for failed request: \(String(describing: error))")
         }
     }
 
