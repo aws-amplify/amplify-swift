@@ -1204,13 +1204,11 @@ let connect = AmplifyConnectClient(
 ```
 
 `AmplifyKinesisClient` and `AmplifyFirehoseClient` take the provider the same way. They cache records offline, in
-one cache per region unless you name one, so give each session's client its own with `cacheIdentifier`. That option,
-the `credentials` error and the handling described below are added by pull request #4429:
+one cache per region unless you name one, so give each session's client its own with `cacheIdentifier`:
 
 ```swift
 import AmplifyKinesisClient
 
-// `cacheIdentifier` ships with pull request #4429.
 let kinesis = try AmplifyKinesisClient(
     region: "us-east-1",
     credentialsProvider: client.credentialsProvider,
@@ -1225,33 +1223,39 @@ shared cache, stay there until a client with that identifier, or with none, flus
 cache outlives its sign-out: its records stay until a flush sends them or discards them (below), or a client with
 that identifier calls `clearCache()`, and the emptied file is never removed. Use one client per identifier in a
 process. A named session keeps a login per backend, and its `stringValue` is the same for all of them: an app that
-switches backends at run time should put the pool in the identifier too
-(`"\(userPoolId)-\(client.sessionId.stringValue)"`), or flush before it switches.
+switches backends at run time must put the pool in the identifier too
+(`"\(userPoolId)-\(client.sessionId.stringValue)"`). Flushing before the switch is not enough: a flush keeps an
+expired session's records, and the next backend's client would send them. On macOS, an app that is not sandboxed
+shares its Application Support folder with other such apps, so put the app's bundle identifier in the identifier
+too.
 
-With pull request #4429, when the provider can't vend credentials, a flush stops and throws
+When the provider can't vend credentials, a flush stops and throws
 `KinesisError.credentials` (`FirehoseError.credentials`), with the provider's `CredentialsError` underneath. What
 happens to the records it did not send follows the error's `disposition`:
 
 - `.discard` (the session signed out): a client with a `cacheIdentifier` deletes everything that was cached when the
-  flush began, since its user is gone; records added during the flush are kept, and no retry is counted. A client
+  flush began, since its user is gone; records added during that flush go at the next one that finds the session
+  signed out, and no retry is counted. A client
   without one counts a retry against the records of the request that failed, as after any failed send, so they are
   removed once that request has failed `maxRetries + 1` times, as before: the region's cache holds every session's
-  records, so it is not emptied at once. The discard takes a flush while the session is signed out: once it is a guest
-  (after `fetchAuthSession()`), or another user has signed in to it, a flush sends those records with the new
-  credentials, so call `flush()` before, or `clearCache()` at, sign-out when records must not go out under another
-  principal.
+  records, so it is not emptied at once. The discard takes a flush while the session is signed out, and nothing makes
+  one run then: after an expiry the automatic flush may be backed off for up to 15 minutes, and a sign-out does not
+  shorten that wait. Once the session is a guest (after `fetchAuthSession()`), or another user has signed in to it, a
+  flush sends those records with the new credentials. So call `clearCache()` at sign-out when records must not go out
+  under another principal. A `flush()` before the sign-out does it too for a session that can still vend
+  credentials, and not for one that has expired: its flush keeps the records.
 - `.retryAfterReauthentication` (the session expired), `.retryWithBackoff` and `.failLoudly`: the records are kept,
   with no retry counted, and sent once the session can vend credentials again. Kept this way they don't expire
   through `maxRetries`, so the cache can fill to `cacheMaxBytes`, after which `record` throws `cacheLimitExceeded`.
 
 While failures of that second kind repeat, the automatic flush backs off, doubling its interval up to 15 minutes. A
-flush that completes ends the back-off, and so does one that fails for another reason than credentials or a
-cancellation, or with `.discard`. A wait already under way isn't shortened, so call `enable()` after the session
-signs in again to restart the schedule, but only for a client the app has not disabled: `enable()` also turns
-collection back on.
+flush that completes ends the back-off, and so does one whose send fails for another reason than credentials or a
+cancellation, or with `.discard`; a flush that fails reading the cache leaves it. A wait already under way isn't
+shortened, so call `enable()` after the session signs in again to restart the schedule, but only for a client the app
+has not disabled: `enable()` also turns collection back on.
 
 An expired session keeps answering `sessionExpired` while a sign-in on it waits on a challenge (an MFA code, say),
-so with that pull request a flush during the prompt keeps the records too. They are then sent as whoever signed in:
+so a flush during the prompt keeps the records too. They are then sent as whoever signed in:
 the provider is bound to the session, not to a user. If a different user may sign in to an expired session, call
 `clearCache()` first.
 
@@ -2156,13 +2160,13 @@ The client keeps the plugin's semantics except where listed here and in the sect
 
 - **Category plugins don't follow client sessions**, and nothing warns you. See
   [above](#amplify-category-plugins-do-not-follow-these-sessions).
-- **Kinesis and Firehose share one local cache per region.** Two sessions with a Kinesis (or Firehose) client for the
-  same region share the offline record cache, so one session's flush can send another session's records with its own
-  credentials. A signed-out session's records also stay in the shared cache until a flush sends them or their request
-  has failed `maxRetries + 1` times: a flush that fails with `notSignedIn` stops at the request it was sending, counts
-  a retry against that request's records and deletes nothing at once. `Options.cacheIdentifier`, which gives each
-  session's client a cache of its own, ships with pull request #4429 (see
-  [Credentials for other AmplifyClients](#credentials-for-other-amplifyclients)).
+- **Kinesis and Firehose share one local cache per region unless you name one.** Two sessions with a Kinesis (or
+  Firehose) client for the same region and no `cacheIdentifier` share the offline record cache, so one session's
+  flush can send another session's records with its own credentials. Set `Options.cacheIdentifier` per session
+  (see [Credentials for other AmplifyClients](#credentials-for-other-amplifyclients)). Without one, a signed-out
+  session's records also stay in the shared cache until a flush sends them or their request has failed
+  `maxRetries + 1` times: a flush that fails with `notSignedIn` stops at the request it was sending, counts a retry
+  against that request's records and deletes nothing at once.
 - **A provider is bound to a session ID, not to a user.** After a sign-out and a different user's sign-in on the
   same session ID, a consumer holding buffered data gets the new user's credentials without notice. The same goes for
   a guest's sign-in: one that completes at once (no challenge, or a hosted-UI sign-in) hands the user's credentials to
@@ -2203,9 +2207,11 @@ The client keeps the plugin's semantics except where listed here and in the sect
   signs out, or a refresh reports `sessionExpired`. From then on the expiry is saved with the session, so a later
   launch lets it sign in again too. What to do: on `sessionExpired`, show sign-in without signing out. On that
   refusal, force a refresh (`fetchAuthSession(options: .init(forceRefresh: true))`) so that it reports
-  `sessionExpired`, or sign the session out first. Keep the sign-out for when the user is leaving: with
-  pull request #4429, it makes a Kinesis or Firehose client with a `cacheIdentifier` delete what
-  it has cached at its next flush.
+  `sessionExpired`, or sign the session out first. Keep the sign-out for when the user is leaving: a Kinesis or
+  Firehose client with a `cacheIdentifier` deletes what it has cached at a flush that runs while the session is
+  signed out. That flush may not come before a guest's or another user's credentials do, since an expired session's
+  automatic flush can be backed off for up to 15 minutes, so call `clearCache()` at that sign-out when another user
+  may sign in.
 - **A second refresh-token reuse counts as a dead token after 30 seconds, in one launch.** Until then the failure,
   forced or not, is retryable. The count is kept in memory: after an app terminated in the middle of a refresh with
   refresh-token rotation on (Cognito rotated the token, and the new one was never saved), the saved, retired refresh
