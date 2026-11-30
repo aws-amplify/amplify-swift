@@ -61,6 +61,25 @@ class AmplifyFirehoseClientCacheIdentifierTests: XCTestCase {
         XCTAssertEqual(clearedByThird.recordsCleared, 1)
     }
 
+    /// A client with a cache identifier opens the file the option's documentation tells apps to delete.
+    ///
+    /// - Given: a region with no cache file yet for the identifier "work"
+    /// - When: a client is created with that identifier
+    /// - Then:
+    ///    - the file exists in the Application Support directory
+    ///    - its name is `firehose_records_<region>_<the identifier's SHA-256, in lowercase hex>.db`
+    func testAClientWithACacheIdentifierOpensTheDocumentedFile() throws {
+        let file = try cacheFile(cacheIdentifier: "work")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+
+        _ = try makeClient(cacheIdentifier: "work")
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        // SHA-256("work"), from `printf work | shasum -a 256`.
+        let hash = "00e13ed7af55b27622f1d6eab5bec0147e68efe28dc2b12461117afa1a5ed40e"
+        XCTAssertEqual(file.lastPathComponent, "firehose_records_\(region)_\(hash).db")
+    }
+
     /// Existing caches are kept: a client with no cache identifier still uses the region's file.
     ///
     /// - Given: a region with no cache file yet; in it, a client with no cache identifier and one with an identifier
