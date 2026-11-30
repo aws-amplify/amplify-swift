@@ -1235,15 +1235,15 @@ happens to the records it did not send follows the error's `disposition`:
 
 - `.discard` (the session signed out): a client with a `cacheIdentifier` deletes everything that was cached when the
   flush began, since its user is gone; records added during that flush go at the next one that finds the session
-  signed out, and no retry is counted. A client
-  without one counts a retry against the records of the request that failed, as after any failed send, so they are
-  removed once that request has failed `maxRetries + 1` times, as before: the region's cache holds every session's
-  records, so it is not emptied at once. The discard takes a flush while the session is signed out, and nothing makes
-  one run then: after an expiry the automatic flush may be backed off for up to 15 minutes, and a sign-out does not
-  shorten that wait. Once the session is a guest (after `fetchAuthSession()`), or another user has signed in to it, a
-  flush sends those records with the new credentials. So call `clearCache()` at sign-out when records must not go out
-  under another principal. A `flush()` before the sign-out does it too for a session that can still vend
-  credentials, and not for one that has expired: its flush keeps the records.
+  signed out, and no retry is counted. A client without one counts a retry against the records of the request that
+  failed, as after any failed send, so they are removed once that request has failed `maxRetries + 1` times, as
+  before: the region's cache holds every session's records, so it is not emptied at once. The discard takes a flush
+  while the session is signed out, and nothing makes one run then: after an expiry the automatic flush may be backed
+  off for up to 15 minutes, and a sign-out does not shorten that wait. Once the session is a guest (after
+  `fetchAuthSession()`), or another user has signed in to it, a flush sends those records with the new credentials. So
+  call `clearCache()` at sign-out when records must not go out under another principal. A `flush()` before the
+  sign-out does it too for a session that can still vend credentials, and not for one that has expired: its flush
+  keeps the records.
 - `.retryAfterReauthentication` (the session expired), `.retryWithBackoff` and `.failLoudly`: the records are kept,
   with no retry counted, and sent once the session can vend credentials again. Kept this way they don't expire
   through `maxRetries`, so the cache can fill to `cacheMaxBytes`, after which `record` throws `cacheLimitExceeded`.
