@@ -113,9 +113,10 @@ public class AmplifyFirehoseClient {
         ///   region's file when neither has an identifier: put the app's bundle identifier in the identifier.
         /// - The identifier does not name the backend. An app that switches backends at run time and uses one
         ///   identifier for both (one named session's `sessionId.stringValue`, say) flushes records cached under
-        ///   the first backend with the second's credentials: include the pool in the identifier. A flush
-        ///   before the switch is not enough, since it can keep records (an expired session's, say): if the
-        ///   identifier cannot name the backend, flush, then call `clearCache()`.
+        ///   the first backend with the second's credentials: include the configuration's pool IDs in the
+        ///   identifier, the identity pool's as well as the user pool's, since the identity pool's credentials
+        ///   sign the requests. A flush before the switch is not enough, since it can keep records (an expired
+        ///   session's, say): if the identifier cannot name the backend, flush, then call `clearCache()`.
         /// - Only a cache with an identifier is discarded when the credentials provider says so: a flush whose
         ///   provider throws a `CredentialsError` with the `.discard` disposition (`flush()`'s
         ///   `FirehoseError.credentials`) deletes everything the cache held when that flush began, records made
@@ -125,9 +126,11 @@ public class AmplifyFirehoseClient {
         ///   failed send.
         /// - A discard needs a flush while the provider answers `.discard`. Once the session vends credentials
         ///   again (as a guest, or for another user who signed in to it), a flush sends the cached records with
-        ///   those credentials. So call `flush()` before, or `clearCache()` at, sign-out when records must not go
-        ///   out under another principal. A session that expired cannot flush, so for it `clearCache()` at
-        ///   sign-out is what keeps its records from going out under another user.
+        ///   those credentials. So when records must not go out under another principal, call `clearCache()` at
+        ///   sign-out, after a `flush()` if the session can still vend credentials. A flush alone is not enough:
+        ///   one that returns normally can leave records cached (a throttled record waits for a retry, a service
+        ///   error is logged and not thrown, and a flush that meets the automatic one sends nothing), and an
+        ///   expired session's flush keeps them all.
         public let cacheIdentifier: String?
 
         /// - Parameters:

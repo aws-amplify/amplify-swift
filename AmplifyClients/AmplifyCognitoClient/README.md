@@ -1223,11 +1223,17 @@ shared cache, stay there until a client with that identifier, or with none, flus
 cache outlives its sign-out: its records stay until a flush sends them or discards them (below), or a client with
 that identifier calls `clearCache()`, and the emptied file is never removed. Use one client per identifier in a
 process. A named session keeps a login per backend, and its `stringValue` is the same for all of them: an app that
-switches backends at run time must put the pool in the identifier too
-(`"\(userPoolId)-\(client.sessionId.stringValue)"`). Flushing before the switch is not enough: a flush keeps an
-expired session's records, and the next backend's client would send them. On macOS, an app that is not sandboxed
-shares its Application Support folder with other such apps, so put the app's bundle identifier in the identifier
-too.
+switches backends at run time must put the configuration's pool IDs in the identifier too, the identity pool's as
+well as the user pool's, since the identity pool's credentials sign the requests:
+
+```swift
+let pools = [configuration.userPool?.poolId, configuration.identityPool?.poolId].compactMap { $0 }
+let cacheIdentifier = (pools + [client.sessionId.stringValue]).joined(separator: "-")
+```
+
+Flushing before the switch is not enough: a flush keeps an expired session's records, and the next backend's client
+would send them. On macOS, an app that is not sandboxed shares its Application Support folder with other such apps,
+so put the app's bundle identifier in the identifier too.
 
 When the provider can't vend credentials, a flush stops and throws
 `KinesisError.credentials` (`FirehoseError.credentials`), with the provider's `CredentialsError` underneath. What
@@ -1241,9 +1247,10 @@ happens to the records it did not send follows the error's `disposition`:
   while the session is signed out, and nothing makes one run then: after an expiry the automatic flush may be backed
   off for up to 15 minutes, and a sign-out does not shorten that wait. Once the session is a guest (after
   `fetchAuthSession()`), or another user has signed in to it, a flush sends those records with the new credentials. So
-  call `clearCache()` at sign-out when records must not go out under another principal. A `flush()` before the
-  sign-out does it too for a session that can still vend credentials, and not for one that has expired: its flush
-  keeps the records.
+  when records must not go out under another principal, call `clearCache()` at sign-out, after a `flush()` if the
+  session can still vend credentials. A flush alone is not enough: one that returns normally can leave records
+  cached (a throttled record waits for a retry, a service error is logged and not thrown, and a flush that meets the
+  automatic one sends nothing), and an expired session's flush keeps them all.
 - `.retryAfterReauthentication` (the session expired), `.retryWithBackoff` and `.failLoudly`: the records are kept,
   with no retry counted, and sent once the session can vend credentials again. Kept this way they don't expire
   through `maxRetries`, so the cache can fill to `cacheMaxBytes`, after which `record` throws `cacheLimitExceeded`.
