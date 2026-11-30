@@ -35,7 +35,11 @@ import Foundation
 @_spi(AmplifyExperimental)
 public struct AmplifyCognitoClientWebUIOptions {
 
-    /// What to do when another session already holds the system sheet. `.fail` by default.
+    /// What to do when the system sheet is already held: by another session's sheet, or by this session's own
+    /// browser that is still closing after a cancel. `.fail` by default.
+    ///
+    /// A sign-in step of this session that is still in progress, its passkey sheet included, is not the
+    /// policy's to decide: the call waits for that step first, whatever the policy. See `BrowserBusyPolicy`.
     ///
     /// The client's sessions show one system sheet at a time per process, across every session of
     /// every `AmplifyCognitoClient`: a hosted-UI sign-in or sign-out page, or a passkey sheet. That is a

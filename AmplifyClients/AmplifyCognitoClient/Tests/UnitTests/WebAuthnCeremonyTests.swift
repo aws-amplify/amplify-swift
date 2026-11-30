@@ -789,6 +789,88 @@ final class WebAuthnCeremonyTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 5, "answered by the release, not the bound")
     }
 
+    // MARK: A hosted-UI sign-in behind the session's own passkey sheet
+
+    /// A hosted-UI sign-in of a session whose passkey sheet is up waits for that sign-in step, whatever
+    /// `whenBrowserBusy` says: `.fail` never fails behind the session's own sign-in.
+    ///
+    /// - Given: a session with a hosted UI, alice signing in on it with a window, her ceremony up, and the same
+    ///   session asking for a hosted-UI sign-in with `.fail`
+    /// - When:
+    ///    - the passkey sheet is closed, which fails the sign-in and leaves the session signed out; then, after
+    ///      a sign-out, the same again with a sheet that answers, which signs alice in
+    /// - Then:
+    ///    - while the sheet is up, the hosted-UI call waits on the session's sign-in lock: the session still
+    ///      holds the sheet for its passkey, and no browser has been asked for
+    ///    - after the sheet that was closed, the browser opens, and the hosted-UI sign-in signs its user in
+    ///    - after the sheet that signed alice in, the hosted-UI call throws the signed-in `invalidState`, not
+    ///      `browserBusy`, and no browser is asked for
+    func testAHostedUISignInWaitsForItsSessionsPasskeySheetWhateverThePolicy() async throws {
+        let client = try harness.client(work, configuration: HostedUIFixtures.configuration)
+        let engine = try XCTUnwrap(harness.engine(for: work))
+        let window = await WebAuthnFixtures.window()
+        let browserWindow = await HostedUIFixtures.window()
+        let browser = FakeBrowser()
+        engine.showWebUISignIns(in: browser)
+        engine.scriptSignIn { request, current in
+            _ = try await engine.runCeremony(request.webAuthn, anchor: request.webAuthn?.anchor)
+            return .done(payload: FakeSessionEngine.signedIn(request.username, from: current).data)
+        }
+
+        for closed in [true, false] {
+            let held = HeldSheet()
+            engine.scriptCeremonyBody { _ in
+                try await held.answer()
+                if closed {
+                    throw AmplifyCognitoClientError.userCancelled("closed", "retry")
+                }
+                return Data("credential".utf8)
+            }
+            let browsersBefore = engine.webUISignInCalls.count
+            let signIn = Task { @MainActor in
+                try await client.signIn(
+                    username: "alice",
+                    options: .init(authFlowType: .userAuth(preferredFirstFactor: .webAuthn), presentationAnchorForWebAuthn: window)
+                )
+            }
+            try await held.up()
+            let webUI = Task {
+                try await client.signInWithWebUI(
+                    presentationAnchor: browserWindow,
+                    options: .init(whenBrowserBusy: .fail)
+                )
+            }
+            await waitUntil("the hosted-UI sign-in waits for the session's sign-in step") {
+                await client.core.signInLock.waiterCount == 1
+            }
+            let holder = await harness.sheetLock.currentHolder
+            XCTAssertEqual(holder, work, "closed: \(closed)")
+            XCTAssertEqual(engine.webUISignInCalls.count, browsersBefore, "closed: \(closed)")
+            await held.letAnswer()
+
+            if closed {
+                let passkey = await authClientError { try await signIn.value(within: 10) }
+                XCTAssertEqual(passkey?.kind, .userCancelled)
+                try await browser.shown.arrivals(1)
+                browser.finishWithDefault()
+                let result = try await webUI.value(within: 10)
+                XCTAssertEqual(result.nextStep, .done)
+                let state = await client.currentSessionState()
+                XCTAssertEqual(state, .signedIn(AmplifyCognitoClientUser(username: "web-user", userId: "sub-web-user")))
+            } else {
+                _ = try await signIn.value(within: 10)
+                let refused = await authClientError { try await webUI.value(within: 10) }
+                XCTAssertEqual(refused?.kind, .invalidState)
+                XCTAssertEqual(
+                    refused?.errorDescription,
+                    "There is already a user in signedIn state. SignOut the user first before calling signIn"
+                )
+                XCTAssertEqual(engine.webUISignInCalls.count, browsersBefore)
+            }
+            await client.signOut()
+        }
+    }
+
     // MARK: The window in the options
 
     /// The options hold their window weakly and compare it by identity.
