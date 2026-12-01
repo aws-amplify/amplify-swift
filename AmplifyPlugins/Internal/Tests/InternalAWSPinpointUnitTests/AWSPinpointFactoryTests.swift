@@ -5,69 +5,50 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
+import AWSPinpoint
 import XCTest
 @testable import AmplifyTestCommon
-@_spi(InternalAWSPinpoint) @testable @preconcurrency import InternalAWSPinpoint
+@_spi(InternalAWSPinpoint) @testable import InternalAWSPinpoint
 
 // `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
 // `@Sendable` closures the API now takes. XCTest runs one test at a time.
-final class AWSPinpointFactoryTests: XCTestCase, @unchecked Sendable {
-    private var appId: String {
-        UUID().uuidString
-    }
-    private let region = "region"
-    private var mockedProfileReader: MockProvisioningProfileReader!
+class AWSPinpointFactoryTests: XCTestCase, @unchecked Sendable {
+    private let region = "us-east-1"
 
     override func setUp() {
-        mockedProfileReader = MockProvisioningProfileReader()
-        AWSPinpointFactory.provisioningProfileReader = mockedProfileReader
         AWSPinpointFactory.credentialIdentityResolver = MockCredentialsProvider()
     }
 
-    /// - Given: There is a provisioning profile that set the APS entitlement to production
-    /// - When: A Pinpoint Context is created
-    /// - Then: The endpoint's isDebug flag should be set to false
-    func testSharedPinpoint_withProvisioningProfile_andAPSProduction_shouldSetDebugToFalse() async throws {
-        mockedProfileReader.mockedProfile = .init(
-            apsEnvironment: .production
-        )
+    /// Test that the factory reuses the context of an app id and region
+    ///
+    /// - Given: A context created for an app id and region
+    /// - When:
+    ///    - Another one is requested for the same app id and region
+    /// - Then:
+    ///    - The same context is returned, holding a `PinpointClient`
+    ///
+    func testSharedPinpoint_withSameAppIdAndRegion_shouldReturnSameContext() throws {
+        let appId = UUID().uuidString
 
-        let pinpoint = try AWSPinpointFactory.sharedPinpoint(appId: appId, region: region)
-        let context = try XCTUnwrap(pinpoint as? PinpointContext)
-        let endpoint = await context.endpointClient.currentEndpointProfile()
-        XCTAssertFalse(endpoint.isDebug)
+        let first = try AWSPinpointFactory.sharedPinpoint(appId: appId, region: region)
+        let second = try AWSPinpointFactory.sharedPinpoint(appId: appId, region: region)
+
+        XCTAssertTrue((first as AnyObject) === (second as AnyObject))
+        XCTAssertTrue(first.pinpointClient is PinpointClient)
     }
 
-    /// - Given: There is a provisioning profile that set the APS entitlement to development
-    /// - When: A Pinpoint Context is created
-    /// - Then: The endpoint's isDebug flag should be set to true
-    func testSharedPinpoint_withProvisioningProfile_andAPSDevelopment_shouldSetDebugToFalse() async throws {
-        mockedProfileReader.mockedProfile = .init(
-            apsEnvironment: .development
-        )
+    /// Test that the factory creates a context per app id
+    ///
+    /// - Given: A context created for an app id
+    /// - When:
+    ///    - One is requested for another app id
+    /// - Then:
+    ///    - A different context is returned
+    ///
+    func testSharedPinpoint_withAnotherAppId_shouldReturnAnotherContext() throws {
+        let first = try AWSPinpointFactory.sharedPinpoint(appId: UUID().uuidString, region: region)
+        let second = try AWSPinpointFactory.sharedPinpoint(appId: UUID().uuidString, region: region)
 
-        let pinpoint = try AWSPinpointFactory.sharedPinpoint(appId: appId, region: region)
-        let context = try XCTUnwrap(pinpoint as? PinpointContext)
-        let endpoint = await context.endpointClient.currentEndpointProfile()
-        XCTAssertTrue(endpoint.isDebug)
-    }
-
-    /// - Given: There is no provisioning profile
-    /// - When: A Pinpoint Context is created
-    /// - Then: The endpoint's isDebug flag should be determined based on the presence of the DEBUG flag
-    func testSharedPinpoint_withoutProvisioningProfile_shouldSetDebugAccodingToDEBUGFlag() async throws {
-        mockedProfileReader.mockedProfile = nil
-        var isDebug: Bool
-    #if DEBUG
-        isDebug = true
-    #else
-        isDebug = false
-    #endif
-
-        let pinpoint = try AWSPinpointFactory.sharedPinpoint(appId: appId, region: region)
-        let context = try XCTUnwrap(pinpoint as? PinpointContext)
-        let endpoint = await context.endpointClient.currentEndpointProfile()
-        XCTAssertEqual(endpoint.isDebug, isDebug)
+        XCTAssertFalse((first as AnyObject) === (second as AnyObject))
     }
 }

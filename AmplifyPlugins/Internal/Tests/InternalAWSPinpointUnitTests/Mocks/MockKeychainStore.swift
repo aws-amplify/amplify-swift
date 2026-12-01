@@ -14,49 +14,50 @@ class MockKeychainStore: KeychainStoreBehavior, @unchecked Sendable {
     var stringValues: [String: String] = [:]
     var dataValues: [String: Data] = [:]
 
-    var stringForKeyCount = 0
-    var stringForKeyCountMap: [String: Int] = [:]
+    /// Thrown by every `_set` call when set
+    var setError: Error?
+    /// Thrown by every `_remove` call when set
+    var removeError: Error?
+
+    var saveStringCount = 0
+    var removedKeys: [String] = []
+
     func _getString(_ key: String) throws -> String {
-        stringForKeyCount += 1
-        stringForKeyCountMap[key] = stringForKeyCountMap[key, default: 0] + 1
-        return stringValues[key]!
+        guard let value = stringValues[key] else {
+            throw KeychainStoreError.itemNotFound
+        }
+        return value
     }
 
-    var dataForKeyCount = 0
-    var dataForKeyCountMap: [String: Int] = [:]
     func _getData(_ key: String) throws -> Data {
-        dataForKeyCount += 1
-        dataForKeyCountMap[key] = dataForKeyCountMap[key, default: 0] + 1
         guard let data = dataValues[key] else {
             throw KeychainStoreError.itemNotFound
         }
         return data
     }
 
-    var saveStringCount = 0
     func _set(_ value: String, key: String) throws {
+        if let setError {
+            throw setError
+        }
         saveStringCount += 1
         stringValues[key] = value
     }
 
-    var saveDataCount = 0
-    var saveDataCountMap: [String: Int] = [:]
     func _set(_ value: Data, key: String) throws {
-        saveDataCount += 1
-        saveDataCountMap[key] = saveDataCountMap[key, default: 0] + 1
+        if let setError {
+            throw setError
+        }
         dataValues[key] = value
     }
 
-    var removeObjectCount = 0
     func _remove(_ key: String) throws {
-        removeObjectCount += 1
-        if stringValues.keys.contains(where: { $0 == key }) {
-            stringValues.removeValue(forKey: key)
+        removedKeys.append(key)
+        if let removeError {
+            throw removeError
         }
-
-        if dataValues.keys.contains(where: { $0 == key }) {
-            dataValues.removeValue(forKey: key)
-        }
+        stringValues.removeValue(forKey: key)
+        dataValues.removeValue(forKey: key)
     }
 
     func _removeAll() throws {
@@ -66,15 +67,5 @@ class MockKeychainStore: KeychainStoreBehavior, @unchecked Sendable {
 
     func _hasItems() throws -> Bool {
         return !stringValues.isEmpty || !dataValues.isEmpty
-    }
-
-    func resetCounters() {
-        dataForKeyCount = 0
-        stringForKeyCount = 0
-        removeObjectCount = 0
-        saveStringCount = 0
-        saveDataCount = 0
-        dataForKeyCountMap = [:]
-        saveDataCountMap = [:]
     }
 }

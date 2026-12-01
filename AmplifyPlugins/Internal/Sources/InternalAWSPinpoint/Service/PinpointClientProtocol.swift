@@ -10,7 +10,7 @@ import AWSPinpoint
 import Foundation
 
 // swiftlint:disable file_length
-/// - Note: `Sendable` because the client is held by the analytics actor and used from its tasks.
+/// - Note: `Sendable` because the `Sendable` `PinpointContext` holds the client.
 public protocol PinpointClientProtocol: Sendable {
     /// Performs the `CreateApp` operation on the `Pinpoint` service.
     ///

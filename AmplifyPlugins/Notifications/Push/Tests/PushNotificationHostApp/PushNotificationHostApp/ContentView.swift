@@ -15,13 +15,19 @@ let amplifyConfigurationFilePath = "testconfiguration/AWSPushNotificationPluginI
 let amplifyOutputsFilePath = "testconfiguration/AWSPushNotificationPluginIntegrationTest-amplify_outputs"
 
 var pushNotificationHubSubscription: UnsubscribeToken?
-var analyticsHubSubscription: UnsubscribeToken?
+var hostAppHubSubscription: UnsubscribeToken?
+
+/// The app delegate reports failed recordNotificationReceived and recordNotificationOpened calls here, so the
+/// UI tests can read them
+let hostAppHubChannel = HubChannel.custom("PushNotificationHostApp")
 
 struct ContentView: View {
 
     @State var hubEvents: [String] = []
     @State var showIdentifyUserDone: Bool = false
     @State var showRegisterTokenDone: Bool = false
+    @State var showFailure: Bool = false
+    @State var failureMessage: String = ""
 
     var useGen2Configuration: Bool {
         ProcessInfo.processInfo.arguments.contains("GEN2")
@@ -43,6 +49,9 @@ struct ContentView: View {
                     }
 
                 Text(hubEvents.joined(separator: "\n"))
+                    .alert(isPresented: $showFailure) {
+                        Alert(title: Text("Failed"), message: Text(failureMessage))
+                    }
                 Spacer()
             }
             .padding()
@@ -75,10 +84,8 @@ struct ContentView: View {
             }
         }
 
-        analyticsHubSubscription = Amplify.Hub.listen(to: .analytics) { payload in
-            if payload.eventName == HubPayload.EventName.Analytics.flushEvents {
-                hubEvents.append(payload.eventDescription)
-            }
+        hostAppHubSubscription = Amplify.Hub.listen(to: hostAppHubChannel) { payload in
+            hubEvents.append(payload.eventDescription)
         }
     }
 
@@ -89,6 +96,7 @@ struct ContentView: View {
                 showIdentifyUserDone = true
             } catch {
                 print(#function, "Failed to identify user", error)
+                presentFailure(error)
             }
         }
     }
@@ -101,8 +109,14 @@ struct ContentView: View {
                 showRegisterTokenDone = true
             } catch {
                 print(#function, "Failed to register device token", error)
+                presentFailure(error)
             }
         }
+    }
+
+    func presentFailure(_ error: Error) {
+        failureMessage = (error as? AmplifyError)?.errorDescription ?? "\(error)"
+        showFailure = true
     }
 }
 

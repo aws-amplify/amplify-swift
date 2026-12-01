@@ -87,27 +87,27 @@ We recommend using **[Amplify Gen2](https://docs.amplify.aws/react/start/quickst
 
 ### Push Notifications
 
-> **Pinpoint deprecation notice** – Pinpoint will be retired Oct 30 2026. Plan migrations accordingly.
+> **Pinpoint end of support** – AWS ended support for the Amazon Pinpoint engagement features, including endpoints and analytics, on October 30, 2026. Amplify Swift's push plugin still registers with APNs, requests permission and opens deep links, but `identifyUser`, `registerDevice`, `recordNotificationReceived` and `recordNotificationOpened` throw. Register the APNs token with `AmplifyConnectClient`, and send pushes from your backend with the `SendMessages` API of AWS End User Messaging. See the [Amazon Pinpoint migration guide](https://docs.aws.amazon.com/pinpoint/latest/userguide/migrate.html).
 
 | AWS SDK for iOS                                                                                                                      | Amplify Swift                                                                                                                        |
 |-------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|
 | [Setup](https://docs.amplify.aws/gen1/swift/sdk/push-notifications/setup-push-service/)                                                | [Setup](https://docs.amplify.aws/gen1/swift/build-a-backend/push-notifications/set-up-push-notifications/)                          |
 | [Push Notification Service Setup](https://docs.amplify.aws/gen1/swift/sdk/push-notifications/setup-push-service/)                   | [Push Notification Service Setup](https://docs.amplify.aws/gen1/swift/build-a-backend/push-notifications/set-up-push-service/)       |
-| [Register Device](https://docs.amplify.aws/gen1/swift/sdk/push-notifications/messaging-campaign/)                                   | [Register Device](https://docs.amplify.aws/gen1/swift/build-a-backend/push-notifications/register-device/)                           |
-| [Record Notification Events](https://docs.amplify.aws/gen1/swift/sdk/push-notifications/messaging-campaign/)                        | [Record Notification Events](https://docs.amplify.aws/gen1/swift/build-a-backend/push-notifications/record-notifications/)           |
+| [Register Device](https://docs.amplify.aws/gen1/swift/sdk/push-notifications/messaging-campaign/)                                   | No longer supported; see the note above                                                                                             |
+| [Record Notification Events](https://docs.amplify.aws/gen1/swift/sdk/push-notifications/messaging-campaign/)                        | No longer supported; see the note above                                                                                             |
 
 ---
 
 ### Analytics
 
-> **Pinpoint deprecation notice** – Pinpoint will be retired Oct 30 2026. Plan migrations accordingly.
+> **Pinpoint end of support** – AWS ended support for the Amazon Pinpoint engagement features, including endpoints and analytics, on October 30, 2026. Amplify Swift's Analytics plugin no longer records anything: its calls log an error. Send events with `AmplifyKinesisClient`, add sessions and global attributes with `AmplifyEventEnrichmentClient`, and keep user profiles with `AmplifyConnectClient`. See the [Amazon Pinpoint migration guide](https://docs.aws.amazon.com/pinpoint/latest/userguide/migrate.html).
 
 | AWS SDK for iOS                                                                                                   | Amplify Swift                                                                                                                        |
 |-------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|
-| [Manually Track Session](https://docs.amplify.aws/gen1/swift/sdk/analytics/getting-started/#add-analytics)         | [Automatically Track Session](https://docs.amplify.aws/gen1/swift/build-a-backend/more-features/analytics/set-up-analytics/#initialize-amplify-analytics) |
-| [Add Analytics](https://docs.amplify.aws/gen1/swift/sdk/analytics/getting-started/#add-analytics)                  | [Add Analytics](https://docs.amplify.aws/gen1/swift/build-a-backend/more-features/analytics/set-up-analytics/#initialize-amplify-analytics)                |
-| [Authentication Events](https://docs.amplify.aws/gen1/swift/sdk/analytics/events/#authentication-events)                  | [Authentication Events](https://docs.amplify.aws/gen1/swift/build-a-backend/more-features/analytics/record-events/#authentication-events)                  |
-| [Custom Events](https://docs.amplify.aws/gen1/swift/sdk/analytics/events/#custom-events)                           | [Custom Events](https://docs.amplify.aws/gen1/swift/build-a-backend/more-features/analytics/record-events/)                                               |
+| [Manually Track Session](https://docs.amplify.aws/gen1/swift/sdk/analytics/getting-started/#add-analytics)         | No longer supported; see the note above |
+| [Add Analytics](https://docs.amplify.aws/gen1/swift/sdk/analytics/getting-started/#add-analytics)                  | No longer supported; see the note above |
+| [Authentication Events](https://docs.amplify.aws/gen1/swift/sdk/analytics/events/#authentication-events)                  | No longer supported; see the note above |
+| [Custom Events](https://docs.amplify.aws/gen1/swift/sdk/analytics/events/#custom-events)                           | No longer supported; see the note above |
 
 ---
 
@@ -145,7 +145,7 @@ See runnable examples in the [aws‑doc‑sdk‑examples/swift](https://github.c
    - Existing users stay signed in
    - S3 uploads/downloads work
    - API calls succeed
-   - Analytics events appear in Pinpoint
+   - Events reach your Kinesis stream, if you moved Analytics to `AmplifyKinesisClient`
 
 ---
 
