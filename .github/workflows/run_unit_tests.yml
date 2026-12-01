@@ -101,7 +101,11 @@ jobs:
 
       - name: Run ${{ inputs.platform }} Unit Tests
         id: run-tests
-        continue-on-error: ${{ inputs.retry_tests == true }}
+        # Always on. For a step that `uses:` a composite action the runner evaluates this after the action has
+        # run, with `inputs` set to the action's own inputs (https://github.com/actions/runner/issues/2418), so
+        # `inputs.retry_tests == true` was never true here: a failed first run failed the job and the retry below
+        # never ran. A caller that turns the retry off gets its failure from the step after the retry.
+        continue-on-error: true
         uses: ./.github/composite_actions/run_xcodebuild_test
         with:
           scheme: ${{ inputs.scheme }}
@@ -113,6 +117,35 @@ jobs:
           derived_data_path: ${{ github.workspace }}/Build
           disable_package_resolution: ${{ steps.dependencies-cache.outputs.cache-hit }}
           other_flags: ${{ inputs.test_iterations_flags }}
+
+      # A simulator the first run could not reach ("The test runner hung before establishing connection", "failed
+      # to bless service hub": jobs 142142817258 and 142168666733, no test ran in 18 and 19 minutes) may still be up
+      # in that state, and a retry on it would wait the same way. Shut down, the retry boots it again and waits
+      # for it (boot_simulator). When simctl does not answer within the bound either, its service is killed;
+      # launchd starts it again on demand.
+      - name: Shut down the simulators before the retry
+        if: ${{ (steps.run-tests.outcome == 'failure') && (inputs.retry_tests == true) && (inputs.platform != 'macOS') }}
+        continue-on-error: true
+        env:
+          SHUTDOWN_TIMEOUT_SECONDS: '60'
+        run: |
+          xcrun simctl shutdown all &
+          pid=$!
+          waited=0
+          while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$SHUTDOWN_TIMEOUT_SECONDS" ]; do
+            sleep 1
+            waited=$((waited + 1))
+          done
+          kill -9 "$pid" 2>/dev/null || true
+          status=0
+          wait "$pid" || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "The simulators are shut down."
+          else
+            echo "::warning::simctl could not shut the simulators down (status $status after $waited s of at most ${SHUTDOWN_TIMEOUT_SECONDS}); restarting CoreSimulatorService."
+            killall -9 com.apple.CoreSimulator.CoreSimulatorService || true
+          fi
+        shell: bash
 
       - name: Retry ${{ inputs.platform }} Unit Tests
         if: ${{ (steps.run-tests.outcome == 'failure') && (inputs.retry_tests == true) }}
@@ -128,7 +161,15 @@ jobs:
           cloned_source_packages_path: ~/Library/Developer/Xcode/DerivedData/Amplify
           derived_data_path: ${{ github.workspace }}/Build
           disable_package_resolution: true
+          boot_simulator: true
           other_flags: ${{ inputs.test_iterations_flags }}
+
+      # The other half of the retry's condition on retry_tests, so a failed first run is either retried or fails
+      # the job here.
+      - name: Fail when the ${{ inputs.platform }} Unit Tests failed and are not retried
+        if: ${{ !cancelled() && (steps.run-tests.outcome == 'failure') && (inputs.retry_tests != true) }}
+        run: exit 1
+        shell: bash
 
       - name: Save the build cache
         if: steps.build-cache.outputs.cache-hit != 'true' && (steps.run-tests.outcome == 'success' || steps.retry-tests.outcome == 'success')

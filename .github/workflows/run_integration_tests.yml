@@ -179,7 +179,12 @@ jobs:
 
       - name: Run ${{ inputs.platform }} Integration Tests
         id: run-tests
-        continue-on-error: ${{ inputs.only_testing == '' }}
+        # Always on, as it has been in effect. For a step that `uses:` a composite action the runner evaluates
+        # this after the action has run, with `inputs` set to the action's own inputs
+        # (https://github.com/actions/runner/issues/2418), so `inputs.only_testing == ''` was true for every run,
+        # scoped or not. An unscoped run's failure is the retry's to settle, and a scoped run's is stated by the
+        # step after the retry.
+        continue-on-error: true
         uses: ./.github/composite_actions/run_xcodebuild_test
         with:
           scheme: ${{ inputs.scheme }}
@@ -197,8 +202,13 @@ jobs:
           boot_simulator: true
           # Kept outside DerivedData, so the skip gate below reads this run's bundle and no other.
           result_bundle_path: ${{ inputs.enforce_no_skips && format('{0}/integration-tests.xcresult', runner.temp) || '' }}
-          # One attempt when scoped: iOS 26 only presents the first web auth session per simulator.
-          other_flags: ${{ inputs.only_testing != '' && format('-parallel-testing-enabled NO -only-testing:{0}', inputs.only_testing) || format('-test-iterations {0} -retry-tests-on-failure -parallel-testing-enabled NO -test-repetition-relaunch-enabled YES', inputs.test_iterations) }}
+          # A scoped test that fails runs once more, in this invocation. iOS 26 only presents the first web auth
+          # session per simulator, so the second run can pass only when the first failed before it opened the
+          # browser: the Auth plugin's hosted-UI tests sign a user up in the app first, where most of their
+          # failures are. The Cognito client's create their user through the API and open the browser at once, so
+          # they gain little. After the browser a second run fails too, within the test's own waits, and the
+          # first failure in the log is the one to read.
+          other_flags: ${{ inputs.only_testing != '' && format('-test-iterations 2 -retry-tests-on-failure -parallel-testing-enabled NO -test-repetition-relaunch-enabled YES -only-testing:{0}', inputs.only_testing) || format('-test-iterations {0} -retry-tests-on-failure -parallel-testing-enabled NO -test-repetition-relaunch-enabled YES', inputs.test_iterations) }}
 
       - name: Retry ${{ inputs.platform }} Integration Tests
         if: steps.run-tests.outcome=='failure' && inputs.only_testing == ''
@@ -221,10 +231,10 @@ jobs:
           result_bundle_path: ${{ inputs.enforce_no_skips && format('{0}/integration-tests-retry.xcresult', runner.temp) || '' }}
           other_flags: -test-iterations ${{ inputs.test_iterations }} -retry-tests-on-failure -parallel-testing-enabled NO -test-repetition-relaunch-enabled YES
 
-      # A scoped run (only_testing) has no retry, so its failure is the job's. The run step's continue-on-error is
-      # written to be off for a scoped run, and scoped runs were still seen green with their test failed (a hosted-UI
-      # job on main, 2026-11-18: "TEST FAILED", exit code 65, job passed). So the failure is stated here, where `if:`
-      # reads the input as the retry step's does.
+      # A scoped run (only_testing) has no retry step (its test's second run is in the run step), so that step's
+      # failure is the job's. The run step continues on error (see there), which is why scoped runs were seen
+      # green with their test failed (a hosted-UI job on main, 2026-11-18: "TEST FAILED", exit code 65, job
+      # passed). So the failure is stated here: a step's `if:` reads the workflow's inputs, as the retry's does.
       - name: Fail when the scoped ${{ inputs.platform }} test run failed
         if: ${{ !cancelled() && inputs.only_testing != '' && steps.run-tests.outcome == 'failure' }}
         env:
