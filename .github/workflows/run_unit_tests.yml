@@ -101,10 +101,10 @@ jobs:
 
       - name: Run ${{ inputs.platform }} Unit Tests
         id: run-tests
-        # Always on. The runner reads this after the composite action has run, when `inputs` is the action's
-        # inputs and no longer the workflow's, so `inputs.retry_tests == true` was never true here: a failed first
-        # run failed the job and the retry below never ran (29 failed first runs on main from 2026-10-23 to
-        # 2026-11-30, none retried). A caller that turns the retry off gets its failure from the step after the retry.
+        # Always on. For a step that `uses:` a composite action the runner evaluates this after the action has
+        # run, with `inputs` set to the action's own inputs (https://github.com/actions/runner/issues/2418), so
+        # `inputs.retry_tests == true` was never true here: a failed first run failed the job and the retry below
+        # never ran. A caller that turns the retry off gets its failure from the step after the retry.
         continue-on-error: true
         uses: ./.github/composite_actions/run_xcodebuild_test
         with:
@@ -164,7 +164,8 @@ jobs:
           boot_simulator: true
           other_flags: ${{ inputs.test_iterations_flags }}
 
-      # The exact complement of the retry's condition, so a failed first run is either retried or fails the job here.
+      # The other half of the retry's condition on retry_tests, so a failed first run is either retried or fails
+      # the job here.
       - name: Fail when the ${{ inputs.platform }} Unit Tests failed and are not retried
         if: ${{ !cancelled() && (steps.run-tests.outcome == 'failure') && (inputs.retry_tests != true) }}
         run: exit 1

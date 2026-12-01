@@ -179,10 +179,11 @@ jobs:
 
       - name: Run ${{ inputs.platform }} Integration Tests
         id: run-tests
-        # Always on, as it has been in effect: the runner reads this after the composite action has run, when
-        # `inputs` is the action's inputs and no longer the workflow's, so `inputs.only_testing == ''` was true
-        # for every run, scoped or not. An unscoped run's failure is the retry's to settle, and a scoped run's is
-        # stated by the step after the retry.
+        # Always on, as it has been in effect. For a step that `uses:` a composite action the runner evaluates
+        # this after the action has run, with `inputs` set to the action's own inputs
+        # (https://github.com/actions/runner/issues/2418), so `inputs.only_testing == ''` was true for every run,
+        # scoped or not. An unscoped run's failure is the retry's to settle, and a scoped run's is stated by the
+        # step after the retry.
         continue-on-error: true
         uses: ./.github/composite_actions/run_xcodebuild_test
         with:
@@ -203,8 +204,10 @@ jobs:
           result_bundle_path: ${{ inputs.enforce_no_skips && format('{0}/integration-tests.xcresult', runner.temp) || '' }}
           # A scoped test that fails runs once more, in this invocation. iOS 26 only presents the first web auth
           # session per simulator, so the second run can pass only when the first failed before it opened the
-          # browser (a hosted-UI test's sign-up, most of these jobs' failures). After that it fails too, within
-          # the test's own waits, and the first failure in the log is the one to read.
+          # browser: the Auth plugin's hosted-UI tests sign a user up in the app first, where most of their
+          # failures are. The Cognito client's create their user through the API and open the browser at once, so
+          # they gain little. After the browser a second run fails too, within the test's own waits, and the
+          # first failure in the log is the one to read.
           other_flags: ${{ inputs.only_testing != '' && format('-test-iterations 2 -retry-tests-on-failure -parallel-testing-enabled NO -test-repetition-relaunch-enabled YES -only-testing:{0}', inputs.only_testing) || format('-test-iterations {0} -retry-tests-on-failure -parallel-testing-enabled NO -test-repetition-relaunch-enabled YES', inputs.test_iterations) }}
 
       - name: Retry ${{ inputs.platform }} Integration Tests
