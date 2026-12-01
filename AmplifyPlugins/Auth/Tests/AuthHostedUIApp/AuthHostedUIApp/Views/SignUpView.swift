@@ -48,6 +48,8 @@ struct SignUpView: View {
                 }
             }
             .accessibility(identifier: Identifiers.signUpButton)
+            // One sign-up per screen: a tap that arrives late, after the UI test tapped again, starts no second one.
+            .disabled(signUpStarted)
             Spacer()
             if signUpStarted {
                 Text("Sign up started")

@@ -131,16 +131,20 @@ jobs:
         run: |
           xcrun simctl shutdown all &
           pid=$!
-          ( sleep "$SHUTDOWN_TIMEOUT_SECONDS"; kill -9 "$pid" 2>/dev/null ) > /dev/null 2>&1 &
-          watchdog=$!
-          if wait "$pid"; then
+          waited=0
+          while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$SHUTDOWN_TIMEOUT_SECONDS" ]; do
+            sleep 1
+            waited=$((waited + 1))
+          done
+          kill -9 "$pid" 2>/dev/null || true
+          status=0
+          wait "$pid" || status=$?
+          if [ "$status" -eq 0 ]; then
             echo "The simulators are shut down."
           else
-            echo "::warning::simctl did not shut the simulators down within ${SHUTDOWN_TIMEOUT_SECONDS} s; restarting CoreSimulatorService."
+            echo "::warning::simctl could not shut the simulators down (status $status after $waited s of at most ${SHUTDOWN_TIMEOUT_SECONDS}); restarting CoreSimulatorService."
             killall -9 com.apple.CoreSimulator.CoreSimulatorService || true
           fi
-          kill "$watchdog" 2>/dev/null || true
-          wait "$watchdog" 2>/dev/null || true
         shell: bash
 
       - name: Retry ${{ inputs.platform }} Unit Tests
