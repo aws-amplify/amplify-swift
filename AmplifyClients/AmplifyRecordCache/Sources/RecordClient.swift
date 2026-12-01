@@ -59,7 +59,7 @@ package actor RecordClient {
     /// a failed send, as before) stops the flush, since every stream would fail the same way, and throws
     /// `RecordCacheError.credentials`. What happens to the records follows the error's `disposition`:
     /// - `.discard`, when the cache is this client's own (`ownsCache`): every record cached when the flush began
-    ///   is deleted, in every stream; records added during the flush are kept.
+    ///   is deleted, in every stream; records added during the flush stay until the next such flush.
     /// - `.discard`, in the region's shared cache: nothing is deleted at once, since it holds other sessions'
     ///   records too. The records of the request that failed count a retry, exactly as for any failed send, so
     ///   they are still removed after `maxRetries + 1` failed flushes of that request, with no back-off.
@@ -67,8 +67,9 @@ package actor RecordClient {
     ///   for a later flush, with no retry counted, since the failure says nothing about the records. Only these
     ///   count toward `credentialsFailureStreak`.
     ///
-    /// A cancelled flush whose send fails applies no disposition and counts no retry: it throws what stopped it.
-    /// One whose send succeeds completes as any other flush.
+    /// A flush whose send fails while its task is cancelled, or whose send throws `CancellationError`, applies no
+    /// disposition and counts no retry: it throws what stopped it. A cancelled flush whose send succeeds
+    /// completes as any other flush.
     package func flush() async throws -> FlushData {
         guard !isFlushing else {
             logger.debug("Flush already in progress, skipping")
@@ -117,7 +118,8 @@ package actor RecordClient {
                 } catch let error as CredentialsError {
                     throw await credentialsFailure(error, sending: records, cachedUpTo: lastIdAtStart)
                 } catch {
-                    // A cancelled flush says nothing about the records either: no retry is counted.
+                    // A cancelled flush, or a send that was itself cancelled, says nothing about the records
+                    // either: no retry is counted.
                     if Task.isCancelled || error is CancellationError {
                         throw error
                     }
@@ -171,7 +173,7 @@ package actor RecordClient {
                     try await storage.deleteRecords(upTo: lastId)
                     logger.warn("Discarded the records cached before the flush: \(error.errorDescription)")
                 } catch {
-                    logger.error("Failed to discard the cached records: \(error.localizedDescription)")
+                    logger.error("Failed to discard the cached records: \(String(describing: error))")
                 }
             }
         case .retryAfterReauthentication, .retryWithBackoff, .failLoudly:
@@ -199,7 +201,7 @@ package actor RecordClient {
                 )
             }
         } catch {
-            logger.error("Failed to update records for failed request: \(error.localizedDescription)")
+            logger.error("Failed to update records for failed request: \(String(describing: error))")
         }
     }
 

@@ -129,10 +129,13 @@ actor MockRecordStorage: RecordStorage {
     private let records: [Record]
     /// What `deleteRecords(upTo:)` throws, if anything.
     private let discardError: Error?
+    /// What `incrementRetryCount(ids:)` throws, if anything.
+    private let retryUpdateError: Error?
 
-    init(records: [Record] = [], discardError: Error? = nil) {
+    init(records: [Record] = [], discardError: Error? = nil, retryUpdateError: Error? = nil) {
         self.records = records
         self.discardError = discardError
+        self.retryUpdateError = retryUpdateError
     }
 
     func addRecord(_ input: RecordInput) throws {
@@ -161,6 +164,9 @@ actor MockRecordStorage: RecordStorage {
     }
 
     func incrementRetryCount(ids: [Int64]) throws {
+        if let retryUpdateError {
+            throw retryUpdateError
+        }
     }
 
     func clearRecords() throws -> Int {
