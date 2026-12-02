@@ -12,6 +12,7 @@ import Foundation
 final class MockAWSS3PreSignedURLBuilder {
 
     var interactions: [String] = []
+    var accelerateValues: [Bool?] = []
 
     var getPreSignedURLHandler: (String, AWSS3SigningOperation, Int64?) async throws -> URL = { _, _, _ in
         return URL(fileURLWithPath: NSTemporaryDirectory())
@@ -26,6 +27,7 @@ extension MockAWSS3PreSignedURLBuilder: AWSS3PreSignedURLBuilderBehavior {
         accelerate: Bool?,
         expires: Int64?
     ) async throws -> URL {
+            accelerateValues.append(accelerate)
             interactions.append("\(#function) \(key) \(signingOperation) \(String(describing: metadata)) \(String(describing: expires))")
             return try await getPreSignedURLHandler(key, signingOperation, expires)
         }
