@@ -21,7 +21,6 @@ extension PinpointClient {
         )
 
         configuration.httpClientEngine = .userAgentEngine(for: configuration)
-        PinpointRequestsRegistry.shared.setCustomHttpEngine(on: &configuration)
         self.init(config: configuration)
     }
 }

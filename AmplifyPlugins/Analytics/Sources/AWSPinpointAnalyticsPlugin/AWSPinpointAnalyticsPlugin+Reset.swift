@@ -16,21 +16,10 @@ public extension AWSPinpointAnalyticsPlugin {
             pinpoint = nil
         }
 
-        if globalProperties != nil {
-            globalProperties = nil
-        }
-
-        if isEnabled != nil {
-            isEnabled = nil
-        }
-
-        if networkMonitor != nil {
-            networkMonitor.stopMonitoring()
-            networkMonitor = nil
-        }
-
         if options != nil {
             options = nil
         }
+
+        reportedOperations.set([])
     }
 }

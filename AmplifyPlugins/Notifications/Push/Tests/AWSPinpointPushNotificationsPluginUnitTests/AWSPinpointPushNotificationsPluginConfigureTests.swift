@@ -50,6 +50,32 @@ class AWSPinpointPushNotificationsPluginConfigureTests: AWSPinpointPushNotificat
         }
     }
 
+    /// Test that configuring the plugin warns about the end of support
+    ///
+    /// - Given: Amplify configured with a logging plugin that records messages
+    /// - When:
+    ///    - The plugin is configured
+    /// - Then:
+    ///    - It logs the end-of-support warning
+    ///
+    func testConfigure_shouldWarnAboutEndOfSupport() async throws {
+        await Amplify.reset()
+        let loggingPlugin = MockLoggingCategoryPlugin()
+        let warnings = AtomicValue<[String]>(initialValue: [])
+        loggingPlugin.listeners.append { message in
+            if message.hasPrefix("warn(_:): ") {
+                warnings.append(String(message.dropFirst("warn(_:): ".count)))
+            }
+        }
+        try Amplify.add(plugin: loggingPlugin)
+        try Amplify.configure(AmplifyConfiguration(logging: LoggingCategoryConfiguration(plugins: [loggingPlugin.key: true])))
+
+        try plugin.configure(using: createPushNotificationsPluginConfig())
+
+        XCTAssertEqual(warnings.get(), [PinpointEndOfSupport.configurationWarning])
+        await Amplify.reset()
+    }
+
     func testConfigure_withValidAmplifyOutputsConfiguration_shouldSucceed() {
         do {
             try plugin.configure(using: createPushNotificationsPluginAmplifyOutputsConfig())

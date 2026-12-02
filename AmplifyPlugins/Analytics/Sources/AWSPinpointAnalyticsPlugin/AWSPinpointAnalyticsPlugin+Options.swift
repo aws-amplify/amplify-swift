@@ -12,7 +12,9 @@ public extension AWSPinpointAnalyticsPlugin {
         static let defaultAutoFlushEventsInterval: TimeInterval = 60
         static let defaultTrackAppSession = true
 
+        /// Ignored: the plugin no longer records or sends events.
         public let autoFlushEventsInterval: TimeInterval
+        /// Ignored: the plugin no longer tracks sessions.
         public let trackAppSessions: Bool
 
         #if os(macOS)

@@ -20,10 +20,8 @@ public class AWSPinpointFactory {
 
     private init() {}
 
-    // `nonisolated(unsafe)`: these two are overridden by tests before use and otherwise read-only.
+    // `nonisolated(unsafe)`: overridden by tests before use and otherwise read-only.
     nonisolated(unsafe) static var credentialIdentityResolver = AWSAuthService().getCredentialIdentityResolver()
-
-    nonisolated(unsafe) static var provisioningProfileReader: ProvisioningProfileReader = .default
 
     public static func sharedPinpoint(
         appId: String,
@@ -34,23 +32,10 @@ public class AWSPinpointFactory {
             return existingContext
         }
 
-        var isDebug: Bool
-        /// Check for the APS Environment entitlement in a provisioning profile first
-        if let apsEnvironment = provisioningProfileReader.profile()?.apsEnvironment {
-            isDebug = apsEnvironment == .development
-        } else {
-        /// Fallback to the DEBUG flag
-        #if DEBUG
-            isDebug = true
-        #else
-            isDebug = false
-        #endif
-        }
         let configuration = PinpointContextConfiguration(
             appId: appId,
             region: region,
-            credentialIdentityResolver: credentialIdentityResolver,
-            isDebug: isDebug
+            credentialIdentityResolver: credentialIdentityResolver
         )
 
         let pinpointContext = try PinpointContext(with: configuration)

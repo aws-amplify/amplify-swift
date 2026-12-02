@@ -9,27 +9,23 @@ import Amplify
 import AWSPluginsCore
 import Foundation
 @_spi(InternalAWSPinpoint) import InternalAWSPinpoint
-import Network
 
 /// The AWSPinpointAnalyticsPlugin implements the Analytics APIs for Pinpoint
+///
+/// Since Amazon Pinpoint's end of support on October 30, 2026, its APIs only log an error, once per operation,
+/// and `enable` and `disable` do nothing.
 /// - Note: `@unchecked Sendable` to satisfy the `Sendable` requirement on `Plugin`. The Pinpoint
 ///   client and configuration are populated during `configure(using:)` before any client call can
 ///   reach them.
 public final class AWSPinpointAnalyticsPlugin: AnalyticsCategoryPlugin, @unchecked Sendable {
-    /// An instance of the AWS Pinpoint service
+    /// Holds the Pinpoint client returned by `getEscapeHatch()`
     var pinpoint: AWSPinpointBehavior!
-
-    // The collection of properties applied to every event
-    var globalProperties: AtomicDictionary<String, AnalyticsPropertyValue>!
-
-    /// Specifies whether the plugin is enabled
-    var isEnabled: Bool!
-
-    /// An observer to monitor connectivity changes
-    var networkMonitor: NetworkMonitor!
 
     /// Optional passed in `options`, overrides JSON configuration if exists.
     var options: Options?
+
+    /// The operations whose end-of-support error was logged, so repeated calls don't fill the log
+    let reportedOperations = AtomicValue<Set<String>>(initialValue: [])
 
     /// The unique key of the plugin within the analytics category
     public var key: PluginKey {
@@ -43,4 +39,3 @@ public final class AWSPinpointAnalyticsPlugin: AnalyticsCategoryPlugin, @uncheck
 }
 
 extension AWSPinpointAnalyticsPlugin: AmplifyVersionable { }
-

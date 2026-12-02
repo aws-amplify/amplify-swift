@@ -31,8 +31,8 @@ import Foundation
 /// **Why not `.signedOut` or `.notAuthorized` for a signed-out session.** These errors replace
 /// `AuthError.unknown`, and consumers branch on the case. `.signedOut` would make DataStore retry a
 /// mutation on its serial queue until sign-in instead of falling back to the next auth type
-/// (`SyncMutationToCloudOperation`), and would change `InitialSyncOperation`,
-/// `ProcessMutationErrorFromCloudOperation` and Pinpoint's `EventRecorder`. `.notAuthorized` would make
+/// (`SyncMutationToCloudOperation`), and would change `InitialSyncOperation` and
+/// `ProcessMutationErrorFromCloudOperation`. `.notAuthorized` would make
 /// `RetryableGraphQLOperation` try the next auth type where it used to stop. `.invalidState` and
 /// `.configuration` take the same path as `.unknown` in every one of them, so only the error's
 /// description changes. `AuthSessionCredentialResolutionTests` pins that the errors derived here are
