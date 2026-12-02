@@ -43,27 +43,28 @@ class PinpointClientTypesCodableTests: XCTestCase, @unchecked Sendable {
             userId: "userId"
         )
 
-        let archiver = AmplifyArchiver()
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
 
         // Encode types
-        let encodedLocation = try archiver.encode(location)
-        let encodedDemographic = try archiver.encode(demographic)
-        let encodedUser = try archiver.encode(user)
+        let encodedLocation = try encoder.encode(location)
+        let encodedDemographic = try encoder.encode(demographic)
+        let encodedUser = try encoder.encode(user)
 
         // Decode types
-        let decodedLocation = try archiver.decode(
+        let decodedLocation = try decoder.decode(
             PinpointClientTypes.EndpointLocation.self,
             from: encodedLocation
         )
         XCTAssertEqual(decodedLocation, location)
 
-        let decodedDemographic = try archiver.decode(
+        let decodedDemographic = try decoder.decode(
             PinpointClientTypes.EndpointDemographic.self,
             from: encodedDemographic
         )
         XCTAssertEqual(decodedDemographic, demographic)
 
-        let decodedUser = try archiver.decode(
+        let decodedUser = try decoder.decode(
             PinpointClientTypes.EndpointUser.self,
             from: encodedUser
         )

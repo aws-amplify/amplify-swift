@@ -93,11 +93,16 @@ extension AppDelegate: ApplicationDelegate {
     private func recordNotificationReceived(_ userInfo: [AnyHashable: Any]) async {
         do {
             try await Amplify.Notifications.Push.recordNotificationReceived(userInfo)
-            Amplify.Analytics.flushEvents()
             print(#function, "Did recordNotificationReceived")
         } catch {
             print(#function, "Failed to recordNotificationReceived event", error)
+            reportFailure("recordNotificationReceived", error)
         }
+    }
+
+    private func reportFailure(_ call: String, _ error: Error) {
+        let description = (error as? AmplifyError)?.errorDescription ?? "\(error)"
+        Amplify.Hub.dispatch(to: hostAppHubChannel, payload: HubPayload(eventName: call, data: description))
     }
 }
 
@@ -117,10 +122,10 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     ) async {
         do {
             try await Amplify.Notifications.Push.recordNotificationOpened(response)
-            Amplify.Analytics.flushEvents()
             print(#function, "Did recordNotificationOpened")
         } catch {
             print(#function, "Failed to recordNotificationOpened event", error)
+            reportFailure("recordNotificationOpened", error)
         }
     }
 #endif

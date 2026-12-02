@@ -59,8 +59,6 @@ class AWSPinpointAnalyticsPluginConfigureTests: AWSPinpointAnalyticsPluginTestBa
             try analyticsPlugin.configure(using: analyticsPluginConfig)
 
             XCTAssertNotNil(analyticsPlugin.pinpoint)
-            XCTAssertNotNil(analyticsPlugin.globalProperties)
-            XCTAssertNotNil(analyticsPlugin.isEnabled)
             XCTAssertEqual(analyticsPlugin.options?.autoFlushEventsInterval, testAutoFlushInterval)
             XCTAssertEqual(analyticsPlugin.options?.trackAppSessions, false)
         } catch {
@@ -102,13 +100,31 @@ class AWSPinpointAnalyticsPluginConfigureTests: AWSPinpointAnalyticsPluginTestBa
             try analyticsPlugin.configure(using: analyticsPluginConfig)
 
             XCTAssertNotNil(analyticsPlugin.pinpoint)
-            XCTAssertNotNil(analyticsPlugin.globalProperties)
-            XCTAssertNotNil(analyticsPlugin.isEnabled)
             XCTAssertEqual(analyticsPlugin.options?.autoFlushEventsInterval, 50)
             XCTAssertEqual(analyticsPlugin.options?.trackAppSessions, true)
         } catch {
             XCTFail("Failed to configure analytics plugin")
         }
+    }
+
+    /// Test that configuring the plugin warns about the end of support
+    ///
+    /// - Given: A valid amplify_outputs configuration
+    /// - When:
+    ///    - The plugin is configured
+    /// - Then:
+    ///    - It logs the end-of-support warning
+    ///
+    func testConfigure_shouldWarnAboutEndOfSupport() throws {
+        let config = AmplifyOutputsData(analytics: .init(
+            amazonPinpoint: .init(
+                awsRegion: testRegion,
+                appId: testAppId
+            )))
+
+        try AWSPinpointAnalyticsPlugin().configure(using: config)
+
+        XCTAssertEqual(loggedWarnings.get(), [PinpointEndOfSupport.configurationWarning])
     }
 
     func testConfigureFailureForNilConfiguration() throws {
@@ -140,8 +156,6 @@ class AWSPinpointAnalyticsPluginConfigureTests: AWSPinpointAnalyticsPluginTestBa
             try analyticsPlugin.configure(using: config)
 
             XCTAssertNotNil(analyticsPlugin.pinpoint)
-            XCTAssertNotNil(analyticsPlugin.globalProperties)
-            XCTAssertNotNil(analyticsPlugin.isEnabled)
 
             // Verify default options when none are passed in with the plugin's instantiation
             XCTAssertEqual(analyticsPlugin.options?.autoFlushEventsInterval, AWSPinpointAnalyticsPlugin.Options.defaultAutoFlushEventsInterval)
@@ -167,8 +181,6 @@ class AWSPinpointAnalyticsPluginConfigureTests: AWSPinpointAnalyticsPluginTestBa
             try analyticsPlugin.configure(using: config)
 
             XCTAssertNotNil(analyticsPlugin.pinpoint)
-            XCTAssertNotNil(analyticsPlugin.globalProperties)
-            XCTAssertNotNil(analyticsPlugin.isEnabled)
 
             // Verify options override when passed in with the plugin's instantiation
             XCTAssertEqual(analyticsPlugin.options?.autoFlushEventsInterval, 100)

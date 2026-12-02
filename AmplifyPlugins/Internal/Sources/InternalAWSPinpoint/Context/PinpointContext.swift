@@ -13,19 +13,14 @@ import Foundation
 import SmithyIdentity
 
 // MARK: - UserDefaultsBehaviour
-/// - Note: `Sendable` because the endpoint client holds this and reads it from its async setup.
-protocol UserDefaultsBehaviour: Sendable {
+protocol UserDefaultsBehaviour {
     func save(_ value: UserDefaultsBehaviourValue?, forKey key: String)
     func removeObject(forKey key: String)
     func string(forKey key: String) -> String?
-    func data(forKey key: String) -> Data?
-    func object(forKey: String) -> Any?
 }
 
 protocol UserDefaultsBehaviourValue {}
 extension String: UserDefaultsBehaviourValue {}
-extension Data: UserDefaultsBehaviourValue {}
-extension Dictionary: UserDefaultsBehaviourValue {}
 
 extension UserDefaults: UserDefaultsBehaviour {
     func save(_ value: UserDefaultsBehaviourValue?, forKey key: String) {
@@ -38,8 +33,8 @@ protocol FileManagerBehaviour {
     func removeItem(atPath path: String) throws
     func urls(for directory: FileManager.SearchPathDirectory, in domainMask: FileManager.SearchPathDomainMask) -> [URL]
     func fileExists(atPath path: String) -> Bool
-    func fileSize(for url: URL) -> Byte
-    func createDirectory(atPath path: String, withIntermediateDirectories createIntermediates: Bool) throws
+    /// Removes a directory only if it's empty
+    func removeEmptyDirectory(atPath path: String) throws
 }
 
 extension FileManager: FileManagerBehaviour, DefaultLogger {
@@ -50,27 +45,12 @@ extension FileManager: FileManagerBehaviour, DefaultLogger {
         Self.log
     }
 
-    func createDirectory(atPath path: String, withIntermediateDirectories createIntermediates: Bool) throws {
-        try createDirectory(
-            atPath: path,
-            withIntermediateDirectories: createIntermediates,
-            attributes: nil
-        )
-    }
-
-    func fileSize(for url: URL) -> Byte {
-        do {
-            let attributes = try attributesOfItem(atPath: url.path)
-            return attributes[.size] as? Byte ?? 0
-        } catch {
-            log.error("Error getting file size with error \(error)")
+    func removeEmptyDirectory(atPath path: String) throws {
+        guard rmdir(path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        return 0
     }
-
 }
-
-typealias Byte = Int
 
 // MARK: - PinpointContext
 /// The configuration object containing the necessary and optional configurations required to use AWSPinpoint
@@ -81,20 +61,15 @@ struct PinpointContextConfiguration {
     let region: String
     /// Used to retrieve the proper AWSCredentials when creating the PinpointCLient
     let credentialIdentityResolver: any AWSCredentialIdentityResolver
-    /// Indicates if the App is in Debug or Release build. Defaults to `false`
-    /// Setting this flag to true will set the Endpoint Profile to have a channel type of "APNS_SANDBOX".
-    let isDebug: Bool
 
     init(
         appId: String,
         region: String,
-        credentialIdentityResolver: some AWSCredentialIdentityResolver,
-        isDebug: Bool = false
+        credentialIdentityResolver: some AWSCredentialIdentityResolver
     ) {
         self.appId = appId
         self.region = region
         self.credentialIdentityResolver = credentialIdentityResolver
-        self.isDebug = isDebug
     }
 }
 
@@ -103,82 +78,34 @@ private struct PinpointContextStorage {
     let userDefaults: UserDefaultsBehaviour
     let keychainStore: KeychainStoreBehavior
     let fileManager: FileManagerBehaviour
-    let archiver: AmplifyArchiverBehaviour
+    let temporaryDirectory: URL
 }
 
-/// - Note: `final` and `@unchecked Sendable`: the context is a long-lived container created once per
-///   app id, and it forwards work to the analytics/endpoint clients from detached tasks.
-final class PinpointContext: @unchecked Sendable {
-    let endpointClient: EndpointClientBehaviour
-    let sessionClient: SessionClientBehaviour
-    let analyticsClient: AnalyticsClientBehaviour
-
-    private let uniqueId: String
-    private let configuration: PinpointContextConfiguration
-    private let storage: PinpointContextStorage
+/// Holds the escape hatch's Pinpoint client, keeps the device ID that the Auth plugin reads, and removes what the
+/// endpoint, session and event clients left on the device before Amazon Pinpoint's end of support.
+final class PinpointContext: AWSPinpointBehavior, Sendable {
+    let pinpointClient: PinpointClientProtocol
 
     init(
         with configuration: PinpointContextConfiguration,
-        endpointInformationProvider: EndpointInformationProvider = DefaultEndpointInformationProvider(),
         userDefaults: UserDefaultsBehaviour = UserDefaults.standard,
         keychainStore: KeychainStoreBehavior = KeychainStore(service: PinpointContext.Constants.Keychain.service),
         fileManager: FileManagerBehaviour = FileManager.default,
-        archiver: AmplifyArchiverBehaviour = AmplifyArchiver(),
-        remoteNotificationsHelper: RemoteNotificationsBehaviour = .default
+        temporaryDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
     ) throws {
-        self.configuration = configuration
-        self.storage = PinpointContextStorage(
+        let storage = PinpointContextStorage(
             userDefaults: userDefaults,
             keychainStore: keychainStore,
             fileManager: fileManager,
-            archiver: archiver
+            temporaryDirectory: temporaryDirectory
         )
-        self.uniqueId = Self.retrieveUniqueId(applicationId: configuration.appId, storage: storage)
+        Self.retrieveUniqueId(applicationId: configuration.appId, storage: storage)
+        Self.removeLegacyStores(applicationId: configuration.appId, storage: storage)
 
-        let pinpointClient = try PinpointClient(
+        self.pinpointClient = try PinpointClient(
             region: configuration.region,
             credentialIdentityResolver: configuration.credentialIdentityResolver
         )
-
-        self.endpointClient = EndpointClient(
-            configuration: .init(
-                appId: configuration.appId,
-                uniqueDeviceId: uniqueId,
-                isDebug: configuration.isDebug
-            ),
-            pinpointClient: pinpointClient,
-            endpointInformationProvider: endpointInformationProvider,
-            userDefaults: userDefaults,
-            keychain: keychainStore,
-            remoteNotificationsHelper: remoteNotificationsHelper
-        )
-
-        self.sessionClient = SessionClient(
-            archiver: archiver,
-            configuration: .init(
-                appId: configuration.appId,
-                uniqueDeviceId: uniqueId
-            ),
-            endpointClient: endpointClient,
-            userDefaults: userDefaults
-        )
-
-        let sessionProvider: @Sendable () -> PinpointSession = { [weak sessionClient] in
-            guard let sessionClient else {
-                fatalError("SessionClient was deallocated")
-            }
-            return sessionClient.currentSession
-        }
-
-        self.analyticsClient = try AnalyticsClient(
-            applicationId: configuration.appId,
-            pinpointClient: pinpointClient,
-            endpointClient: endpointClient,
-            sessionProvider: sessionProvider
-        )
-        sessionClient.analyticsClient = analyticsClient
-        sessionClient.startPinpointSession()
-        setAutomaticSubmitEventsInterval(Constants.defaultAutomaticSubmissionInterval)
     }
 
     private static func legacyPreferencesFilePath(
@@ -248,8 +175,11 @@ final class PinpointContext: @unchecked Sendable {
 
      If no existing Device Unique ID is found, a new one will be generated and stored in the Keychain.
 
+     The Auth plugin sends this ID as the analytics endpoint ID of its Cognito requests, so it is still kept.
+
      - Returns: A string representing the Device Unique ID
      */
+    @discardableResult
     private static func retrieveUniqueId(
         applicationId: String,
         storage: PinpointContextStorage
@@ -311,6 +241,54 @@ final class PinpointContext: @unchecked Sendable {
 
         return newUniqueId
     }
+
+    /// Removes the endpoint data, the session and the queued events, which nothing reads anymore. Keeps the unique ID.
+    private static func removeLegacyStores(
+        applicationId: String,
+        storage: PinpointContextStorage
+    ) {
+        // One account at a time: the same keychain service holds the unique ID
+        for key in Constants.Keychain.legacyKeys {
+            do {
+                try storage.keychainStore._remove(key)
+            } catch {
+                log.verbose("Cannot remove \(key) from the keychain: \(error)")
+            }
+        }
+
+        for key in Constants.Keychain.legacyKeys + [Constants.sessionKey] {
+            storage.userDefaults.removeObject(forKey: key)
+        }
+
+        removeEventDatabase(applicationId: applicationId, storage: storage)
+    }
+
+    private static func removeEventDatabase(
+        applicationId: String,
+        storage: PinpointContextStorage
+    ) {
+        // The app ID names the database file, so anything but a plain file name would name another path
+        guard !applicationId.isEmpty, !applicationId.contains("/"), applicationId != ".", applicationId != ".." else {
+            return
+        }
+
+        let directory = storage.temporaryDirectory.appendingPathComponent(Constants.eventDatabaseDirectory)
+        for suffix in Constants.eventDatabaseFileSuffixes {
+            let path = directory.appendingPathComponent(applicationId + suffix).path
+            guard storage.fileManager.fileExists(atPath: path) else {
+                continue
+            }
+
+            do {
+                try storage.fileManager.removeItem(atPath: path)
+            } catch {
+                log.verbose("Cannot remove the event database file \(path): \(error)")
+            }
+        }
+
+        // Only once it's empty: other apps can share the temporary directory on macOS
+        try? storage.fileManager.removeEmptyDirectory(atPath: directory.path)
+    }
 }
 
 // MARK: - DefaultLogger
@@ -325,7 +303,13 @@ extension PinpointContext: DefaultLogger {
 
 extension PinpointContext {
     enum Constants {
-        static let defaultAutomaticSubmissionInterval: TimeInterval = 60
+        /// The UserDefaults key of the session
+        static let sessionKey = "com.amazonaws.AWSPinpointSessionKey"
+        /// Where the queued events were stored, under the temporary directory
+        static let eventDatabaseDirectory = "com/amazonaws/AWSPinpointRecorder"
+        /// The database and its rollback journal, the only files SQLite created for it
+        static let eventDatabaseFileSuffixes = ["", "-journal"]
+
         enum Preferences {
             static let mobileAnalyticsRoot = "com.amazonaws.MobileAnalytics"
             static let fileName = "preferences"
@@ -335,6 +319,14 @@ extension PinpointContext {
         enum Keychain {
             static let service = "com.amazonaws.AWSPinpointContext"
             static let uniqueIdKey = "com.amazonaws.AWSPinpointContextKeychainUniqueIdKey"
+            /// The endpoint profile and APNs token, and the endpoint attributes and metrics that releases before 2.5.0
+            /// kept. Older versions also kept copies in UserDefaults under the same keys.
+            static let legacyKeys = [
+                "AWSPinpointEndpointProfileKey",
+                "com.amazonaws.AWSDeviceTokenKey",
+                "AWSPinpointEndpointAttributesKey",
+                "AWSPinpointEndpointMetricsKey"
+            ]
         }
     }
 }

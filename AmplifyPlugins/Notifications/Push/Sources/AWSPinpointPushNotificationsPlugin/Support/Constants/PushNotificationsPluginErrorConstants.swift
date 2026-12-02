@@ -30,19 +30,4 @@ enum PushNotificationsPluginErrorConstants {
         "Plugin is missing `notifications` category section.",
         "Add the `notifications` category section in the configuration."
     )
-
-    static let deviceOffline: PushNotificationsPluginErrorString = (
-        "The device does not have internet access.",
-        "Please ensure the device is online and try again."
-    )
-
-    static let retryableServiceError: PushNotificationsPluginErrorString = (
-        "Operation failed with a retryable error.",
-        "Please try again."
-    )
-
-    static let nonRetryableServiceError: PushNotificationsPluginErrorString = (
-        "Operation failed with a non-retryable error.",
-        "Please check that your inputs are valid."
-    )
 }

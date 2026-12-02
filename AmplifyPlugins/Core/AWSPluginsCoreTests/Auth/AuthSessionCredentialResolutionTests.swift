@@ -134,8 +134,7 @@ class AuthSessionCredentialResolutionTests: XCTestCase {
     /// `.unknown`, which it replaced.
     ///
     /// DataStore's `SyncMutationToCloudOperation`, `InitialSyncOperation` and
-    /// `ProcessMutationErrorFromCloudOperation`, and Pinpoint's `EventRecorder`, special-case `.signedOut`
-    /// and `.sessionExpired`. `RetryableGraphQLOperation` special-cases `.notAuthorized`.
+    /// `ProcessMutationErrorFromCloudOperation` special-case `.signedOut` and `.sessionExpired`. `RetryableGraphQLOperation` special-cases `.notAuthorized`.
     ///
     /// - Given: Signed-out, user-pool-only and provider-less sessions that do not conform
     /// - When:
