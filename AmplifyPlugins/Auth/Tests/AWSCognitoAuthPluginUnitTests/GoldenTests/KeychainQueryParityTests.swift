@@ -24,8 +24,8 @@ import XCTest
 /// keychain seam, so it was never recorded, and this sequence holds deliberate changes from it (sign-out and
 /// delete user clear the AWSMobileClient services; the legacy migration reads the saved session first, never
 /// writes over a saved login, keeps everything after a failed read, and clears after all its reads; the
-/// access-group migration moves item by item; and the client default session's items move and are removed
-/// with the plugin's login). Two tests pin what the store kept from before:
+/// access-group migration moves item by item; the client default session's items move and are removed
+/// with the plugin's login; and `UserPoolAnalytics` only reads the Pinpoint endpoint ID). Two tests pin what the store kept from before:
 /// `AWSCognitoAuthCredentialStoreConfigurationChangeTests.testInitIssuesTheSameQueriesAsBefore` checks the
 /// configuration-change sequences against a copy of the rule before its extraction, and
 /// `AWSCognitoAuthCredentialStoreKeyTests` pins the stored key formats.
@@ -51,7 +51,7 @@ final class KeychainQueryParityTests: XCTestCase, @unchecked Sendable {
 
     /// SHA-256 of `queries.json`. Regenerating the baseline changes it, so a regeneration also has to
     /// edit this line, in review.
-    static let pinnedBaselineSHA256 = "a15ab080c3d381328cb42a98b0366daeb5eac8755e1e4fba2cf8a73701464fe6"
+    static let pinnedBaselineSHA256 = "514891eef51a4252d0176c77f077ae5fa49649db8cc48ba71df1062ff0d0efa9"
 
     static var baselineURL: URL {
         GoldenFiles.directory("GoldenKeychainQueries").appendingPathComponent("queries.json")
@@ -628,20 +628,36 @@ final class KeychainQueryParityTests: XCTestCase, @unchecked Sendable {
             }
         }
 
-        // The third consumer of `legacyKeychainStoreFactory`: the Pinpoint endpoint ID.
+        // The third consumer of `legacyKeychainStoreFactory`: the Pinpoint endpoint ID, which it only reads.
         try await run(
             "userPoolAnalyticsPinpointEndpoint",
-            "UserPoolAnalytics reads the Pinpoint endpoint ID on two launches; it writes under the generated ID as the key, so each launch generates a new one"
+            "UserPoolAnalytics reads the Pinpoint endpoint ID on two launches; with none saved it sends none and writes nothing"
         ) { harness in
             let environment = harness.credentialEnvironment(.userPools(StoredFormatFixtures.fullUserPool)).credentialStoreEnvironment
-            for launch in 1 ... 2 {
-                let analytics = try UserPoolAnalytics(
+            for _ in 1 ... 2 {
+                let analytics = UserPoolAnalytics(
                     StoredFormatFixtures.fullUserPool,
                     credentialStoreEnvironment: environment,
                     logger: AmplifyEngineLogRouter()
                 )
-                let endpoint = try XCTUnwrap(analytics.pinpointEndpoint)
-                harness.recorder.substitute(endpoint, with: "<generated ID \(launch)>")
+                XCTAssertNil(analytics.pinpointEndpoint)
+            }
+        }
+        try await run(
+            "userPoolAnalyticsSavedPinpointEndpoint",
+            "UserPoolAnalytics reads the endpoint ID the Pinpoint plugins saved, on two launches"
+        ) { harness in
+            try harness.keychain.store(service: UserPoolAnalytics.AWSPinpointContextKeychainService)
+                .set(Data("saved-endpoint-id".utf8), key: UserPoolAnalytics.AWSPinpointContextKeychainUniqueIdKey)
+            harness.recorder.reset()
+            let environment = harness.credentialEnvironment(.userPools(StoredFormatFixtures.fullUserPool)).credentialStoreEnvironment
+            for _ in 1 ... 2 {
+                let analytics = UserPoolAnalytics(
+                    StoredFormatFixtures.fullUserPool,
+                    credentialStoreEnvironment: environment,
+                    logger: AmplifyEngineLogRouter()
+                )
+                XCTAssertEqual(analytics.pinpointEndpoint, "saved-endpoint-id")
             }
         }
         return scenarios

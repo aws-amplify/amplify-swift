@@ -90,14 +90,11 @@ extension AWSCognitoAuthPlugin {
         let authStateMachine = StateMachine(resolver: authResolver, environment: authEnvironment)
 
         let hubEventHandler = AuthHubEventHandler()
-        // A keychain failure here has always been thrown to the app as `configure(using:)`'s error.
-        let analyticsHandler = try EngineCredentialStoreError.rethrowingPublicError {
-            try UserPoolAnalytics(
-                authConfiguration.getUserPoolConfiguration(),
-                credentialStoreEnvironment: credentialEnvironment.credentialStoreEnvironment,
-                logger: credentialEnvironment.logger
-            )
-        }
+        let analyticsHandler = UserPoolAnalytics(
+            authConfiguration.getUserPoolConfiguration(),
+            credentialStoreEnvironment: credentialEnvironment.credentialStoreEnvironment,
+            logger: credentialEnvironment.logger
+        )
 
         configure(
             authConfiguration: authConfiguration,

@@ -275,28 +275,6 @@ final class EngineCredentialStoreErrorTests: XCTestCase {
         }
     }
 
-    /// Test that an engine credential-store error leaves through `rethrowingPublicError` as the public type
-    ///
-    /// - Given: A body that throws an `EngineCredentialStoreError`, and one that throws another error
-    /// - When:
-    ///    - Each runs in `EngineCredentialStoreError.rethrowingPublicError`
-    /// - Then:
-    ///    - The first is rethrown as the equal `KeychainStoreError`, the second unchanged
-    ///
-    func testRethrowingPublicError() {
-        XCTAssertThrowsError(try EngineCredentialStoreError.rethrowingPublicError {
-            throw EngineCredentialStoreError.securityError(errSecInteractionNotAllowed)
-        }) { error in
-            XCTAssertEqual(error as? KeychainStoreError, .securityError(errSecInteractionNotAllowed))
-        }
-        XCTAssertThrowsError(try EngineCredentialStoreError.rethrowingPublicError {
-            throw SentinelError(tag: "other")
-        }) { error in
-            XCTAssertEqual(error as? SentinelError, SentinelError(tag: "other"))
-        }
-        XCTAssertEqual(try EngineCredentialStoreError.rethrowingPublicError { 1 }, 1)
-    }
-
     // MARK: Helpers
 
     /// Case, payload and underlying error, with the engine and public types written the same way.

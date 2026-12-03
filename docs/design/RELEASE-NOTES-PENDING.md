@@ -11,6 +11,7 @@ it, are in its [GitHub release](https://github.com/aws-amplify/amplify-swift/rel
 
 | Change | Who sees it | Details |
 |---|---|---|
+| Behaviour change: the plugin no longer writes a Pinpoint endpoint ID. It sends Cognito the one the Pinpoint plugins keep in the keychain (service `com.amazonaws.AWSPinpointContext`, account `com.amazonaws.AWSPinpointContextKeychainUniqueIdKey`) as `AnalyticsMetadata.AnalyticsEndpointId`, and no analytics metadata when there is none. The ID is read when the plugin is configured, before the Pinpoint plugins are, so on the launch where they first save one it's sent from the next launch on. Before, on a configure with no saved ID, it sent a new random ID and saved a keychain item in that service whose account was the random ID and whose value was `com.amazonaws.AWSPinpointContextKeychainUniqueIdKey`, so every such launch added an item and sent a different ID, and a failed save failed `configure(using:)`. Those items stay on the device; nothing reads them. Writing the ID to the right account instead would have kept the Pinpoint plugins from moving an older ID into it, since they do that only while it's empty | Apps whose Gen1 Auth configuration sets `PinpointAppId` | — |
 
 ## AmplifyCognitoClient (`@_spi(AmplifyExperimental)`, beta)
 

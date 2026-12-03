@@ -842,11 +842,17 @@
       "name" : "userPoolAnalyticsPinpointEndpoint",
       "queries" : [
         "legacy | getData | com.amazonaws.AWSPinpointContext | - | com.amazonaws.AWSPinpointContextKeychainUniqueIdKey -> itemNotFound",
-        "legacy | set | com.amazonaws.AWSPinpointContext | - | <generated ID 1> -> ok",
-        "legacy | getData | com.amazonaws.AWSPinpointContext | - | com.amazonaws.AWSPinpointContextKeychainUniqueIdKey -> itemNotFound",
-        "legacy | set | com.amazonaws.AWSPinpointContext | - | <generated ID 2> -> ok"
+        "legacy | getData | com.amazonaws.AWSPinpointContext | - | com.amazonaws.AWSPinpointContextKeychainUniqueIdKey -> itemNotFound"
       ],
-      "summary" : "UserPoolAnalytics reads the Pinpoint endpoint ID on two launches; it writes under the generated ID as the key, so each launch generates a new one"
+      "summary" : "UserPoolAnalytics reads the Pinpoint endpoint ID on two launches; with none saved it sends none and writes nothing"
+    },
+    {
+      "name" : "userPoolAnalyticsSavedPinpointEndpoint",
+      "queries" : [
+        "legacy | getData | com.amazonaws.AWSPinpointContext | - | com.amazonaws.AWSPinpointContextKeychainUniqueIdKey -> ok",
+        "legacy | getData | com.amazonaws.AWSPinpointContext | - | com.amazonaws.AWSPinpointContextKeychainUniqueIdKey -> ok"
+      ],
+      "summary" : "UserPoolAnalytics reads the endpoint ID the Pinpoint plugins saved, on two launches"
     }
   ]
 }
