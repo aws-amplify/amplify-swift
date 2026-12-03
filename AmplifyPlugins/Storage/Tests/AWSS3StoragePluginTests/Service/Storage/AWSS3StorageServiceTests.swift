@@ -396,6 +396,54 @@ class AWSS3StorageServiceTests: XCTestCase, @unchecked Sendable {
         // registered synchronously, so a larger budget only adds slack and never slows the pass.
         await fulfillment(of: [expectation], timeout: 5)
     }
+
+    /// Given: An AWSS3StorageService
+    /// When: multiPartUpload is invoked with accelerate set to true
+    /// Then: The UploadPart pre-signed URL is requested with accelerate set to true
+    func testMultiPartUpload_withAccelerate_shouldRequestAcceleratedUploadPartURL() async {
+        let builder = MockAWSS3PreSignedURLBuilder()
+        let uploadPartURL = expectation(description: "UploadPart pre-signed URL")
+        builder.getPreSignedURLHandler = { _, operation, _ in
+            if case .uploadPart = operation {
+                uploadPartURL.fulfill()
+            }
+            // Stop after the first part, so no upload task is started for it.
+            throw StorageError.unknown("Stop", nil)
+        }
+        service.preSignedURLBuilder = builder
+        service.awsS3 = CreateMultipartUploadStub()
+        service.multiPartUpload(
+            serviceKey: "key",
+            uploadSource: .data(Data("someData".utf8)),
+            contentType: nil,
+            metadata: nil,
+            accelerate: true,
+            progressStallTimeoutSeconds: 0,
+            onEvent: { _ in }
+        )
+
+        await fulfillment(of: [uploadPartURL], timeout: 5)
+        XCTAssertEqual(builder.accelerateValues, [true])
+    }
+}
+
+/// An `AWSS3Behavior` whose `createMultipartUpload` succeeds at once, so the upload reaches its first part.
+private class CreateMultipartUploadStub: AWSS3Behavior {
+    func deleteObject(_ request: AWSS3DeleteObjectRequest, completion: @escaping (Result<Void, StorageError>) -> Void) {}
+
+    func listObjectsV2(_ request: AWSS3ListObjectsV2Request, completion: @escaping (Result<StorageListResult, StorageError>) -> Void) {}
+
+    func createMultipartUpload(_ request: CreateMultipartUploadRequest, completion: @escaping (Result<AWSS3CreateMultipartUploadResponse, StorageError>) -> Void) {
+        completion(.success(.init(bucket: request.bucket, key: request.key, uploadId: "uploadId")))
+    }
+
+    func completeMultipartUpload(_ request: AWSS3CompleteMultipartUploadRequest, completion: @escaping (Result<AWSS3CompleteMultipartUploadResponse, StorageError>) -> Void) {}
+
+    func abortMultipartUpload(_ request: AWSS3AbortMultipartUploadRequest, completion: @escaping (Result<Void, StorageError>) -> Void) {}
+
+    func getS3() -> S3ClientProtocol {
+        return MockS3Client()
+    }
 }
 
 // `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
