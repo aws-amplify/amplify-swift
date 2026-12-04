@@ -32,11 +32,15 @@ extension AWSS3StorageService {
         // Get file using upload source
         guard let uploadFile = try attempt(uploadSource.getFile(), fail: fail) else { return }
 
+        // The same default as `upload`, so an object's type doesn't depend on its size.
+        let contentType = contentType ?? "application/octet-stream"
+
         let client = DefaultStorageMultipartUploadClient(
             serviceProxy: self,
             bucket: bucket,
             key: serviceKey,
             uploadFile: uploadFile,
+            contentType: contentType,
             metadata: metadata,
             accelerate: accelerate
         )

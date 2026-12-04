@@ -338,6 +338,53 @@ class AWSS3StorageServiceTests: XCTestCase, @unchecked Sendable {
         await fulfillment(of: [expectation], timeout: 1)
     }
 
+    /// S3 takes a multipart object's content type from the request that creates the upload.
+    ///
+    /// - Given: an AWSS3StorageService
+    /// - When:
+    ///    - multiPartUpload is invoked with a content type
+    /// - Then:
+    ///    - the CreateMultipartUpload request carries that content type
+    ///
+    func testMultiPartUpload_withContentType_shouldCreateUploadWithContentType() async throws {
+        let request = try await createMultipartUploadRequest(contentType: "video/mp4")
+        XCTAssertEqual(request.contentType, "video/mp4")
+    }
+
+    /// A multipart upload without a content type gets the default that `upload` uses.
+    ///
+    /// - Given: an AWSS3StorageService
+    /// - When:
+    ///    - multiPartUpload is invoked without a content type
+    /// - Then:
+    ///    - the CreateMultipartUpload request carries application/octet-stream
+    ///
+    func testMultiPartUpload_withoutContentType_shouldCreateUploadWithDefaultContentType() async throws {
+        let request = try await createMultipartUploadRequest(contentType: nil)
+        XCTAssertEqual(request.contentType, "application/octet-stream")
+    }
+
+    private func createMultipartUploadRequest(contentType: String?) async throws -> CreateMultipartUploadRequest {
+        let stub = CreateMultipartUploadStub()
+        // Fail the create, so the upload stops before its first part.
+        stub.result = .failure(.unknown("Stop", nil))
+        let created = expectation(description: "CreateMultipartUpload")
+        stub.expectation = created
+        service.awsS3 = stub
+        service.multiPartUpload(
+            serviceKey: "key",
+            uploadSource: .data(Data("someData".utf8)),
+            contentType: contentType,
+            metadata: nil,
+            accelerate: nil,
+            progressStallTimeoutSeconds: 0,
+            onEvent: { _ in }
+        )
+
+        await fulfillment(of: [created], timeout: 5)
+        return try XCTUnwrap(stub.request)
+    }
+
     /// Given: An AWSS3StorageService that cannot create a pre signed url
     /// When: upload is invoked
     /// Then: A .failed event is dispatched with an .unknown error
@@ -427,14 +474,21 @@ class AWSS3StorageServiceTests: XCTestCase, @unchecked Sendable {
     }
 }
 
-/// An `AWSS3Behavior` whose `createMultipartUpload` succeeds at once, so the upload reaches its first part.
+/// An `AWSS3Behavior` whose `createMultipartUpload` records the request and completes with `result`.
+/// It succeeds at once by default, so the upload reaches its first part.
 private class CreateMultipartUploadStub: AWSS3Behavior {
+    var request: CreateMultipartUploadRequest?
+    var result: Result<AWSS3CreateMultipartUploadResponse, StorageError>?
+    var expectation: XCTestExpectation?
+
     func deleteObject(_ request: AWSS3DeleteObjectRequest, completion: @escaping (Result<Void, StorageError>) -> Void) {}
 
     func listObjectsV2(_ request: AWSS3ListObjectsV2Request, completion: @escaping (Result<StorageListResult, StorageError>) -> Void) {}
 
     func createMultipartUpload(_ request: CreateMultipartUploadRequest, completion: @escaping (Result<AWSS3CreateMultipartUploadResponse, StorageError>) -> Void) {
-        completion(.success(.init(bucket: request.bucket, key: request.key, uploadId: "uploadId")))
+        self.request = request
+        completion(result ?? .success(.init(bucket: request.bucket, key: request.key, uploadId: "uploadId")))
+        expectation?.fulfill()
     }
 
     func completeMultipartUpload(_ request: AWSS3CompleteMultipartUploadRequest, completion: @escaping (Result<AWSS3CompleteMultipartUploadResponse, StorageError>) -> Void) {}
