@@ -224,6 +224,81 @@ class AWSS3StoragePluginUploadMetadataTestCase: AWSS3StoragePluginTestBase, @unc
         _ = try await Amplify.Storage.remove(key: key)
     }
 
+    /// Large uploads set the object's content type, as small ones do.
+    ///
+    /// - Given: `StorageUploadFileRequest.Options` with a `contentType`
+    /// - When:
+    ///    - uploading a file above the MPU threshold
+    /// - Then:
+    ///    - that object's `HeadObject` content type is the passed `contentType`
+    ///
+    func test_uploadLargeFileWithContentType_headHasContentType() async throws {
+        let key = UUID().uuidString
+        let fileURL = temporaryFile(named: key, data: data(mb: 7))
+        await wait(timeout: 60) {
+            _ = try await Amplify.Storage.uploadFile(
+                key: key,
+                local: fileURL,
+                options: .init(contentType: "video/mp4")
+            ).value
+        }
+
+        let head = try await headObject(key: "public/\(key)")
+        XCTAssertEqual(head.contentType, "video/mp4")
+
+        // clean up
+        _ = try await Amplify.Storage.remove(key: key)
+    }
+
+    /// Large uploads set the object's content type, as small ones do.
+    ///
+    /// - Given: `StorageUploadDataRequest.Options` with a `contentType`
+    /// - When:
+    ///    - uploading data with a size above the MPU threshold
+    /// - Then:
+    ///    - that object's `HeadObject` content type is the passed `contentType`
+    ///
+    func test_uploadLargeDataWithContentType_headHasContentType() async throws {
+        let key = UUID().uuidString
+        await wait(timeout: 60) {
+            _ = try await Amplify.Storage.uploadData(
+                key: key,
+                data: self.data(mb: 7),
+                options: .init(contentType: "video/mp4")
+            ).value
+        }
+
+        let head = try await headObject(key: "public/\(key)")
+        XCTAssertEqual(head.contentType, "video/mp4")
+
+        // clean up
+        _ = try await Amplify.Storage.remove(key: key)
+    }
+
+    /// Large uploads without a content type get the default that small ones get.
+    ///
+    /// - Given: `StorageUploadDataRequest.Options` without a `contentType`
+    /// - When:
+    ///    - uploading data with a size above the MPU threshold
+    /// - Then:
+    ///    - that object's `HeadObject` content type is `application/octet-stream`
+    ///
+    func test_uploadLargeDataWithoutContentType_headHasDefaultContentType() async throws {
+        let key = UUID().uuidString
+        await wait(timeout: 60) {
+            _ = try await Amplify.Storage.uploadData(
+                key: key,
+                data: self.data(mb: 7)
+            ).value
+        }
+
+        let head = try await headObject(key: "public/\(key)")
+        XCTAssertEqual(head.contentType, "application/octet-stream")
+
+        // clean up
+        _ = try await Amplify.Storage.remove(key: key)
+    }
+
     // MARK: - Helper Functions
     private func data(mb: Int) -> Data {
         Data(

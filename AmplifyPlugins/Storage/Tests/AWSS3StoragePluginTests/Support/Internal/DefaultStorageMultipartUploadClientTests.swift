@@ -102,6 +102,44 @@ class DefaultStorageMultipartUploadClientTests: XCTestCase, @unchecked Sendable 
         XCTAssertEqual(serviceProxy.registerMultipartUploadSessionCount, 0)
     }
 
+    /// S3 takes a multipart object's content type from the request that creates the upload.
+    ///
+    /// - Given: a DefaultStorageMultipartUploadClient created with a content type and metadata
+    /// - When:
+    ///    - createMultipartUpload is invoked
+    /// - Then:
+    ///    - the CreateMultipartUpload request carries the content type and the metadata
+    ///
+    func testCreateMultipartUpload_withContentType_shouldSendContentType() async throws {
+        defaultClient = DefaultStorageMultipartUploadClient(
+            serviceProxy: serviceProxy,
+            bucket: "bucket",
+            key: "key",
+            uploadFile: uploadFile,
+            contentType: "video/mp4",
+            metadata: ["key": "value"]
+        )
+        session = MockStorageMultipartUploadSession(
+            client: client,
+            bucket: "bucket",
+            key: "key",
+            onEvent: { event in }
+        )
+        client.integrate(session: session)
+        awss3Behavior.createMultipartUploadExpectation = expectation(description: "Create Multipart Upload")
+        awss3Behavior.createMultipartUploadResult = .success(.init(
+            bucket: "bucket",
+            key: "key",
+            uploadId: "uploadId"
+        ))
+        try client.createMultipartUpload()
+
+        await fulfillment(of: [awss3Behavior.createMultipartUploadExpectation!], timeout: 1)
+        let request = try XCTUnwrap(awss3Behavior.createMultipartUploadRequest)
+        XCTAssertEqual(request.contentType, "video/mp4")
+        XCTAssertEqual(request.metadata, ["key": "value"])
+    }
+
     /// Given: a DefaultStorageMultipartUploadClient
     /// When: serviceProxy is set to nil and createMultipartUpload is invoked
     /// Then: A StorageError is thrown, and nothing is sent or reported to the session
@@ -1322,10 +1360,12 @@ private class MockAWSS3Behavior: AWSS3Behavior {
     func listObjectsV2(_ request: AWSS3ListObjectsV2Request, completion: @escaping (Result<StorageListResult, StorageError>) -> Void) {}
 
     var createMultipartUploadCount = 0
+    var createMultipartUploadRequest: CreateMultipartUploadRequest?
     var createMultipartUploadResult: Result<AWSS3CreateMultipartUploadResponse, StorageError>?
     var createMultipartUploadExpectation: XCTestExpectation?
     func createMultipartUpload(_ request: CreateMultipartUploadRequest, completion: @escaping (Result<AWSS3CreateMultipartUploadResponse, StorageError>) -> Void) {
         createMultipartUploadCount += 1
+        createMultipartUploadRequest = request
         if let result = createMultipartUploadResult {
             completion(result)
         }

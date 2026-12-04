@@ -86,7 +86,7 @@ class DefaultStorageMultipartUploadClient: StorageMultipartUploadClient, @unchec
         // The AWS S3 SDK handles the request so there will be not taskIdentifier
         session.handle(multipartUploadEvent: .creating)
 
-        // User-defined metadata needs to provided
+        // User-defined metadata and the content type need to be provided
         // when initiating the MPU.
         // --
         // https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html#mpu-process
@@ -97,6 +97,7 @@ class DefaultStorageMultipartUploadClient: StorageMultipartUploadClient, @unchec
         let request = CreateMultipartUploadRequest(
             bucket: bucket,
             key: key,
+            contentType: contentType,
             metadata: metadata
         )
         awsS3.createMultipartUpload(request) { [weak self] result in
