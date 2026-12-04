@@ -163,6 +163,10 @@ jobs:
     needs: [detect, targets-with-coverage]
     if: ${{ vars.DISABLE_COVERAGE_REPORT != 'true' && needs.detect.outputs.covfiles != '[]' }}
     name: ${{ matrix.file.scheme }} Unit Tests
+    # The Codecov upload authenticates with OIDC.
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -171,7 +175,6 @@ jobs:
     with:
       scheme: ${{ matrix.file.scheme }}
       flags: ${{ matrix.file.flags }}
-    secrets: inherit
 
   unit-test-pass-confirmation:
     runs-on: ubuntu-latest
