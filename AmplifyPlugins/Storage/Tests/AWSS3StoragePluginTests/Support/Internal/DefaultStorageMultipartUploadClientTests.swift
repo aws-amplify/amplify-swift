@@ -161,6 +161,72 @@ class DefaultStorageMultipartUploadClientTests: XCTestCase, @unchecked Sendable 
         }
     }
 
+    /// Given: a DefaultStorageMultipartUploadClient created with accelerate set to true
+    /// When: uploadPart is invoked
+    /// Then: The UploadPart pre-signed URL is requested with accelerate set to true
+    func testUploadPart_withAccelerateTrue_shouldRequestAcceleratedPreSignedURL() async throws {
+        let urlBuilder = try await uploadPartAndCaptureURLBuilder(accelerate: true)
+        XCTAssertEqual(urlBuilder.accelerateValues, [true])
+    }
+
+    /// Given: a DefaultStorageMultipartUploadClient created with accelerate set to false
+    /// When: uploadPart is invoked
+    /// Then: The UploadPart pre-signed URL is requested with accelerate set to false
+    func testUploadPart_withAccelerateFalse_shouldRequestNonAcceleratedPreSignedURL() async throws {
+        let urlBuilder = try await uploadPartAndCaptureURLBuilder(accelerate: false)
+        XCTAssertEqual(urlBuilder.accelerateValues, [false])
+    }
+
+    /// Given: a DefaultStorageMultipartUploadClient created without an accelerate value
+    /// When: uploadPart is invoked
+    /// Then: The UploadPart pre-signed URL is requested with accelerate set to nil
+    func testUploadPart_withoutAccelerate_shouldRequestPreSignedURLWithNilAccelerate() async throws {
+        let urlBuilder = try await uploadPartAndCaptureURLBuilder(accelerate: nil)
+        XCTAssertEqual(urlBuilder.accelerateValues, [nil])
+    }
+
+    private func uploadPartAndCaptureURLBuilder(accelerate: Bool?) async throws -> MockAWSS3PreSignedURLBuilder {
+        let urlBuilder = MockAWSS3PreSignedURLBuilder()
+        serviceProxy.preSignedURLBuilder = urlBuilder
+        defaultClient = DefaultStorageMultipartUploadClient(
+            serviceProxy: serviceProxy,
+            bucket: "bucket",
+            key: "key",
+            uploadFile: uploadFile,
+            accelerate: accelerate
+        )
+        session = MockStorageMultipartUploadSession(
+            client: client,
+            bucket: "bucket",
+            key: "key",
+            onEvent: { event in }
+        )
+        client.integrate(session: session)
+        session.handleUploadPartExpectation = expectation(description: "Upload Part")
+
+        try client.uploadPart(
+            partNumber: 1,
+            multipartUpload: .parts(
+                uploadId: "uploadId",
+                uploadFile: uploadFile,
+                partSize: .default,
+                parts: [
+                    .pending(bytes: 10),
+                    .pending(bytes: 20)
+                ]
+            ),
+            subTask: .init(
+                transferType: .upload(onEvent: { event in }),
+                bucket: "bucket",
+                key: "key"
+            )
+        )
+
+        await fulfillment(of: [session.handleUploadPartExpectation!], timeout: 1)
+        XCTAssertEqual(session.failCount, 0)
+        return urlBuilder
+    }
+
     /// Given: a DefaultStorageMultipartUploadClient
     /// When: uploadPart is invoked with a non-existing file
     /// Then: An error is reported to the session
