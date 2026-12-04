@@ -37,7 +37,8 @@ extension AWSS3StorageService {
             bucket: bucket,
             key: serviceKey,
             uploadFile: uploadFile,
-            metadata: metadata
+            metadata: metadata,
+            accelerate: accelerate
         )
         let multipartUploadSession = StorageMultipartUploadSession(
             client: client,

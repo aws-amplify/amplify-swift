@@ -46,6 +46,9 @@ class DefaultStorageMultipartUploadClient: StorageMultipartUploadClient, @unchec
     weak var session: StorageMultipartUploadSession?
     let metadata: [String: String]?
     private let logger: Logger
+    /// Whether the presigned `UploadPart` URLs use the S3 Transfer Acceleration endpoint.
+    /// `nil` keeps the client's configured endpoint.
+    let accelerate: Bool?
 
     init(
         serviceProxy: StorageServiceProxy,
@@ -56,7 +59,8 @@ class DefaultStorageMultipartUploadClient: StorageMultipartUploadClient, @unchec
         contentType: String? = nil,
         requestHeaders: RequestHeaders? = nil,
         metadata: [String: String]? = nil,
-        logger: Logger = storageLogger
+        logger: Logger = storageLogger,
+        accelerate: Bool? = nil
     ) {
         self.serviceProxy = serviceProxy
         self.fileSystem = fileSystem
@@ -67,6 +71,7 @@ class DefaultStorageMultipartUploadClient: StorageMultipartUploadClient, @unchec
         self.requestHeaders = requestHeaders
         self.metadata = metadata
         self.logger = logger
+        self.accelerate = accelerate
     }
 
     func integrate(session: StorageMultipartUploadSession) {
@@ -178,7 +183,7 @@ class DefaultStorageMultipartUploadClient: StorageMultipartUploadClient, @unchec
                         // user-controlled metadata should *not* be provided
                         // with each upload part.
                         metadata: nil,
-                        accelerate: nil,
+                        accelerate: self.accelerate,
                         expires: nil
                     )
                     await startUploadPart(partialFileURL, preSignedURL)
