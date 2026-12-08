@@ -9,7 +9,7 @@ permissions:
 jobs:
   generate-doc:
     name: Generate documentation
-    if: ${{ github.ref_name == 'release' || github.ref_name == 'chore/pages-from-actions' }}
+    if: ${{ github.ref_name == 'release' }}
     runs-on: macos-latest
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
