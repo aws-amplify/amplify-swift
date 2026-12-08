@@ -39,6 +39,7 @@ jobs:
           name: api-docs
           path: docs
           if-no-files-found: error
+          retention-days: 1
 
   build-site:
     name: Build site
@@ -87,6 +88,9 @@ jobs:
   deploy:
     name: Deploy site
     needs: build-site
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       pages: write
