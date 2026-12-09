@@ -128,84 +128,80 @@ extension GraphQLLazyLoadCompositePKTests {
         assertList(queriedChild, state: .isLoaded(count: 1))
     }
 
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onCreate events of ImplicitChild
-        - Create new CompositePKParent instance with API
-        - Create new ImplicitChild instance with API
-     - Then:
-        - the newly created instance is successfully created through API. onCreate event is received.
-     */
+    /// Tests that an `onCreate` event for an `ImplicitChild` lazy loads its parent.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onCreate` events of `ImplicitChild`
+    ///    - Create a `CompositePKParent`, then a child of it
+    /// - Then:
+    ///    - The child's event arrives, and its lazy `parent` loads the parent
+    ///
     func testSubscribeImplicitChildOnCreate() async throws {
         await setup(withModels: CompositePKModels())
-
-        let parent = CompositePKParent(customId: UUID().uuidString, content: UUID().uuidString)
-        let child = ImplicitChild(childId: UUID().uuidString, content: UUID().uuidString, parent: parent)
+        let parent = initParent()
+        let child = initImplicitChild(with: parent)
         let (onCreate, subscription) = try await subscribe(of: ImplicitChild.self, type: .onCreate) { createdChild in
-            createdChild.identifier == child.identifier
+            guard createdChild.identifier == child.identifier else { return false }
+            return try await createdChild.parent.identifier == parent.identifier
         }
 
         try await mutate(.create(parent))
         try await mutate(.create(child))
-        await waitForExpectations([onCreate], timeout: 10)
+        await fulfillment(of: [onCreate], timeout: 10)
         subscription.cancel()
     }
 
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onCreate events of ImplicitChild
-        - Create new CompositePKParent instance with API
-        - Create new ImplicitChild instance with API
-        - Update newly created ImplicitChild instance with API
-     - Then:
-        - the newly created instance is successfully updated through API. onUpdate event is received.
-     */
+    /// Tests that an `onUpdate` event for an `ImplicitChild` moved to another parent lazy loads the new parent.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onUpdate` events of `ImplicitChild`
+    ///    - Create two `CompositePKParent`s and a child of the first, then move the child to the second
+    /// - Then:
+    ///    - The child's event arrives, and its lazy `parent` loads the second parent
+    ///
     func testSubscribeImplicitChildOnUpdate() async throws {
         await setup(withModels: CompositePKModels())
-
-        let parent = CompositePKParent(customId: UUID().uuidString, content: UUID().uuidString)
-        let child = ImplicitChild(childId: UUID().uuidString, content: UUID().uuidString, parent: parent)
-        let (onUpdate, subscription) = try await subscribe(of: ImplicitChild.self, type: .onUpdate, verifyChange: { updatedChild in
-            let associatedParent = try await updatedChild.parent
-            return associatedParent.identifier == parent.identifier
-            && updatedChild.identifier == child.identifier
-        })
-
-        try await mutate(.create(parent))
-        try await mutate(.create(child))
-
-        var updatingChild = child
-        updatingChild.setParent(parent)
-        try await mutate(.update(updatingChild))
-        await waitForExpectations([onUpdate], timeout: 10)
-        subscription.cancel()
-    }
-
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onCreate events of CompositePKChild
-        - Create new CompositePKParent instance with API
-        - Create new CompositePKChild instance with API
-        - Delete newly created CompositePKChild with API
-     - Then:
-        - the newly created instance is successfully deleted through API. onDelete event is received.
-     */
-    func testSubscribeImplicitChildOnDelete() async throws {
-        await setup(withModels: CompositePKModels())
-
-        let parent = CompositePKParent(customId: UUID().uuidString, content: UUID().uuidString)
-        let child = ImplicitChild(childId: UUID().uuidString, content: UUID().uuidString, parent: parent)
-        let (onDelete, subscription) = try await subscribe(of: ImplicitChild.self, type: .onDelete) { deletedChild in
-            deletedChild.identifier == child.identifier
+        let parent = initParent()
+        let newParent = initParent()
+        let child = initImplicitChild(with: parent)
+        let (onUpdate, subscription) = try await subscribe(of: ImplicitChild.self, type: .onUpdate) { updatedChild in
+            guard updatedChild.identifier == child.identifier else { return false }
+            return try await updatedChild.parent.identifier == newParent.identifier
         }
 
         try await mutate(.create(parent))
-        try await mutate(.create(child))
-        try await mutate(.delete(child))
-        await waitForExpectations([onDelete], timeout: 10)
+        let savedNewParent = try await mutate(.create(newParent))
+        var savedChild = try await mutate(.create(child))
+        savedChild.setParent(savedNewParent)
+        try await mutate(.update(savedChild))
+        await fulfillment(of: [onUpdate], timeout: 10)
+        subscription.cancel()
+    }
+
+    /// Tests that an `onDelete` event for an `ImplicitChild` lazy loads its parent.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onDelete` events of `ImplicitChild`
+    ///    - Create a `CompositePKParent` and a child of it, then delete the child
+    /// - Then:
+    ///    - The child's event arrives, and its lazy `parent` loads the parent
+    ///
+    func testSubscribeImplicitChildOnDelete() async throws {
+        await setup(withModels: CompositePKModels())
+        let parent = initParent()
+        let child = initImplicitChild(with: parent)
+        let (onDelete, subscription) = try await subscribe(of: ImplicitChild.self, type: .onDelete) { deletedChild in
+            guard deletedChild.identifier == child.identifier else { return false }
+            return try await deletedChild.parent.identifier == parent.identifier
+        }
+
+        try await mutate(.create(parent))
+        let savedChild = try await mutate(.create(child))
+        try await mutate(.delete(savedChild))
+        await fulfillment(of: [onDelete], timeout: 10)
         subscription.cancel()
     }
 }

@@ -112,92 +112,84 @@ final class GraphQLLazyLoadCompositePKTests: GraphQLLazyLoadBaseTest, @unchecked
         XCTAssertNotNil(queriedParent)
     }
 
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onCreate events of CompositePKChild
-        - Create new CompositePKChild instance with API
-     - Then:
-        - the newly created instance is successfully created through API. onCreate event is received.
-     */
+    /// Tests that an `onCreate` event for a `CompositePKParent` lazy loads its children.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onCreate` events of `CompositePKParent`
+    ///    - Create a `CompositePKChild`, then its parent
+    /// - Then:
+    ///    - The parent's event arrives, and fetching its `children` returns the child
+    ///
     func testSubscribeCompositePKParentOnCreate() async throws {
         await setup(withModels: CompositePKModels())
-        let parent = CompositePKParent(customId: UUID().uuidString, content: UUID().uuidString)
-        let child = CompositePKChild(childId: UUID().uuidString, content: UUID().uuidString, parent: parent)
+        let parent = initParent()
+        let child = initChild(with: parent)
         let (onCreate, subscription) = try await subscribe(of: CompositePKParent.self, type: .onCreate) { createdParent in
+            guard createdParent.identifier == parent.identifier else { return false }
             try await createdParent.children?.fetch()
-            if case .some(.loaded(let associatedChildren)) = createdParent.children?.loadedState {
-                return createdParent.identifier == parent.identifier
-                && associatedChildren.map(\.identifier).contains(child.identifier)
-            }
-            return false
+            guard case .some(.loaded(let children)) = createdParent.children?.loadedState else { return false }
+            return children.contains { $0.identifier == child.identifier }
         }
 
         try await mutate(.create(child))
         try await mutate(.create(parent))
-        await waitForExpectations([onCreate], timeout: 10)
+        await fulfillment(of: [onCreate], timeout: 10)
         subscription.cancel()
     }
 
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onCreate events of CompositePKChild
-        - Create new CompositePKChild instance with API
-        - Create new CompositePKParent instance with API
-        - Update the newly created CompositePKParent instance
-     - Then:
-        - the newly created instance is successfully updated through API. onUpdate event is received.
-     */
+    /// Tests that an `onUpdate` event for a `CompositePKParent` lazy loads its children.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onUpdate` events of `CompositePKParent`
+    ///    - Create a `CompositePKChild` and its parent, then update the parent
+    /// - Then:
+    ///    - The parent's event arrives, and fetching its `children` returns the child
+    ///
     func testSubscribeCompositePKParentOnUpdate() async throws {
         await setup(withModels: CompositePKModels())
-        let parent = CompositePKParent(customId: UUID().uuidString, content: UUID().uuidString)
-        let child = CompositePKChild(childId: UUID().uuidString, content: UUID().uuidString, parent: parent)
-
-        let (onUpdate, subscription) = try await subscribe(of: CompositePKParent.self, type: .onCreate) { updatedParent in
+        let parent = initParent()
+        let child = initChild(with: parent)
+        let (onUpdate, subscription) = try await subscribe(of: CompositePKParent.self, type: .onUpdate) { updatedParent in
+            guard updatedParent.identifier == parent.identifier else { return false }
             try await updatedParent.children?.fetch()
-            if case .some(.loaded(let associatedChildren)) = updatedParent.children?.loadedState {
-                return updatedParent.identifier == parent.identifier
-                && associatedChildren.map(\.identifier).contains(child.identifier)
-            }
-            return false
+            guard case .some(.loaded(let children)) = updatedParent.children?.loadedState else { return false }
+            return children.contains { $0.identifier == child.identifier }
         }
 
         try await mutate(.create(child))
-        try await mutate(.create(parent))
-        try await mutate(.update(parent))
-        await waitForExpectations([onUpdate], timeout: 10)
+        let savedParent = try await mutate(.create(parent))
+        // Both fields are in the primary key, so the update only changes `updatedAt`.
+        try await mutate(.update(savedParent))
+        await fulfillment(of: [onUpdate], timeout: 10)
         subscription.cancel()
     }
 
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onDelete events of CompositePKParent
-        - Create new CompositePKChild instance with API
-        - Create new CompositePKParent instance with API
-     - Then:
-        - the newly created instance is successfully deleted through API. onDelete event is received.
-     */
+    /// Tests that an `onDelete` event for a `CompositePKParent` lazy loads the children it leaves behind.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onDelete` events of `CompositePKParent`
+    ///    - Create a `CompositePKChild` and its parent, then delete the parent
+    /// - Then:
+    ///    - The parent's event arrives, and fetching its `children` returns the child
+    ///
     func testSubscribeCompositePKParentOnDelete() async throws {
         await setup(withModels: CompositePKModels())
-
-        let parent = CompositePKParent(customId: UUID().uuidString, content: UUID().uuidString)
-        let child = CompositePKChild(childId: UUID().uuidString, content: UUID().uuidString, parent: parent)
-
+        let parent = initParent()
+        let child = initChild(with: parent)
         let (onDelete, subscription) = try await subscribe(of: CompositePKParent.self, type: .onDelete) { deletedParent in
+            guard deletedParent.identifier == parent.identifier else { return false }
             try await deletedParent.children?.fetch()
-            if case .some(.loaded(let associatedChildren)) = deletedParent.children?.loadedState {
-                return deletedParent.identifier == parent.identifier
-                && associatedChildren.map(\.identifier).contains(child.identifier)
-            }
-            return false
+            guard case .some(.loaded(let children)) = deletedParent.children?.loadedState else { return false }
+            return children.contains { $0.identifier == child.identifier }
         }
 
         try await mutate(.create(child))
-        try await mutate(.create(parent))
-        try await mutate(.delete(parent))
-        await waitForExpectations([onDelete], timeout: 10)
+        let savedParent = try await mutate(.create(parent))
+        try await mutate(.delete(savedParent))
+        await fulfillment(of: [onDelete], timeout: 10)
         subscription.cancel()
     }
 }

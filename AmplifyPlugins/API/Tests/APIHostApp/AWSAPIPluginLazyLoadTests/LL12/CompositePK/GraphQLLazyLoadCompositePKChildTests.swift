@@ -142,80 +142,78 @@ extension GraphQLLazyLoadCompositePKTests {
         assertList(queriedChild, state: .isLoaded(count: 1))
     }
 
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onCreate events of CompositePKChild
-        - Create new CompositePKChild instance with API
-     - Then:
-        - the newly created instance is successfully created through API. onCreate event is received.
-     */
+    /// Tests that an `onCreate` event for a `CompositePKChild` lazy loads its parent.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onCreate` events of `CompositePKChild`
+    ///    - Create a `CompositePKParent`, then a child of it
+    /// - Then:
+    ///    - The child's event arrives, and its lazy `parent` loads the parent
+    ///
     func testSubscribeCompositePKChildOnCreate() async throws {
         await setup(withModels: CompositePKModels())
-
-        let child = CompositePKChild(childId: UUID().uuidString, content: UUID().uuidString)
+        let parent = initParent()
+        let child = initChild(with: parent)
         let (onCreate, subscription) = try await subscribe(of: CompositePKChild.self, type: .onCreate) { createdChild in
-            createdChild.identifier == child.identifier
+            guard createdChild.identifier == child.identifier else { return false }
+            return try await createdChild.parent?.identifier == parent.identifier
         }
 
+        try await mutate(.create(parent))
         try await mutate(.create(child))
-        await waitForExpectations([onCreate], timeout: 10)
+        await fulfillment(of: [onCreate], timeout: 10)
         subscription.cancel()
     }
 
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onCreate events of CompositePKChild
-        - Create new CompositePKChild instance with API
-        - Create new CompositePKParent instance with API
-        - Update newly created CompositePKParent instance with API
-     - Then:
-        - the newly created instance is successfully updated through API. onUpdate event is received.
-     */
+    /// Tests that an `onUpdate` event for a `CompositePKChild` given a parent lazy loads that parent.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onUpdate` events of `CompositePKChild`
+    ///    - Create a `CompositePKParent` and a child without a parent, then set the child's parent
+    /// - Then:
+    ///    - The child's event arrives, and its lazy `parent` loads the parent
+    ///
     func testSubscribeCompositePKChildOnUpdate() async throws {
         await setup(withModels: CompositePKModels())
-
-        let child = CompositePKChild(childId: UUID().uuidString, content: UUID().uuidString)
-        let parent = CompositePKParent(customId: UUID().uuidString, content: UUID().uuidString)
+        let parent = initParent()
+        let child = initChild()
         let (onUpdate, subscription) = try await subscribe(of: CompositePKChild.self, type: .onUpdate) { updatedChild in
-            if let associatedParent = try await updatedChild.parent {
-                return associatedParent.identifier == parent.identifier
-                && updatedChild.identifier == child.identifier
-            }
-            return false
+            guard updatedChild.identifier == child.identifier else { return false }
+            return try await updatedChild.parent?.identifier == parent.identifier
         }
 
-        try await mutate(.create(child))
-        try await mutate(.create(parent))
-
-        var updatingChild = child
-        updatingChild.setParent(parent)
-        try await mutate(.update(updatingChild))
-        await waitForExpectations([onUpdate], timeout: 10)
+        let savedParent = try await mutate(.create(parent))
+        var savedChild = try await mutate(.create(child))
+        savedChild.setParent(savedParent)
+        try await mutate(.update(savedChild))
+        await fulfillment(of: [onUpdate], timeout: 10)
         subscription.cancel()
     }
 
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onCreate events of CompositePKChild
-        - Create new CompositePKChild instance with API
-        - Delete newly created CompositePKChild with API
-     - Then:
-        - the newly created instance is successfully deleted through API. onDelete event is received.
-     */
+    /// Tests that an `onDelete` event for a `CompositePKChild` lazy loads its parent.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onDelete` events of `CompositePKChild`
+    ///    - Create a `CompositePKParent` and a child of it, then delete the child
+    /// - Then:
+    ///    - The child's event arrives, and its lazy `parent` loads the parent
+    ///
     func testSubscribeCompositePKChildOnDelete() async throws {
         await setup(withModels: CompositePKModels())
-
-        let child = CompositePKChild(childId: UUID().uuidString, content: UUID().uuidString)
+        let parent = initParent()
+        let child = initChild(with: parent)
         let (onDelete, subscription) = try await subscribe(of: CompositePKChild.self, type: .onDelete) { deletedChild in
-            deletedChild.identifier == child.identifier
+            guard deletedChild.identifier == child.identifier else { return false }
+            return try await deletedChild.parent?.identifier == parent.identifier
         }
 
-        try await mutate(.create(child))
-        try await mutate(.delete(child))
-        await waitForExpectations([onDelete], timeout: 10)
+        try await mutate(.create(parent))
+        let savedChild = try await mutate(.create(child))
+        try await mutate(.delete(savedChild))
+        await fulfillment(of: [onDelete], timeout: 10)
         subscription.cancel()
     }
 }

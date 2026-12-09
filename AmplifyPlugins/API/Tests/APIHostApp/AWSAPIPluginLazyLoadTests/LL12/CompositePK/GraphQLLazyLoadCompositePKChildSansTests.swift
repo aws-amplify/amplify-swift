@@ -122,19 +122,18 @@ extension GraphQLLazyLoadCompositePKTests {
         assertList(queriedChild, state: .isLoaded(count: 1))
     }
 
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onCreate events of ChildSansBelongsTo
-        - Create new CompositePKParent instance with API
-        - Create new ChildSansBelongsTo instance with API
-     - Then:
-        - the newly created instance is successfully created through API. onCreate event is received.
-     */
+    /// Tests that an `onCreate` subscription receives a new `ChildSansBelongsTo`.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onCreate` events of `ChildSansBelongsTo`
+    ///    - Create a `CompositePKParent`, then a child of it
+    /// - Then:
+    ///    - The child's event arrives
+    ///
     func testSubscribeChildSansBelongsToOnCreate() async throws {
         await setup(withModels: CompositePKModels())
-
-        let parent = CompositePKParent(customId: UUID().uuidString, content: UUID().uuidString)
+        let parent = initParent()
         let child = initChildSansBelongsTo(with: parent)
         let (onCreate, subscription) = try await subscribe(of: ChildSansBelongsTo.self, type: .onCreate) { createdChild in
             createdChild.identifier == child.identifier
@@ -142,59 +141,60 @@ extension GraphQLLazyLoadCompositePKTests {
 
         try await mutate(.create(parent))
         try await mutate(.create(child))
-        await waitForExpectations([onCreate], timeout: 10)
+        await fulfillment(of: [onCreate], timeout: 10)
         subscription.cancel()
     }
 
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onCreate events of ChildSansBelongsTo
-        - Create new CompositePKParent instance with API
-        - Create new ChildSansBelongsTo instance with API
-        - Update newly created ChildSansBelongsTo instance with API
-     - Then:
-        - the newly created instance is successfully updated through API. onUpdate event is received.
-     */
+    /// Tests that an `onUpdate` event for a `ChildSansBelongsTo` moved to another parent carries the new parent's key.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onUpdate` events of `ChildSansBelongsTo`
+    ///    - Create two `CompositePKParent`s and a child of the first, then move the child to the second
+    /// - Then:
+    ///    - The child's event arrives with the second parent's `customId`
+    ///
     func testSubscribeChildSansBelongsToOnUpdate() async throws {
         await setup(withModels: CompositePKModels())
-
-        let parent = CompositePKParent(customId: UUID().uuidString, content: UUID().uuidString)
+        let parent = initParent()
+        let newParent = initParent()
         let child = initChildSansBelongsTo(with: parent)
         let (onUpdate, subscription) = try await subscribe(of: ChildSansBelongsTo.self, type: .onUpdate) { updatedChild in
             updatedChild.identifier == child.identifier
+                && updatedChild.compositePKParentChildrenSansBelongsToCustomId == newParent.customId
         }
 
         try await mutate(.create(parent))
-        try await mutate(.create(child))
-        try await mutate(.update(child))
-        await waitForExpectations([onUpdate], timeout: 10)
+        try await mutate(.create(newParent))
+        var savedChild = try await mutate(.create(child))
+        savedChild.compositePKParentChildrenSansBelongsToCustomId = newParent.customId
+        savedChild.compositePKParentChildrenSansBelongsToContent = newParent.content
+        try await mutate(.update(savedChild))
+        await fulfillment(of: [onUpdate], timeout: 10)
         subscription.cancel()
     }
 
-    /*
-     - Given: Api category setup with CompositePKModels
-     - When:
-        - Subscribe onCreate events of ChildSansBelongsTo
-        - Create new CompositePKParent instance with API
-        - Create new ChildSansBelongsTo instance with API
-        - Delete newly created ChildSansBelongsTo with API
-     - Then:
-        - the newly created instance is successfully deleted through API. onDelete event is received.
-     */
+    /// Tests that an `onDelete` subscription receives a deleted `ChildSansBelongsTo`.
+    ///
+    /// - Given: The API plugin configured with `CompositePKModels`
+    /// - When:
+    ///    - Subscribe to `onDelete` events of `ChildSansBelongsTo`
+    ///    - Create a `CompositePKParent` and a child of it, then delete the child
+    /// - Then:
+    ///    - The child's event arrives
+    ///
     func testSubscribeChildSansBelongsToOnDelete() async throws {
         await setup(withModels: CompositePKModels())
-
-        let parent = CompositePKParent(customId: UUID().uuidString, content: UUID().uuidString)
+        let parent = initParent()
         let child = initChildSansBelongsTo(with: parent)
         let (onDelete, subscription) = try await subscribe(of: ChildSansBelongsTo.self, type: .onDelete) { deletedChild in
             deletedChild.identifier == child.identifier
         }
 
         try await mutate(.create(parent))
-        try await mutate(.create(child))
-        try await mutate(.delete(child))
-        await waitForExpectations([onDelete], timeout: 10)
+        let savedChild = try await mutate(.create(child))
+        try await mutate(.delete(savedChild))
+        await fulfillment(of: [onDelete], timeout: 10)
         subscription.cancel()
     }
 }
