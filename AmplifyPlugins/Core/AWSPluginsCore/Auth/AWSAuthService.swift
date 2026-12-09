@@ -5,26 +5,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
-import AWSClientRuntime
+import Foundation
 
-public class AWSAuthService: AWSAuthServiceBehavior {
+/// - Note: `@unchecked Sendable` rather than `final`: the class has no stored state, so it is
+///   genuinely safe to share, and leaving it open avoids a source-breaking change for anyone who
+///   subclassed it.
+public class AWSAuthService: AWSAuthServiceBehavior, @unchecked Sendable {
 
     public init() {}
 
-    public func getCredentialsProvider() -> CredentialsProvider {
-        return AmplifyAWSCredentialsProvider()
-    }
-
     /// Retrieves the identity identifier for this authentication session from Cognito.
+    ///
+    /// Throws the session's own `AuthError` when it has no identity ID, or `AuthError.invalidState` /
+    /// `AuthError.configuration` when the session cannot vend one at all.
     public func getIdentityID() async throws -> String {
         let session = try await Amplify.Auth.fetchAuthSession()
-        guard let identityID = (session as? AuthCognitoIdentityProvider)?.getIdentityId() else {
-            let error = AuthError.unknown(" Did not receive a valid response from fetchAuthSession for identityId.")
-            throw error
-        }
-        return try identityID.get()
+        return try session.resolveIdentityID()
     }
 
     // This algorithm was heavily based on the implementation here:
@@ -49,8 +46,12 @@ public class AWSAuthService: AWSAuthServiceBehavior {
 
         guard let claimsData = encodedData else {
             return .failure(
-                .validation("", "Cannot get claims in `Data` form. Token is not valid base64 encoded string.",
-                            "", nil))
+                .validation(
+                    "",
+                    "Cannot get claims in `Data` form. Token is not valid base64 encoded string.",
+                    "",
+                    nil
+                ))
         }
 
         let jsonObject: Any?
@@ -58,42 +59,32 @@ public class AWSAuthService: AWSAuthServiceBehavior {
             jsonObject = try JSONSerialization.jsonObject(with: claimsData, options: [])
         } catch {
             return .failure(
-                .validation("", "Cannot get claims in `Data` form. Token is not valid JSON string.",
-                            "", error))
+                .validation(
+                    "",
+                    "Cannot get claims in `Data` form. Token is not valid JSON string.",
+                    "",
+                    error
+                ))
         }
 
         guard let convertedDictionary = jsonObject as? [String: AnyObject] else {
             return .failure(
-                .validation("", "Cannot get claims in `Data` form. Unable to convert to [String: AnyObject].",
-                            "", nil))
+                .validation(
+                    "",
+                    "Cannot get claims in `Data` form. Unable to convert to [String: AnyObject].",
+                    "",
+                    nil
+                ))
         }
         return .success(convertedDictionary)
     }
-    
+
     /// Retrieves the Cognito token from the AuthCognitoTokensProvider
+    ///
+    /// Throws the session's own `AuthError` when it has no tokens, or `AuthError.invalidState` /
+    /// `AuthError.configuration` when the session cannot vend them at all.
     public func getUserPoolAccessToken() async throws -> String {
         let authSession = try await Amplify.Auth.fetchAuthSession()
-        guard let tokenResult = getTokenString(from: authSession) else {
-            let error = AuthError.unknown("Did not receive a valid response from fetchAuthSession for get token.")
-            throw error
-        }
-        switch tokenResult {
-        case .success(let token):
-            return token
-        case .failure(let error):
-            throw error
-        }
-    }
-
-    private func getTokenString(from authSession: AuthSession) -> Result<String, AuthError>? {
-        if let result = (authSession as? AuthCognitoTokensProvider)?.getCognitoTokens() {
-            switch result {
-            case .success(let tokens):
-                return .success(tokens.accessToken)
-            case .failure(let error):
-                return .failure(error)
-            }
-        }
-        return nil
+        return try authSession.resolveCognitoTokens().accessToken
     }
 }

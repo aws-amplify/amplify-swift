@@ -8,8 +8,10 @@
 import Foundation
 @testable import Amplify
 @testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
-class MockHostedUISession: HostedUISessionBehavior {
+// `@unchecked Sendable`: `HostedUISessionBehavior` is `Sendable` now. Test double with `let` state.
+final class MockHostedUISession: HostedUISessionBehavior, @unchecked Sendable {
 
     let result: Result<[URLQueryItem], HostedUIError>
 
@@ -17,12 +19,13 @@ class MockHostedUISession: HostedUISessionBehavior {
         self.result = result
     }
 
-    func showHostedUI(url: URL,
-                      callbackScheme: String,
-                      inPrivate: Bool,
-                      presentationAnchor: AuthUIPresentationAnchor?,
-                      callback: @escaping (Result<[URLQueryItem], HostedUIError>) -> Void) {
-        callback(result)
+    func showHostedUI(
+        url: URL,
+        callbackScheme: String,
+        inPrivate: Bool,
+        presentationAnchor: AuthUIPresentationAnchor?
+    ) async throws -> [URLQueryItem] {
+        return try result.get()
     }
 
 }

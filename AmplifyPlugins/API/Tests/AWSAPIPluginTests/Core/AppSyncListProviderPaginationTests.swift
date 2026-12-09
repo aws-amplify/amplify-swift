@@ -6,10 +6,11 @@
 //
 
 import XCTest
-@testable import AWSPluginsCore
-@testable import Amplify
+@testable @preconcurrency import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSAPIPlugin
+@testable import AWSPluginsCore
+@testable import AWSPluginsCore
 
 extension AppSyncListProviderTests {
 
@@ -32,11 +33,14 @@ extension AppSyncListProviderTests {
         }
         XCTAssertFalse(provider.hasNextPage())
     }
-    
+
     func testNotLoadedStateHasNextPageFalse() {
-        let modelMetadata = AppSyncListDecoder.Metadata(appSyncAssociatedIdentifiers: ["postId"],
-                                                        appSyncAssociatedFields: ["post"],
-                                                        apiName: "apiName")
+        let modelMetadata = AppSyncListDecoder.Metadata(
+            appSyncAssociatedIdentifiers: ["postId"],
+            appSyncAssociatedFields: ["post"],
+            apiName: "apiName",
+            authMode: nil
+        )
         let provider = AppSyncListProvider<Comment4>(metadata: modelMetadata)
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
@@ -49,11 +53,12 @@ extension AppSyncListProviderTests {
         Amplify.Logging.logLevel = .verbose
         mockAPIPlugin.responders[.queryRequestResponse] =
             QueryRequestResponder<List<Comment4>> { _ in
-                let nextPage = List(elements: [Comment4(content: "content"),
-                                               Comment4(content: "content"),
-                                               Comment4(content: "content")])
-                let event: GraphQLOperation<List<Comment4>>.OperationResult = .success(.success(nextPage))
-                return event
+                let nextPage = List(elements: [
+                    Comment4(content: "content"),
+                    Comment4(content: "content"),
+                    Comment4(content: "content")
+                ])
+                return .success(nextPage)
         }
         let elements = [Comment4(content: "content")]
         let provider = AppSyncListProvider(elements: elements, nextToken: "nextToken")
@@ -84,10 +89,8 @@ extension AppSyncListProviderTests {
     }
 
     func testLoadedStateGetNextPageFailure_APIError() async {
-        mockAPIPlugin.responders[.queryRequestResponse] =
-            QueryRequestResponder<List<Comment4>> { _ in
-                let event: GraphQLOperation<List<Comment4>>.OperationResult = .failure(APIError.unknown("", "", nil))
-                return event
+        mockAPIPlugin.responders[.queryRequestResponse] = QueryRequestResponder<List<Comment4>> { _ in
+                throw APIError.unknown("", "", nil)
         }
         let elements = [Comment4(content: "content")]
         let provider = AppSyncListProvider(elements: elements, nextToken: "nextToken")
@@ -96,7 +99,7 @@ extension AppSyncListProviderTests {
             XCTFail("Should be loaded")
             return
         }
-        
+
         do {
             _ = try await provider.getNextPage()
             XCTFail("Should have failed")
@@ -109,18 +112,20 @@ extension AppSyncListProviderTests {
 
     func testLoadedStateGetNextPageFailure_GraphQLErrorResponse() async {
         mockAPIPlugin.responders[.queryRequestResponse] =
-            QueryRequestResponder<List<Comment4>> { _ in
-                let event: GraphQLOperation<List<Comment4>>.OperationResult = .success(
-                    .failure(GraphQLResponseError.error([GraphQLError]())))
-                return event
+            QueryRequestResponder<List<Comment4>> { request in
+                XCTAssertEqual(request.apiName, "apiName")
+                XCTAssertEqual(request.authMode as? AWSAuthorizationType, .amazonCognitoUserPools)
+
+                return .failure(GraphQLResponseError.error([GraphQLError]()))
         }
+
         let elements = [Comment4(content: "content")]
-        let provider = AppSyncListProvider(elements: elements, nextToken: "nextToken")
+        let provider = AppSyncListProvider(elements: elements, nextToken: "nextToken", apiName: "apiName", authMode: .amazonCognitoUserPools)
         guard case .loaded = provider.loadedState else {
             XCTFail("Should be loaded")
             return
         }
-        
+
         do {
             _ = try await provider.getNextPage()
             XCTFail("Should have failed")
@@ -134,11 +139,14 @@ extension AppSyncListProviderTests {
             XCTFail("Unexpected error type \(error)")
         }
     }
-    
+
     func testNotLoadedStateGetNextPageFailure() async {
-        let modelMetadata = AppSyncListDecoder.Metadata(appSyncAssociatedIdentifiers: ["postId"],
-                                                        appSyncAssociatedFields: ["post"],
-                                                        apiName: "apiName")
+        let modelMetadata = AppSyncListDecoder.Metadata(
+            appSyncAssociatedIdentifiers: ["postId"],
+            appSyncAssociatedFields: ["post"],
+            apiName: "apiName",
+            authMode: nil
+        )
         let provider = AppSyncListProvider<Comment4>(metadata: modelMetadata)
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")

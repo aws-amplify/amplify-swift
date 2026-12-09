@@ -4,10 +4,11 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-import Foundation
-import Amplify
 
-protocol AuthDeleteUserTask: AmplifyAuthTask where Request == Void, Success == Void, Failure == AuthError { }
+import Amplify
+import Foundation
+
+protocol AuthDeleteUserTask: AmplifyAuthTask where Request == Never, Success == Void, Failure == AuthError { }
 
 public extension HubPayload.EventName.Auth {
 

@@ -9,8 +9,11 @@ import XCTest
 @testable import AWSCognitoAuthPlugin
 
 import AWSCognitoIdentityProvider
+@testable import InternalAWSCognitoAuth
 
-class InitiatingAuthTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class InitiatingAuthTests: XCTestCase, @unchecked Sendable {
     var resolver: AnyResolver<SRPSignInState> {
         SRPSignInState.Resolver().logging().eraseToAnyResolver()
     }

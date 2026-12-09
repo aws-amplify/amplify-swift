@@ -6,9 +6,13 @@
 //
 
 import XCTest
-@testable import AWSAPIPlugin
 @testable import Amplify
+@testable import AWSAPIPlugin
+#if os(watchOS)
+@testable import APIWatchApp
+#else
 @testable import APIHostApp
+#endif
 
 /*
  ```
@@ -35,7 +39,9 @@ import XCTest
  }
  ```
  */
-class GraphQLConnectionScenario6Tests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLConnectionScenario6Tests: XCTestCase, @unchecked Sendable {
 
     override func setUp() {
         do {
@@ -60,11 +66,13 @@ class GraphQLConnectionScenario6Tests: XCTestCase {
     }
 
     func testGetBlogThenFetchPostsThenFetchComments() async throws {
-        guard let blog = try await createBlog(name: "name"),
-              let post1 = try await createPost(title: "title", blog: blog),
+        let commentContent = "content".withUUID
+        guard let blog = try await createBlog(name: "name".withUUID),
+              let post1 = try await createPost(title: "title".withUUID, blog: blog),
               try await createPost(title: "title", blog: blog) != nil,
-              let comment1post1 = try await createComment(post: post1, content: "content"),
-              let comment2post1 = try await createComment(post: post1, content: "content") else {
+              let comment1post1 = try await createComment(post: post1, content: commentContent),
+              let comment2post1 = try await createComment(post: post1, content: commentContent)
+        else {
             XCTFail("Could not create blog, posts, and comments")
             return
         }
@@ -89,11 +97,11 @@ class GraphQLConnectionScenario6Tests: XCTestCase {
             fetchPostCompleted.fulfill()
         case .failure(let response): XCTFail("Failed with: \(response)")
         }
-        wait(for: [getBlogCompleted, fetchPostCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [getBlogCompleted, fetchPostCompleted], timeout: TestCommonConstants.networkTimeout)
 
         let allPosts = try await getAll(list: resultPosts)
         XCTAssertEqual(allPosts.count, 2)
-        guard let fetchedPost = allPosts.first(where: { (post) -> Bool in
+        guard let fetchedPost = allPosts.first(where: { post -> Bool in
             post.id == post1.id
         }), let comments = fetchedPost.comments else {
             XCTFail("Could not set up - failed to get a post and its comments")
@@ -105,28 +113,29 @@ class GraphQLConnectionScenario6Tests: XCTestCase {
         try await comments.fetch()
         resultComments = comments
         fetchCommentsCompleted.fulfill()
-        wait(for: [fetchCommentsCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [fetchCommentsCompleted], timeout: TestCommonConstants.networkTimeout)
         let allComments = try await getAll(list: resultComments)
         XCTAssertEqual(allComments.count, 2)
-        XCTAssertTrue(allComments.contains(where: { (comment) -> Bool in
+        XCTAssertTrue(allComments.contains(where: { comment -> Bool in
             comment.id == comment1post1.id
         }))
-        XCTAssertTrue(allComments.contains(where: { (comment) -> Bool in
+        XCTAssertTrue(allComments.contains(where: { comment -> Bool in
             comment.id == comment2post1.id
         }))
     }
 
     func getAll<M>(list: List<M>?) async throws -> [M] {
-        guard var list = list else {
+        guard var list else {
             return []
         }
         var results = [M]()
+        results.append(contentsOf: list.elements)
         while list.hasNextPage() {
             let nextList = try await list.getNextPage()
             list = nextList
             results.append(contentsOf: nextList.elements)
         }
-        return list.elements
+        return results
     }
 
     func createBlog(id: String = UUID().uuidString, name: String) async throws -> Blog6? {

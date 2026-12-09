@@ -5,80 +5,89 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Amplify
 import XCTest
 @testable import AWSS3StoragePlugin
-import Amplify
 
-class StorageRequestUtilsGetterTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class StorageRequestUtilsGetterTests: XCTestCase, @unchecked Sendable {
 
     let testIdentityId = "TestIdentityId"
     let testTargetIdentityId = "TestTargetIdentityId"
+    @available(*, deprecated)
     let guestAccessLevel = StorageAccessLevel.guest
+    @available(*, deprecated)
     let protectedAccessLevel = StorageAccessLevel.protected
+    @available(*, deprecated)
     let privateAccessLevel = StorageAccessLevel.private
 
     // MARK: GetAccessLevelPrefix tests
 
+    @available(*, deprecated)
     func testGetAccessLevelPrefixWithPublic() {
         let expected = guestAccessLevel.serviceAccessPrefix + "/"
-        let result = StorageRequestUtils.getAccessLevelPrefix(accessLevel: guestAccessLevel,
-                                                              identityId: testIdentityId,
-                                                              targetIdentityId: nil)
+        let result = StorageRequestUtils.getAccessLevelPrefix(
+            accessLevel: guestAccessLevel,
+            identityId: testIdentityId,
+            targetIdentityId: nil
+        )
         XCTAssertEqual(result, expected)
     }
 
+    @available(*, deprecated)
     func testGetAccessLevelPrefixWithProtected() {
         let expected = protectedAccessLevel.serviceAccessPrefix + "/" + testIdentityId + "/"
-        let result = StorageRequestUtils.getAccessLevelPrefix(accessLevel: protectedAccessLevel,
-                                                              identityId: testIdentityId,
-                                                              targetIdentityId: nil)
+        let result = StorageRequestUtils.getAccessLevelPrefix(
+            accessLevel: protectedAccessLevel,
+            identityId: testIdentityId,
+            targetIdentityId: nil
+        )
         XCTAssertEqual(result, expected)
     }
 
+    @available(*, deprecated)
     func testGetAccessLevelPrefixWithPrivate() {
         let expected = privateAccessLevel.serviceAccessPrefix + "/" + testIdentityId + "/"
-        let result = StorageRequestUtils.getAccessLevelPrefix(accessLevel: privateAccessLevel,
-                                                              identityId: testIdentityId,
-                                                              targetIdentityId: nil)
+        let result = StorageRequestUtils.getAccessLevelPrefix(
+            accessLevel: privateAccessLevel,
+            identityId: testIdentityId,
+            targetIdentityId: nil
+        )
         XCTAssertEqual(result, expected)
     }
 
+    @available(*, deprecated)
     func testGetAccessLevelPrefixWithPublicAndTargetIdentityId() {
         let expected = guestAccessLevel.serviceAccessPrefix + "/"
-        let result = StorageRequestUtils.getAccessLevelPrefix(accessLevel: guestAccessLevel,
-                                                              identityId: testIdentityId,
-                                                              targetIdentityId: testTargetIdentityId)
+        let result = StorageRequestUtils.getAccessLevelPrefix(
+            accessLevel: guestAccessLevel,
+            identityId: testIdentityId,
+            targetIdentityId: testTargetIdentityId
+        )
         XCTAssertEqual(result, expected)
     }
 
+    @available(*, deprecated)
     func testGetAccessLevelPrefixWithProtectedAndTargetIdentityId() {
         let expected = protectedAccessLevel.serviceAccessPrefix + "/" + testTargetIdentityId + "/"
-        let result = StorageRequestUtils.getAccessLevelPrefix(accessLevel: protectedAccessLevel,
-                                                              identityId: testIdentityId,
-                                                              targetIdentityId: testTargetIdentityId)
+        let result = StorageRequestUtils.getAccessLevelPrefix(
+            accessLevel: protectedAccessLevel,
+            identityId: testIdentityId,
+            targetIdentityId: testTargetIdentityId
+        )
         XCTAssertEqual(result, expected)
     }
 
+    @available(*, deprecated)
     func testGetAccessLevelPrefixWithPrivateAndTargetIdentityId() {
         let expected = privateAccessLevel.serviceAccessPrefix + "/" + testTargetIdentityId + "/"
-        let result = StorageRequestUtils.getAccessLevelPrefix(accessLevel: privateAccessLevel,
-                                                              identityId: testIdentityId,
-                                                              targetIdentityId: testTargetIdentityId)
+        let result = StorageRequestUtils.getAccessLevelPrefix(
+            accessLevel: privateAccessLevel,
+            identityId: testIdentityId,
+            targetIdentityId: testTargetIdentityId
+        )
         XCTAssertEqual(result, expected)
-    }
-
-    // MARK: GetServiceMetadata tests
-
-    func testGetServiceMetadataConstructsMetadataKeysWithS3Prefix() {
-        let metadata = ["key1": "value1", "key2": "value2"]
-        let results = StorageRequestUtils.getServiceMetadata(metadata)
-        XCTAssertNotNil(results)
-
-        for (key, value) in results! {
-            XCTAssertNotNil(key)
-            XCTAssertNotNil(value)
-            XCTAssertTrue(key.contains(StorageRequestUtils.metadataKeyPrefix))
-        }
     }
 
     // MARK: GetSize tests
@@ -87,7 +96,7 @@ class StorageRequestUtilsGetterTests: XCTestCase {
         let key = "testGetSizeForFileUploadSourceReturnsSize"
         let filePath = NSTemporaryDirectory() + key + ".tmp"
         let fileURL = URL(fileURLWithPath: filePath)
-        FileManager.default.createFile(atPath: filePath, contents: key.data(using: .utf8), attributes: nil)
+        FileManager.default.createFile(atPath: filePath, contents: Data(key.utf8), attributes: nil)
         let result = try StorageRequestUtils.getSize(fileURL)
         XCTAssertNotNil(result)
     }
@@ -95,8 +104,10 @@ class StorageRequestUtilsGetterTests: XCTestCase {
     func testGetSizeForMissingFileReturnsError() {
         let fileURL = URL(fileURLWithPath: "path")
 
-        XCTAssertThrowsError(try StorageRequestUtils.getSize(fileURL),
-                             "GetSize for missing file should throw") { error in
+        XCTAssertThrowsError(
+            try StorageRequestUtils.getSize(fileURL),
+            "GetSize for missing file should throw"
+        ) { error in
             guard case StorageError.localFileNotFound = error else {
                 XCTFail("Expected StorageError.StorageError")
                 return

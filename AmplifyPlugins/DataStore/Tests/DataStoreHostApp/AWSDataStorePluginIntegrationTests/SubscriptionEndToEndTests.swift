@@ -5,15 +5,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
-
 import AWSPluginsCore
+import Combine
+import XCTest
 
 @testable import Amplify
 @testable import AWSDataStorePlugin
+#if !os(watchOS)
 @testable import DataStoreHostApp
+#endif
 
-class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase, @unchecked Sendable {
 
     struct TestModelRegistration: AmplifyModelRegistration {
         func registerModels(registry: ModelRegistry.Type) {
@@ -31,7 +35,7 @@ class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
     ///    - I receive subscriptions from other systems for syncable models
     func testSubscribeReceivesCreateMutateDelete() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
 
         // Filter all events to ensure they have this ID. This prevents us from overfulfilling on
         // unrelated subscriptions
@@ -40,39 +44,33 @@ class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
         let originalContent = "Original content from SubscriptionTests at \(Date())"
         let updatedContent = "UPDATED CONTENT from SubscriptionTests at \(Date())"
 
-        let createReceived = asyncExpectation(description: "createReceived")
-        let updateReceived = asyncExpectation(description: "updateReceived")
-        let deleteReceived = asyncExpectation(description: "deleteReceived")
+        let createReceived = expectation(description: "createReceived")
+        let updateReceived = expectation(description: "updateReceived")
+        let deleteReceived = expectation(description: "deleteReceived")
 
-        var hubListener = Amplify.Hub.listen(to: .dataStore,
-                                             eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
-            guard let mutationEvent = payload.data as? MutationEvent else {
-                XCTFail("Can't cast payload as mutation event")
-                return
+        var cancellables = Set<AnyCancellable>()
+        Amplify.Hub.publisher(for: .dataStore)
+            .filter { $0.eventName == HubPayload.EventName.DataStore.syncReceived }
+            .compactMap { $0.data as? MutationEvent }
+            .filter { $0.modelId == id }
+            .map(\.mutationType)
+            .sink {
+                switch $0 {
+                case GraphQLMutationType.create.rawValue:
+                    createReceived.fulfill()
+                case GraphQLMutationType.update.rawValue:
+                    updateReceived.fulfill()
+                case GraphQLMutationType.delete.rawValue:
+                    deleteReceived.fulfill()
+                default:
+                    break
+                }
             }
-            guard mutationEvent.modelId == id else {
-                print("Received unrelated mutation, skipping \(mutationEvent)")
-                return
-            }
-            switch mutationEvent.mutationType {
-            case GraphQLMutationType.create.rawValue:
-                Task { await createReceived.fulfill() }
-            case GraphQLMutationType.update.rawValue:
-                Task { await updateReceived.fulfill() }
-            case GraphQLMutationType.delete.rawValue:
-                Task { await deleteReceived.fulfill() }
-            default:
-                break
-            }
-        }
-        guard try await HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
-            XCTFail("Listener not registered for hub")
-            return
-        }
+            .store(in: &cancellables)
 
         // Act: send create mutation
         try await sendCreateRequest(withId: id, content: originalContent)
-        await waitForExpectations([createReceived], timeout: networkTimeout)
+        await fulfillment(of: [createReceived], timeout: 10)
         // Assert
         let createSyncData = await getMutationSync(forPostWithId: id)
         XCTAssertNotNil(createSyncData)
@@ -81,10 +79,10 @@ class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
         XCTAssertEqual(createdPost?.content, originalContent)
         XCTAssertEqual(createSyncData?.syncMetadata.version, 1)
         XCTAssertEqual(createSyncData?.syncMetadata.deleted, false)
-        
+
         // Act: send update mutation
         try await sendUpdateRequest(forId: id, content: updatedContent, version: 1)
-        await waitForExpectations([updateReceived], timeout: networkTimeout)
+        await fulfillment(of: [updateReceived], timeout: 10)
         // Assert
         let updateSyncData = await getMutationSync(forPostWithId: id)
         XCTAssertNotNil(updateSyncData)
@@ -93,10 +91,10 @@ class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
         XCTAssertEqual(updatedPost?.content, updatedContent)
         XCTAssertEqual(updateSyncData?.syncMetadata.version, 2)
         XCTAssertEqual(updateSyncData?.syncMetadata.deleted, false)
-        
+
         // Act: send delete mutation
         try await sendDeleteRequest(forId: id, version: 2)
-        await waitForExpectations([deleteReceived], timeout: networkTimeout)
+        await fulfillment(of: [deleteReceived], timeout: 10)
         // Assert
         let deleteSyncData = await getMutationSync(forPostWithId: id)
         XCTAssertNil(deleteSyncData)
@@ -104,7 +102,7 @@ class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
 
     // MARK: - Utilities
 
-    func sendCreateRequest(withId id: Model.Identifier, content: String) async throws {
+    func sendCreateRequest(withId id: String, content: String) async throws {
         // Note: The hand-written documents must include the sync/conflict resolution fields in order for the
         // subscription to get them
         let document = """
@@ -112,7 +110,8 @@ class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
         title updatedAt __typename _version _deleted _lastChangedAt } }
         """
 
-        let input: [String: Any] = ["input":
+        let input: [String: Any] = [
+            "input":
             [
                 "id": id,
                 "title": Optional("This is a new post I created"),
@@ -124,10 +123,12 @@ class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
             ]
         ]
 
-        let request = GraphQLRequest(document: document,
-                                     variables: input,
-                                     responseType: Post.self,
-                                     decodePath: "createPost")
+        let request = GraphQLRequest(
+            document: document,
+            variables: input,
+            responseType: Post.self,
+            decodePath: "createPost"
+        )
 
         let graphQLResult = try await Amplify.API.mutate(request: request)
         switch graphQLResult {
@@ -146,7 +147,8 @@ class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
         title updatedAt __typename _version _deleted _lastChangedAt } }
         """
 
-        let input: [String: Any] = ["input":
+        let input: [String: Any] = [
+            "input":
             [
                 "id": id,
                 "content": content,
@@ -154,10 +156,12 @@ class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
             ]
         ]
 
-        let request = GraphQLRequest(document: document,
-                                     variables: input,
-                                     responseType: Post.self,
-                                     decodePath: "updatePost")
+        let request = GraphQLRequest(
+            document: document,
+            variables: input,
+            responseType: Post.self,
+            decodePath: "updatePost"
+        )
 
         let graphQLResult = try await Amplify.API.mutate(request: request)
         switch graphQLResult {
@@ -176,17 +180,20 @@ class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
         title updatedAt __typename _version _deleted _lastChangedAt } }
         """
 
-        let input: [String: Any] = ["input":
+        let input: [String: Any] = [
+            "input":
             [
                 "id": id,
                 "_version": version
             ]
         ]
 
-        let request = GraphQLRequest(document: document,
-                                     variables: input,
-                                     responseType: Post.self,
-                                     decodePath: "deletePost")
+        let request = GraphQLRequest(
+            document: document,
+            variables: input,
+            responseType: Post.self,
+            decodePath: "deletePost"
+        )
 
         let graphQLResult = try await Amplify.API.mutate(request: request)
         switch graphQLResult {
@@ -199,19 +206,19 @@ class SubscriptionEndToEndTests: SyncEngineIntegrationTestBase {
 
     func getMutationSync(forPostWithId id: String) async -> MutationSync<AnyModel>? {
         let queryComplete = expectation(description: "Query completed")
-        var postFromQuery: Post?
+        let postFromQuery = AtomicValue<Post?>(initialValue: nil)
         storageAdapter.query(Post.self, predicate: Post.keys.id == id) { result in
             switch result {
             case .failure(let error):
                 XCTFail(String(describing: error))
             case .success(let posts):
                 // swiftlint:disable:next force_try
-                postFromQuery = try! posts.unique()
+                postFromQuery.set(try! posts.unique())
             }
             queryComplete.fulfill()
         }
-        await waitForExpectations(timeout: networkTimeout)
-        guard let post = postFromQuery else {
+        await fulfillment(of: [queryComplete], timeout: networkTimeout)
+        guard let post = postFromQuery.get() else {
             return nil
         }
 

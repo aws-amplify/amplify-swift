@@ -5,13 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import AWSCognitoIdentityProvider
 import AWSPluginsCore
 import ClientRuntime
-import AWSCognitoIdentityProvider
+import Foundation
+import InternalAWSCognitoAuth
 
-class AWSAuthRememberDeviceTask: AuthRememberDeviceTask {
+/// - Note: `final` and `@unchecked Sendable`: the task is constructed, run once, and discarded.
+final class AWSAuthRememberDeviceTask: AuthRememberDeviceTask, DefaultLogger, @unchecked Sendable {
 
     private let request: AuthRememberDeviceRequest
     private let authStateMachine: AuthStateMachine
@@ -22,9 +24,11 @@ class AWSAuthRememberDeviceTask: AuthRememberDeviceTask {
         HubPayload.EventName.Auth.rememberDeviceAPI
     }
 
-    init(_ request: AuthRememberDeviceRequest,
-         authStateMachine: AuthStateMachine,
-         environment: AuthEnvironment) {
+    init(
+        _ request: AuthRememberDeviceRequest,
+        authStateMachine: AuthStateMachine,
+        environment: AuthEnvironment
+    ) {
         self.request = request
         self.authStateMachine = authStateMachine
         self.environment = environment
@@ -37,22 +41,19 @@ class AWSAuthRememberDeviceTask: AuthRememberDeviceTask {
             let accessToken = try await taskHelper.getAccessToken()
             let username = try await getCurrentUsername()
             try await rememberDevice(with: accessToken, username: username)
-        } catch let error as UpdateDeviceStatusOutputError {
-            throw error.authError
-        } catch let error as SdkError<UpdateDeviceStatusOutputError> {
-            throw error.authError
-        } catch let error as AuthError {
-            throw error
-        } catch let error {
+        } catch {
+            if let authError = AuthError(converting: error) {
+                throw authError
+            }
             throw AuthError.unknown("Unable to execute auth task", error)
         }
     }
 
     func getCurrentUsername() async throws -> String {
         let authState = await authStateMachine.currentState
-        if case .configured(let authenticationState, _) = authState,
+        if case .configured(let authenticationState, _, _) = authState,
            case .signedIn(let signInData) = authenticationState {
-           return signInData.username
+           return signInData.inputUsername ?? signInData.username
         }
         throw AuthError.unknown("Unable to get username for the signedIn user")
     }
@@ -61,11 +62,14 @@ class AWSAuthRememberDeviceTask: AuthRememberDeviceTask {
         let userPoolService = try environment.cognitoUserPoolFactory()
         let deviceMetadata = await DeviceMetadataHelper.getDeviceMetadata(
             for: username,
-            with: environment)
+            with: environment
+        )
         if case .metadata(let data) = deviceMetadata {
-            let input = UpdateDeviceStatusInput(accessToken: accessToken,
-                                                deviceKey: data.deviceKey,
-                                                deviceRememberedStatus: .remembered)
+            let input = UpdateDeviceStatusInput(
+                accessToken: accessToken,
+                deviceKey: data.deviceKey,
+                deviceRememberedStatus: .remembered
+            )
             _ = try await userPoolService.updateDeviceStatus(input: input)
         } else {
             throw AuthError.unknown("Unable to get device metadata")

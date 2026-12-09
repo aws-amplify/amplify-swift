@@ -5,15 +5,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import Foundation
 
 extension StorageRequestUtils {
     // MARK: Getter methods
 
-    static func getAccessLevelPrefix(accessLevel: StorageAccessLevel,
-                                     identityId: String,
-                                     targetIdentityId: String?) -> String {
+    @available(*, deprecated, message: "Use `path` in Storage API instead of `Options`")
+    static func getAccessLevelPrefix(
+        accessLevel: StorageAccessLevel,
+        identityId: String,
+        targetIdentityId: String?
+    ) -> String {
 
         let targetIdentityId = targetIdentityId ?? identityId
 
@@ -23,19 +26,6 @@ extension StorageRequestUtils {
         }
 
         return accessLevel.serviceAccessPrefix + "/"
-    }
-
-    static func getServiceMetadata(_ metadata: [String: String]?) -> [String: String]? {
-        guard let metadata = metadata else {
-            return nil
-        }
-        var serviceMetadata: [String: String] = [:]
-        for (key, value) in metadata {
-            let serviceKey = metadataKeyPrefix + key
-            serviceMetadata[serviceKey] = value
-        }
-
-        return serviceMetadata
     }
 
     static func getSize(_ file: URL) throws -> UInt64 {
@@ -56,9 +46,9 @@ extension StorageRequestUtils {
     }
 }
 
-extension StorageAccessLevel {
+public extension StorageAccessLevel {
     /// Service Access Prefix.
-    public var serviceAccessPrefix: String {
+    var serviceAccessPrefix: String {
         switch self {
         case .guest:
             return "public"

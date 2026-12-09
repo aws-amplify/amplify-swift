@@ -1,0 +1,54 @@
+{
+  "comment": "U-REQ-TS, the plugin's MFA-required backend (AWSCognitoAuthPluginMFARequiredIntegrationTests): as U-DEF, but MFA required with TOTP and SMS, and no custom auth. Both app clients also allow choice-based sign-in (USER_AUTH), with the password as the only first factor, for the USER_AUTH sign-in that must set MFA up (RequiredMFATests), which skips on an app client that refuses USER_AUTH. `ci` is `client` without USER_PASSWORD_AUTH, as the plugin's CI backend has it (plugin-configs.py --ci-shape), but with USER_AUTH, which that backend is not known to allow: for this pool, --ci-shape mirrors the client's own CI pool made from this template (ccit-ci-mfa-req-totp-sms, which CI's overlay puts in the plugin backend's place), no longer the plugin's backend.",
+  "userPool": {
+    "UserPoolTier": "ESSENTIALS",
+    "DeletionProtection": "INACTIVE",
+    "Policies": {
+      "PasswordPolicy": {
+        "MinimumLength": 10,
+        "RequireUppercase": true,
+        "RequireLowercase": false,
+        "RequireNumbers": true,
+        "RequireSymbols": true,
+        "TemporaryPasswordValidityDays": 20
+      },
+      "SignInPolicy": { "AllowedFirstAuthFactors": ["PASSWORD"] }
+    },
+    "UsernameConfiguration": { "CaseSensitive": false },
+    "AutoVerifiedAttributes": ["email"],
+    "AccountRecoverySetting": { "RecoveryMechanisms": [{ "Name": "verified_email", "Priority": 1 }] },
+    "UserAttributeUpdateSettings": { "AttributesRequireVerificationBeforeUpdate": [] },
+    "AdminCreateUserConfig": { "AllowAdminCreateUserOnly": false },
+    "DeviceConfiguration": { "ChallengeRequiredOnNewDevice": true, "DeviceOnlyRememberedOnUserPrompt": false },
+    "SmsConfiguration": { "SnsCallerArn": "${SMS_ROLE_ARN}", "ExternalId": "${SMS_EXTERNAL_ID}", "SnsRegion": "${SMS_REGION}" },
+    "LambdaConfig": {
+      "PreSignUp": "${PRE_SIGN_UP_ARN}",
+      "CustomEmailSender": { "LambdaVersion": "V1_0", "LambdaArn": "${CUSTOM_SENDER_ARN}" },
+      "CustomSMSSender": { "LambdaVersion": "V1_0", "LambdaArn": "${CUSTOM_SENDER_ARN}" },
+      "KMSKeyID": "${KMS_KEY_ARN}"
+    }
+  },
+  "mfa": {
+    "MfaConfiguration": "ON",
+    "SoftwareTokenMfaConfiguration": { "Enabled": true },
+    "SmsMfaConfiguration": {
+      "SmsAuthenticationMessage": "Your code is {####}",
+      "SmsConfiguration": { "SnsCallerArn": "${SMS_ROLE_ARN}", "ExternalId": "${SMS_EXTERNAL_ID}", "SnsRegion": "${SMS_REGION}" }
+    }
+  },
+  "appClients": {
+    "client": {
+      "ExplicitAuthFlows": ["ALLOW_USER_SRP_AUTH", "ALLOW_USER_PASSWORD_AUTH", "ALLOW_USER_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"],
+      "EnableTokenRevocation": true,
+      "PreventUserExistenceErrors": "ENABLED"
+    },
+    "ci": {
+      "ExplicitAuthFlows": ["ALLOW_USER_SRP_AUTH", "ALLOW_USER_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"],
+      "EnableTokenRevocation": true,
+      "PreventUserExistenceErrors": "ENABLED"
+    }
+  },
+  "outputs": {
+    "mfa-req-totp-sms": { "client": "client" }
+  }
+}

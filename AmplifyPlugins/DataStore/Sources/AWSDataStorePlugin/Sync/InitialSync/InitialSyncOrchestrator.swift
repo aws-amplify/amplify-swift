@@ -6,31 +6,38 @@
 //
 
 import Amplify
-import AWSPluginsCore
+@preconcurrency import AWSPluginsCore
 import Combine
 import Foundation
 
 protocol InitialSyncOrchestrator {
     var publisher: AnyPublisher<InitialSyncOperationEvent, DataStoreError> { get }
-    func sync(completion: @escaping (Result<Void, DataStoreError>) -> Void)
+    func sync(completion: @escaping @Sendable (Result<Void, DataStoreError>) -> Void)
+    /// Stops syncing before any more results are reconciled or recorded as synced
+    func cancel()
 }
 
 // For testing
-typealias InitialSyncOrchestratorFactory =
-    (DataStoreConfiguration,
-     AuthModeStrategy,
-     APICategoryGraphQLBehaviorExtended?,
-    IncomingEventReconciliationQueue?,
-    StorageEngineAdapter?) -> InitialSyncOrchestrator
+// `@Sendable` because the factory is stored in a `static let` and shared globally.
+typealias InitialSyncOrchestratorFactory = @Sendable
+    (
+        DataStoreConfiguration,
+        AuthModeStrategy,
+        APICategoryGraphQLBehavior?,
+        IncomingEventReconciliationQueue?,
+        StorageEngineAdapter?
+    ) -> InitialSyncOrchestrator
 
-final class AWSInitialSyncOrchestrator: InitialSyncOrchestrator {
+/// - Note: `@unchecked Sendable`: the orchestrator's progress state is updated from its own
+///   serialized sync flow.
+final class AWSInitialSyncOrchestrator: InitialSyncOrchestrator, @unchecked Sendable {
     typealias SyncOperationResult = Result<Void, DataStoreError>
-    typealias SyncOperationResultHandler = (SyncOperationResult) -> Void
+    typealias SyncOperationResultHandler = @Sendable (SyncOperationResult) -> Void
 
     private var initialSyncOperationSinks: [String: AnyCancellable]
 
     private let dataStoreConfiguration: DataStoreConfiguration
-    private weak var api: APICategoryGraphQLBehaviorExtended?
+    private weak var api: APICategoryGraphQLBehavior?
     private weak var reconciliationQueue: IncomingEventReconciliationQueue?
     private weak var storageAdapter: StorageEngineAdapter?
     private let authModeStrategy: AuthModeStrategy
@@ -42,19 +49,23 @@ final class AWSInitialSyncOrchestrator: InitialSyncOrchestrator {
     // Future optimization: can perform sync on each root in parallel, since we know they won't have any
     // interdependencies
     let syncOperationQueue: OperationQueue
-    private let concurrencyQueue = DispatchQueue(label: "com.amazonaws.InitialSyncOrchestrator.concurrencyQueue",
-                                                 target: DispatchQueue.global())
+    private let concurrencyQueue = DispatchQueue(
+        label: "com.amazonaws.InitialSyncOrchestrator.concurrencyQueue",
+        target: DispatchQueue.global()
+    )
 
     private let initialSyncOrchestratorTopic: PassthroughSubject<InitialSyncOperationEvent, DataStoreError>
     var publisher: AnyPublisher<InitialSyncOperationEvent, DataStoreError> {
         return initialSyncOrchestratorTopic.eraseToAnyPublisher()
     }
 
-    init(dataStoreConfiguration: DataStoreConfiguration,
-         authModeStrategy: AuthModeStrategy,
-         api: APICategoryGraphQLBehaviorExtended?,
-         reconciliationQueue: IncomingEventReconciliationQueue?,
-         storageAdapter: StorageEngineAdapter?) {
+    init(
+        dataStoreConfiguration: DataStoreConfiguration,
+        authModeStrategy: AuthModeStrategy,
+        api: APICategoryGraphQLBehavior?,
+        reconciliationQueue: IncomingEventReconciliationQueue?,
+        storageAdapter: StorageEngineAdapter?
+    ) {
         self.initialSyncOperationSinks = [:]
         self.dataStoreConfiguration = dataStoreConfiguration
         self.authModeStrategy = authModeStrategy
@@ -81,10 +92,10 @@ final class AWSInitialSyncOrchestrator: InitialSyncOrchestrator {
 
             self.log.info("Beginning initial sync")
 
-            let syncableModelSchemas = ModelRegistry.modelSchemas.filter { $0.isSyncable }
+            let syncableModelSchemas = ModelRegistry.modelSchemas.filter(\.isSyncable)
             self.enqueueSyncableModels(syncableModelSchemas)
 
-            let modelNames = syncableModelSchemas.map { $0.name }
+            let modelNames = syncableModelSchemas.map(\.name)
             self.dispatchSyncQueriesStarted(for: modelNames)
             if !syncableModelSchemas.hasAssociations() {
                 self.syncOperationQueue.maxConcurrentOperationCount = syncableModelSchemas.count
@@ -102,19 +113,25 @@ final class AWSInitialSyncOrchestrator: InitialSyncOrchestrator {
 
     /// Enqueues sync operations for models and downstream dependencies
     private func enqueueSyncOperation(for modelSchema: ModelSchema) {
-        let initialSyncForModel = InitialSyncOperation(modelSchema: modelSchema,
-                                                       api: api,
-                                                       reconciliationQueue: reconciliationQueue,
-                                                       storageAdapter: storageAdapter,
-                                                       dataStoreConfiguration: dataStoreConfiguration,
-                                                       authModeStrategy: authModeStrategy)
+        let initialSyncForModel = InitialSyncOperation(
+            modelSchema: modelSchema,
+            api: api,
+            reconciliationQueue: reconciliationQueue,
+            storageAdapter: storageAdapter,
+            dataStoreConfiguration: dataStoreConfiguration,
+            authModeStrategy: authModeStrategy
+        )
 
         initialSyncOperationSinks[modelSchema.name] = initialSyncForModel
             .publisher
             .receive(on: concurrencyQueue)
-            .sink(receiveCompletion: { result in self.onReceiveCompletion(modelSchema: modelSchema,
-                                                                          result: result) },
-                  receiveValue: onReceiveValue(_:))
+            .sink(
+                receiveCompletion: { result in self.onReceiveCompletion(
+                    modelSchema: modelSchema,
+                    result: result
+                ) },
+                receiveValue: onReceiveValue(_:)
+            )
 
         syncOperationQueue.addOperation(initialSyncForModel)
     }
@@ -128,8 +145,9 @@ final class AWSInitialSyncOrchestrator: InitialSyncOrchestrator {
             let syncError = DataStoreError.sync(
                 "An error occurred syncing \(modelSchema.name)",
                 "",
-                dataStoreError)
-            self.syncErrors.append(syncError)
+                dataStoreError
+            )
+            syncErrors.append(syncError)
         }
 
         initialSyncOperationSinks.removeValue(forKey: modelSchema.name)
@@ -164,24 +182,48 @@ final class AWSInitialSyncOrchestrator: InitialSyncOrchestrator {
             allMessages.joined(separator: "\n"),
             underlyingError
         )
+
         return .failure(syncError)
     }
 
     private func dispatchSyncQueriesStarted(for modelNames: [String]) {
         let syncQueriesStartedEvent = SyncQueriesStartedEvent(models: modelNames)
-        let syncQueriesStartedEventPayload = HubPayload(eventName: HubPayload.EventName.DataStore.syncQueriesStarted,
-                                                        data: syncQueriesStartedEvent)
+        let syncQueriesStartedEventPayload = HubPayload(
+            eventName: HubPayload.EventName.DataStore.syncQueriesStarted,
+            data: syncQueriesStartedEvent
+        )
         log.verbose("[Lifecycle event 2]: syncQueriesStarted")
         Amplify.Hub.dispatch(to: .dataStore, payload: syncQueriesStartedEventPayload)
     }
 }
 
-extension AWSInitialSyncOrchestrator: DefaultLogger { }
+extension AWSInitialSyncOrchestrator: DefaultLogger {
+    static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.dataStore.displayName, forNamespace: String(describing: self))
+    }
+    var log: Logger {
+        Self.log
+    }
+}
+
+extension AWSInitialSyncOrchestrator {
+    func cancel() {
+        syncOperationQueue.cancelAllOperations()
+        // Operations cancelled before they start never complete, so their sinks would keep this alive
+        concurrencyQueue.async {
+            self.initialSyncOperationSinks = [:]
+        }
+    }
+}
 
 extension AWSInitialSyncOrchestrator: Resettable {
-    func reset() {
+    func reset() async {
         syncOperationQueue.cancelAllOperations()
-        syncOperationQueue.waitUntilAllOperationsAreFinished()
+        await withCheckedContinuation { continuation in
+            syncOperationQueue.addBarrierBlock {
+                continuation.resume()
+            }
+        }
     }
 }
 
@@ -201,13 +243,13 @@ extension AWSInitialSyncOrchestrator {
         return errorTypeValue
     }
 
-    private func isUnauthorizedError(_ error: DataStoreError) -> Bool {
+    func isUnauthorizedError(_ error: DataStoreError) -> Bool {
         guard case let .sync(_, _, underlyingError) = error,
               let datastoreError = underlyingError as? DataStoreError
               else {
             return false
         }
-        
+
         // The following check is to categorize the error as an unauthorized error when the process fails to retrieve
         // the authorization token. This is taken directly from `AuthTokenURLRequestInterceptor`'s error handling path
         // that returns an APIError.operationError with an underlying AuthError.
@@ -238,6 +280,24 @@ extension AWSInitialSyncOrchestrator {
            case .unauthorized = AppSyncErrorType(errorTypeValue) {
             return true
         }
+
+        // Check is API error is of unauthorized type
+        if case let .api(amplifyError, _) = datastoreError,
+            let apiError = amplifyError as? APIError {
+            if case .operationError(let errorDescription, _, _) = apiError,
+               errorDescription.range(
+                   of: "Unauthorized",
+                   options: .caseInsensitive
+               ) != nil {
+                return true
+            }
+
+            if case .httpStatusError(let statusCode, _) = apiError,
+               statusCode == 401 || statusCode == 403 {
+                return true
+            }
+        }
+
         return false
     }
 

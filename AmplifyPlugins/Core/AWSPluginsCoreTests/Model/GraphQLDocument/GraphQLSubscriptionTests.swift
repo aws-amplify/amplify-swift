@@ -12,7 +12,9 @@ import XCTest
 @testable import AWSPluginsCore
 
 // swiftlint:disable type_body_length
-class GraphQLSubscriptionTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLSubscriptionTests: XCTestCase, @unchecked Sendable {
 
     override func setUp() {
         ModelRegistry.register(modelType: Comment.self)
@@ -93,9 +95,11 @@ class GraphQLSubscriptionTests: XCTestCase {
     ///   - check if the generated GraphQL document is a valid subscription
     ///     - it has a list of fields with no nested models
     func testOnCreateGraphQLSubscriptionFromModelWithAssociation() {
-        var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Comment.schema,
-                                                               operationType: .subscription,
-                                                               primaryKeysOnly: true)
+        var documentBuilder = ModelBasedGraphQLDocumentBuilder(
+            modelSchema: Comment.schema,
+            operationType: .subscription,
+            primaryKeysOnly: true
+        )
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .onCreate))
         let document = documentBuilder.build()
         let expectedQueryDocument = """
@@ -118,9 +122,11 @@ class GraphQLSubscriptionTests: XCTestCase {
     }
 
     func testOnCreateGraphQLSubscriptionFromModelWithAssociationWithSyncEnabled() {
-        var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Comment.schema,
-                                                               operationType: .subscription,
-                                                               primaryKeysOnly: true)
+        var documentBuilder = ModelBasedGraphQLDocumentBuilder(
+            modelSchema: Comment.schema,
+            operationType: .subscription,
+            primaryKeysOnly: true
+        )
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .onCreate))
         documentBuilder.add(decorator: ConflictResolutionDecorator(graphQLType: .subscription))
         let document = documentBuilder.build()

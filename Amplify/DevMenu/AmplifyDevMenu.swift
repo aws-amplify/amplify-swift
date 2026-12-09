@@ -5,14 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#if canImport(UIKit)
+#if os(iOS) && !os(visionOS)
 import Foundation
 import SwiftUI
 import UIKit
 
 /// Presents a developer menu using the provided `DevMenuPresentationContextProvider`
 /// upon notification from a `TriggerRecognizer`. Default recognizer is a `LongPressGestureRecognizer`
-public final class AmplifyDevMenu: DevMenuBehavior, TriggerDelegate {
+@MainActor
+public final class AmplifyDevMenu: @preconcurrency DevMenuBehavior, @preconcurrency TriggerDelegate {
 
     weak var devMenuPresentationContextProvider: DevMenuPresentationContextProvider?
     var triggerRecognizer: TriggerRecognizer?
@@ -30,7 +31,8 @@ public final class AmplifyDevMenu: DevMenuBehavior, TriggerDelegate {
 
     public func showMenu() {
         guard let rootViewController =
-            devMenuPresentationContextProvider?.devMenuPresentationContext().rootViewController else {
+            devMenuPresentationContextProvider?.devMenuPresentationContext().rootViewController
+        else {
                 Amplify.Logging.warn(DevMenuStringConstants.logTag +
                     "RootViewController of the UIWindow is nil")
                 return

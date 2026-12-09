@@ -5,8 +5,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-@testable import AWSCognitoAuthPlugin
 import Foundation
+@testable import AWSCognitoAuthPlugin
+import InternalAWSCognitoAuth
 
 extension AuthorizationState: Codable {
 
@@ -52,30 +53,34 @@ extension AuthorizationState: Codable {
             let refreshToken = try cognitoUserPoolTokens.decode(String.self, forKey: .refreshToken)
             let userPoolExpiration = try cognitoUserPoolTokens.decode(Date.self, forKey: .expiration)
 
-            let userPoolTokens = AWSCognitoUserPoolTokens(
+            let userPoolTokens = EngineUserPoolTokens(
                 idToken: accessToken,
                 accessToken: idToken,
                 refreshToken: refreshToken,
-                expiration: userPoolExpiration)
+                expiration: userPoolExpiration
+            )
 
             let accessKeyId = try awsCredentialChildren.decode(String.self, forKey: .accessKeyId)
             let secretAccessKey = try awsCredentialChildren.decode(String.self, forKey: .secretAccessKey)
             let sessionToken = try awsCredentialChildren.decode(String.self, forKey: .sessionToken)
             let expiration = try awsCredentialChildren.decode(Date.self, forKey: .expiration)
 
-            let awsCredentials = AuthAWSCognitoCredentials(
+            let awsCredentials = EngineAWSCredentials(
                 accessKeyId: accessKeyId,
                 secretAccessKey: secretAccessKey,
                 sessionToken: sessionToken,
-                expiration: expiration)
+                expiration: expiration
+            )
 
             self = .sessionEstablished(.userPoolAndIdentityPool(
                 signedInData: .init(
                     signedInDate: Date(),
                     signInMethod: .apiBased(.userSRP),
-                    cognitoUserPoolTokens: userPoolTokens),
+                    cognitoUserPoolTokens: userPoolTokens
+                ),
                 identityID: identityId,
-                credentials: awsCredentials))
+                credentials: awsCredentials
+            ))
 
 
 

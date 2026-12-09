@@ -8,10 +8,12 @@
 import Foundation
 
 /// Convenience typealias defining a closure that can be used to filter Hub messages
-public typealias HubFilter = (HubPayload) -> Bool
+/// - Note: `@Sendable` because filters are evaluated on the Hub's dispatch queue, off the thread
+///   that registered them.
+public typealias HubFilter = @Sendable (HubPayload) -> Bool
 
 /// Convenience filters for common filtering use cases
-public struct HubFilters {
+public enum HubFilters {
 
     /// True if all filters evaluate to true
     public static func all(filters: HubFilter...) -> HubFilter {
@@ -31,8 +33,8 @@ public struct HubFilters {
 
     /// Returns a HubFilter that is `true` if the event's `context` property has a UUID that matches `operation.id`
     /// - Parameter operation: The operation to match
-    public static func forOperation<Request: AmplifyOperationRequest, Success, Failure: AmplifyError>
-        (_ operation: AmplifyOperation<Request, Success, Failure>) -> HubFilter {
+    public static func forOperation<Request: AmplifyOperationRequest>
+        (_ operation: AmplifyOperation<Request, some Any, some AmplifyError>) -> HubFilter {
         let operationId = operation.id
         let filter: HubFilter = { payload in
             guard let context = payload.context as? AmplifyOperationContext<Request> else {

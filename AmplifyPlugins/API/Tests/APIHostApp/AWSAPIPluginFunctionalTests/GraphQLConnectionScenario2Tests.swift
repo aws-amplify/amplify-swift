@@ -6,9 +6,13 @@
 //
 
 import XCTest
-@testable import AWSAPIPlugin
 @testable import Amplify
+@testable import AWSAPIPlugin
+#if os(watchOS)
+@testable import APIWatchApp
+#else
 @testable import APIHostApp
+#endif
 
 /*
  A one-to-one connection where a project has one team,
@@ -28,7 +32,9 @@ import XCTest
  ```
  See https://docs.amplify.aws/cli/graphql-transformer/connection for more details
  */
-class GraphQLConnectionScenario2Tests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLConnectionScenario2Tests: XCTestCase, @unchecked Sendable {
 
     override func setUp() async throws {
         do {
@@ -49,15 +55,17 @@ class GraphQLConnectionScenario2Tests: XCTestCase {
 
     override func tearDown() async throws {
         await Amplify.reset()
+        try await Task.sleep(seconds: 1)
     }
 
     // Create Project2 in different ways, then retrieve it
     // 1. `teamID` and `team`
     // 2. With random `teamID` and `team`
     func testCreateAndGetProject() async throws {
-        guard let team = try await createTeam2(name: "name"),
+        guard let team = try await createTeam2(name: "name".withUUID),
               let project2a = try await createProject2(teamID: team.id, team: team),
-              let project2b = try await createProject2(teamID: team.id, team: team) else {
+              let project2b = try await createProject2(teamID: team.id, team: team)
+        else {
             XCTFail("Could not create team and a project")
             return
         }
@@ -88,8 +96,9 @@ class GraphQLConnectionScenario2Tests: XCTestCase {
     }
 
     func testUpdateProjectWithAnotherTeam() async throws {
-        guard let team = try await createTeam2(name: "name"),
-              var project2 = try await createProject2(teamID: team.id, team: team) else {
+        guard let team = try await createTeam2(name: "name".withUUID),
+              var project2 = try await createProject2(teamID: team.id, team: team)
+        else {
             XCTFail("Could not create team and a project")
             return
         }
@@ -108,10 +117,11 @@ class GraphQLConnectionScenario2Tests: XCTestCase {
         // The team object does not get retrieved from the service and is `nil`, but should be eager loaded to contain the `team`
         //  XCTAssertEqual(updatedProject.team, anotherTeam)
     }
-    
+
     func testDeleteAndGetProject() async throws {
-        guard let team = try await createTeam2(name: "name"),
-              let project2 = try await createProject2(teamID: team.id, team: team) else {
+        guard let team = try await createTeam2(name: "name".withUUID),
+              let project2 = try await createProject2(teamID: team.id, team: team)
+        else {
             XCTFail("Could not create team and a project")
             return
         }
@@ -136,8 +146,9 @@ class GraphQLConnectionScenario2Tests: XCTestCase {
     }
 
     func testListProjectsByTeamID() async throws {
-        guard let team = try await createTeam2(name: "name"),
-              try await createProject2(teamID: team.id, team: team) != nil else {
+        guard let team = try await createTeam2(name: "name".withUUID),
+              try await createProject2(teamID: team.id, team: team) != nil
+        else {
             XCTFail("Could not create team and two projects")
             return
         }
@@ -154,9 +165,10 @@ class GraphQLConnectionScenario2Tests: XCTestCase {
     // Create two projects for the same team, then list the projects by teamID, and expect two projects
     // after exhausting the paginated list via `hasNextPage` and `getNextPage`
     func testPaginatedListProjectsByTeamID() async throws {
-        guard let team = try await createTeam2(name: "name"),
+        guard let team = try await createTeam2(name: "name".withUUID),
               try await createProject2(teamID: team.id, team: team) != nil,
-              try await createProject2(teamID: team.id, team: team) != nil else {
+              try await createProject2(teamID: team.id, team: team) != nil
+        else {
             XCTFail("Could not create team and two projects")
             return
         }
@@ -181,7 +193,7 @@ class GraphQLConnectionScenario2Tests: XCTestCase {
         }
         XCTAssertEqual(resultsArray.count, 2)
     }
-    
+
     func createTeam2(id: String = UUID().uuidString, name: String) async throws ->  Team2? {
         let team = Team2(id: id, name: name)
         let graphQLResponse = try await Amplify.API.mutate(request: .create(team))
@@ -193,10 +205,12 @@ class GraphQLConnectionScenario2Tests: XCTestCase {
         }
     }
 
-    func createProject2(id: String = UUID().uuidString,
-                        name: String? = nil,
-                        teamID: String,
-                        team: Team2? = nil) async throws -> Project2? {
+    func createProject2(
+        id: String = UUID().uuidString,
+        name: String? = nil,
+        teamID: String,
+        team: Team2? = nil
+    ) async throws -> Project2? {
         let project = Project2(id: id, name: name, teamID: teamID, team: team)
         let graphQLResponse = try await Amplify.API.mutate(request: .create(project))
         switch graphQLResponse {
@@ -209,8 +223,10 @@ class GraphQLConnectionScenario2Tests: XCTestCase {
 }
 
 extension Team2: Equatable {
-    public static func == (lhs: Team2,
-                           rhs: Team2) -> Bool {
+    public static func == (
+        lhs: Team2,
+        rhs: Team2
+    ) -> Bool {
         return lhs.id == rhs.id
         && lhs.name == rhs.name
         && lhs.createdAt == rhs.createdAt

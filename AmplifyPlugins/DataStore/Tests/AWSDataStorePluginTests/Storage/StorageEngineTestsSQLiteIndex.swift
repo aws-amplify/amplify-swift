@@ -6,6 +6,7 @@
 //
 
 import Combine
+import Amplify
 import Foundation
 import SQLite
 import XCTest
@@ -15,7 +16,7 @@ import XCTest
 @testable import AWSDataStorePlugin
 
 // swiftlint:disable type_body_length
-class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
+class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase, @unchecked Sendable {
 
     // number of records to be created
     let numberOfRecords = 1_000
@@ -33,11 +34,13 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
             storageAdapter = try SQLiteStorageEngineAdapter(connection: connection)
             try storageAdapter.setUp(modelSchemas: StorageEngine.systemModelSchemas)
             syncEngine = MockRemoteSyncEngine()
-            storageEngine = StorageEngine(storageAdapter: storageAdapter,
-                                          dataStoreConfiguration: .default,
-                                          syncEngine: syncEngine,
-                                          validAPIPluginKey: validAPIPluginKey,
-                                          validAuthPluginKey: validAuthPluginKey)
+            storageEngine = StorageEngine(
+                storageAdapter: storageAdapter,
+                dataStoreConfiguration: .testDefault(),
+                syncEngine: syncEngine,
+                validAPIPluginKey: validAPIPluginKey,
+                validAuthPluginKey: validAuthPluginKey
+            )
 
             ModelRegistry.register(modelType: CustomerSecondaryIndexV2.self)
             ModelRegistry.register(modelType: CustomerMultipleSecondaryIndexV2.self)
@@ -74,7 +77,7 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
     //  5000                -   0.0032134409993886948   -   0.00478174310119357
     //  10000               -   0.0033998960039345548   -   0.006051322101324331
     func testQueryPerformanceForModelWithSingleIndex() {
-        var averageTimeForQuery: Double = 0.0
+        var averageTimeForQuery = 0.0
         var iterations = 0
         measureMetrics([XCTPerformanceMetric.wallClockTime], automaticallyStartMeasuring: false) {
             iterations += 1
@@ -85,7 +88,8 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
                     phoneNumber: randomNumericString(length: 10),
                     accountRepresentativeID: randomCapitalCharacterString(length: 10),
                     createdAt: Temporal.DateTime.now(),
-                    updatedAt: Temporal.DateTime.now())
+                    updatedAt: Temporal.DateTime.now()
+                )
 
                 guard case .success = saveModelSynchronous(model: customer, storageEngine: storageEngine) else {
                           XCTFail("Failed to save customer \(customer)")
@@ -102,7 +106,8 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
                 phoneNumber: phoneNumber,
                 accountRepresentativeID: accountRepresentativeID,
                 createdAt: Temporal.DateTime.now(),
-                updatedAt: Temporal.DateTime.now())
+                updatedAt: Temporal.DateTime.now()
+            )
 
             guard case .success = saveModelSynchronous(model: uniqueCustomer, storageEngine: storageEngine) else {
                 XCTFail("Failed to save customer \(uniqueCustomer)")
@@ -111,16 +116,18 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
 
             let predicate = CustomerSecondaryIndexV2.keys.accountRepresentativeID.eq(accountRepresentativeID)
 
-            let startTimeQuery1 = CACurrentMediaTime()
+            let startTimeQuery1 = CFAbsoluteTimeGetCurrent()
             startMeasuring()
-            guard case .success = queryModelSynchronous(modelType: CustomerSecondaryIndexV2.self,
-                                                        predicate: predicate,
-                                                        storageEngine: storageEngine) else {
+            guard case .success = queryModelSynchronous(
+                modelType: CustomerSecondaryIndexV2.self,
+                predicate: predicate,
+                storageEngine: storageEngine
+            ) else {
                 XCTFail("Failed to query customer")
                 return
             }
             stopMeasuring()
-            let timeElapsedQuery1 = CACurrentMediaTime() - startTimeQuery1
+            let timeElapsedQuery1 = CFAbsoluteTimeGetCurrent() - startTimeQuery1
             averageTimeForQuery += timeElapsedQuery1
             print("Query time \(#function) number of records \(numberOfRecords) : \(timeElapsedQuery1)")
         }
@@ -149,7 +156,7 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
     //  5000                -   0.03966123380087083     -   0.04700456840073457
     //  10000               -   0.08497165249864339     -   0.09597435819596285
     func testQueryPerformanceForModelWithMultipleIndexes1() {
-        var averageTimeForQuery: Double = 0.0
+        var averageTimeForQuery = 0.0
         var iterations = 0
         measureMetrics([XCTPerformanceMetric.wallClockTime], automaticallyStartMeasuring: false) {
             iterations += 1
@@ -161,7 +168,8 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
                     age: Int.random(in: 1 ..< 100),
                     accountRepresentativeID: randomCapitalCharacterString(length: 10),
                     createdAt: Temporal.DateTime.now(),
-                    updatedAt: Temporal.DateTime.now())
+                    updatedAt: Temporal.DateTime.now()
+                )
 
                 guard case .success = saveModelSynchronous(model: customer, storageEngine: storageEngine) else {
                           XCTFail("Failed to save customer \(customer)")
@@ -179,7 +187,8 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
                 age: 30,
                 accountRepresentativeID: accountRepresentativeID,
                 createdAt: Temporal.DateTime.now(),
-                updatedAt: Temporal.DateTime.now())
+                updatedAt: Temporal.DateTime.now()
+            )
 
             guard case .success = saveModelSynchronous(model: uniqueCustomer, storageEngine: storageEngine) else {
                 XCTFail("Failed to save customer \(uniqueCustomer)")
@@ -189,16 +198,18 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
             let predicate = CustomerMultipleSecondaryIndexV2.keys.name.eq(name) &&
             CustomerMultipleSecondaryIndexV2.keys.phoneNumber.beginsWith("1")
 
-            let startTimeQuery1 = CACurrentMediaTime()
+            let startTimeQuery1 = CFAbsoluteTimeGetCurrent()
             startMeasuring()
-            guard case .success = queryModelSynchronous(modelType: CustomerMultipleSecondaryIndexV2.self,
-                                                        predicate: predicate,
-                                                        storageEngine: storageEngine) else {
+            guard case .success = queryModelSynchronous(
+                modelType: CustomerMultipleSecondaryIndexV2.self,
+                predicate: predicate,
+                storageEngine: storageEngine
+            ) else {
                 XCTFail("Failed to query customer")
                 return
             }
             stopMeasuring()
-            let timeElapsedQuery1 = CACurrentMediaTime() - startTimeQuery1
+            let timeElapsedQuery1 = CFAbsoluteTimeGetCurrent() - startTimeQuery1
             averageTimeForQuery += timeElapsedQuery1
             print("Query time \(#function) number of records \(numberOfRecords) : \(timeElapsedQuery1)")
         }
@@ -227,7 +238,7 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
     //  5000                -   0.011302956998406444    -   0.013200746997934766
     //  10000               -   0.02146193390071858     -   0.025970560003770515
     func testQueryPerformanceForModelWithMultipleIndexes2() {
-        var averageTimeForQuery: Double = 0.0
+        var averageTimeForQuery = 0.0
         var iterations = 0
         measureMetrics([XCTPerformanceMetric.wallClockTime], automaticallyStartMeasuring: false) {
             iterations += 1
@@ -239,7 +250,8 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
                     age: Int.random(in: 1 ..< 100),
                     accountRepresentativeID: randomCapitalCharacterString(length: 10),
                     createdAt: Temporal.DateTime.now(),
-                    updatedAt: Temporal.DateTime.now())
+                    updatedAt: Temporal.DateTime.now()
+                )
 
                 guard case .success = saveModelSynchronous(model: customer, storageEngine: storageEngine) else {
                         XCTFail("Failed to save customer \(customer)")
@@ -258,7 +270,8 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
                 age: age,
                 accountRepresentativeID: accountRepresentativeID,
                 createdAt: Temporal.DateTime.now(),
-                updatedAt: Temporal.DateTime.now())
+                updatedAt: Temporal.DateTime.now()
+            )
 
             guard case .success = saveModelSynchronous(model: uniqueCustomer, storageEngine: storageEngine) else {
                 XCTFail("Failed to save customer \(uniqueCustomer)")
@@ -269,17 +282,19 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
             CustomerMultipleSecondaryIndexV2.keys.age.eq(age) &&
             CustomerMultipleSecondaryIndexV2.keys.phoneNumber.beginsWith("1")
 
-            let startTimeQuery1 = CACurrentMediaTime()
+            let startTimeQuery1 = CFAbsoluteTimeGetCurrent()
             startMeasuring()
             guard case .success =
-                    queryModelSynchronous(modelType: CustomerMultipleSecondaryIndexV2.self,
-                                          predicate: predicate,
-                                          storageEngine: storageEngine) else {
+                    queryModelSynchronous(
+                        modelType: CustomerMultipleSecondaryIndexV2.self,
+                        predicate: predicate,
+                        storageEngine: storageEngine
+                    ) else {
                     XCTFail("Failed to query customer")
                     return
             }
             stopMeasuring()
-            let timeElapsedQuery1 = CACurrentMediaTime() - startTimeQuery1
+            let timeElapsedQuery1 = CFAbsoluteTimeGetCurrent() - startTimeQuery1
             averageTimeForQuery += timeElapsedQuery1
             print("Query time \(#function) number of records \(numberOfRecords) : \(timeElapsedQuery1)")
         }
@@ -316,32 +331,36 @@ class StorageEngineTestsSQLiteIndex: StorageEngineTestsBase {
 
     func saveModelSynchronous<M: Model>(model: M, storageEngine: StorageEngine) -> DataStoreResult<M> {
         let saveFinished = expectation(description: "Save finished")
-        var result: DataStoreResult<M>?
+        // Assigned from a `@Sendable` completion, so it cannot be a captured `var`.
+        let result = AtomicValue<DataStoreResult<M>?>(initialValue: nil)
 
         storageEngine.save(model) { sResult in
-            result = sResult
+            result.set(sResult)
             saveFinished.fulfill()
         }
         wait(for: [saveFinished], timeout: defaultTimeout)
-        guard let saveResult = result else {
+        guard let saveResult = result.get() else {
             return .failure(causedBy: "Save operation timed out")
         }
         return saveResult
     }
 
-    func queryModelSynchronous<M: Model>(modelType: M.Type,
-                                         predicate: QueryPredicate,
-                                         storageEngine: StorageEngine) -> DataStoreResult<[M]> {
+    func queryModelSynchronous<M: Model>(
+        modelType: M.Type,
+        predicate: QueryPredicate,
+        storageEngine: StorageEngine
+    ) -> DataStoreResult<[M]> {
         let queryFinished = expectation(description: "Query Finished")
-        var result: DataStoreResult<[M]>?
+        // Assigned from a `@Sendable` completion, so it cannot be a captured `var`.
+        let result = AtomicValue<DataStoreResult<[M]>?>(initialValue: nil)
 
         storageEngine.query(modelType, predicate: predicate) { qResult in
-            result = qResult
+            result.set(qResult)
             queryFinished.fulfill()
         }
 
         wait(for: [queryFinished], timeout: defaultTimeout)
-        guard let queryResult = result else {
+        guard let queryResult = result.get() else {
             return .failure(causedBy: "Query operation timed out")
         }
         return queryResult

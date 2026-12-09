@@ -4,7 +4,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
+
 import Amplify
+import InternalAWSCognitoAuth
 
 extension AuthResetPasswordRequest {
 
@@ -13,7 +15,8 @@ extension AuthResetPasswordRequest {
             return AuthError.validation(
                 AuthPluginErrorConstants.resetPasswordUsernameError.field,
                 AuthPluginErrorConstants.resetPasswordUsernameError.errorDescription,
-                AuthPluginErrorConstants.resetPasswordUsernameError.recoverySuggestion)
+                AuthPluginErrorConstants.resetPasswordUsernameError.recoverySuggestion
+            )
         }
         return nil
     }

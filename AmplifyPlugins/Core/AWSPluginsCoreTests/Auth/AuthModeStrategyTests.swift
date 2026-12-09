@@ -7,18 +7,21 @@
 
 import XCTest
 
-@testable import Amplify
+@testable @preconcurrency import Amplify
 @testable import AWSPluginsCore
 
-class AuthModeStrategyTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AuthModeStrategyTests: XCTestCase, @unchecked Sendable {
 
     // Given: default strategy and a model schema
     // When: authTypesFor for .create operation is called
     // Then: an empty iterator is returned
     func testDefaultAuthModeShouldReturnAnEmptyIterator() {
         let authMode = AWSDefaultAuthModeStrategy()
-        let authTypesIterator = authMode.authTypesFor(schema: AnyModelTester.schema, operation: .create)
-        XCTAssertEqual(authTypesIterator.count, 0)
+        var authTypesIterator = authMode.authTypesFor(schema: AnyModelTester.schema, operation: .create)
+        XCTAssertEqual(authTypesIterator.count, 1)
+        XCTAssertEqual(authTypesIterator.next(), .inferred)
     }
 
     // Given: multi-auth strategy and a model schema
@@ -28,8 +31,8 @@ class AuthModeStrategyTests: XCTestCase {
         let authMode = AWSMultiAuthModeStrategy()
         var authTypesIterator = await authMode.authTypesFor(schema: ModelWithOwnerAndPublicAuth.schema, operation: .create)
         XCTAssertEqual(authTypesIterator.count, 2)
-        XCTAssertEqual(authTypesIterator.next(), .amazonCognitoUserPools)
-        XCTAssertEqual(authTypesIterator.next(), .apiKey)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .amazonCognitoUserPools)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .apiKey)
     }
 
     // Given: multi-auth strategy and a model schema without auth provider
@@ -39,8 +42,8 @@ class AuthModeStrategyTests: XCTestCase {
         let authMode = AWSMultiAuthModeStrategy()
         var authTypesIterator = await authMode.authTypesFor(schema: ModelNoProvider.schema, operation: .read)
         XCTAssertEqual(authTypesIterator.count, 2)
-        XCTAssertEqual(authTypesIterator.next(), .amazonCognitoUserPools)
-        XCTAssertEqual(authTypesIterator.next(), .apiKey)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .amazonCognitoUserPools)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .apiKey)
     }
 
     // Given: multi-auth strategy and a model schema with 4 auth rules
@@ -50,10 +53,10 @@ class AuthModeStrategyTests: XCTestCase {
         let authMode = AWSMultiAuthModeStrategy()
         var authTypesIterator = await authMode.authTypesFor(schema: ModelAllStrategies.schema, operation: .read)
         XCTAssertEqual(authTypesIterator.count, 4)
-        XCTAssertEqual(authTypesIterator.next(), .amazonCognitoUserPools)
-        XCTAssertEqual(authTypesIterator.next(), .amazonCognitoUserPools)
-        XCTAssertEqual(authTypesIterator.next(), .amazonCognitoUserPools)
-        XCTAssertEqual(authTypesIterator.next(), .awsIAM)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .amazonCognitoUserPools)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .amazonCognitoUserPools)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .amazonCognitoUserPools)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .awsIAM)
     }
 
     // Given: multi-auth strategy and a model schema multiple public rules
@@ -63,10 +66,10 @@ class AuthModeStrategyTests: XCTestCase {
         let authMode = AWSMultiAuthModeStrategy()
         var authTypesIterator = await authMode.authTypesFor(schema: ModelWithMultiplePublicRules.schema, operation: .read)
         XCTAssertEqual(authTypesIterator.count, 4)
-        XCTAssertEqual(authTypesIterator.next(), .amazonCognitoUserPools)
-        XCTAssertEqual(authTypesIterator.next(), .openIDConnect)
-        XCTAssertEqual(authTypesIterator.next(), .awsIAM)
-        XCTAssertEqual(authTypesIterator.next(), .apiKey)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .amazonCognitoUserPools)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .openIDConnect)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .awsIAM)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .apiKey)
     }
 
     // Given: multi-auth strategy and a model schema
@@ -77,8 +80,8 @@ class AuthModeStrategyTests: XCTestCase {
         let authMode = AWSMultiAuthModeStrategy()
         var authTypesIterator = await authMode.authTypesFor(schema: ModelAllStrategies.schema, operation: .create)
         XCTAssertEqual(authTypesIterator.count, 2)
-        XCTAssertEqual(authTypesIterator.next(), .amazonCognitoUserPools)
-        XCTAssertEqual(authTypesIterator.next(), .amazonCognitoUserPools)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .amazonCognitoUserPools)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .amazonCognitoUserPools)
     }
 
     // Given: multi-auth strategy a model schema
@@ -89,10 +92,12 @@ class AuthModeStrategyTests: XCTestCase {
         let delegate = UnauthenticatedUserDelegate()
         authMode.authDelegate = delegate
 
-        var authTypesIterator = await authMode.authTypesFor(schema: ModelWithOwnerAndPublicAuth.schema,
-                                                      operation: .create)
+        var authTypesIterator = await authMode.authTypesFor(
+            schema: ModelWithOwnerAndPublicAuth.schema,
+            operation: .create
+        )
         XCTAssertEqual(authTypesIterator.count, 1)
-        XCTAssertEqual(authTypesIterator.next(), .apiKey)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .apiKey)
     }
 
     // Given: multi-auth model schema with a custom strategy
@@ -100,12 +105,14 @@ class AuthModeStrategyTests: XCTestCase {
     // Then: applicable auth types returned respect the priority rules
     func testMultiAuthPriorityWithCustomStrategy() async {
         let authMode = AWSMultiAuthModeStrategy()
-        var authTypesIterator = await authMode.authTypesFor(schema: ModelWithCustomStrategy.schema,
-                                                      operation: .create)
+        var authTypesIterator = await authMode.authTypesFor(
+            schema: ModelWithCustomStrategy.schema,
+            operation: .create
+        )
         XCTAssertEqual(authTypesIterator.count, 3)
-        XCTAssertEqual(authTypesIterator.next(), .function)
-        XCTAssertEqual(authTypesIterator.next(), .amazonCognitoUserPools)
-        XCTAssertEqual(authTypesIterator.next(), .awsIAM)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .function)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .amazonCognitoUserPools)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .awsIAM)
     }
 
     // Given: multi-auth model schema with a custom strategy
@@ -116,11 +123,36 @@ class AuthModeStrategyTests: XCTestCase {
         let delegate = UnauthenticatedUserDelegate()
         authMode.authDelegate = delegate
 
-        var authTypesIterator = await authMode.authTypesFor(schema: ModelWithCustomStrategy.schema,
-                                                      operation: .create)
+        var authTypesIterator = await authMode.authTypesFor(
+            schema: ModelWithCustomStrategy.schema,
+            operation: .create
+        )
         XCTAssertEqual(authTypesIterator.count, 2)
-        XCTAssertEqual(authTypesIterator.next(), .function)
-        XCTAssertEqual(authTypesIterator.next(), .awsIAM)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .function)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .awsIAM)
+    }
+
+    // Given: multi-auth strategy and a model schema without auth provider
+    // When: auth types are requested with multiple operation
+    // Then: default values based on the auth strategy should be returned
+    func testMultiAuthShouldReturnDefaultAuthTypesForMultipleOperation() async {
+        let authMode = AWSMultiAuthModeStrategy()
+        var authTypesIterator = await authMode.authTypesFor(schema: ModelNoProvider.schema, operations: [.read, .create])
+        XCTAssertEqual(authTypesIterator.count, 2)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .amazonCognitoUserPools)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .apiKey)
+    }
+
+    // Given: multi-auth strategy and a model schema with auth provider
+    // When: auth types are requested with multiple operation
+    // Then: auth rule for public access should be returned
+    func testMultiAuthReturnDefaultAuthTypesForMultipleOperationWithProvider() async {
+        let authMode = AWSMultiAuthModeStrategy()
+        let delegate = UnauthenticatedUserDelegate()
+        authMode.authDelegate = delegate
+        var authTypesIterator = await authMode.authTypesFor(schema: ModelNoProvider.schema, operations: [.read, .create])
+        XCTAssertEqual(authTypesIterator.count, 1)
+        XCTAssertEqual(authTypesIterator.next()?.awsAuthType, .apiKey)
     }
 
 }
@@ -129,14 +161,14 @@ class AuthModeStrategyTests: XCTestCase {
 
 /// Model with two auth rules
 private struct ModelWithOwnerAndPublicAuth: Model {
-    public let id: String
+    let id: String
 
-    public enum CodingKeys: String, ModelKey {
+    enum CodingKeys: String, ModelKey {
         case id
     }
-    public static let keys = CodingKeys.self
+    static let keys = CodingKeys.self
 
-    public static let schema = defineSchema { model in
+    static let schema = defineSchema { model in
         model.authRules = [
             rule(allow: .owner, provider: .userPools, operations: [.create, .read, .update, .delete]),
             rule(allow: .public, provider: .apiKey, operations: [.create, .read, .update, .delete])
@@ -146,14 +178,14 @@ private struct ModelWithOwnerAndPublicAuth: Model {
 
 /// Model with multiple auth rules with equal strategy
 private struct ModelWithMultiplePublicRules: Model {
-    public let id: String
+    let id: String
 
-    public enum CodingKeys: String, ModelKey {
+    enum CodingKeys: String, ModelKey {
         case id
     }
-    public static let keys = CodingKeys.self
+    static let keys = CodingKeys.self
 
-    public static let schema = defineSchema { model in
+    static let schema = defineSchema { model in
         model.authRules = [
             rule(allow: .public, provider: .iam, operations: [.create, .read, .update, .delete]),
             rule(allow: .public, provider: .apiKey, operations: [.create, .read, .update, .delete]),
@@ -165,14 +197,14 @@ private struct ModelWithMultiplePublicRules: Model {
 
 /// Model with two auth rules but no auth provider
 private struct ModelNoProvider: Model {
-    public let id: String
+    let id: String
 
-    public enum CodingKeys: String, ModelKey {
+    enum CodingKeys: String, ModelKey {
         case id
     }
-    public static let keys = CodingKeys.self
+    static let keys = CodingKeys.self
 
-    public static let schema = defineSchema { model in
+    static let schema = defineSchema { model in
         model.authRules = [
             rule(allow: .owner, operations: [.create, .read, .update, .delete]),
             rule(allow: .public, operations: [.read])
@@ -182,14 +214,14 @@ private struct ModelNoProvider: Model {
 
 /// Model with multiple auth rules but no auth provider
 private struct ModelAllStrategies: Model {
-    public let id: String
+    let id: String
 
-    public enum CodingKeys: String, ModelKey {
+    enum CodingKeys: String, ModelKey {
         case id
     }
-    public static let keys = CodingKeys.self
+    static let keys = CodingKeys.self
 
-    public static let schema = defineSchema { model in
+    static let schema = defineSchema { model in
         model.authRules = [
             rule(allow: .owner, provider: .userPools, operations: [.create, .read, .update, .delete]),
             rule(allow: .public, provider: .iam, operations: [.read]),
@@ -201,14 +233,14 @@ private struct ModelAllStrategies: Model {
 
 /// Model with custom auth rule
 private struct ModelWithCustomStrategy: Model {
-    public let id: String
+    let id: String
 
-    public enum CodingKeys: String, ModelKey {
+    enum CodingKeys: String, ModelKey {
         case id
     }
-    public static let keys = CodingKeys.self
+    static let keys = CodingKeys.self
 
-    public static let schema = defineSchema { model in
+    static let schema = defineSchema { model in
         model.authRules = [
             rule(allow: .public, provider: .iam, operations: [.create, .read, .update, .delete]),
             rule(allow: .custom, provider: .function, operations: [.create, .read, .update, .delete]),

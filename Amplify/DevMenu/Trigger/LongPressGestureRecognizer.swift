@@ -5,12 +5,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
 import Foundation
 import UIKit
 
 /// A class for recognizing long press gesture which notifies a `TriggerDelegate` of the event
-class LongPressGestureRecognizer: NSObject, TriggerRecognizer, UIGestureRecognizerDelegate {
+///
+/// - Note: `@preconcurrency` on the `TriggerRecognizer` conformance. `UIGestureRecognizerDelegate` is
+///   declared `NS_SWIFT_UI_ACTOR`, so conforming to it here infers `@MainActor` for this whole class —
+///   there is no explicit annotation to find, and neither `NSObject` nor the UIKit calls in the body are
+///   what causes it. `TriggerRecognizer` is nonisolated, so `updateTriggerDelegate(delegate:)` becomes a
+///   main-actor witness for a nonisolated requirement, which is the isolation crossing the compiler
+///   objects to. `@preconcurrency` turns that into a runtime check, and the check holds: the only caller
+///   through the protocol is `AmplifyDevMenu`, which is itself `@MainActor`, and gesture callbacks arrive
+///   on the main thread. Isolating the public `TriggerRecognizer` protocol instead would be an API change.
+class LongPressGestureRecognizer: NSObject, @preconcurrency TriggerRecognizer, UIGestureRecognizerDelegate {
 
     weak var triggerDelegate: TriggerDelegate?
     weak var uiWindow: UIWindow?
@@ -24,8 +33,10 @@ class LongPressGestureRecognizer: NSObject, TriggerRecognizer, UIGestureRecogniz
         registerLongPressRecognizer()
     }
 
-    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                                  shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer)
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    )
         -> Bool {
         return true
     }
@@ -46,14 +57,6 @@ class LongPressGestureRecognizer: NSObject, TriggerRecognizer, UIGestureRecogniz
         recognizer.addTarget(self, action: #selector(longPressed(sender:)))
         uiWindow?.addGestureRecognizer(recognizer)
         recognizer.delegate = self
-    }
-
-    deinit {
-        if let window = uiWindow {
-            window.removeGestureRecognizer(recognizer)
-        }
-        uiWindow = nil
-        triggerDelegate = nil
     }
 }
 #endif

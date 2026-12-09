@@ -5,10 +5,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
+#if os(iOS) || os(macOS) || os(visionOS)
 import Amplify
+import Foundation
+import InternalAWSCognitoAuth
 
-struct HostedUISignInHelper: DefaultLogger {
+struct HostedUISignInHelper {
 
     let request: AuthWebUISignInRequest
 
@@ -16,9 +18,11 @@ struct HostedUISignInHelper: DefaultLogger {
 
     let configuration: AuthConfiguration
 
-    init(request: AuthWebUISignInRequest,
-         authstateMachine: AuthStateMachine,
-         configuration: AuthConfiguration) {
+    init(
+        request: AuthWebUISignInRequest,
+        authstateMachine: AuthStateMachine,
+        configuration: AuthConfiguration
+    ) {
         self.request = request
         self.authStateMachine = authstateMachine
         self.configuration = configuration
@@ -26,15 +30,22 @@ struct HostedUISignInHelper: DefaultLogger {
 
     func initiateSignIn() async throws -> AuthSignInResult {
         try await isValidState()
-        log.verbose("Start signIn flow")
-        return try await doSignIn()
+        do {
+            log.verbose("Start signIn flow")
+            let result = try await doSignIn()
+            log.verbose("Received result")
+            return result
+        } catch {
+            await waitForSignInCancel()
+            throw error
+        }
     }
 
     func isValidState() async throws {
         let stateSequences = await authStateMachine.listen()
         log.verbose("Wait for a valid state")
         for await state in stateSequences {
-            guard case .configured(let authenticationState, _) = state else {
+            guard case .configured(let authenticationState, _, _) = state else {
                 continue
             }
             switch authenticationState {
@@ -43,14 +54,14 @@ struct HostedUISignInHelper: DefaultLogger {
             case .signedIn:
                 throw AuthError.invalidState(
                     "There is already a user in signedIn state. SignOut the user first before calling signIn",
-                    AuthPluginErrorConstants.invalidStateError, nil)
+                    AuthPluginErrorConstants.invalidStateError, nil
+                )
             case .signedOut:
                 return
             default: continue
             }
         }
     }
-
 
     private func doSignIn() async throws -> AuthSignInResult {
 
@@ -74,29 +85,30 @@ struct HostedUISignInHelper: DefaultLogger {
         await sendSignInEvent(oauthConfiguration: oauthConfiguration)
         log.verbose("Wait for signIn to complete")
         for await state in stateSequences {
-            guard case .configured(let authNState,
-                                   let authZState) = state else { continue }
+            guard case .configured(
+                let authNState,
+                let authZState,
+                _
+            ) = state else { continue }
 
             switch authNState {
             case .signedIn:
                 if case .sessionEstablished = authZState {
-                   return AuthSignInResult(nextStep: .done)
+                    return AuthSignInResult(nextStep: .done)
+                } else if case .error(let error) = authZState {
+                    log.verbose("Authorization reached an error state \(error)")
+                    throw error.authError
                 }
 
             case .error(let error):
-                await waitForSignInCancel()
                 throw error.authError
 
             case .signingIn(let signInState):
-                do {
-                    guard let result = try UserPoolSignInHelper.checkNextStep(signInState) else {
-                        continue
-                    }
-                    return result
-                } catch {
-                    await waitForSignInCancel()
-                    throw error
+                guard let result = try UserPoolSignInHelper.checkNextStep(signInState) else {
+                    continue
                 }
+                return result
+
             default:
                 continue
             }
@@ -111,16 +123,27 @@ struct HostedUISignInHelper: DefaultLogger {
         let privateSession = pluginOptions?.preferPrivateSession ?? false
         let idpIdentifier = pluginOptions?.idpIdentifier
 
-        let providerInfo = HostedUIProviderInfo(authProvider: request.authProvider,
-                                                idpIdentifier: idpIdentifier)
+        let providerInfo = HostedUIProviderInfo(
+            authProvider: request.authProvider.map { EngineAuthProvider($0) },
+            idpIdentifier: idpIdentifier
+        )
         let scopeFromConfig = oauthConfiguration.scopes
-        let hostedUIOptions = HostedUIOptions(scopes: request.options.scopes ?? scopeFromConfig,
-                                              providerInfo: providerInfo,
-                                              presentationAnchor: request.presentationAnchor,
-                                              preferPrivateSession: privateSession)
-        let signInData = SignInEventData(username: nil,
-                                         password: nil,
-                                         signInMethod: .hostedUI(hostedUIOptions))
+        let hostedUIOptions = HostedUIOptions(
+            scopes: request.options.scopes ?? scopeFromConfig,
+            providerInfo: providerInfo,
+            presentationAnchor: request.presentationAnchor,
+            preferPrivateSession: privateSession,
+            nonce: pluginOptions?.nonce,
+            language: pluginOptions?.language,
+            loginHint: pluginOptions?.loginHint,
+            promptValues: pluginOptions?.prompt,
+            resource: pluginOptions?.resource
+        )
+        let signInData = SignInEventData(
+            username: nil,
+            password: nil,
+            signInMethod: .hostedUI(hostedUIOptions)
+        )
         let event = AuthenticationEvent.init(eventType: .signInRequested(signInData))
         await authStateMachine.send(event)
     }
@@ -136,15 +159,27 @@ struct HostedUISignInHelper: DefaultLogger {
         log.verbose("Wait for signIn to cancel")
         let stateSequences = await authStateMachine.listen()
         for await state in stateSequences {
-            guard case .configured(let authenticationState, _) = state else {
+            guard case .configured(let authenticationState, _, _) = state else {
                 continue
             }
 
             switch authenticationState {
             case .signedOut:
                 return
+            case .signingOut(let signingOutState):
+                if case .error = signingOutState {
+                    return
+                }
             default: continue
             }
         }
     }
+
+    /// No environment is in scope, so these lines go through the global router.
+    static let log = EngineLog.logger(.categoryNamespace("Authentication", "HostedUISignInHelper"))
+
+    var log: EngineLogger {
+        Self.log
+    }
 }
+#endif

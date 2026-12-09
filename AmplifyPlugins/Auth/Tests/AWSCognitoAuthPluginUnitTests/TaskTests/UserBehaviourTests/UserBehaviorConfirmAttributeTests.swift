@@ -5,24 +5,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AWSCognitoIdentityProvider
+import ClientRuntime
 import XCTest
 @testable import Amplify
 @testable import AWSCognitoAuthPlugin
-import AWSCognitoIdentityProvider
 
-class UserBehaviorConfirmAttributeTests: BasePluginTest {
+class UserBehaviorConfirmAttributeTests: BasePluginTest, @unchecked Sendable {
 
     /// Test a successful confirmUpdateUserAttributes call
     ///
-    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successul response
+    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successful response
     /// - When:
     ///    - I invoke confirmUpdateUserAttributes with confirmation code
     /// - Then:
     ///    - I should get a successful result
     ///
     func testSuccessfulConfirmUpdateUserAttributes() async throws {
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            try VerifyUserAttributeOutputResponse(httpResponse: .init(body: .empty, statusCode: .ok))
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            VerifyUserAttributeOutput()
         })
         try await plugin.confirm(userAttribute: .email, confirmationCode: "code")
     }
@@ -39,8 +40,8 @@ class UserBehaviorConfirmAttributeTests: BasePluginTest {
     ///    - I should get a .service error with .codeMismatch as underlyingError
     ///
     func testConfirmUpdateUserAttributesWithCodeMismatchException() async throws {
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            throw VerifyUserAttributeOutputError.codeMismatchException(.init())
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            throw AWSCognitoIdentityProvider.CodeMismatchException()
         })
         do {
             try await plugin.confirm(userAttribute: .email, confirmationCode: "code")
@@ -68,8 +69,8 @@ class UserBehaviorConfirmAttributeTests: BasePluginTest {
     ///
     func testConfirmUpdateUserAttributesWithExpiredCodeException() async throws {
 
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            throw VerifyUserAttributeOutputError.expiredCodeException(.init())
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            throw AWSCognitoIdentityProvider.ExpiredCodeException()
         })
         do {
             try await plugin.confirm(userAttribute: .email, confirmationCode: "code")
@@ -96,8 +97,8 @@ class UserBehaviorConfirmAttributeTests: BasePluginTest {
     ///
     func testcConfirmUpdateUserAttributesWithInternalErrorException() async throws {
 
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            throw VerifyUserAttributeOutputError.internalErrorException(.init())
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            throw AWSCognitoIdentityProvider.InternalErrorException()
         })
         do {
             try await plugin.confirm(userAttribute: .email, confirmationCode: "code")
@@ -122,8 +123,8 @@ class UserBehaviorConfirmAttributeTests: BasePluginTest {
     ///
     func testConfirmUpdateUserAttributesWithInvalidParameterException() async throws {
 
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            throw VerifyUserAttributeOutputError.invalidParameterException(.init())
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            throw AWSCognitoIdentityProvider.InvalidParameterException()
         })
         do {
             try await plugin.confirm(userAttribute: .email, confirmationCode: "code")
@@ -152,8 +153,8 @@ class UserBehaviorConfirmAttributeTests: BasePluginTest {
     ///
     func testConfirmUpdateUserAttributesWithLimitExceededException() async throws {
 
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            throw VerifyUserAttributeOutputError.limitExceededException(.init())
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            throw AWSCognitoIdentityProvider.LimitExceededException()
         })
         do {
             try await plugin.confirm(userAttribute: .email, confirmationCode: "code")
@@ -182,8 +183,8 @@ class UserBehaviorConfirmAttributeTests: BasePluginTest {
     ///
     func testConfirmUpdateUserAttributesWithNotAuthorizedException() async throws {
 
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            throw VerifyUserAttributeOutputError.notAuthorizedException(.init())
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            throw AWSCognitoIdentityProvider.NotAuthorizedException()
         })
         do {
             try await plugin.confirm(userAttribute: .email, confirmationCode: "code")
@@ -208,8 +209,8 @@ class UserBehaviorConfirmAttributeTests: BasePluginTest {
     ///
     func testConfirmUpdateUserAttributesWithPasswordResetRequiredException() async throws {
 
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            throw VerifyUserAttributeOutputError.passwordResetRequiredException(.init())
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            throw AWSCognitoIdentityProvider.PasswordResetRequiredException()
         })
         do {
             try await plugin.confirm(userAttribute: .email, confirmationCode: "code")
@@ -238,8 +239,8 @@ class UserBehaviorConfirmAttributeTests: BasePluginTest {
     ///
     func testConfirmUpdateUserAttributesWithResourceNotFoundException() async throws {
 
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            throw VerifyUserAttributeOutputError.resourceNotFoundException(.init())
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            throw AWSCognitoIdentityProvider.ResourceNotFoundException()
         })
         do {
             try await plugin.confirm(userAttribute: .email, confirmationCode: "code")
@@ -268,8 +269,8 @@ class UserBehaviorConfirmAttributeTests: BasePluginTest {
     ///
     func testConfirmUpdateUserAttributesWithTooManyRequestsException() async throws {
 
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            throw VerifyUserAttributeOutputError.tooManyRequestsException(.init())
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            throw AWSCognitoIdentityProvider.TooManyRequestsException()
         })
 
         do {
@@ -299,8 +300,8 @@ class UserBehaviorConfirmAttributeTests: BasePluginTest {
     ///
     func testConfirmUpdateUserAttributesWithUserNotConfirmedException() async throws {
 
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            throw VerifyUserAttributeOutputError.userNotConfirmedException(.init())
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            throw AWSCognitoIdentityProvider.UserNotConfirmedException()
         })
 
         do {
@@ -330,8 +331,8 @@ class UserBehaviorConfirmAttributeTests: BasePluginTest {
     ///
     func testConfirmUpdateUserAttributesWithUserNotFoundException() async throws {
 
-        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutputResponse: { _ in
-            throw VerifyUserAttributeOutputError.userNotFoundException(.init())
+        mockIdentityProvider = MockIdentityProvider(mockConfirmUserAttributeOutput: { _ in
+            throw AWSCognitoIdentityProvider.UserNotFoundException()
         })
         do {
             try await plugin.confirm(userAttribute: .email, confirmationCode: "code")

@@ -11,7 +11,20 @@ import XCTest
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
 
-class QueryPredicateTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class QueryPredicateTests: XCTestCase, @unchecked Sendable {
+
+    private lazy var _encoder: JSONEncoder = {
+        var encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = ModelDateFormatting.encodingStrategy
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }()
+
+    var encoder: JSONEncoder {
+        _encoder
+    }
 
     /// it should create a simple `QueryPredicateOperation`
     func testSingleQueryPredicateOperation() {
@@ -36,6 +49,10 @@ class QueryPredicateTests: XCTestCase {
         )
 
         XCTAssertEqual(predicate, expected)
+
+        let predicateString = String(data: try! encoder.encode(predicate), encoding: .utf8)!
+        let expectedString = String(data: try! encoder.encode(expected), encoding: .utf8)!
+        XCTAssert(predicateString == expectedString)
     }
 
     /// it should create a valid `QueryPredicateOperation` with nested predicates
@@ -68,6 +85,10 @@ class QueryPredicateTests: XCTestCase {
             ]
         )
         XCTAssert(predicate == expected)
+
+        let predicateString = String(data: try! encoder.encode(predicate), encoding: .utf8)!
+        let expectedString = String(data: try! encoder.encode(expected), encoding: .utf8)!
+        XCTAssert(predicateString == expectedString)
     }
 
     /// it should verify that predicates created using functions match their operators
@@ -144,6 +165,9 @@ class QueryPredicateTests: XCTestCase {
             && !(post.updatedAt == nil)
 
         XCTAssertEqual(funcationPredicate, operatorPredicate)
-    }
 
+        let funcationPredicateString = String(data: try! encoder.encode(funcationPredicate), encoding: .utf8)!
+        let operatorPredicateString = String(data: try! encoder.encode(operatorPredicate), encoding: .utf8)!
+        XCTAssert(funcationPredicateString == operatorPredicateString)
+    }
 }

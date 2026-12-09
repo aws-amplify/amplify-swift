@@ -6,9 +6,7 @@
 //
 
 import Foundation
-import AWSClientRuntime
-import ClientRuntime
+import SmithyHTTPAPI
 
-public typealias SdkResult<R, E> = Result<R, SdkError<E>>
-
-public typealias NetworkResult = (Result<HttpResponse, Error>) -> Void
+/// - Tag: NetworkResult
+public typealias NetworkResult = (Result<HTTPResponse, Error>) -> Void

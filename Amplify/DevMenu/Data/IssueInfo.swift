@@ -5,10 +5,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
 import Foundation
 
 /// Struct consisting of information required to report an issue
+@MainActor
 struct IssueInfo {
 
     private var includeEnvironmentInfo: Bool
@@ -75,8 +76,8 @@ struct IssueInfo {
            return infoNotAvailable
         }
 
-        return items.reduce("") {(description, item) -> String in
-            return ("\(description)\(item.displayName) - \(item.information) \n")
+        return items.reduce("") {description, item -> String in
+            return "\(description)\(item.displayName) - \(item.information) \n"
         }
     }
 }

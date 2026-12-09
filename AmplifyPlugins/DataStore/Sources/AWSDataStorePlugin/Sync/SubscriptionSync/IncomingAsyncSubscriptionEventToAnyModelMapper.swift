@@ -6,7 +6,7 @@
 //
 
 import Amplify
-import AWSPluginsCore
+@preconcurrency import AWSPluginsCore
 import Combine
 
 enum IncomingAsyncSubscriptionEvent {
@@ -83,7 +83,7 @@ final class IncomingAsyncSubscriptionEventToAnyModelMapper: Subscriber, AmplifyC
         case .success(let mutationSync):
             modelsFromSubscription.send(.payload(mutationSync))
         case .failure(let failure):
-            log.error(error: failure)
+            log.error(failure.errorDescription)
         }
     }
 
@@ -94,7 +94,7 @@ final class IncomingAsyncSubscriptionEventToAnyModelMapper: Subscriber, AmplifyC
 }
 
 extension IncomingAsyncSubscriptionEventToAnyModelMapper: Resettable {
-    func reset() {
+    func reset() async {
         log.verbose("Resetting modelsFromSubscription and subscription")
         modelsFromSubscription.send(completion: .finished)
         subscription?.cancel()
@@ -103,4 +103,11 @@ extension IncomingAsyncSubscriptionEventToAnyModelMapper: Resettable {
     }
 }
 
-extension IncomingAsyncSubscriptionEventToAnyModelMapper: DefaultLogger { }
+extension IncomingAsyncSubscriptionEventToAnyModelMapper: DefaultLogger {
+    static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.dataStore.displayName, forNamespace: String(describing: self))
+    }
+    var log: Logger {
+        Self.log
+    }
+}

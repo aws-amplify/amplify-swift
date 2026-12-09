@@ -5,18 +5,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
+import XCTest
 
-private struct EncodableStruct: Encodable {
-
+private struct EncodableStruct: Codable, Equatable {
     let id: String
     let name: String
     let number: Int
-
 }
 
-class AnyEncodableTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AnyEncodableTests: XCTestCase, @unchecked Sendable {
 
     /// - Given: a struct that comforms to `Encodable`
     /// - When:
@@ -28,11 +28,15 @@ class AnyEncodableTests: XCTestCase {
         let encodable: Encodable = encodableStruct as Encodable
 
         let jsonEncoder = JSONEncoder()
+        let decoder = JSONDecoder()
         do {
             let encodableStructData = try jsonEncoder.encode(encodableStruct)
             let anyEncodableStructData = try jsonEncoder.encode(encodable.eraseToAnyEncodable())
 
-            XCTAssertEqual(encodableStructData, anyEncodableStructData)
+            let decodedEncodableStruct = try decoder.decode(EncodableStruct.self, from: encodableStructData)
+            let decodedanyEncodableStruct = try decoder.decode(EncodableStruct.self, from: anyEncodableStructData)
+
+            XCTAssertEqual(decodedEncodableStruct, decodedanyEncodableStruct)
         } catch {
             XCTFail(error.localizedDescription)
         }

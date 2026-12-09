@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
 import SwiftUI
 
 /// View corresponding to each row in Device Information Screen / Environment Information Screen
@@ -14,8 +14,8 @@ struct InfoRow: View {
 
     var body: some View {
         VStack(alignment: .leading) {
-            Text(self.infoItem.displayName).bold()
-            Text(self.infoItem.information)
+            Text(infoItem.displayName).bold()
+            Text(infoItem.information)
         }
     }
 }

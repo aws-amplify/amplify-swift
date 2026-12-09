@@ -5,11 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Amplify
 import XCTest
 @testable import AWSCognitoAuthPlugin
-import Amplify
+import InternalAWSCognitoAuth
 
-class EndpointResolvingTestCase: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class EndpointResolvingTestCase: XCTestCase, @unchecked Sendable {
     /// Given: A String representation of a URL.
     /// When: That String satisfies the ValidationSteps `.schemeIsEmpty()`,
     /// `.validURL()`, and `.pathIsEmpty()` (in this order)
@@ -30,7 +33,7 @@ class EndpointResolvingTestCase: XCTestCase {
             XCTAssertThrowsError(
                 try EndpointResolving.userPool.run(invalidInput),
                 "",
-                AuthError.validateConfigurationError
+                EngineAuthError.validateConfigurationError
             )
         }
 
@@ -42,7 +45,7 @@ class EndpointResolvingTestCase: XCTestCase {
             XCTAssertThrowsError(
                 try EndpointResolving.userPool.run(invalidInput),
                 "",
-                AuthError.validateConfigurationError
+                EngineAuthError.validateConfigurationError
             )
         }
 
@@ -55,7 +58,7 @@ class EndpointResolvingTestCase: XCTestCase {
             XCTAssertThrowsError(
                 try EndpointResolving.userPool.run(invalidInput),
                 "",
-                AuthError.validateConfigurationError
+                EngineAuthError.validateConfigurationError
             )
         }
 
@@ -67,7 +70,7 @@ class EndpointResolvingTestCase: XCTestCase {
             XCTAssertThrowsError(
                 try EndpointResolving.userPool.run(invalidInput),
                 "",
-                AuthError.validateConfigurationError
+                EngineAuthError.validateConfigurationError
             )
         }
     }

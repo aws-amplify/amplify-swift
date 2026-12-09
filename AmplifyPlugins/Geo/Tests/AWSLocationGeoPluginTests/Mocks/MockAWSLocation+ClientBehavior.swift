@@ -6,41 +6,49 @@
 //
 
 import AWSLocation
-@testable import AWSLocationGeoPlugin
 import Foundation
+@testable import AWSLocationGeoPlugin
 
-extension MockAWSLocation {
+public extension MockAWSLocation {
 
-    public func searchPlaceIndex(forText: SearchPlaceIndexForTextInput,
-                                 completionHandler: ((SearchPlaceIndexForTextOutputResponse?,
-                                                      Error?) -> Void)?) {
+    func searchPlaceIndex(
+        forText: SearchPlaceIndexForTextInput,
+        completionHandler: ((
+            SearchPlaceIndexForTextOutput?,
+            Error?
+        ) -> Void)?
+    ) {
         searchPlaceIndexForTextCalled += 1
         searchPlaceIndexForTextRequest = forText
-        if let completionHandler = completionHandler {
-            completionHandler(SearchPlaceIndexForTextOutputResponse(), nil)
+        if let completionHandler {
+            completionHandler(SearchPlaceIndexForTextOutput(), nil)
         }
     }
 
-    public func searchPlaceIndex(forPosition: SearchPlaceIndexForPositionInput,
-                                 completionHandler: ((SearchPlaceIndexForPositionOutputResponse?,
-                                                      Error?) -> Void)?) {
+    func searchPlaceIndex(
+        forPosition: SearchPlaceIndexForPositionInput,
+        completionHandler: ((
+            SearchPlaceIndexForPositionOutput?,
+            Error?
+        ) -> Void)?
+    ) {
         searchPlaceIndexForPositionCalled += 1
         searchPlaceIndexForPositionRequest = forPosition
-        if let completionHandler = completionHandler {
-            completionHandler(SearchPlaceIndexForPositionOutputResponse(), nil)
+        if let completionHandler {
+            completionHandler(SearchPlaceIndexForPositionOutput(), nil)
         }
     }
 
-    public func searchPlaceIndex(forText: SearchPlaceIndexForTextInput) async throws -> SearchPlaceIndexForTextOutputResponse {
+    func searchPlaceIndex(forText: SearchPlaceIndexForTextInput) async throws -> SearchPlaceIndexForTextOutput {
         searchPlaceIndexForTextCalled += 1
         searchPlaceIndexForTextRequest = forText
-        return SearchPlaceIndexForTextOutputResponse()
+        return SearchPlaceIndexForTextOutput()
     }
 
-    public func searchPlaceIndex(forPosition: SearchPlaceIndexForPositionInput) async throws -> SearchPlaceIndexForPositionOutputResponse {
+    func searchPlaceIndex(forPosition: SearchPlaceIndexForPositionInput) async throws -> SearchPlaceIndexForPositionOutput {
         searchPlaceIndexForPositionCalled += 1
         searchPlaceIndexForPositionRequest = forPosition
-        return SearchPlaceIndexForPositionOutputResponse()
+        return SearchPlaceIndexForPositionOutput()
 
     }
 }

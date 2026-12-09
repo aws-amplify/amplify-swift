@@ -5,11 +5,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AWSS3StoragePlugin
 import XCTest
 @testable import Amplify
-import AWSS3StoragePlugin
 
-class AWSS3StoragePluginBaseConfigTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSS3StoragePluginBaseConfigTests: XCTestCase, @unchecked Sendable {
+
+    override func setUp() async throws {
+        // Operation unit tests may leave Amplify configured; this suite expects a clean framework before `add`.
+        await Amplify.reset()
+    }
 
     func testThrowsOnMissingConfig() throws {
         let plugin = AWSS3StoragePlugin()
@@ -22,7 +29,7 @@ class AWSS3StoragePluginBaseConfigTests: XCTestCase {
             XCTFail("Should have thrown a pluginConfigurationError if not supplied with a plugin-specific config.")
         } catch {
             guard case PluginError.pluginConfigurationError = error else {
-                XCTFail("Should have thrown a pluginConfigurationError if not supplied with a plugin-specific config.")
+                XCTFail("Should have thrown a pluginConfigurationError if not supplied with a plugin-specific config, but threw error: \(error)")
                 return
             }
         }

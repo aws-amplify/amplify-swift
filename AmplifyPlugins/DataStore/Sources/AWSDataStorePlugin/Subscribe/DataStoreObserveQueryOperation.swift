@@ -15,12 +15,18 @@ protocol DataStoreObserveQueryOperation {
     func startObserveQuery(with storageEngine: StorageEngineBehavior)
 }
 
-class ObserveQueryRequest: AmplifyOperationRequest {
-    var options: Any
-    
-    typealias Options = Any
-    
-    init(options: Any) {
+/// - Note: `final` and `@unchecked Sendable`: `Options` is `Any`, so the conformance cannot be
+///   checked. Nothing mutates `options` after construction.
+/// `AmplifyOperationRequest.Options` must be `Sendable`, and this request has no options — every
+/// caller passes an empty literal and nothing ever reads it — so it uses a dedicated empty type
+/// rather than `Any`.
+final class ObserveQueryRequest: AmplifyOperationRequest, Sendable {
+    struct Options: Sendable {
+    }
+
+    let options: Options
+
+    init(options: Options = .init()) {
         self.options = options
     }
 }
@@ -39,16 +45,25 @@ class ObserveQueryRequest: AmplifyOperationRequest {
 ///
 /// This operation should perform its methods under the serial DispatchQueue `serialQueue` to ensure all its properties
 /// remain thread-safe.
-class ObserveQueryTaskRunner<M: Model>: InternalTaskRunner, InternalTaskAsyncThrowingSequence, InternalTaskThrowingChannel, DataStoreObserveQueryOperation {
+/// - Note: `final` and `@unchecked Sendable` to satisfy `InternalTaskRunner`'s `Sendable`
+///   requirement. As the comment above states, the mutable properties are only touched from
+///   `serialQueue`.
+final class ObserveQueryTaskRunner<M: Model>: InternalTaskRunner,
+    InternalTaskAsyncThrowingSequence,
+    InternalTaskThrowingChannel,
+    DataStoreObserveQueryOperation,
+    @unchecked Sendable {
     typealias Request = ObserveQueryRequest
     typealias InProcess = DataStoreQuerySnapshot<M>
-    var request: ObserveQueryRequest
+    let request: ObserveQueryRequest
     var context = InternalTaskAsyncThrowingSequenceContext<DataStoreQuerySnapshot<M>>()
-    
-    private let serialQueue = DispatchQueue(label: "com.amazonaws.AWSDataStoreObseverQueryOperation.serialQueue",
-                                            target: DispatchQueue.global())
+
+    private let serialQueue = DispatchQueue(
+        label: "com.amazonaws.AWSDataStoreObseverQueryOperation.serialQueue",
+        target: DispatchQueue.global()
+    )
     private let itemsChangedPeriodicPublishTimeInSeconds: DispatchQueue.SchedulerTimeType.Stride = 2
-    
+
     let modelType: M.Type
     let modelSchema: ModelSchema
     let predicate: QueryPredicate?
@@ -64,30 +79,32 @@ class ObserveQueryTaskRunner<M: Model>: InternalTaskRunner, InternalTaskAsyncThr
     var batchItemsChangedSink: AnyCancellable?
     var itemsChangedSink: AnyCancellable?
     var modelSyncedEventSink: AnyCancellable?
-    
+
     var currentSnapshot: DataStoreQuerySnapshot<M> {
         DataStoreQuerySnapshot<M>(items: currentItems.sortedModels, isSynced: dispatchedModelSyncedEvent.get())
     }
-    
+
     private var running = false
-    
+
     var dataStoreStatePublisher: AnyPublisher<DataStoreState, DataStoreError>
     var dataStoreStateSink: AnyCancellable?
-    
-    init(request: ObserveQueryRequest = .init(options: []),
-         context: InternalTaskAsyncThrowingSequenceContext<DataStoreQuerySnapshot<M>> = InternalTaskAsyncThrowingSequenceContext<DataStoreQuerySnapshot<M>>(),
-         modelType: M.Type,
-         modelSchema: ModelSchema,
-         predicate: QueryPredicate?,
-         sortInput: [QuerySortDescriptor]?,
-         storageEngine: StorageEngineBehavior,
-         dataStorePublisher: ModelSubcriptionBehavior,
-         dataStoreConfiguration: DataStoreConfiguration,
-         dispatchedModelSyncedEvent: AtomicValue<Bool>,
-         dataStoreStatePublisher: AnyPublisher<DataStoreState, DataStoreError>) {
+
+    init(
+        request: ObserveQueryRequest = .init(),
+        context: InternalTaskAsyncThrowingSequenceContext<DataStoreQuerySnapshot<M>> = InternalTaskAsyncThrowingSequenceContext<DataStoreQuerySnapshot<M>>(),
+        modelType: M.Type,
+        modelSchema: ModelSchema,
+        predicate: QueryPredicate?,
+        sortInput: [QuerySortDescriptor]?,
+        storageEngine: StorageEngineBehavior,
+        dataStorePublisher: ModelSubcriptionBehavior,
+        dataStoreConfiguration: DataStoreConfiguration,
+        dispatchedModelSyncedEvent: AtomicValue<Bool>,
+        dataStoreStatePublisher: AnyPublisher<DataStoreState, DataStoreError>
+    ) {
         self.request = request
         self.context = context
-        
+
         self.modelType = modelType
         self.modelSchema = modelSchema
         self.predicate = predicate
@@ -99,23 +116,23 @@ class ObserveQueryTaskRunner<M: Model>: InternalTaskRunner, InternalTaskAsyncThr
         self.stopwatch = Stopwatch()
         self.observeQueryStarted = false
         self.currentItems = SortedList(sortInput: sortInput, modelSchema: modelSchema)
-    
+
         self.dataStoreStatePublisher = dataStoreStatePublisher
     }
-    
+
     func run() async throws {
         guard !running else { return }
         running = true
-        
+
         subscribeToDataStoreState()
         startObserveQuery()
     }
-    
+
     func subscribeToDataStoreState() {
         serialQueue.async { [weak self] in
-            guard let self = self else { return }
-            
-            self.dataStoreStateSink = self.dataStoreStatePublisher.sink { completion in
+            guard let self else { return }
+
+            dataStoreStateSink = dataStoreStatePublisher.sink { completion in
                 switch completion {
                 case .finished:
                     self.finish()
@@ -133,18 +150,18 @@ class ObserveQueryTaskRunner<M: Model>: InternalTaskRunner, InternalTaskAsyncThr
 
         }
     }
-    
-    public func cancel() {
+
+    func cancel() {
         serialQueue.sync {
-            if let itemsChangedSink = itemsChangedSink {
+            if let itemsChangedSink {
                 itemsChangedSink.cancel()
             }
-            
-            if let batchItemsChangedSink = batchItemsChangedSink {
+
+            if let batchItemsChangedSink {
                 batchItemsChangedSink.cancel()
             }
-            
-            if let modelSyncedEventSink = modelSyncedEventSink {
+
+            if let modelSyncedEventSink {
                 modelSyncedEventSink.cancel()
             }
         }
@@ -178,7 +195,7 @@ class ObserveQueryTaskRunner<M: Model>: InternalTaskRunner, InternalTaskAsyncThr
                 self.observeQueryStarted = true
             }
 
-            if let storageEngine = storageEngine {
+            if let storageEngine {
                 self.storageEngine = storageEngine
             }
             self.log.verbose("Start ObserveQuery")
@@ -201,14 +218,15 @@ class ObserveQueryTaskRunner<M: Model>: InternalTaskRunner, InternalTaskAsyncThr
             completion: { queryResult in
                 switch queryResult {
                 case .success(let queriedModels):
-                    currentItems.set(sortedModels: queriedModels)
-                    subscribeToModelSyncedEvent()
-                    sendSnapshot()
+                    self.currentItems.set(sortedModels: queriedModels)
+                    self.subscribeToModelSyncedEvent()
+                    self.sendSnapshot()
                 case .failure(let error):
-                    fail(error)
+                    self.fail(error)
                     return
                 }
-            })
+            }
+        )
     }
 
     // MARK: Observe item changes
@@ -219,26 +237,45 @@ class ObserveQueryTaskRunner<M: Model>: InternalTaskRunner, InternalTaskAsyncThr
     /// make it so that the item no longer matches the predicate and requires to be removed from `currentItems`.
     /// This check is defered until `onItemChangedAfterSync` where the predicate is then used, and `currentItems` is
     /// accessed under the serial queue.
+    /// Attaches the item-change sinks. Runs synchronously on `serialQueue` — it is only invoked from
+    /// `startObserveQuery`, already on the queue — so the sinks are in place before `initialQuery()`
+    /// sends the first snapshot. Deferring attachment onto a separate `serialQueue.async` let changes
+    /// emitted between the first snapshot and the deferred attach be dropped.
     func subscribeToItemChanges() {
-        serialQueue.async { [weak self] in
-            guard let self = self else { return }
-            self.batchItemsChangedSink = self.dataStorePublisher.publisher
-                .filter { _ in !self.dispatchedModelSyncedEvent.get() }
-                .filter(self.filterByModelName(mutationEvent:))
-                .filter(self.filterByPredicateMatch(mutationEvent:))
-                .collect(.byTimeOrCount(self.serialQueue, self.itemsChangedPeriodicPublishTimeInSeconds, self.itemsChangedMaxSize))
-                .sink(receiveCompletion: self.onReceiveCompletion(completed:),
-                      receiveValue: self.onItemsChangeDuringSync(mutationEvents:))
-            
-            self.itemsChangedSink = self.dataStorePublisher.publisher
-                .filter { _ in self.dispatchedModelSyncedEvent.get() }
-                .filter(self.filterByModelName(mutationEvent:))
-                .receive(on: self.serialQueue)
-                .sink(receiveCompletion: self.onReceiveCompletion(completed:),
-                      receiveValue: self.onItemChangeAfterSync(mutationEvent:))
-        }
+        batchItemsChangedSink = dataStorePublisher.publisher
+            .filter { _ in !self.dispatchedModelSyncedEvent.get() }
+            .filter(filterByModelName(mutationEvent:))
+            .filter(filterByPredicateMatch(mutationEvent:))
+            .handleEvents(receiveOutput: onItemChangeDuringSync(mutationEvent:))
+            .collect(
+                .byTimeOrCount(
+                    // on queue
+                    serialQueue,
+                    // collect over this timeframe
+                    itemsChangedPeriodicPublishTimeInSeconds,
+                    // If the `storageEngine` does sync from remote, the initial batch should
+                    // collect snapshots based on time / snapshots received.
+                    // If it doesn't, it should publish each snapshot without waiting.
+                    storageEngine.syncsFromRemote
+                        ? itemsChangedMaxSize
+                        : 1
+                )
+            )
+            .sink(
+                receiveCompletion: onReceiveCompletion(completed:),
+                receiveValue: onItemsChangeDuringSync(mutationEvents:)
+            )
+
+        itemsChangedSink = dataStorePublisher.publisher
+            .filter { _ in self.dispatchedModelSyncedEvent.get() }
+            .filter(filterByModelName(mutationEvent:))
+            .receive(on: serialQueue)
+            .sink(
+                receiveCompletion: onReceiveCompletion(completed:),
+                receiveValue: onItemChangeAfterSync(mutationEvent:)
+            )
     }
-    
+
     func subscribeToModelSyncedEvent() {
         modelSyncedEventSink = Amplify.Hub.publisher(for: .dataStore).sink { event in
             if event.eventName == HubPayload.EventName.DataStore.modelSynced,
@@ -258,7 +295,7 @@ class ObserveQueryTaskRunner<M: Model>: InternalTaskRunner, InternalTaskAsyncThr
 
     func filterByPredicateMatch(mutationEvent: MutationEvent) -> Bool {
         // Filter in the model when there is no predicate to check against.
-        guard let predicate = self.predicate else {
+        guard let predicate else {
             return true
         }
         do {
@@ -271,15 +308,26 @@ class ObserveQueryTaskRunner<M: Model>: InternalTaskRunner, InternalTaskAsyncThr
         }
     }
 
-    func onItemsChangeDuringSync(mutationEvents: [MutationEvent]) {
-        serialQueue.async {
-            guard self.observeQueryStarted, !mutationEvents.isEmpty else {
+    func onItemChangeDuringSync(mutationEvent: MutationEvent) {
+        serialQueue.async { [weak self] in
+            guard let self, observeQueryStarted else {
                 return
             }
 
-            self.startSnapshotStopWatch()
-            self.apply(itemsChanged: mutationEvents)
-            self.sendSnapshot()
+            apply(itemsChanged: [mutationEvent])
+        }
+    }
+
+    func onItemsChangeDuringSync(mutationEvents: [MutationEvent]) {
+        serialQueue.async { [weak self] in
+            guard let self,
+                  observeQueryStarted,
+                  !mutationEvents.isEmpty,
+                  !self.dispatchedModelSyncedEvent.get()
+            else { return }
+
+            startSnapshotStopWatch()
+            sendSnapshot()
         }
     }
 
@@ -367,15 +415,22 @@ class ObserveQueryTaskRunner<M: Model>: InternalTaskRunner, InternalTaskAsyncThr
 
     private func onReceiveCompletion(completed: Subscribers.Completion<DataStoreError>) {
         serialQueue.async { [weak self] in
-            guard let self = self else { return }
+            guard let self else { return }
             switch completed {
             case .finished:
-                self.finish()
+                finish()
             case .failure(let error):
-                self.fail(error)
+                fail(error)
             }
         }
     }
 }
 
-extension ObserveQueryTaskRunner: DefaultLogger { }
+extension ObserveQueryTaskRunner: DefaultLogger {
+    static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.dataStore.displayName, forNamespace: String(describing: self))
+    }
+    var log: Logger {
+        Self.log
+    }
+}

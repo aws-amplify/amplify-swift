@@ -15,10 +15,12 @@ import Combine
 
 // swiftlint:disable type_body_length
 // swiftlint:disable file_length
-class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase, @unchecked Sendable {
 
     var cancellables = Set<AnyCancellable>()
-    
+
     struct TestModelRegistration: AmplifyModelRegistration {
         func registerModels(registry: ModelRegistry.Type) {
             registry.register(modelType: Post.self)
@@ -41,8 +43,9 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
         await setUp(withModels: TestModelRegistration())
         try startAmplify()
         try await clearDataStore()
-        let snapshotWithIsSynced = asyncExpectation(description: "query snapshot with isSynced true")
-        let querySnapshotsCancelled = asyncExpectation(description: "query snapshots cancelled")
+        let snapshotWithIsSynced = expectation(description: "query snapshot with isSynced true")
+        snapshotWithIsSynced.assertForOverFulfill = false
+        let querySnapshotsCancelled = expectation(description: "query snapshots cancelled")
         let querySnapshots = Amplify.DataStore.observeQuery(for: Post.self)
         let task = Task {
             var snapshots = [DataStoreQuerySnapshot<Post>]()
@@ -50,22 +53,24 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
                 for try await querySnapshot in querySnapshots {
                     snapshots.append(querySnapshot)
                     if querySnapshot.isSynced {
-                        await snapshotWithIsSynced.fulfill()
+                        snapshotWithIsSynced.fulfill()
                     }
                 }
             } catch {
                 XCTFail("\(error)")
             }
             XCTAssertTrue(snapshots.count >= 2)
-            XCTAssertFalse(snapshots[0].isSynced)
-            await querySnapshotsCancelled.fulfill()
+            XCTAssertFalse(try XCTUnwrap(snapshots.first).isSynced)
+            querySnapshotsCancelled.fulfill()
         }
-        let receivedPost = asyncExpectation(description: "received Post")
-        try await savePostAndWaitForSync(Post(title: "title", content: "content", createdAt: .now()),
-                                         postSyncedExpctation: receivedPost)
-        await waitForExpectations([snapshotWithIsSynced, receivedPost], timeout: 100)
+        let receivedPost = expectation(description: "received Post")
+        try await savePostAndWaitForSync(
+            Post(title: "title", content: "content", createdAt: .now()),
+            postSyncedExpctation: receivedPost
+        )
+        await fulfillment(of: [snapshotWithIsSynced], timeout: 100)
         task.cancel()
-        await waitForExpectations([querySnapshotsCancelled], timeout: 10)
+        await fulfillment(of: [querySnapshotsCancelled], timeout: 10)
     }
 
     /// ObserveQuery API will eventually return query snapshot with `isSynced` true
@@ -82,7 +87,8 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
         try startAmplify()
         try await clearDataStore()
         var snapshots = [DataStoreQuerySnapshot<Post>]()
-        let snapshotWithIsSynced = asyncExpectation(description: "query snapshot with isSynced true")
+        let snapshotWithIsSynced = expectation(description: "query snapshot with isSynced true")
+        snapshotWithIsSynced.assertForOverFulfill = false
         Amplify.Publisher.create(Amplify.DataStore.observeQuery(for: Post.self)).sink { completed in
             switch completed {
             case .finished:
@@ -93,16 +99,23 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
         } receiveValue: { querySnapshot in
             snapshots.append(querySnapshot)
             if querySnapshot.isSynced {
-                Task { await snapshotWithIsSynced.fulfill() }
+                snapshotWithIsSynced.fulfill()
             }
         }.store(in: &cancellables)
-        let receivedPost = asyncExpectation(description: "received Post")
-        try await savePostAndWaitForSync(Post(title: "title", content: "content", createdAt: .now()),
-                                         postSyncedExpctation: receivedPost)
-        await waitForExpectations([snapshotWithIsSynced, receivedPost], timeout: 100)
-        
+        let receivedPost = expectation(description: "received Post")
+        receivedPost.assertForOverFulfill = false
+        try await savePostAndWaitForSync(
+            Post(
+                title: "title",
+                content: "content",
+                createdAt: .now()
+            ),
+            postSyncedExpctation: receivedPost
+        )
+        await fulfillment(of: [snapshotWithIsSynced], timeout: 100)
+
         XCTAssertTrue(snapshots.count >= 2)
-        XCTAssertFalse(snapshots[0].isSynced)
+        XCTAssertFalse(try XCTUnwrap(snapshots.first).isSynced)
     }
 
     /// ObserveQuery API will eventually return a snapshot when sync state is toggled  from false to true.
@@ -121,8 +134,9 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
         try await clearDataStore()
         var snapshots = [DataStoreQuerySnapshot<Post>]()
         var isObserveQueryReadyForTest = false
-        let observeQueryReadyForTest = asyncExpectation(description: "received query snapshot with .isSynced true")
-        let snapshotWithPost = asyncExpectation(description: "received first snapshot")
+        let observeQueryReadyForTest = expectation(description: "received query snapshot with .isSynced true")
+        let snapshotWithPost = expectation(description: "received first snapshot")
+        snapshotWithPost.assertForOverFulfill = false
         let post = Post(title: "title", content: "content", createdAt: .now())
         Amplify.Publisher.create(Amplify.DataStore.observeQuery(for: Post.self)).sink { completed in
             switch completed {
@@ -135,16 +149,16 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
             snapshots.append(querySnapshot)
             if !isObserveQueryReadyForTest && querySnapshot.isSynced {
                 isObserveQueryReadyForTest = true
-                Task { await observeQueryReadyForTest.fulfill() }
+                observeQueryReadyForTest.fulfill()
             }
             if querySnapshot.items.contains(where: { $0.id == post.id }) {
-                Task { await snapshotWithPost.fulfill() }
+                snapshotWithPost.fulfill()
             }
         }.store(in: &cancellables)
-        await waitForExpectations([observeQueryReadyForTest], timeout: 100)
-        
+        await fulfillment(of: [observeQueryReadyForTest], timeout: 100)
+
         _ = try await Amplify.DataStore.save(post)
-        await waitForExpectations([snapshotWithPost], timeout: 100)
+        await fulfillment(of: [snapshotWithPost], timeout: 100)
     }
 
     /// Apply a query predicate "title begins with 'xyz'"
@@ -156,21 +170,52 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
     ///    - The models only contain models based on the predicate
     ///
     func testInitialSyncWithPredicate() async throws {
-        await setUp(withModels: TestModelRegistration(), logLevel: .info)
+        let startTime = Temporal.DateTime.now()
+        #if os(watchOS)
+        let configuration: DataStoreConfiguration = .custom(
+            syncMaxRecords: 100,
+            syncExpressions: [
+                DataStoreSyncExpression(
+                    modelSchema: Post.schema,
+                    modelPredicate: { Post.keys.createdAt.ge(startTime) }
+                )
+            ],
+            disableSubscriptions: { false }
+        )
+        #else
+        let configuration: DataStoreConfiguration = .custom(
+            syncMaxRecords: 100,
+            syncExpressions: [
+                DataStoreSyncExpression(
+                    modelSchema: Post.schema,
+                    modelPredicate: { Post.keys.createdAt.ge(startTime) }
+                )
+            ]
+        )
+        #endif
+        await setUp(
+            withModels: TestModelRegistration(),
+            logLevel: .verbose,
+            dataStoreConfiguration: configuration
+        )
         try startAmplify()
-        let post1 = Post(title: "xyz 1", content: "content", createdAt: .now())
-        let post2 = Post(title: "xyz 2", content: "content", createdAt: .now())
-        let post3 = Post(title: "xyz 3", content: "content", createdAt: .now())
+
+        let randomTitle = UUID().uuidString
+        let post1 = Post(title: "\(randomTitle) 1", content: "content", createdAt: .now())
+        let post2 = Post(title: "\(randomTitle) 2", content: "content", createdAt: .now())
+        let post3 = Post(title: "\(randomTitle) 3", content: "content", createdAt: .now())
         try await savePostAndWaitForSync(post1)
         try await savePostAndWaitForSync(post2)
         try await savePostAndWaitForSync(post3)
         try await clearDataStore()
+
         var snapshots = [DataStoreQuerySnapshot<Post>]()
-        let snapshotWithIsSynced = asyncExpectation(description: "query snapshot with isSynced true")
+        let snapshotWithIsSynced = expectation(description: "query snapshot with isSynced true")
         var snapshotWithIsSyncedFulfilled = false
-        let receivedPostFromObserveQuery = asyncExpectation(description: "received Post")
-        let post4 = Post(title: "xyz 4", content: "content", createdAt: .now())
-        let predicate = Post.keys.title.beginsWith("xyz")
+        let receivedPostFromObserveQuery = expectation(description: "received Post")
+        receivedPostFromObserveQuery.assertForOverFulfill = false
+        let post4 = Post(title: "\(randomTitle) 4", content: "content", createdAt: .now())
+        let predicate = Post.keys.title.beginsWith(randomTitle)
         Amplify.Publisher.create(Amplify.DataStore.observeQuery(for: Post.self, where: predicate)).sink { completed in
             switch completed {
             case .finished:
@@ -182,22 +227,21 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
             snapshots.append(querySnapshot)
             if !snapshotWithIsSyncedFulfilled && querySnapshot.isSynced {
                 snapshotWithIsSyncedFulfilled = true
-                Task { await snapshotWithIsSynced.fulfill() }
+                snapshotWithIsSynced.fulfill()
             } else if snapshotWithIsSyncedFulfilled {
-                if querySnapshot.items.count >= 4 && querySnapshot.items.contains(where: { post in
-                    post.title.contains("xyz")
-                }){
-                    Task { await receivedPostFromObserveQuery.fulfill() }
+                if querySnapshot.items.count >= 4
+                   && querySnapshot.items.allSatisfy({ $0.title.contains(randomTitle)}) {
+                    receivedPostFromObserveQuery.fulfill()
                 }
             }
-            
+
         }.store(in: &cancellables)
 
-        await waitForExpectations([snapshotWithIsSynced], timeout: 100)
-    
+        await fulfillment(of: [snapshotWithIsSynced], timeout: 100)
+
         try await savePostAndWaitForSync(post4)
-        await waitForExpectations([receivedPostFromObserveQuery], timeout: 100)
-        
+        await fulfillment(of: [receivedPostFromObserveQuery], timeout: 100)
+
         XCTAssertTrue(snapshots.count >= 2)
     }
 
@@ -216,7 +260,8 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
         try await clearDataStore()
         let post1 = Post(title: "title", content: "content", createdAt: .now())
         let post2 = Post(title: "title", content: "content", createdAt: .now().add(value: 1, to: .second))
-        let snapshotWithSavedPost = asyncExpectation(description: "query snapshot with saved post")
+        let snapshotWithSavedPost = expectation(description: "query snapshot with saved post")
+        snapshotWithSavedPost.assertForOverFulfill = false
         Amplify.Publisher.create(Amplify.DataStore.observeQuery(for: Post.self, sort: .ascending(Post.keys.createdAt)))
         .sink { completed in
             switch completed {
@@ -230,17 +275,19 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
                 model.id == post2.id
             }) {
                 var items = querySnapshot.items
+                XCTAssertGreaterThanOrEqual(items.count, 2)
+                guard items.count >= 2 else { return }
                 let actualPost2 = items.removeLast()
                 let actualPost1 = items.removeLast()
                 XCTAssertEqual(actualPost2.id, post2.id)
                 XCTAssertEqual(actualPost1.id, post1.id)
-                Task { await snapshotWithSavedPost.fulfill() }
+                snapshotWithSavedPost.fulfill()
             }
         }.store(in: &cancellables)
 
         try await savePostAndWaitForSync(post1)
         try await savePostAndWaitForSync(post2)
-        await waitForExpectations([snapshotWithSavedPost], timeout: 100)
+        await fulfillment(of: [snapshotWithSavedPost], timeout: 100)
     }
 
     /// ObserveQuery with DataStore delta sync. Ensure datastore has synced the models and stopped.
@@ -260,7 +307,8 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
         let numberOfPosts = try await queryNumberOfPosts()
         XCTAssertTrue(numberOfPosts > 0)
         try await stopDataStore()
-        let snapshotWithIsSynced = asyncExpectation(description: "query snapshot with isSynced true")
+        let snapshotWithIsSynced = expectation(description: "query snapshot with isSynced true")
+        snapshotWithIsSynced.assertForOverFulfill = false
         var snapshots = [DataStoreQuerySnapshot<Post>]()
         Amplify.Publisher.create(Amplify.DataStore.observeQuery(for: Post.self)).sink { completed in
             switch completed {
@@ -272,17 +320,69 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
         } receiveValue: { querySnapshot in
             snapshots.append(querySnapshot)
             if querySnapshot.isSynced {
-                Task { await snapshotWithIsSynced.fulfill() }
+                snapshotWithIsSynced.fulfill()
             }
         }.store(in: &cancellables)
-        let receivedPost = asyncExpectation(description: "received Post")
-        try await savePostAndWaitForSync(Post(title: "title", content: "content", createdAt: .now()),
-                                         postSyncedExpctation: receivedPost)
-        await waitForExpectations([snapshotWithIsSynced, receivedPost], timeout: 100)
+        let receivedPost = expectation(description: "received Post")
+        try await savePostAndWaitForSync(
+            Post(title: "title", content: "content", createdAt: .now()),
+            postSyncedExpctation: receivedPost
+        )
+        await fulfillment(of: [snapshotWithIsSynced], timeout: 30)
         XCTAssertTrue(snapshots.count >= 2)
-        XCTAssertFalse(snapshots[0].isSynced)
-        XCTAssertTrue(snapshots.last!.isSynced)
-        XCTAssertTrue(snapshots.last!.items.count > numberOfPosts)
+        XCTAssertFalse(try XCTUnwrap(snapshots.first).isSynced)
+        let lastSnapshot = try XCTUnwrap(snapshots.last)
+        XCTAssertTrue(lastSnapshot.isSynced)
+        XCTAssertTrue(lastSnapshot.items.count > numberOfPosts)
+    }
+
+
+    /// ObserveQuery with DataStore sync. Ensure datastore is cleared.
+    /// When ObserveQuery is called, it will start DataStore and perform a full sync on max records.
+    ///
+    /// - Given: DataStore is cleared.
+    /// - When:
+    ///    - ObserveQuery is called to do perform full sync
+    /// - Then:
+    ///    - The first snapshot should have the old data and `isSynced` false
+    ///    - The final snapshot should have all the latest models with `isSynced` true
+    ///
+    func testObserveQuery_withClearedDataStore_fullySyncedWithMaxRecords() async throws {
+        await setUp(withModels: TestModelRegistration(), logLevel: .verbose)
+        try await startAmplifyAndWaitForReady()
+        try await clearDataStore()
+
+        let snapshotWithIsSynced = expectation(description: "query snapshot with isSynced true")
+        snapshotWithIsSynced.assertForOverFulfill = false
+        var snapshots = [DataStoreQuerySnapshot<Post>]()
+
+        Amplify.Publisher.create(Amplify.DataStore.observeQuery(for: Post.self)).sink { completed in
+            switch completed {
+            case .finished:
+                break
+            case .failure(let error):
+                XCTFail("\(error)")
+            }
+        } receiveValue: { querySnapshot in
+            snapshots.append(querySnapshot)
+            if querySnapshot.isSynced {
+                snapshotWithIsSynced.fulfill()
+            }
+        }.store(in: &cancellables)
+
+        let newPost = Post(title: "title", content: "content", createdAt: .now())
+        let receivedPost = expectation(description: "received Post")
+        try await savePostAndWaitForSync(
+            newPost,
+            postSyncedExpctation: receivedPost
+        )
+
+        await fulfillment(of: [snapshotWithIsSynced], timeout: 30)
+        XCTAssertTrue(snapshots.count >= 2)
+        XCTAssertFalse(try XCTUnwrap(snapshots.first).isSynced)
+
+        let theSyncedSnapshot = try XCTUnwrap(snapshots.first(where: { $0.isSynced }))
+        XCTAssertTrue(theSyncedSnapshot.items.contains(newPost))
     }
 
     /// ObserveQuery is set up with a query predicate.
@@ -304,14 +404,14 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
         let testId = UUID().uuidString
         var snapshotCount = 0
         let predicate = Post.keys.title.beginsWith("xyz") && Post.keys.content == testId
-        let snapshotExpectation1 = asyncExpectation(description: "received snapshot 1")
-        let snapshotExpectation23 = asyncExpectation(description: "received snapshot 2 / 3",
-                                                     expectedFulfillmentCount: 2)
-        let snapshotExpectation4 = asyncExpectation(description: "received snapshot 4")
-        let snapshotExpectation56 = asyncExpectation(description: "received snapshot 5 / 6",
-                                                     expectedFulfillmentCount: 2)
-        let snapshotExpectation7 = asyncExpectation(description: "received snapshot 7")
-        let snapshotExpectation8 = asyncExpectation(description: "received snapshot 8")
+        let snapshotExpectation1 = expectation(description: "received snapshot 1")
+        let snapshotExpectation23 = expectation(description: "received snapshot 2 / 3")
+        snapshotExpectation23.expectedFulfillmentCount = 2
+        let snapshotExpectation4 = expectation(description: "received snapshot 4")
+        let snapshotExpectation56 = expectation(description: "received snapshot 5 / 6")
+        snapshotExpectation56.expectedFulfillmentCount = 2
+        let snapshotExpectation7 = expectation(description: "received snapshot 7")
+        let snapshotExpectation8 = expectation(description: "received snapshot 8")
         Amplify.Publisher.create(Amplify.DataStore.observeQuery(for: Post.self, where: predicate)).sink { completed in
             switch completed {
             case .finished:
@@ -325,74 +425,79 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
             if snapshotCount == 1 {
                 self.log.info("\(#function) 1. \(querySnapshot)")
                 XCTAssertEqual(items.count, 0)
-                Task { await snapshotExpectation1.fulfill() }
+                snapshotExpectation1.fulfill()
             } else if snapshotCount == 2 || snapshotCount == 3 {
                 // See (1), subsequent snapshot should have item with "xyz 1".
                 self.log.info("\(#function) 2/3. \(querySnapshot)")
                 XCTAssertEqual(items.count, 1)
+                guard !items.isEmpty else { return }
                 XCTAssertEqual(items[0].title, "xyz 1")
-                Task { await snapshotExpectation23.fulfill() }
+                snapshotExpectation23.fulfill()
             } else if snapshotCount == 4 {
                 // See (2), should not be added to the snapshot.
                 // See (3), should be removed from the snapshot. So the resulting snapshot is empty.
                 self.log.info("\(#function) 4. \(querySnapshot)")
                 XCTAssertEqual(items.count, 0)
-                Task { await snapshotExpectation4.fulfill() }
+                snapshotExpectation4.fulfill()
             } else if snapshotCount == 5 || snapshotCount == 6 {
                 // See (4). the post that now matches the snapshot should be added
                 self.log.info("\(#function) 5/6. \(querySnapshot)")
                 XCTAssertEqual(items.count, 1)
+                guard !items.isEmpty else { return }
                 XCTAssertEqual(items[0].title, "xyz 2")
-                Task { await snapshotExpectation56.fulfill() }
+                snapshotExpectation56.fulfill()
             } else if snapshotCount == 7 {
                 // See (5). the post that matched the predicate was deleted
                 self.log.info("\(#function) 7. \(querySnapshot)")
                 XCTAssertEqual(items.count, 0)
-                Task { await snapshotExpectation7.fulfill() }
+                snapshotExpectation7.fulfill()
             } else if snapshotCount == 8 {
                 // See (6). Snapshot that is emitted due to "xyz 3" should not contain the deleted model
                 self.log.info("\(#function) 8. \(querySnapshot)")
                 XCTAssertEqual(items.count, 1)
+                guard !items.isEmpty else { return }
                 XCTAssertEqual(items[0].title, "xyz 3")
-                Task { await snapshotExpectation8.fulfill() }
+                snapshotExpectation8.fulfill()
             }
         }.store(in: &cancellables)
-        await waitForExpectations([snapshotExpectation1], timeout: 10)
-        
+        await fulfillment(of: [snapshotExpectation1], timeout: 10)
+
         // (1) Add model that matches predicate - should be received on the snapshot
         let postMatchPredicate = Post(title: "xyz 1", content: testId, createdAt: .now())
-        
+
         try await savePostAndWaitForSync(postMatchPredicate)
-        await waitForExpectations([snapshotExpectation23], timeout: 10)
-        
+        await fulfillment(of: [snapshotExpectation23], timeout: 10)
+
         // (2) Add model that does not match predicate - should not be received on the snapshot
         // (3) Update model that used to match the predicate to no longer match - should be removed from snapshot
         let postDoesNotMatch = Post(title: "doesNotMatch", content: testId, createdAt: .now())
-        let postDoesNotMatchExpectation = asyncExpectation(description: "received postDoesNotMatchExpectation")
+        let postDoesNotMatchExpectation = expectation(description: "received postDoesNotMatchExpectation")
         try await savePostAndWaitForSync(postDoesNotMatch, postSyncedExpctation: postDoesNotMatchExpectation)
         var postMatchPredicateNoLongerMatches = postMatchPredicate
         postMatchPredicateNoLongerMatches.title = "doesNotMatch"
         try await savePostAndWaitForSync(postMatchPredicateNoLongerMatches)
-        await waitForExpectations([snapshotExpectation4], timeout: 10)
-        
+        await fulfillment(of: [snapshotExpectation4], timeout: 10)
+
         // (4) Update model that does not match predicate to match - should be added to snapshot
         var postDoesNotMatchNowMatches = postDoesNotMatch
         postDoesNotMatchNowMatches.title = "xyz 2"
         try await savePostAndWaitForSync(postDoesNotMatchNowMatches)
-        await waitForExpectations([snapshotExpectation56], timeout: 10)
-        
+        await fulfillment(of: [snapshotExpectation56], timeout: 10)
+
         // (5) Delete the model that matches the predicate - should be removed
         try await deletePostAndWaitForSync(postDoesNotMatchNowMatches)
-        await waitForExpectations([snapshotExpectation7], timeout: 10)
-        
+        await fulfillment(of: [snapshotExpectation7], timeout: 10)
+
         // (6) Delete the model that does not match predicate - should have no snapshot emitted
-        let postMatchPredicateNoLongerMatchesExpectation = asyncExpectation(description: " received")
-        try await deletePostAndWaitForSync(postMatchPredicateNoLongerMatches,
-                                           postSyncedExpctation: postMatchPredicateNoLongerMatchesExpectation)
+        let postMatchPredicateNoLongerMatchesExpectation = expectation(description: " received")
+        try await deletePostAndWaitForSync(
+            postMatchPredicateNoLongerMatches,
+            postSyncedExpctation: postMatchPredicateNoLongerMatchesExpectation
+        )
 
         // Save "xyz 3" to force a snapshot to be emitted
         try await savePostAndWaitForSync(Post(title: "xyz 3", content: testId, createdAt: .now()))
-        await waitForExpectations([snapshotExpectation8], timeout: 10)
+        await fulfillment(of: [snapshotExpectation8], timeout: 10)
     }
 
     /// ObserveQuery is set up with a sort order.
@@ -412,11 +517,13 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
 
         let testId = UUID().uuidString
         var snapshotCount = 0
-        let observeQueryReadyForTest = asyncExpectation(description: "observeQuery initial query completed")
-        let allSnapshotsReceived = asyncExpectation(description: "query snapshots received")
-        let sink = Amplify.Publisher.create(Amplify.DataStore.observeQuery(for: Post.self,
-                                                     where: Post.keys.content == testId,
-                                                     sort: .ascending(Post.keys.title)))
+        let observeQueryReadyForTest = expectation(description: "observeQuery initial query completed")
+        let allSnapshotsReceived = expectation(description: "query snapshots received")
+        let sink = Amplify.Publisher.create(Amplify.DataStore.observeQuery(
+            for: Post.self,
+            where: Post.keys.content == testId,
+            sort: .ascending(Post.keys.title)
+        ))
             .sink { completed in
                 switch completed {
                 case .finished:
@@ -431,46 +538,53 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
                 switch snapshotCount {
                 case 1:
                     XCTAssertEqual(items.count, 0)
-                    Task { await observeQueryReadyForTest.fulfill() }
+                    observeQueryReadyForTest.fulfill()
                 case 2, 3:
                     XCTAssertEqual(items.count, 1)
+                    guard !items.isEmpty else { return }
                     XCTAssertEqual(items[0].title, "a")
                 case 4, 5:
                     XCTAssertEqual(items.count, 2)
+                    guard items.count >= 2 else { return }
                     XCTAssertEqual(items[0].title, "a")
                     XCTAssertEqual(items[1].title, "m")
                 case 6, 7:
                     XCTAssertEqual(items.count, 3)
+                    guard items.count >= 3 else { return }
                     XCTAssertEqual(items[0].title, "a")
                     XCTAssertEqual(items[1].title, "m")
                     XCTAssertEqual(items[2].title, "z")
                 case 8, 9:
                     XCTAssertEqual(items.count, 3)
+                    guard items.count >= 3 else { return }
                     XCTAssertEqual(items[0].title, "m")
                     XCTAssertEqual(items[1].title, "n")
                     XCTAssertEqual(items[2].title, "z")
                 case 10, 11:
                     XCTAssertEqual(items.count, 3)
+                    guard items.count >= 3 else { return }
                     XCTAssertEqual(items[0].title, "b")
                     XCTAssertEqual(items[1].title, "m")
                     XCTAssertEqual(items[2].title, "n")
                 case 12:
                     XCTAssertEqual(items.count, 2)
+                    guard items.count >= 2 else { return }
                     XCTAssertEqual(items[0].title, "b")
                     XCTAssertEqual(items[1].title, "n")
                 case 13:
                     XCTAssertEqual(items.count, 1)
+                    guard !items.isEmpty else { return }
                     XCTAssertEqual(items[0].title, "b")
                 case 14:
                     XCTAssertEqual(items.count, 0)
-                    Task { await allSnapshotsReceived.fulfill() }
+                    allSnapshotsReceived.fulfill()
                 default:
                     break
                 }
 
             }
 
-        await waitForExpectations([observeQueryReadyForTest], timeout: 10)
+        await fulfillment(of: [observeQueryReadyForTest], timeout: 10)
         // (1) Add several models
         let postA = Post(title: "a", content: testId, createdAt: .now())
         try await savePostAndWaitForSync(postA)
@@ -495,7 +609,7 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
         try await deletePostAndWaitForSync(postNFromA)
         try await deletePostAndWaitForSync(postBFromZ)
 
-        await waitForExpectations([allSnapshotsReceived], timeout: 100)
+        await fulfillment(of: [allSnapshotsReceived], timeout: 100)
 
         sink.cancel()
     }
@@ -511,28 +625,29 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
     func testObserveQueryShouldResetOnDataStoreStop() async throws {
         await setUp(withModels: TestModelRegistration())
         try await startAmplifyAndWaitForReady()
-        let firstSnapshotWithIsSynced = asyncExpectation(description: "query snapshot with isSynced true")
+        let firstSnapshotWithIsSynced = expectation(description: "query snapshot with isSynced true")
+        firstSnapshotWithIsSynced.assertForOverFulfill = false
         var onComplete: ((Subscribers.Completion<Error>) -> Void) = { _ in }
         Amplify.Publisher.create(Amplify.DataStore.observeQuery(for: Post.self))
             .sink { onComplete($0) } receiveValue: { querySnapshot in
                 if querySnapshot.isSynced {
-                    Task { await firstSnapshotWithIsSynced.fulfill() }
+                    firstSnapshotWithIsSynced.fulfill()
                 }
             }.store(in: &cancellables)
-        await waitForExpectations([firstSnapshotWithIsSynced], timeout: 10)
-        
-        let observeQueryReceivedCompleted = asyncExpectation(description: "observeQuery received completed",
-                                                             isInverted: true)
+        await fulfillment(of: [firstSnapshotWithIsSynced], timeout: 10)
+
+        let observeQueryReceivedCompleted = expectation(description: "observeQuery received completed")
+        observeQueryReceivedCompleted.isInverted = true
         onComplete = { completed in
             switch completed {
             case .finished:
-                Task { await observeQueryReceivedCompleted.fulfill() }
+                observeQueryReceivedCompleted.fulfill()
             case .failure(let error):
                 XCTFail("\(error)")
             }
         }
         try await Amplify.DataStore.stop()
-        await waitForExpectations([observeQueryReceivedCompleted], timeout: 10)
+        await fulfillment(of: [observeQueryReceivedCompleted], timeout: 10)
     }
 
     /// Ensure clearing datastore will not complete the observeQuery subscribers.
@@ -546,107 +661,110 @@ class DataStoreObserveQueryTests: SyncEngineIntegrationTestBase {
     func testObserveQueryShouldResetOnDataStoreClear() async throws {
         await setUp(withModels: TestModelRegistration())
         try await startAmplifyAndWaitForReady()
-        let firstSnapshotWithIsSynced = asyncExpectation(description: "query snapshot with isSynced true")
+        let firstSnapshotWithIsSynced = expectation(description: "query snapshot with isSynced true")
+        firstSnapshotWithIsSynced.assertForOverFulfill = false
         var onComplete: ((Subscribers.Completion<Error>) -> Void) = { _ in }
         Amplify.Publisher.create(Amplify.DataStore.observeQuery(for: Post.self))
             .sink { onComplete($0) } receiveValue: { querySnapshot in
                 if querySnapshot.isSynced {
-                    Task { await firstSnapshotWithIsSynced.fulfill() }
+                    firstSnapshotWithIsSynced.fulfill()
                 }
             }.store(in: &cancellables)
-        await waitForExpectations([firstSnapshotWithIsSynced], timeout: 100)
-        
-        let observeQueryReceivedCompleted = asyncExpectation(description: "observeQuery received completed",
-                                                             isInverted: true)
+        await fulfillment(of: [firstSnapshotWithIsSynced], timeout: 100)
+
+        let observeQueryReceivedCompleted = expectation(description: "observeQuery received completed")
+        observeQueryReceivedCompleted.isInverted = true
         onComplete = { completed in
             switch completed {
             case .finished:
-                Task { await observeQueryReceivedCompleted.fulfill() }
+                observeQueryReceivedCompleted.fulfill()
             case .failure(let error):
                 XCTFail("\(error)")
             }
         }
         try await Amplify.DataStore.clear()
-        await waitForExpectations([observeQueryReceivedCompleted], timeout: 10)
+        await fulfillment(of: [observeQueryReceivedCompleted], timeout: 10)
     }
 
     func testObserveQueryShouldStartOnDataStoreStart() async throws {
-        try await setUp(withModels: TestModelRegistration())
+        await setUp(withModels: TestModelRegistration())
         try await startAmplifyAndWaitForReady()
-        let firstSnapshot = asyncExpectation(description: "first query snapshot")
-        let secondSnapshot = asyncExpectation(description: "second query snapshot")
-        let observeQueryReceivedCompleted = asyncExpectation(description: "observeQuery received completed", isInverted: true)
+        let firstSnapshot = expectation(description: "first query snapshot")
+        let secondSnapshot = expectation(description: "second query snapshot")
+        let observeQueryReceivedCompleted = expectation(description: "observeQuery received completed")
+        observeQueryReceivedCompleted.isInverted = true
         var querySnapshots = [DataStoreQuerySnapshot<Post>]()
         let sink = Amplify.Publisher.create(Amplify.DataStore.observeQuery(for: Post.self)).sink { completed in
             switch completed {
             case .finished:
-                Task { await observeQueryReceivedCompleted.fulfill() }
+                observeQueryReceivedCompleted.fulfill()
             case .failure(let error):
                 XCTFail("\(error)")
             }
         } receiveValue: { querySnapshot in
             querySnapshots.append(querySnapshot)
             if querySnapshots.count == 1 {
-                Task { await firstSnapshot.fulfill() }
+                firstSnapshot.fulfill()
             } else if querySnapshots.count == 2 {
-                Task { await secondSnapshot.fulfill() }
+                secondSnapshot.fulfill()
             }
         }
-        await waitForExpectations([firstSnapshot], timeout: 100)
+        await fulfillment(of: [firstSnapshot], timeout: 100)
         try await Amplify.DataStore.stop()
-        await waitForExpectations([observeQueryReceivedCompleted], timeout: 10)
+        await fulfillment(of: [observeQueryReceivedCompleted], timeout: 10)
         try await Amplify.DataStore.start()
-        await waitForExpectations([secondSnapshot], timeout: 10)
+        await fulfillment(of: [secondSnapshot], timeout: 10)
         sink.cancel()
     }
 
     // MARK: - Helpers
-    func savePostAndWaitForSync(_ post: Post, postSyncedExpctation: AsyncExpectation? = nil) async throws {
-        // Wait for a fulfillment count of 2 (first event due to the locally source mutation saved to the local store
-        // and the second event due to the subscription event received from the remote store)
-        let receivedPost = postSyncedExpctation ?? asyncExpectation(description: "received Post",
-                                                                    expectedFulfillmentCount: 2)
-        Task {
-            let mutationEvents = Amplify.DataStore.observe(Post.self)
-            do {
-                for try await mutationEvent in mutationEvents {
-                    if mutationEvent.modelId == post.id {
-                        await receivedPost.fulfill()
-                    }
-                }
-            } catch {
-                XCTFail("Failed \(error)")
-            }
-        }
-        
+    func savePostAndWaitForSync(_ post: Post, postSyncedExpctation: XCTestExpectation? = nil) async throws {
+        // Count 2: the local event, then the first remote copy to reconcile (mutation response or subscription).
+        let receivedPost = postSyncedExpctation ?? {
+            let e = expectation(description: "received Post")
+            e.expectedFulfillmentCount = 2
+            return e
+        }()
+        receivedPost.assertForOverFulfill = false
+
+        let sink = try observeMutationEvents(of: post, fulfilling: receivedPost)
+        defer { sink.cancel() }
+
         _ = try await Amplify.DataStore.save(post)
-        if postSyncedExpctation == nil {
-            await waitForExpectations([receivedPost], timeout: 100)
-        }
+        await fulfillment(of: [receivedPost], timeout: 100)
     }
 
-    func deletePostAndWaitForSync(_ post: Post, postSyncedExpctation: AsyncExpectation? = nil) async throws {
-        // Wait for a fulfillment count of 2 (first event due to the locally source mutation deleted from the local
-        // store and the second event due to the subscription event received from the remote store)
-        let deletedPost = postSyncedExpctation ?? asyncExpectation(description: "deleted Post",
-                                                                   expectedFulfillmentCount: 2)
-        Task {
-            let mutationEvents = Amplify.DataStore.observe(Post.self)
-            do {
-                for try await mutationEvent in mutationEvents {
-                    if mutationEvent.modelId == post.id {
-                        await deletedPost.fulfill()
-                    }
-                }
-            } catch {
-                XCTFail("Failed \(error)")
-            }
-        }
-        
+    func deletePostAndWaitForSync(_ post: Post, postSyncedExpctation: XCTestExpectation? = nil) async throws {
+        // Count 2: the local event, then the first remote copy to reconcile (mutation response or subscription).
+        let deletedPost = postSyncedExpctation ?? {
+            let e = expectation(description: "deleted Post")
+            e.expectedFulfillmentCount = 2
+            return e
+        }()
+        deletedPost.assertForOverFulfill = false
+
+        let sink = try observeMutationEvents(of: post, fulfilling: deletedPost)
+        defer { sink.cancel() }
+
         _ = try await Amplify.DataStore.delete(post)
-        if postSyncedExpctation == nil {
-            await waitForExpectations([deletedPost], timeout: 100)
-        }
+        await fulfillment(of: [deletedPost], timeout: 100)
+    }
+
+    /// Unlike `observe(_:)`, subscribes before returning, so the local mutation event can't be missed.
+    private func observeMutationEvents(of post: Post, fulfilling expectation: XCTestExpectation) throws -> AnyCancellable {
+        let plugin = try XCTUnwrap(Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as? AWSDataStorePlugin)
+        return plugin.publisher(for: Post.modelName)
+            .filter { $0.modelId == post.id }
+            .sink { completed in
+                switch completed {
+                case .finished:
+                    break
+                case .failure(let error):
+                    XCTFail("Failed \(error)")
+                }
+            } receiveValue: { _ in
+                expectation.fulfill()
+            }
     }
 
     func queryNumberOfPosts() async throws -> Int {

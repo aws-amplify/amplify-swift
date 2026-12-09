@@ -5,8 +5,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import Foundation
 
 // swiftlint:disable line_length
 
@@ -21,13 +21,13 @@ enum StorageTransferType {
         case remove = 6
     }
 
-    case getPreSignedURL(onEvent: AWSS3StorageServiceBehaviour.StorageServiceGetPreSignedURLEventHandler)
-    case download(onEvent: AWSS3StorageServiceBehaviour.StorageServiceDownloadEventHandler)
-    case upload(onEvent: AWSS3StorageServiceBehaviour.StorageServiceUploadEventHandler)
-    case multiPartUpload(onEvent: AWSS3StorageServiceBehaviour.StorageServiceMultiPartUploadEventHandler)
+    case getPreSignedURL(onEvent: AWSS3StorageServiceBehavior.StorageServiceGetPreSignedURLEventHandler)
+    case download(onEvent: AWSS3StorageServiceBehavior.StorageServiceDownloadEventHandler)
+    case upload(onEvent: AWSS3StorageServiceBehavior.StorageServiceUploadEventHandler)
+    case multiPartUpload(onEvent: AWSS3StorageServiceBehavior.StorageServiceMultiPartUploadEventHandler)
     case multiPartUploadPart(uploadId: UploadID, partNumber: PartNumber)
-    case list(onEvent: AWSS3StorageServiceBehaviour.StorageServiceListEventHandler)
-    case remove(onEvent: AWSS3StorageServiceBehaviour.StorageServiceDeleteEventHandler)
+    case list(onEvent: AWSS3StorageServiceBehavior.StorageServiceListEventHandler)
+    case remove(onEvent: AWSS3StorageServiceBehavior.StorageServiceDeleteEventHandler)
 
     var name: String {
         switch self {
@@ -65,22 +65,21 @@ enum StorageTransferType {
     }
 
     var rawValue: Int {
-        let result: Int
-        switch self {
+        let result: Int = switch self {
         case .getPreSignedURL:
-            result = StorageTransferType.RawValues.getPreSignedURL.rawValue
+            StorageTransferType.RawValues.getPreSignedURL.rawValue
         case .download:
-            result = StorageTransferType.RawValues.download.rawValue
+            StorageTransferType.RawValues.download.rawValue
         case .upload:
-            result = StorageTransferType.RawValues.upload.rawValue
+            StorageTransferType.RawValues.upload.rawValue
         case .multiPartUpload:
-            result = StorageTransferType.RawValues.multiPartUpload.rawValue
+            StorageTransferType.RawValues.multiPartUpload.rawValue
         case .multiPartUploadPart:
-            result = StorageTransferType.RawValues.multiPartUploadPart.rawValue
+            StorageTransferType.RawValues.multiPartUploadPart.rawValue
         case .list:
-            result = StorageTransferType.RawValues.list.rawValue
+            StorageTransferType.RawValues.list.rawValue
         case .remove:
-            result = StorageTransferType.RawValues.remove.rawValue
+            StorageTransferType.RawValues.remove.rawValue
         }
         return result
     }
@@ -119,7 +118,7 @@ enum StorageTransferType {
         }
     }
 
-    struct Defaults {
+    enum Defaults {
         static func createDefaultTransferType(persistableTransferTask: StoragePersistableTransferTask) -> StorageTransferType? {
             let result: StorageTransferType
 
@@ -138,7 +137,8 @@ enum StorageTransferType {
                 result = .multiPartUpload(onEvent: defaultMultiPartUploadEvent)
             case .multiPartUploadPart:
                 guard let uploadId = persistableTransferTask.uploadId,
-                        let partNumber = persistableTransferTask.partNumber else {
+                        let partNumber = persistableTransferTask.partNumber
+                else {
                     return nil
                 }
                 result = .multiPartUploadPart(uploadId: uploadId, partNumber: partNumber)
@@ -151,11 +151,11 @@ enum StorageTransferType {
             return result
         }
 
-        private static var defaultGetPreSignedURLEvent: AWSS3StorageServiceBehaviour.StorageServiceGetPreSignedURLEventHandler = { _ in  }
-        private static var defaultDownloadEvent: AWSS3StorageServiceBehaviour.StorageServiceDownloadEventHandler = { _ in  }
-        private static var defaultUploadEvent: AWSS3StorageServiceBehaviour.StorageServiceUploadEventHandler = { _ in }
-        private static var defaultMultiPartUploadEvent: AWSS3StorageServiceBehaviour.StorageServiceMultiPartUploadEventHandler = { _ in }
-        private static var defaultListEvent: AWSS3StorageServiceBehaviour.StorageServiceListEventHandler = { _ in  }
-        private static var defaultRemoveEvent: AWSS3StorageServiceBehaviour.StorageServiceDeleteEventHandler = { _ in  }
+        private static let defaultGetPreSignedURLEvent: AWSS3StorageServiceBehavior.StorageServiceGetPreSignedURLEventHandler = { _ in  }
+        private static let defaultDownloadEvent: AWSS3StorageServiceBehavior.StorageServiceDownloadEventHandler = { _ in  }
+        private static let defaultUploadEvent: AWSS3StorageServiceBehavior.StorageServiceUploadEventHandler = { _ in }
+        private static let defaultMultiPartUploadEvent: AWSS3StorageServiceBehavior.StorageServiceMultiPartUploadEventHandler = { _ in }
+        private static let defaultListEvent: AWSS3StorageServiceBehavior.StorageServiceListEventHandler = { _ in  }
+        private static let defaultRemoveEvent: AWSS3StorageServiceBehavior.StorageServiceDeleteEventHandler = { _ in  }
     }
 }

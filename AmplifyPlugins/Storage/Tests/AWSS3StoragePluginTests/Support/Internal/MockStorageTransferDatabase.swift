@@ -6,19 +6,25 @@
 //
 
 import Foundation
-@testable import AWSS3StoragePlugin
 @testable import Amplify
+@testable import AWSS3StoragePlugin
 
-class MockStorageTransferDatabase: StorageTransferDatabase {
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
 
-    private let queue = DispatchQueue(label: "com.amazon.aws.amplify.storage-tests",
-                                      qos: .background,
-                                      target: .global())
+// by a single test at a time.
+
+class MockStorageTransferDatabase: StorageTransferDatabase, @unchecked Sendable {
+
+    private let queue = DispatchQueue(
+        label: "com.amazon.aws.amplify.storage-tests",
+        qos: .background,
+        target: .global()
+    )
     private var tasks: [TransferID: StorageTransferTask] = [:]
 
-    private var uploadEventHandler: AWSS3StorageServiceBehaviour.StorageServiceUploadEventHandler?
-    private var downloadEventHandler: AWSS3StorageServiceBehaviour.StorageServiceDownloadEventHandler?
-    private var multipartUploadEventHandler: AWSS3StorageServiceBehaviour.StorageServiceMultiPartUploadEventHandler?
+    private var uploadEventHandler: AWSS3StorageServiceBehavior.StorageServiceUploadEventHandler?
+    private var downloadEventHandler: AWSS3StorageServiceBehavior.StorageServiceDownloadEventHandler?
+    private var multipartUploadEventHandler: AWSS3StorageServiceBehavior.StorageServiceMultiPartUploadEventHandler?
 
     func insertTransferRequest(task: StorageTransferTask) {
         dispatchPrecondition(condition: .notOnQueue(queue))
@@ -41,13 +47,15 @@ class MockStorageTransferDatabase: StorageTransferDatabase {
         }
     }
 
-    func prepareForBackground(completion: (() -> Void)? = nil) {
+    func prepareForBackground(completion: (@Sendable () -> Void)? = nil) {
         // do nothing
         completion?()
     }
 
-    func recover(urlSession: StorageURLSession,
-                 completionHandler: @escaping (Result<StorageTransferTaskPairs, Error>) -> Void) {
+    func recover(
+        urlSession: StorageURLSession,
+        completionHandler: @escaping @Sendable (Result<StorageTransferTaskPairs, Error>) -> Void
+    ) {
         // do nothing
     }
 
@@ -79,27 +87,29 @@ class MockStorageTransferDatabase: StorageTransferDatabase {
     }
 
     // swiftlint:disable line_length
-    func attachEventHandlers(onUpload: AWSS3StorageServiceBehaviour.StorageServiceUploadEventHandler? = nil,
-                             onDownload: AWSS3StorageServiceBehaviour.StorageServiceDownloadEventHandler? = nil,
-                             onMultipartUpload: AWSS3StorageServiceBehaviour.StorageServiceMultiPartUploadEventHandler? = nil) {
+    func attachEventHandlers(
+        onUpload: AWSS3StorageServiceBehavior.StorageServiceUploadEventHandler? = nil,
+        onDownload: AWSS3StorageServiceBehavior.StorageServiceDownloadEventHandler? = nil,
+        onMultipartUpload: AWSS3StorageServiceBehavior.StorageServiceMultiPartUploadEventHandler? = nil
+    ) {
         queue.async { [weak self] in
-            guard let self = self else { fatalError("self cannot be weak") }
-            self.uploadEventHandler = onUpload
-            self.downloadEventHandler = onDownload
-            self.multipartUploadEventHandler = onMultipartUpload
+            guard let self else { fatalError("self cannot be weak") }
+            uploadEventHandler = onUpload
+            downloadEventHandler = onDownload
+            multipartUploadEventHandler = onMultipartUpload
         }
     }
     // swiftlint:enable line_length
 
-    private func handleUploadEvent(event: AWSS3StorageServiceBehaviour.StorageServiceUploadEvent) {
+    private func handleUploadEvent(event: AWSS3StorageServiceBehavior.StorageServiceUploadEvent) {
         uploadEventHandler?(event)
     }
 
-    private func handleDownloadEvent(event: AWSS3StorageServiceBehaviour.StorageServiceDownloadEvent) {
+    private func handleDownloadEvent(event: AWSS3StorageServiceBehavior.StorageServiceDownloadEvent) {
         downloadEventHandler?(event)
     }
 
-    private func handleMultipartUploadEvent(event: AWSS3StorageServiceBehaviour.StorageServiceMultiPartUploadEvent) {
+    private func handleMultipartUploadEvent(event: AWSS3StorageServiceBehavior.StorageServiceMultiPartUploadEvent) {
         multipartUploadEventHandler?(event)
     }
 

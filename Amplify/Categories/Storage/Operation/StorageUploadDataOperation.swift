@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// - Tag: StorageUploadDataOperation
 public protocol StorageUploadDataOperation: AmplifyInProcessReportingOperation<
     StorageUploadDataRequest,
     Progress,
@@ -19,7 +20,10 @@ public extension HubPayload.EventName.Storage {
     static let uploadData = "Storage.uploadData"
 }
 
-public typealias StorageUploadDataTask = AmplifyInProcessReportingOperationTaskAdapter<StorageUploadDataRequest,
-                                                                                       Progress,
-                                                                                       String,
-                                                                                       StorageError>
+/// - Tag: StorageUploadDataTask
+public typealias StorageUploadDataTask = AmplifyInProcessReportingOperationTaskAdapter<
+    StorageUploadDataRequest,
+    Progress,
+    String,
+    StorageError
+>

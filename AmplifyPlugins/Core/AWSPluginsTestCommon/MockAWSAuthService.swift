@@ -5,12 +5,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import ClientRuntime
-import AWSClientRuntime
 import Amplify
-import AWSPluginsCore
+import AwsCommonRuntimeKit
+import ClientRuntime
+import Foundation
+import InternalAmplifyCredentials
+import SmithyIdentity
 
-public class MockAWSAuthService: AWSAuthServiceBehavior {
+/// - Note: `@unchecked Sendable` because `AWSAuthServiceBehavior` now requires `Sendable`. This is a
+///   test double whose mutable fields are set up by a single test before use.
+public class MockAWSAuthService: AWSAuthCredentialsProviderBehavior, @unchecked Sendable {
 
     var interactions: [String] = []
     var getIdentityIdError: AuthError?
@@ -28,7 +32,13 @@ public class MockAWSAuthService: AWSAuthServiceBehavior {
         interactions.append(#function)
     }
 
-    public func getCredentialsProvider() -> CredentialsProvider {
+    public func getCredentialsProvider() -> CredentialsProviding {
+        interactions.append(#function)
+        let cognitoCredentialsProvider = MyCustomCredentialsProvider()
+        return cognitoCredentialsProvider
+    }
+
+    public func getCredentialIdentityResolver() -> any SmithyIdentity.AWSCredentialIdentityResolver {
         interactions.append(#function)
         let cognitoCredentialsProvider = MyCustomCredentialsProvider()
         return cognitoCredentialsProvider
@@ -42,7 +52,7 @@ public class MockAWSAuthService: AWSAuthServiceBehavior {
 
         return identityId ?? "IdentityId"
     }
-    
+
     public func getUserPoolAccessToken() async throws -> String {
         interactions.append(#function)
         if let error = getTokenError {
@@ -61,20 +71,12 @@ public class MockAWSAuthService: AWSAuthServiceBehavior {
     }
 }
 
-struct MyCustomCredentialsProvider: CredentialsProvider {
-    func getCredentials() async throws -> AWSClientRuntime.AWSCredentials {
-        AWSCredentials(
+struct MyCustomCredentialsProvider: CredentialsProviding, AWSCredentialIdentityResolver {
+    func getCredentials() async throws -> AwsCommonRuntimeKit.Credentials {
+        try AwsCommonRuntimeKit.Credentials(
             accessKey: "AKIDEXAMPLE",
             secret: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
-            expirationTimeout: 30)
-    }
-
-    func getCredentials() throws -> SdkFuture<AWSClientRuntime.AWSCredentials> {
-        let future = SdkFuture<AWSClientRuntime.AWSCredentials>()
-        future.fulfill(AWSCredentials(
-            accessKey: "AKIDEXAMPLE",
-            secret: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
-            expirationTimeout: 30))
-        return future
+            expiration: Date().addingTimeInterval(30)
+        )
     }
 }

@@ -5,30 +5,34 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Combine
 import Foundation
 import XCTest
-import Combine
 
 @testable import Amplify
 @testable import AmplifyTestCommon
-@testable import AWSPluginsCore
-@testable import AWSDataStorePlugin
+@testable @preconcurrency import AWSDataStorePlugin
+@testable @preconcurrency import AWSPluginsCore
 
-class ModelSyncedEventEmitterTests: XCTestCase {
+class ModelSyncedEventEmitterTests: XCTestCase, @unchecked Sendable {
 
     var initialSyncOrchestrator: MockAWSInitialSyncOrchestrator?
     var reconciliationQueue: MockAWSIncomingEventReconciliationQueue?
 
     override func setUp() {
-        initialSyncOrchestrator = MockAWSInitialSyncOrchestrator(dataStoreConfiguration: .default,
-                                                                 api: nil,
-                                                                 reconciliationQueue: nil,
-                                                                 storageAdapter: nil)
-        reconciliationQueue = MockAWSIncomingEventReconciliationQueue(modelSchemas: [Post.schema],
-                                                                      api: nil,
-                                                                      storageAdapter: nil,
-                                                                      syncExpressions: [],
-                                                                      auth: nil)
+        initialSyncOrchestrator = MockAWSInitialSyncOrchestrator(
+            dataStoreConfiguration: .testDefault(),
+            api: nil,
+            reconciliationQueue: nil,
+            storageAdapter: nil
+        )
+        reconciliationQueue = MockAWSIncomingEventReconciliationQueue(
+            modelSchemas: [Post.schema],
+            api: nil,
+            storageAdapter: nil,
+            syncExpressions: [],
+            auth: nil
+        )
         ModelRegistry.register(modelType: Post.self)
     }
 
@@ -40,17 +44,19 @@ class ModelSyncedEventEmitterTests: XCTestCase {
     /// - Then:
     ///    - the order of the events received should be all the mutation events followed by the modelSyncedEvent.
     ///
-    func testReceiveLastMutationEventBeforeModelSyncedEvent() throws {
+    func testReceiveLastMutationEventBeforeModelSyncedEvent() async throws {
         let modelSyncedReceived = expectation(description: "modelSynced received")
         let mutationEventAppliedReceived = expectation(description: "mutationEventApplied received")
         mutationEventAppliedReceived.expectedFulfillmentCount = 3
         let mutationEventDroppedReceived = expectation(description: "mutationEventDropped received")
         mutationEventDroppedReceived.expectedFulfillmentCount = 2
-        let anyPostMetadata = MutationSyncMetadata(modelId: "1",
-                                                   modelName: Post.modelName,
-                                                   deleted: false,
-                                                   lastChangedAt: Int(Date().timeIntervalSince1970),
-                                                   version: 1)
+        let anyPostMetadata = MutationSyncMetadata(
+            modelId: "1",
+            modelName: Post.modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
         let testPost = Post(id: "1", title: "post1", content: "content", createdAt: .now())
         let anyPost = AnyModel(testPost)
         let anyPostMutationSync = MutationSync<AnyModel>(model: anyPost, syncMetadata: anyPostMetadata)
@@ -58,9 +64,11 @@ class ModelSyncedEventEmitterTests: XCTestCase {
         var receivedMutationEventsCount = 0
         var modelSyncedEventReceivedLast = false
 
-        let emitter = ModelSyncedEventEmitter(modelSchema: Post.schema,
-                                              initialSyncOrchestrator: initialSyncOrchestrator,
-                                              reconciliationQueue: reconciliationQueue)
+        let emitter = ModelSyncedEventEmitter(
+            modelSchema: Post.schema,
+            initialSyncOrchestrator: initialSyncOrchestrator,
+            reconciliationQueue: reconciliationQueue
+        )
 
         var emitterSink: AnyCancellable?
         emitterSink = emitter.publisher.sink { _ in
@@ -68,12 +76,14 @@ class ModelSyncedEventEmitterTests: XCTestCase {
         } receiveValue: { value in
             switch value {
             case .modelSyncedEvent(let modelSyncedEvent):
-                let expectedModelSyncedEventPayload = ModelSyncedEvent(modelName: "Post",
-                                                                       isFullSync: true,
-                                                                       isDeltaSync: false,
-                                                                       added: 3,
-                                                                       updated: 0,
-                                                                       deleted: 0)
+                let expectedModelSyncedEventPayload = ModelSyncedEvent(
+                    modelName: "Post",
+                    isFullSync: true,
+                    isDeltaSync: false,
+                    added: 3,
+                    updated: 0,
+                    deleted: 0
+                )
                 XCTAssertEqual(modelSyncedEvent, expectedModelSyncedEventPayload)
                 if receivedMutationEventsCount == 5 {
                     modelSyncedEventReceivedLast = true
@@ -88,25 +98,37 @@ class ModelSyncedEventEmitterTests: XCTestCase {
             }
         }
 
-        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.started(modelName: Post.modelName,
-                                                                            syncType: .fullSync))
-        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(anyPostMutationSync,
-                                                                             modelName: Post.modelName))
-        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(anyPostMutationSync,
-                                                                             modelName: Post.modelName))
-        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(anyPostMutationSync,
-                                                                             modelName: Post.modelName))
-        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(anyPostMutationSync,
-                                                                             modelName: Post.modelName))
-        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(anyPostMutationSync,
-                                                                             modelName: Post.modelName))
+        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.started(
+            modelName: Post.modelName,
+            syncType: .fullSync
+        ))
+        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(
+            anyPostMutationSync,
+            modelName: Post.modelName
+        ))
+        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(
+            anyPostMutationSync,
+            modelName: Post.modelName
+        ))
+        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(
+            anyPostMutationSync,
+            modelName: Post.modelName
+        ))
+        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(
+            anyPostMutationSync,
+            modelName: Post.modelName
+        ))
+        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(
+            anyPostMutationSync,
+            modelName: Post.modelName
+        ))
         initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.finished(modelName: Post.modelName))
         reconciliationQueue?.incomingEventSubject.send(.mutationEventApplied(postMutationEvent))
         reconciliationQueue?.incomingEventSubject.send(.mutationEventDropped(modelName: Post.modelName))
         reconciliationQueue?.incomingEventSubject.send(.mutationEventApplied(postMutationEvent))
         reconciliationQueue?.incomingEventSubject.send(.mutationEventDropped(modelName: Post.modelName))
         reconciliationQueue?.incomingEventSubject.send(.mutationEventApplied(postMutationEvent))
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [modelSyncedReceived, mutationEventAppliedReceived, mutationEventDroppedReceived], timeout: 1)
         XCTAssertTrue(modelSyncedEventReceivedLast)
         emitterSink?.cancel()
     }
@@ -120,24 +142,28 @@ class ModelSyncedEventEmitterTests: XCTestCase {
     /// - Then:
     ///    - Hub event "ModelSyncedEvent" is sent out and subscriber receives all reconciled events.
     ///
-    func testSuccess() throws {
+    func testSuccess() async throws {
         let modelSyncedReceived = expectation(description: "modelSynced received")
         let mutationEventAppliedReceived = expectation(description: "mutationEventApplied received")
         mutationEventAppliedReceived.expectedFulfillmentCount = 5
         let mutationEventDroppedReceived = expectation(description: "mutationEventDropped received")
         mutationEventDroppedReceived.expectedFulfillmentCount = 3
-        let anyPostMetadata = MutationSyncMetadata(modelId: "1",
-                                                   modelName: "",
-                                                   deleted: false,
-                                                   lastChangedAt: Int(Date().timeIntervalSince1970),
-                                                   version: 1)
+        let anyPostMetadata = MutationSyncMetadata(
+            modelId: "1",
+            modelName: "",
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
         let testPost = Post(id: "1", title: "post1", content: "content", createdAt: .now())
         let anyPost = AnyModel(testPost)
         let anyPostMutationSync = MutationSync<AnyModel>(model: anyPost, syncMetadata: anyPostMetadata)
         let postMutationEvent = try MutationEvent(untypedModel: testPost, mutationType: .create)
-        let emitter = ModelSyncedEventEmitter(modelSchema: Post.schema,
-                                              initialSyncOrchestrator: initialSyncOrchestrator,
-                                              reconciliationQueue: reconciliationQueue)
+        let emitter = ModelSyncedEventEmitter(
+            modelSchema: Post.schema,
+            initialSyncOrchestrator: initialSyncOrchestrator,
+            reconciliationQueue: reconciliationQueue
+        )
 
         var emitterSink: AnyCancellable?
         emitterSink = emitter.publisher.sink { _ in
@@ -145,12 +171,14 @@ class ModelSyncedEventEmitterTests: XCTestCase {
         } receiveValue: { value in
             switch value {
             case .modelSyncedEvent(let modelSyncedEvent):
-                let expectedModelSyncedEventPayload = ModelSyncedEvent(modelName: "Post",
-                                                                       isFullSync: true,
-                                                                       isDeltaSync: false,
-                                                                       added: 2,
-                                                                       updated: 0,
-                                                                       deleted: 0)
+                let expectedModelSyncedEventPayload = ModelSyncedEvent(
+                    modelName: "Post",
+                    isFullSync: true,
+                    isDeltaSync: false,
+                    added: 2,
+                    updated: 0,
+                    deleted: 0
+                )
                 XCTAssertEqual(modelSyncedEvent, expectedModelSyncedEventPayload)
                 modelSyncedReceived.fulfill()
             case .mutationEventApplied:
@@ -160,12 +188,18 @@ class ModelSyncedEventEmitterTests: XCTestCase {
             }
         }
 
-        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.started(modelName: Post.modelName,
-                                                                            syncType: .fullSync))
-        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(anyPostMutationSync,
-                                                                             modelName: Post.modelName))
-        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(anyPostMutationSync,
-                                                                             modelName: Post.modelName))
+        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.started(
+            modelName: Post.modelName,
+            syncType: .fullSync
+        ))
+        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(
+            anyPostMutationSync,
+            modelName: Post.modelName
+        ))
+        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(
+            anyPostMutationSync,
+            modelName: Post.modelName
+        ))
         initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.finished(modelName: Post.modelName))
         reconciliationQueue?.incomingEventSubject.send(.mutationEventApplied(postMutationEvent))
         reconciliationQueue?.incomingEventSubject.send(.mutationEventApplied(postMutationEvent))
@@ -176,7 +210,7 @@ class ModelSyncedEventEmitterTests: XCTestCase {
         reconciliationQueue?.incomingEventSubject.send(.mutationEventDropped(modelName: Post.modelName))
         reconciliationQueue?.incomingEventSubject.send(.mutationEventDropped(modelName: Post.modelName))
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [modelSyncedReceived, mutationEventAppliedReceived, mutationEventDroppedReceived], timeout: 1)
         emitterSink?.cancel()
     }
 
@@ -193,28 +227,34 @@ class ModelSyncedEventEmitterTests: XCTestCase {
     /// - Then:
     ///    - `modelSyncedEvent` received and emitter continues to send mutation events
     ///
-    func testConcurrent() throws {
+    func testConcurrent() async throws {
         let modelSyncedReceived = expectation(description: "modelSynced received")
         let mutationEventAppliedReceived = expectation(description: "mutationEventApplied received")
         mutationEventAppliedReceived.assertForOverFulfill = false
         let mutationEventDroppedReceived = expectation(description: "mutationEventDropped received")
         mutationEventDroppedReceived.assertForOverFulfill = false
-        let anyPostMetadata = MutationSyncMetadata(modelId: "1",
-                                                   modelName: Post.modelName,
-                                                   deleted: false,
-                                                   lastChangedAt: Int(Date().timeIntervalSince1970),
-                                                   version: 1)
+        let anyPostMetadata = MutationSyncMetadata(
+            modelId: "1",
+            modelName: Post.modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
         let testPost = Post(id: "1", title: "post1", content: "content", createdAt: .now())
         let anyPost = AnyModel(testPost)
         let anyPostMutationSync = MutationSync<AnyModel>(model: anyPost, syncMetadata: anyPostMetadata)
         let postMutationEvent = try MutationEvent(untypedModel: testPost, mutationType: .create)
 
-        let emitter = ModelSyncedEventEmitter(modelSchema: Post.schema,
-                                              initialSyncOrchestrator: initialSyncOrchestrator,
-                                              reconciliationQueue: reconciliationQueue)
+        let emitter = ModelSyncedEventEmitter(
+            modelSchema: Post.schema,
+            initialSyncOrchestrator: initialSyncOrchestrator,
+            reconciliationQueue: reconciliationQueue
+        )
 
-        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.started(modelName: Post.modelName,
-                                                                            syncType: .fullSync))
+        initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.started(
+            modelName: Post.modelName,
+            syncType: .fullSync
+        ))
         DispatchQueue.concurrentPerform(iterations: 1_000) { _ in
             let index = Int.random(in: 1 ... 10)
             if index == 1 {
@@ -222,8 +262,10 @@ class ModelSyncedEventEmitterTests: XCTestCase {
             } else if index == 2 {
                 reconciliationQueue?.incomingEventSubject.send(.mutationEventDropped(modelName: Post.modelName))
             } else {
-                initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(anyPostMutationSync,
-                                                                                     modelName: Post.modelName))
+                initialSyncOrchestrator?.initialSyncOrchestratorTopic.send(.enqueued(
+                    anyPostMutationSync,
+                    modelName: Post.modelName
+                ))
             }
 
         }
@@ -243,6 +285,8 @@ class ModelSyncedEventEmitterTests: XCTestCase {
             }
         }
 
+        // `UncheckedSendable`: this stress test reads `dispatchedModelSyncedEvent` concurrently on purpose (#1483).
+        let sendableEmitter = UncheckedSendable(emitter)
         DispatchQueue.concurrentPerform(iterations: 3_000) { _ in
             let index = Int.random(in: 1 ... 2)
             if index == 1 {
@@ -250,10 +294,10 @@ class ModelSyncedEventEmitterTests: XCTestCase {
             } else if index == 2 {
                 reconciliationQueue?.incomingEventSubject.send(.mutationEventDropped(modelName: Post.modelName))
             }
-            _ = emitter.dispatchedModelSyncedEvent
+            _ = sendableEmitter.value.dispatchedModelSyncedEvent
         }
 
-        waitForExpectations(timeout: 10)
+        await fulfillment(of: [modelSyncedReceived, mutationEventAppliedReceived, mutationEventDroppedReceived], timeout: 10)
         emitterSink?.cancel()
     }
 }

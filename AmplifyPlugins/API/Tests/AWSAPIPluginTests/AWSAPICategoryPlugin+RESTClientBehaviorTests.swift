@@ -8,15 +8,17 @@
 import XCTest
 
 @testable import Amplify
-@testable import AWSAPIPlugin
 @testable import AmplifyTestCommon
+@testable import AWSAPIPlugin
 
 // swiftlint:disable:next type_name
-class AWSAPICategoryPluginRESTClientBehaviorTests: AWSAPICategoryPluginTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSAPICategoryPluginRESTClientBehaviorTests: AWSAPICategoryPluginTestBase, @unchecked Sendable {
 
     // MARK: Get API tests
 
-    func testGet() {
+    func testGet() async {
         let operationFinished = expectation(description: "Operation should finish")
         let request = RESTRequest(apiName: apiName, path: testPath)
         let operation = apiPlugin.get(request: request) { _ in
@@ -38,12 +40,12 @@ class AWSAPICategoryPluginRESTClientBehaviorTests: AWSAPICategoryPluginTestBase 
         XCTAssertEqual(operationRequest.operationType, RESTOperationType.get)
         XCTAssertNotNil(operationRequest.options)
         XCTAssertNotNil(operationRequest.path)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [operationFinished], timeout: 1)
     }
 
     // MARK: Post API tests
 
-    func testPost() {
+    func testPost() async {
         let operationFinished = expectation(description: "Operation should finish")
         let request = RESTRequest(apiName: apiName, path: testPath, body: testBody)
         let operation = apiPlugin.post(request: request) { _ in
@@ -65,7 +67,7 @@ class AWSAPICategoryPluginRESTClientBehaviorTests: AWSAPICategoryPluginTestBase 
         XCTAssertEqual(operationRequest.operationType, RESTOperationType.post)
         XCTAssertNotNil(operationRequest.options)
         XCTAssertNotNil(operationRequest.path)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [operationFinished], timeout: 1)
     }
 
     // MARK: Put API tests

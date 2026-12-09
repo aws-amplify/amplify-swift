@@ -11,7 +11,9 @@ import XCTest
 @testable import AmplifyTestCommon
 @testable import AWSPluginsCore
 
-class GraphQLDeleteMutationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLDeleteMutationTests: XCTestCase, @unchecked Sendable {
 
     override func setUp() {
         ModelRegistry.register(modelType: Comment.self)
@@ -36,7 +38,7 @@ class GraphQLDeleteMutationTests: XCTestCase {
         let post = Post(title: "title", content: "content", createdAt: .now())
         var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Post.schema, operationType: .mutation)
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .delete))
-        documentBuilder.add(decorator: ModelIdDecorator(id: post.id))
+        documentBuilder.add(decorator: ModelIdDecorator(identifierFields: [(name: "id", value: post.id)]))
         let document = documentBuilder.build()
         let expectedQueryDocument = """
         mutation DeletePost($input: DeletePostInput!) {
@@ -82,7 +84,7 @@ class GraphQLDeleteMutationTests: XCTestCase {
         let post = Post(title: "title", content: "content", createdAt: .now())
         var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Post.schema, operationType: .mutation)
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .delete))
-        documentBuilder.add(decorator: ModelIdDecorator(id: post.id))
+        documentBuilder.add(decorator: ModelIdDecorator(identifierFields: [(name: "id", value: post.id)]))
         documentBuilder.add(decorator: ConflictResolutionDecorator(version: 5, graphQLType: .mutation))
         let document = documentBuilder.build()
         let expectedQueryDocument = """
@@ -122,8 +124,10 @@ class GraphQLDeleteMutationTests: XCTestCase {
     func testDeleteGraphQLMutationModelWithReadOnlyFields() {
         let recordCover = RecordCover(artist: "artist")
         let record = Record(name: "name", description: "description", cover: recordCover)
-        var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Record.schema,
-                                                               operationType: .mutation)
+        var documentBuilder = ModelBasedGraphQLDocumentBuilder(
+            modelSchema: Record.schema,
+            operationType: .mutation
+        )
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .delete))
         documentBuilder.add(decorator: ModelDecorator(model: record, mutationType: .create))
         documentBuilder.add(decorator: ConflictResolutionDecorator(graphQLType: .mutation))

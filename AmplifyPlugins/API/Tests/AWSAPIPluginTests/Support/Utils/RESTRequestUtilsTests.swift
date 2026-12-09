@@ -9,7 +9,9 @@ import XCTest
 @testable import Amplify
 @testable import AWSAPIPlugin
 
-class RESTRequestUtilsTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class RESTRequestUtilsTests: XCTestCase, @unchecked Sendable {
     private func assertQueryParameters(
         testCase: Int,
         withURL url: URL,
@@ -23,7 +25,7 @@ class RESTRequestUtilsTests: XCTestCase {
             }
         }
 
-        guard let expected = expected else {
+        guard let expected else {
             return XCTAssertTrue(
                 queryParams.isEmpty,
                 "Test \(testCase): Unexpected query items found \(queryParams)"
@@ -70,7 +72,6 @@ class RESTRequestUtilsTests: XCTestCase {
         let urlRequest = RESTOperationRequestUtils.constructURLRequest(
             with: url,
             operationType: .get,
-            headers: nil,
             requestPayload: nil
         )
 
@@ -80,19 +81,82 @@ class RESTRequestUtilsTests: XCTestCase {
         XCTAssertFalse(urlRequest.allHTTPHeaderFields!.isEmpty)
     }
 
-    func testConstructURLRequestFailsWithInvalidQueryParams() throws {
+    func testConstructURLWithPlusSign() throws {
         let baseURL = URL(string: "https://aws.amazon.com")!
-        let paramValue = String(
-            bytes: [0xd8, 0x00] as [UInt8],
-            encoding: String.Encoding.utf16BigEndian
-        )!
-        let invalidQueryParams: [String: String] = ["param": paramValue]
-        XCTAssertThrowsError(
-            try RESTOperationRequestUtils.constructURL(
-                for: baseURL,
-                withPath: "/projects",
-                withParams: invalidQueryParams
-            )
+        let queryParams = ["q": "swift+amplify"]
+        let expected = ["q": "swift+amplify"]
+
+        let resultURL = try RESTOperationRequestUtils.constructURL(
+            for: baseURL,
+            withPath: "/search",
+            withParams: queryParams
+        )
+
+        try assertQueryParameters(
+            testCase: 0,
+            withURL: resultURL,
+            expected: expected
+        )
+    }
+
+    /// Characters like `@`, `:`, and sub-delims are valid in RFC 3986 query components
+    /// and are accepted by AppSync and API Gateway. Aligns behavior with Amplify JS
+    /// and Amplify Android, which delegate query encoding to the platform URL API.
+    func testConstructURLWithRFC3986QueryCharacters() throws {
+        let baseURL = URL(string: "https://aws.amazon.com")!
+        let queryParams = [
+            "user": "hello@email.com",
+            "created": "2021-06-18T09:00:00Z"
+        ]
+
+        let resultURL = try RESTOperationRequestUtils.constructURL(
+            for: baseURL,
+            withPath: "/items",
+            withParams: queryParams
+        )
+
+        try assertQueryParameters(
+            testCase: 0,
+            withURL: resultURL,
+            expected: queryParams
+        )
+    }
+
+    /// A `;` in a value must be percent-encoded so servers don't treat it as a separator.
+    func testConstructURLWithSemicolonInValue() throws {
+        let baseURL = URL(string: "https://aws.amazon.com")!
+        let queryParams = ["filter": "X;Y"]
+        let expected = ["filter": "X%3BY"]
+
+        let resultURL = try RESTOperationRequestUtils.constructURL(
+            for: baseURL,
+            withPath: "/items",
+            withParams: queryParams
+        )
+
+        try assertQueryParameters(
+            testCase: 0,
+            withURL: resultURL,
+            expected: expected
+        )
+    }
+
+    /// A pre-encoded `;` (`%3B`) must be preserved, not decoded and left bare.
+    func testConstructURLWithPreEncodedSemicolonInValue() throws {
+        let baseURL = URL(string: "https://aws.amazon.com")!
+        let queryParams = ["filter": "X%3BY"]
+        let expected = ["filter": "X%3BY"]
+
+        let resultURL = try RESTOperationRequestUtils.constructURL(
+            for: baseURL,
+            withPath: "/items",
+            withParams: queryParams
+        )
+
+        try assertQueryParameters(
+            testCase: 0,
+            withURL: resultURL,
+            expected: expected
         )
     }
 }

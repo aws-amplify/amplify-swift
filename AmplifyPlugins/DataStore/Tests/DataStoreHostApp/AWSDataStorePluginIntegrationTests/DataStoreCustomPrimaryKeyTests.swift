@@ -11,10 +11,14 @@ import AWSPluginsCore
 
 @testable import Amplify
 @testable import AWSDataStorePlugin
+#if !os(watchOS)
 @testable import DataStoreHostApp
+#endif
 
 // swiftlint:disable cyclomatic_complexity
-class DataStoreCustomPrimaryKeyTests: SyncEngineIntegrationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreCustomPrimaryKeyTests: SyncEngineIntegrationTestBase, @unchecked Sendable {
 
     struct TestModelRegistration: AmplifyModelRegistration {
         func registerModels(registry: ModelRegistry.Type) {
@@ -32,7 +36,7 @@ class DataStoreCustomPrimaryKeyTests: SyncEngineIntegrationTestBase {
     /// - Then: The model should be deleted finally and the sync events should be received in order
     func testDeleteModelWithCustomPrimaryKey() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
         let customerOrder = CustomerOrder(orderId: UUID().uuidString, email: "test@abc.com")
 
         let createReceived = expectation(description: "Create notification received")
@@ -40,7 +44,8 @@ class DataStoreCustomPrimaryKeyTests: SyncEngineIntegrationTestBase {
         updatedCustomerOrder.email = "testnew@abc.com"
         var hubListener = Amplify.Hub.listen(
             to: .dataStore,
-            eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
+            eventName: HubPayload.EventName.DataStore.syncReceived
+        ) { payload in
                 guard let mutationEvent = payload.data as? MutationEvent
                     else {
                         XCTFail("Can't cast payload as mutation event")
@@ -48,7 +53,8 @@ class DataStoreCustomPrimaryKeyTests: SyncEngineIntegrationTestBase {
                 }
 
                 guard let order = try? mutationEvent.decodeModel() as? CustomerOrder,
-                      order.id == customerOrder.id else {
+                      order.id == customerOrder.id
+                else {
                     return
                 }
 
@@ -67,13 +73,14 @@ class DataStoreCustomPrimaryKeyTests: SyncEngineIntegrationTestBase {
 
         // create customer order
         _ = try await Amplify.DataStore.save(customerOrder)
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(of: [createReceived], timeout: networkTimeout)
 
         // update customer order
         let updateReceived = expectation(description: "Update notification received")
         hubListener = Amplify.Hub.listen(
             to: .dataStore,
-            eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
+            eventName: HubPayload.EventName.DataStore.syncReceived
+        ) { payload in
                 guard let mutationEvent = payload.data as? MutationEvent
                     else {
                         XCTFail("Can't cast payload as mutation event")
@@ -81,11 +88,12 @@ class DataStoreCustomPrimaryKeyTests: SyncEngineIntegrationTestBase {
                 }
 
                 guard let order = try? mutationEvent.decodeModel() as? CustomerOrder,
-                      order.id == customerOrder.id else {
+                      order.id == customerOrder.id
+                else {
                     return
                 }
 
-            
+
                 if mutationEvent.mutationType == GraphQLMutationType.update.rawValue {
                     XCTAssertEqual(order.email, updatedCustomerOrder.email)
                     XCTAssertEqual(order.orderId, updatedCustomerOrder.orderId)
@@ -100,8 +108,8 @@ class DataStoreCustomPrimaryKeyTests: SyncEngineIntegrationTestBase {
             return
         }
         _ = try await Amplify.DataStore.save(updatedCustomerOrder)
-        await waitForExpectations(timeout: networkTimeout)
-        
+        await fulfillment(of: [updateReceived], timeout: networkTimeout)
+
         // query the updated order
         let queriedOrder = try await Amplify.DataStore.query(CustomerOrder.self, byId: updatedCustomerOrder.id)
         guard let order = queriedOrder else {
@@ -111,12 +119,13 @@ class DataStoreCustomPrimaryKeyTests: SyncEngineIntegrationTestBase {
         XCTAssertEqual(order.id, updatedCustomerOrder.id)
         XCTAssertEqual(order.orderId, updatedCustomerOrder.orderId)
         XCTAssertEqual(order.email, updatedCustomerOrder.email)
-        
+
         // delete the customer order
         let deleteReceived = expectation(description: "Delete notification received")
         hubListener = Amplify.Hub.listen(
             to: .dataStore,
-            eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
+            eventName: HubPayload.EventName.DataStore.syncReceived
+        ) { payload in
                 guard let mutationEvent = payload.data as? MutationEvent
                     else {
                         XCTFail("Can't cast payload as mutation event")
@@ -124,7 +133,8 @@ class DataStoreCustomPrimaryKeyTests: SyncEngineIntegrationTestBase {
                 }
 
                 guard let order = try? mutationEvent.decodeModel() as? CustomerOrder,
-                      order.id == customerOrder.id else {
+                      order.id == customerOrder.id
+                else {
                     return
                 }
 
@@ -142,8 +152,8 @@ class DataStoreCustomPrimaryKeyTests: SyncEngineIntegrationTestBase {
         }
 
         _ = try await Amplify.DataStore.delete(CustomerOrder.self, withIdentifier: updatedCustomerOrder.id)
-        await waitForExpectations(timeout: networkTimeout)
-        
+        await fulfillment(of: [deleteReceived], timeout: networkTimeout)
+
         // query the customer order after deletion
         let queriedOrder2 = try await Amplify.DataStore.query(CustomerOrder.self, byId: updatedCustomerOrder.id)
         XCTAssertNil(queriedOrder2)

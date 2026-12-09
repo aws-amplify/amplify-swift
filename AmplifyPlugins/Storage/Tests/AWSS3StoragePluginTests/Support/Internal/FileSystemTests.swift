@@ -9,8 +9,8 @@
 
 import XCTest
 
-@testable import AWSS3StoragePlugin
 @testable import Amplify
+@testable import AWSS3StoragePlugin
 
 extension FileSystem {
 
@@ -18,7 +18,7 @@ extension FileSystem {
     /// - Parameter bytes: bytes
     /// - Returns: random data
     func randomData(bytes: Bytes) -> Data {
-        let count = bytes.bytes
+        let count = Int(bytes.bytes)
         var bytes = [Int8](repeating: 0, count: count)
         // Fill bytes with secure random data
         let status = SecRandomCopyBytes(
@@ -44,7 +44,42 @@ extension Bytes {
     }
 }
 
-class FileSystemTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class FileSystemTests: XCTestCase, @unchecked Sendable {
+
+    func testMoveFile_Succeeds_WhenMoveFileExecuted() throws {
+        let fs = FileSystem()
+        let directoryURL = fs.createTemporaryDirectoryURL()
+        try fs.createDirectory(at: directoryURL)
+        let bytes = Bytes.megabytes(3)
+        let data = bytes.generateRandomData()
+        let sourceFileUrl = try fs.createTemporaryFile(data: data, baseURL: directoryURL)
+        XCTAssertTrue(fs.fileExists(atURL: sourceFileUrl))
+        let destinationUrl = fs.documentsURL.appendingPathComponent("destination.tmp")
+        try fs.moveFile(from: sourceFileUrl, to: destinationUrl)
+        XCTAssertTrue(fs.fileExists(atURL: destinationUrl))
+        fs.removeDirectoryIfExists(directoryURL: sourceFileUrl)
+        fs.removeDirectoryIfExists(directoryURL: destinationUrl)
+    }
+
+    func testMoveFile_Succeeds_WhenFileAlreadyExists() throws {
+        let fs = FileSystem()
+        let directoryURL = fs.createTemporaryDirectoryURL()
+        try fs.createDirectory(at: directoryURL)
+        let bytes = Bytes.megabytes(3)
+        let data = bytes.generateRandomData()
+        var sourceFileUrl = try fs.createTemporaryFile(data: data, baseURL: directoryURL)
+        XCTAssertTrue(fs.fileExists(atURL: sourceFileUrl))
+        let destinationUrl = fs.documentsURL.appendingPathComponent("destination.tmp")
+        try fs.moveFile(from: sourceFileUrl, to: destinationUrl)
+        XCTAssertTrue(fs.fileExists(atURL: destinationUrl))
+        sourceFileUrl = try fs.createTemporaryFile(data: data, baseURL: directoryURL)
+        try fs.moveFile(from: sourceFileUrl, to: destinationUrl)
+        XCTAssertTrue(fs.fileExists(atURL: destinationUrl))
+        fs.removeDirectoryIfExists(directoryURL: sourceFileUrl)
+        fs.removeDirectoryIfExists(directoryURL: destinationUrl)
+    }
 
     func testFileExists() throws {
         let fs = FileSystem()
@@ -87,9 +122,25 @@ class FileSystemTests: XCTestCase {
         defer {
             fs.removeDirectoryIfExists(directoryURL: directoryURL)
         }
-        let size = fs.getFileSize(fileURL: fileURL)
+        let size = try fs.getFileSize(fileURL: fileURL)
 
         XCTAssertEqual(UInt64(bytes.bytes), size)
+    }
+
+    /// Given: A file URL that does not exist
+    /// When: getFileSize is invoked
+    /// Then: It throws `StorageError.localFileNotFound` instead of crashing
+    func testGetFileSizeForMissingFileThrowsInsteadOfCrashing() {
+        let fs = FileSystem()
+        let missingURL = fs.createTemporaryDirectoryURL()
+            .appendingPathComponent("does-not-exist.bin", isDirectory: false)
+
+        XCTAssertThrowsError(try fs.getFileSize(fileURL: missingURL)) { error in
+            guard case StorageError.localFileNotFound = error else {
+                XCTFail("Expected StorageError.localFileNotFound, got \(error)")
+                return
+            }
+        }
     }
 
     func testGeneratingZeroBytes() throws {
@@ -109,9 +160,7 @@ class FileSystemTests: XCTestCase {
             _ = try fs.createFile(baseURL: directoryURL, filename: name, data: data)
         }
         let contents = try fs.directoryContents(directoryURL: directoryURL, matching: { $0.hasSuffix(".dat") })
-            .map {
-                $0.lastPathComponent
-            }
+            .map(\.lastPathComponent)
         XCTAssertEqual(names.count, contents.count)
         for name in names {
             XCTAssertTrue(contents.contains(name))
@@ -133,31 +182,21 @@ class FileSystemTests: XCTestCase {
 
         let fs = FileSystem()
 
-        guard let data = string.data(using: .utf8) else {
-            XCTFail("Failed to create data for file")
-            return
-        }
+        let data = Data(string.utf8)
         let fileURL = try fs.createTemporaryFile(data: data)
         defer {
             fs.removeFileIfExists(fileURL: fileURL)
         }
-        var offset = 0
+        var offset: UInt64 = 0
         var step: ((Int) -> Void)?
-        let queue = DispatchQueue(label: "done-count-queue")
-
-        var rebuild: [String] = [] {
-            didSet {
-                if parts.count == rebuild.count {
-                    exp.fulfill()
-                }
-            }
-        }
+        let rebuild = AtomicValue<[String]>(initialValue: [])
+        exp.expectedFulfillmentCount = parts.count
 
         let createPartialFile = { (index: Int) in
             let part = parts[index]
 
             print("Creating partial file [\(index)]")
-            fs.createPartialFile(fileURL: fileURL, offset: offset, length: part.count) { result in
+            fs.createPartialFile(fileURL: fileURL, offset: offset, length: UInt64(part.count)) { result in
                 do {
                     let partFileURL = try result.get()
                     let fileContents = try String(contentsOf: partFileURL)
@@ -170,14 +209,13 @@ class FileSystemTests: XCTestCase {
 
                     print("File Contents:\n\(fileContents)")
 
-                    queue.sync {
-                        rebuild.append(fileContents)
-                    }
+                    rebuild.append(fileContents)
+                    exp.fulfill()
                 } catch {
                     XCTFail("Failed to create partial file: \(error)")
                 }
             }
-            offset += part.count
+            offset += UInt64(part.count)
             step?(index + 1)
         }
 
@@ -192,9 +230,9 @@ class FileSystemTests: XCTestCase {
         wait(for: [exp], timeout: 5.0)
 
         XCTAssertGreaterThan(parts.count, 0)
-        XCTAssertGreaterThan(rebuild.count, 0)
-        XCTAssertEqual(parts.count, rebuild.count)
-        XCTAssertEqual(parts, rebuild.sorted())
+        XCTAssertGreaterThan(rebuild.get().count, 0)
+        XCTAssertEqual(parts.count, rebuild.get().count)
+        XCTAssertEqual(parts, rebuild.get().sorted())
     }
 
     func testRemovingDirectoryWithoutContents() throws {

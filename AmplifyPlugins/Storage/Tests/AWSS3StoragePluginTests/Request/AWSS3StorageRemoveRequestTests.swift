@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
+import XCTest
 @testable import AWSS3StoragePlugin
 
-class AWSS3StorageRemoveRequestTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSS3StorageRemoveRequestTests: XCTestCase, @unchecked Sendable {
 
     let testTargetIdentityId = "TestTargetIdentityId"
     let testKey = "TestKey"
@@ -19,8 +21,10 @@ class AWSS3StorageRemoveRequestTests: XCTestCase {
     let testMetadata: [String: String] = [:]
 
     func testValidateSuccess() {
-        let options = StorageRemoveRequest.Options(accessLevel: .protected,
-                                                   pluginOptions: testPluginOptions)
+        let options = StorageRemoveRequest.Options(
+            accessLevel: .protected,
+            pluginOptions: testPluginOptions
+        )
         let request = StorageRemoveRequest(key: testKey, options: options)
 
         let storageErrorOptional = request.validate()
@@ -29,8 +33,10 @@ class AWSS3StorageRemoveRequestTests: XCTestCase {
     }
 
     func testValidateEmptyKeyError() {
-        let options = StorageRemoveRequest.Options(accessLevel: .protected,
-                                                   pluginOptions: testPluginOptions)
+        let options = StorageRemoveRequest.Options(
+            accessLevel: .protected,
+            pluginOptions: testPluginOptions
+        )
         let request = StorageRemoveRequest(key: "", options: options)
 
         let storageErrorOptional = request.validate()

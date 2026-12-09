@@ -9,7 +9,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class LoggingCategoryClientAPITests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class LoggingCategoryClientAPITests: XCTestCase, @unchecked Sendable {
     var mockAmplifyConfig: AmplifyConfiguration!
 
     override func setUp() async throws {
@@ -24,7 +26,7 @@ class LoggingCategoryClientAPITests: XCTestCase {
 
     // MARK: - Test passthrough delegations
 
-    func testErrorWithString() throws {
+    func testErrorWithString() async throws {
         let plugin = MockLoggingCategoryPlugin()
         try Amplify.add(plugin: plugin)
         try Amplify.configure(mockAmplifyConfig)
@@ -38,10 +40,10 @@ class LoggingCategoryClientAPITests: XCTestCase {
 
         Amplify.Logging.error("Test")
 
-        waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [methodWasInvokedOnPlugin], timeout: 0.5)
     }
 
-    func testErrorWithError() throws {
+    func testErrorWithError() async throws {
         let plugin = MockLoggingCategoryPlugin()
         try Amplify.add(plugin: plugin)
         try Amplify.configure(mockAmplifyConfig)
@@ -56,10 +58,10 @@ class LoggingCategoryClientAPITests: XCTestCase {
         let error = ConfigurationError.amplifyAlreadyConfigured("Test", "Test")
         Amplify.Logging.error(error: error)
 
-        waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [methodWasInvokedOnPlugin], timeout: 0.5)
     }
 
-    func testWarn() throws {
+    func testWarn() async throws {
         let plugin = MockLoggingCategoryPlugin()
         try Amplify.add(plugin: plugin)
         try Amplify.configure(mockAmplifyConfig)
@@ -74,10 +76,10 @@ class LoggingCategoryClientAPITests: XCTestCase {
 
         Amplify.Logging.warn("Test")
 
-        waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [methodWasInvokedOnPlugin], timeout: 0.5)
     }
 
-    func testInfo() throws {
+    func testInfo() async throws {
         let plugin = MockLoggingCategoryPlugin()
         try Amplify.add(plugin: plugin)
         try Amplify.configure(mockAmplifyConfig)
@@ -91,10 +93,10 @@ class LoggingCategoryClientAPITests: XCTestCase {
 
         Amplify.Logging.info("Test")
 
-        waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [methodWasInvokedOnPlugin], timeout: 0.5)
     }
 
-    func testDebug() throws {
+    func testDebug() async throws {
         let plugin = MockLoggingCategoryPlugin()
         try Amplify.add(plugin: plugin)
         try Amplify.configure(mockAmplifyConfig)
@@ -108,10 +110,10 @@ class LoggingCategoryClientAPITests: XCTestCase {
 
         Amplify.Logging.debug("Test")
 
-        waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [methodWasInvokedOnPlugin], timeout: 0.5)
     }
 
-    func testVerbose() throws {
+    func testVerbose() async throws {
         let plugin = MockLoggingCategoryPlugin()
         try Amplify.add(plugin: plugin)
         try Amplify.configure(mockAmplifyConfig)
@@ -128,12 +130,12 @@ class LoggingCategoryClientAPITests: XCTestCase {
 
         Amplify.Logging.verbose("Testing verbose logging")
 
-        waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [methodWasInvokedOnPlugin], timeout: 0.5)
     }
 
     // MARK: - Other tests
 
-    func testAmplifyDoesNotEvaluateMessageAutoclosureForLoggingStatements() throws {
+    func testAmplifyDoesNotEvaluateMessageAutoclosureForLoggingStatements() async throws {
         let plugin = NonEvaluatingLoggingPlugin()
         try Amplify.add(plugin: plugin)
 
@@ -145,14 +147,16 @@ class LoggingCategoryClientAPITests: XCTestCase {
         messageWasEvaluated.isInverted = true
         Amplify.Logging.warn("Should not evaluate \(messageWasEvaluated.fulfill())")
 
-        waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [messageWasEvaluated], timeout: 0.5)
     }
 
 }
 
 // A bare class that does not forward or evaluate message autoclosure. Used to test that Amplify, as
 // a framework, does not evaluate the autoclosure
-class NonEvaluatingLoggingPlugin: LoggingCategoryPlugin, Logger {
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
+// by a single test at a time.
+class NonEvaluatingLoggingPlugin: LoggingCategoryPlugin, Logger, @unchecked Sendable {
     var logLevel = LogLevel.error
 
     let key = "NonEvaluatingLoggingPlugin"
@@ -162,6 +166,22 @@ class NonEvaluatingLoggingPlugin: LoggingCategoryPlugin, Logger {
     }
 
     var `default`: Logger {
+        self
+    }
+
+    func enable() {
+
+    }
+
+    func disable() {
+
+    }
+
+    func logger(forNamespace namespace: String) -> Logger {
+        self
+    }
+
+    func logger(forCategory category: String, forNamespace namespace: String) -> Logger {
         self
     }
 

@@ -5,24 +5,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
-import AWSPluginsCore
 import Amplify
+import AWSPluginsCore
+import XCTest
+#if !os(watchOS)
 import DataStoreHostApp
+#endif
 
 extension AWSDataStoreCategoryPluginAuthIntegrationTests {
-    func saveModel<T: Model>(_ model: T) async throws {
-        let localSaveInvoked = asyncExpectation(description: "local model was saved")
+    func saveModel(_ model: some Model) async throws {
+        let localSaveInvoked = expectation(description: "local model was saved")
         Task {
             do {
                 let savedposts = try await Amplify.DataStore.save(model)
                 print("Local model was saved: \(savedposts)")
-                await localSaveInvoked.fulfill()
+                localSaveInvoked.fulfill()
             } catch {
                 XCTFail("Failed to save model \(error)")
                 throw error
             }
         }
-        await waitForExpectations([localSaveInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [localSaveInvoked], timeout: TestCommonConstants.networkTimeout)
     }
 }

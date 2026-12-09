@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
 import AWSPluginsCore
+import XCTest
 
-class AuthRuleExtensionTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AuthRuleExtensionTests: XCTestCase, @unchecked Sendable {
     func testAuthRuleProviderToAWSAuth() throws {
         let authRuleProviders: [AuthRuleProvider] = [.apiKey, .oidc, .iam, .userPools]
         let expectedAuthTypes: [AWSAuthorizationType] = [

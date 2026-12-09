@@ -7,8 +7,11 @@
 
 import XCTest
 @testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
-class StateMachineTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class StateMachineTests: XCTestCase, @unchecked Sendable {
 
     func testDefaultState() async {
         let testMachine = CounterStateMachine.logging()
@@ -40,7 +43,7 @@ class StateMachineTests: XCTestCase {
         let taskCompletion = expectation(description: "Completed sending event")
         taskCompletion.expectedFulfillmentCount = 1_000
         Task {
-            for i in 1...1_000 {
+            for i in 1 ... 1_000 {
                 if i.isMultiple(of: 2) {
                     await testMachine.send(increment)
                 } else {
@@ -49,7 +52,11 @@ class StateMachineTests: XCTestCase {
                 taskCompletion.fulfill()
             }
         }
-        await waitForExpectations(timeout: 1)
+
+        await fulfillment(
+            of: [taskCompletion],
+            timeout: 0.1
+        )
         let state = await testMachine.currentState
         XCTAssertEqual(state.value, 0)
     }
@@ -106,7 +113,10 @@ class StateMachineTests: XCTestCase {
         )
 
         await testMachine.send(event)
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [action1WasExecuted, action2WasExecuted],
+            timeout: 0.1
+        )
     }
 
     /// Given:
@@ -120,7 +130,7 @@ class StateMachineTests: XCTestCase {
         let action1WasExecuted = expectation(description: "action1WasExecuted")
         let action2WasExecuted = expectation(description: "action2WasExecuted")
 
-        let executionCount = AtomicValue(initialValue: 0)
+        let executionCount = TestCounter()
         let action1 = BasicAction(identifier: "basic") { dispatcher, _ in
 
             action1WasExecuted.fulfill()
@@ -148,7 +158,11 @@ class StateMachineTests: XCTestCase {
         )
 
         await testMachine.send(event)
-        await waitForExpectations(timeout: 0.1)
+
+        await fulfillment(
+            of: [action1WasExecuted, action2WasExecuted],
+            timeout: 0.1
+        )
         XCTAssertEqual(executionCount.get(), 2)
     }
 

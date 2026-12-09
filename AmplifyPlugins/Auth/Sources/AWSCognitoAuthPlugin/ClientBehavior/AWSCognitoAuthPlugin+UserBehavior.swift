@@ -5,9 +5,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import Foundation
 
+// swiftlint:disable force_cast
 public extension AWSCognitoAuthPlugin {
 
     func fetchUserAttributes(options: AuthFetchUserAttributesRequest.Options? = nil) async throws -> [AuthUserAttribute] {
@@ -29,8 +30,10 @@ public extension AWSCognitoAuthPlugin {
         } as! AuthUpdateAttributeResult
     }
 
-    func update(userAttributes: [AuthUserAttribute],
-                options: AuthUpdateUserAttributesRequest.Options? = nil)
+    func update(
+        userAttributes: [AuthUserAttribute],
+        options: AuthUpdateUserAttributesRequest.Options? = nil
+    )
     async throws -> [AuthUserAttributeKey: AuthUpdateAttributeResult] {
 
         let options = options ?? AuthUpdateUserAttributesRequest.Options()
@@ -41,13 +44,39 @@ public extension AWSCognitoAuthPlugin {
         } as! [AuthUserAttributeKey: AuthUpdateAttributeResult]
     }
 
-    func resendConfirmationCode(forUserAttributeKey userAttributeKey: AuthUserAttributeKey,
-                                options: AuthAttributeResendConfirmationCodeRequest.Options? = nil) async throws -> AuthCodeDeliveryDetails {
+    @available(*, deprecated, renamed: "sendVerificationCode(forUserAttributeKey:options:)")
+    func resendConfirmationCode(
+        forUserAttributeKey userAttributeKey: AuthUserAttributeKey,
+        options: AuthAttributeResendConfirmationCodeRequest.Options? = nil
+    ) async throws -> AuthCodeDeliveryDetails {
 
         let options = options ?? AuthAttributeResendConfirmationCodeRequest.Options()
         let request = AuthAttributeResendConfirmationCodeRequest(
-            attributeKey: userAttributeKey, options: options)
-        let task = AWSAuthAttributeResendConfirmationCodeTask(request, authStateMachine: authStateMachine, userPoolFactory: authEnvironment.cognitoUserPoolFactory)
+            attributeKey: userAttributeKey, options: options
+        )
+        let task = AWSAuthAttributeResendConfirmationCodeTask(
+            request,
+            authStateMachine: authStateMachine,
+            userPoolFactory: authEnvironment.cognitoUserPoolFactory
+        )
+        return try await taskQueue.sync {
+            return try await task.value
+        } as! AuthCodeDeliveryDetails
+    }
+
+    func sendVerificationCode(
+        forUserAttributeKey userAttributeKey:
+        AuthUserAttributeKey,
+        options: AuthSendUserAttributeVerificationCodeRequest.Options? = nil
+    ) async throws -> AuthCodeDeliveryDetails {
+        let options = options ?? AuthSendUserAttributeVerificationCodeRequest.Options()
+        let request = AuthSendUserAttributeVerificationCodeRequest(
+            attributeKey: userAttributeKey, options: options
+        )
+        let task = AWSAuthSendUserAttributeVerificationCodeTask(
+            request, authStateMachine: authStateMachine,
+            userPoolFactory: authEnvironment.cognitoUserPoolFactory
+        )
         return try await taskQueue.sync {
             return try await task.value
         } as! AuthCodeDeliveryDetails
@@ -58,7 +87,8 @@ public extension AWSCognitoAuthPlugin {
         let request = AuthConfirmUserAttributeRequest(
             attributeKey: userAttribute,
             confirmationCode: confirmationCode,
-            options: options)
+            options: options
+        )
         let task = AWSAuthConfirmUserAttributeTask(request, authStateMachine: authStateMachine, userPoolFactory: authEnvironment.cognitoUserPoolFactory)
         _ = try await taskQueue.sync {
             return try await task.value
@@ -74,31 +104,9 @@ public extension AWSCognitoAuthPlugin {
         }
     }
 
-    func getCurrentUser() async throws -> AuthUser {
-
-        await AWSAuthTaskHelper(authStateMachine: authStateMachine).didStateMachineConfigured()
-        let authState = await authStateMachine.currentState
-
-        guard case .configured(let authenticationState, _) = authState else {
-            throw AuthError.configuration(
-                "Plugin not configured",
-                AuthPluginErrorConstants.configurationError)
-        }
-
-        switch authenticationState {
-        case .notConfigured:
-            throw AuthError.configuration("UserPool configuration is missing", AuthPluginErrorConstants.configurationError)
-        case .signedIn(let signInData):
-            let authUser = AWSAuthUser(username: signInData.username, userId: signInData.userId)
-            return authUser
-        case .signedOut, .configured:
-            throw AuthError.signedOut(
-                "There is no user signed in to retrieve current user",
-                "Call Auth.signIn to sign in a user and then call Auth.getCurrentUser", nil)
-        case .error(let authNError):
-            throw authNError.authError
-        default:
-            throw AuthError.invalidState("Auth State not in a valid state", AuthPluginErrorConstants.invalidStateError, nil)
-        }
+    func getCurrentUser() async throws -> any AuthUser {
+        let taskHelper = AWSAuthTaskHelper(authStateMachine: authStateMachine)
+        return try await taskHelper.getCurrentUser()
     }
 }
+// swiftlint:enable force_cast

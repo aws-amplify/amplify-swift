@@ -10,7 +10,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class LoggingCategoryConfigurationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class LoggingCategoryConfigurationTests: XCTestCase, @unchecked Sendable {
     override func setUp() async throws {
         await Amplify.reset()
     }
@@ -36,6 +38,19 @@ class LoggingCategoryConfigurationTests: XCTestCase {
         XCTAssertNotNil(try Amplify.Logging.getPlugin(for: "MockLoggingCategoryPlugin"))
     }
 
+    func testCanConfigureLoggingPluginWithAmplifyOutputs() throws {
+        let plugin = MockLoggingCategoryPlugin()
+        try Amplify.add(plugin: plugin)
+
+        let config = AmplifyOutputsData()
+
+        try Amplify.configure(config)
+
+        XCTAssertNotNil(Amplify.Logging)
+        XCTAssertNotNil(try Amplify.Logging.getPlugin(for: "MockLoggingCategoryPlugin"))
+    }
+
+
     func testCanResetLoggingPlugin() async throws {
         let plugin = MockLoggingCategoryPlugin()
         let resetWasInvoked = expectation(description: "reset() was invoked")
@@ -54,7 +69,7 @@ class LoggingCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         await Amplify.reset()
-        await waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [resetWasInvoked], timeout: 1.0)
     }
 
     func testResetRemovesAddedPlugin() async throws {
@@ -69,8 +84,10 @@ class LoggingCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         await Amplify.reset()
-        XCTAssertThrowsError(try Amplify.Logging.getPlugin(for: "MockLoggingCategoryPlugin"),
-                             "Getting a plugin after reset() should throw") { error in
+        XCTAssertThrowsError(
+            try Amplify.Logging.getPlugin(for: "MockLoggingCategoryPlugin"),
+            "Getting a plugin after reset() should throw"
+        ) { error in
                                 guard case LoggingError.configuration = error else {
                                     XCTFail("Expected PluginError.noSuchPlugin")
                                     return
@@ -92,8 +109,8 @@ class LoggingCategoryConfigurationTests: XCTestCase {
     /// - When:
     ///    - I add a custom plugin
     /// - Then:
-    ///    - The default plugin is replaced with the custom one
-    func testCustomPluginReplacesDefault() throws {
+    ///    - The default plugin is added with the custom one
+    func testCustomPluginApppendsDefault() throws {
         let plugin1 = MockLoggingCategoryPlugin()
         try Amplify.add(plugin: plugin1)
 
@@ -107,7 +124,7 @@ class LoggingCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
 
-        XCTAssertThrowsError(try Amplify.Logging.getPlugin(for: AWSUnifiedLoggingPlugin.key))
+        XCTAssertNotNil(try Amplify.Logging.getPlugin(for: AWSUnifiedLoggingPlugin.key))
         XCTAssertNotNil(try Amplify.Logging.getPlugin(for: "MockLoggingCategoryPlugin"))
     }
 
@@ -137,7 +154,7 @@ class LoggingCategoryConfigurationTests: XCTestCase {
         XCTAssertNotNil(try Amplify.Logging.getPlugin(for: "MockSecondLoggingCategoryPlugin"))
     }
 
-    func testCanUseDefaultPluginIfOnlyOnePlugin() throws {
+    func testCanUseDefaultPluginIfOnlyOnePlugin() async throws {
         let plugin = MockLoggingCategoryPlugin()
         let methodInvokedOnDefaultPlugin = expectation(description: "test method invoked on default plugin")
         plugin.listeners.append { message in
@@ -154,10 +171,10 @@ class LoggingCategoryConfigurationTests: XCTestCase {
 
         Amplify.Logging.error("test")
 
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [methodInvokedOnDefaultPlugin], timeout: 1)
     }
 
-    func testCanUseSpecifiedPlugin() throws {
+    func testCanUseSpecifiedPlugin() async throws {
         let plugin1 = MockLoggingCategoryPlugin()
         let methodShouldNotBeInvokedOnDefaultPlugin =
             expectation(description: "test method should not be invoked on default plugin")
@@ -192,10 +209,10 @@ class LoggingCategoryConfigurationTests: XCTestCase {
         try Amplify.Logging.getPlugin(for: "MockSecondLoggingCategoryPlugin")
             .default
             .error("test")
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [methodShouldBeInvokedOnSecondPlugin, methodShouldNotBeInvokedOnDefaultPlugin], timeout: 1)
     }
 
-    func testCanConfigurePluginDirectly() throws {
+    func testCanConfigurePluginDirectly() async throws {
         let plugin = MockLoggingCategoryPlugin()
         let configureShouldBeInvokedFromCategory =
             expectation(description: "Configure should be invoked by Amplify.configure()")
@@ -223,7 +240,7 @@ class LoggingCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         try Amplify.Logging.getPlugin(for: "MockLoggingCategoryPlugin").configure(using: true)
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [configureShouldBeInvokedDirectly, configureShouldBeInvokedFromCategory], timeout: 1)
     }
 
     // MARK: - Test internal config behavior guarantees
@@ -236,8 +253,10 @@ class LoggingCategoryConfigurationTests: XCTestCase {
         )
 
         try Amplify.Logging.configure(using: categoryConfig)
-        XCTAssertThrowsError(try Amplify.Logging.configure(using: categoryConfig),
-                             "configure() an already configured plugin should throw") { error in
+        XCTAssertThrowsError(
+            try Amplify.Logging.configure(using: categoryConfig),
+            "configure() an already configured plugin should throw"
+        ) { error in
                                 guard case ConfigurationError.amplifyAlreadyConfigured = error else {
                                     XCTFail("Expected ConfigurationError.amplifyAlreadyConfigured")
                                     return

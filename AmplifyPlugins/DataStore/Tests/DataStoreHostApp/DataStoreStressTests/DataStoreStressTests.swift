@@ -7,16 +7,16 @@
 
 import XCTest
 
+import AWSAPIPlugin
 import AWSPluginsCore
 import Combine
-import AWSAPIPlugin
 
 @testable import Amplify
 @testable import AWSDataStorePlugin
 @testable import DataStoreHostApp
 
-final class DataStoreStressTests: DataStoreStressBaseTest {
-    
+final class DataStoreStressTests: DataStoreStressBaseTest, @unchecked Sendable {
+
     struct TestModelRegistration: AmplifyModelRegistration {
         func registerModels(registry: ModelRegistry.Type) {
             registry.register(modelType: Post.self)
@@ -24,9 +24,9 @@ final class DataStoreStressTests: DataStoreStressBaseTest {
 
         let version: String = "1"
     }
-    
+
     // MARK: - Stress tests
-    
+
     /// Perform concurrent saves and observe the data successfuly synced from cloud
     ///
     /// - Given: DataStore is in ready state
@@ -41,15 +41,17 @@ final class DataStoreStressTests: DataStoreStressBaseTest {
 
         var posts = [Post]()
         for index in 0 ..< concurrencyLimit {
-            let post = Post(title: "title \(index)",
-                            status: .active,
-                            content: "content \(index)",
-                            createdAt: .now())
+            let post = Post(
+                title: "title \(index)",
+                status: .active,
+                content: "content \(index)",
+                createdAt: .now()
+            )
             posts.append(post)
         }
-        
-        let postsSyncedToCloud = asyncExpectation(description: "All posts saved and synced to cloud",
-                                                  expectedFulfillmentCount: concurrencyLimit)
+
+        let postsSyncedToCloud = expectation(description: "All posts saved and synced to cloud")
+        postsSyncedToCloud.expectedFulfillmentCount = concurrencyLimit
 
         let postsCopy = posts
         let mutationEvents = Amplify.DataStore.observe(Post.self)
@@ -62,14 +64,14 @@ final class DataStoreStressTests: DataStoreStressBaseTest {
 
                     if mutationEvent.mutationType == MutationEvent.MutationType.create.rawValue,
                        mutationEvent.version == 1 {
-                        await postsSyncedToCloud.fulfill()
+                        postsSyncedToCloud.fulfill()
                     }
                 }
             } catch {
                 XCTFail("Failed \(error)")
             }
         }
-        
+
         let capturedPosts = posts
 
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
@@ -77,10 +79,10 @@ final class DataStoreStressTests: DataStoreStressBaseTest {
                 _ = try await Amplify.DataStore.save(capturedPosts[index])
             }
         }
-        
-        await waitForExpectations([postsSyncedToCloud], timeout: networkTimeout)
+
+        await fulfillment(of: [postsSyncedToCloud], timeout: networkTimeout)
     }
-    
+
     /// Perform concurrent saves and observe the data successfuly synced from cloud
     ///
     /// - Given: DataStore is in ready state
@@ -95,10 +97,10 @@ final class DataStoreStressTests: DataStoreStressBaseTest {
         try await startDataStoreAndWaitForReady()
 
         let posts = await saveAndSyncPosts(concurrencyLimit: concurrencyLimit)
-        
-        let localQueryForPosts = asyncExpectation(description: "Query for the post is successful",
-                                                expectedFulfillmentCount: concurrencyLimit)
-        
+
+        let localQueryForPosts = expectation(description: "Query for the post is successful")
+        localQueryForPosts.expectedFulfillmentCount = concurrencyLimit
+
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 let queriedPost = try await Amplify.DataStore.query(Post.self, byId: posts[index].id)
@@ -106,13 +108,13 @@ final class DataStoreStressTests: DataStoreStressBaseTest {
                 XCTAssertEqual(posts[index].id, queriedPost?.id)
                 XCTAssertEqual(posts[index].title, queriedPost?.title)
                 XCTAssertEqual(posts[index].content, queriedPost?.content)
-                await localQueryForPosts.fulfill()
+                localQueryForPosts.fulfill()
             }
         }
-        
-        await waitForExpectations([localQueryForPosts], timeout: networkTimeout)
+
+        await fulfillment(of: [localQueryForPosts], timeout: networkTimeout)
     }
-    
+
     /// Perform concurrent saves and observe the data successfuly synced from cloud
     ///
     /// - Given: DataStore is in ready state
@@ -127,10 +129,9 @@ final class DataStoreStressTests: DataStoreStressBaseTest {
         try await startDataStoreAndWaitForReady()
 
         let posts = await saveAndSyncPosts(concurrencyLimit: concurrencyLimit)
-        
-        let localQueryForPosts = asyncExpectation(description: "Query for the post is successful",
-                                                  expectedFulfillmentCount: concurrencyLimit)
-        
+
+        let localQueryForPosts = expectation(description: "Query for the post is successful")
+        localQueryForPosts.expectedFulfillmentCount = concurrencyLimit
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 let predicate = Post.keys.id.eq(posts[index].id).and(Post.keys.title.eq(posts[index].title))
@@ -140,13 +141,13 @@ final class DataStoreStressTests: DataStoreStressBaseTest {
                 XCTAssertEqual(posts[index].id, queriedPosts[0].id)
                 XCTAssertEqual(posts[index].title, queriedPosts[0].title)
                 XCTAssertEqual(posts[index].content, queriedPosts[0].content)
-                await localQueryForPosts.fulfill()
+                localQueryForPosts.fulfill()
             }
         }
-        
-        await waitForExpectations([localQueryForPosts], timeout: networkTimeout)
+
+        await fulfillment(of: [localQueryForPosts], timeout: networkTimeout)
     }
-    
+
     /// Perform concurrent saves and observe the data successfuly synced from cloud. Then delete the items afterwards
     /// and ensure they have successfully synced from cloud
     ///
@@ -161,15 +162,15 @@ final class DataStoreStressTests: DataStoreStressBaseTest {
     func testMultipleDelete() async throws {
         await setUp(withModels: TestModelRegistration(), logLevel: .verbose)
         try await startDataStoreAndWaitForReady()
-        
+
         let posts = await saveAndSyncPosts(concurrencyLimit: concurrencyLimit)
-        
-        let postsDeletedLocally = asyncExpectation(description: "All posts deleted locally",
-                                                   expectedFulfillmentCount: concurrencyLimit)
-        
-        let postsDeletedFromCloud = asyncExpectation(description: "All posts deleted and synced to cloud",
-                                                     expectedFulfillmentCount: concurrencyLimit)
-        
+
+        let postsDeletedLocally = expectation(description: "All posts deleted locally")
+        postsDeletedLocally.expectedFulfillmentCount = concurrencyLimit
+
+        let postsDeletedFromCloud = expectation(description: "All posts deleted and synced to cloud")
+        postsDeletedFromCloud.expectedFulfillmentCount = concurrencyLimit
+
         let mutationEvents = Amplify.DataStore.observe(Post.self)
         Task {
             do {
@@ -177,45 +178,47 @@ final class DataStoreStressTests: DataStoreStressBaseTest {
                     guard posts.contains(where: { $0.id == mutationEvent.modelId }) else {
                         return
                     }
-                    
+
                     if mutationEvent.mutationType == MutationEvent.MutationType.delete.rawValue,
                        mutationEvent.version == 1 {
-                        await postsDeletedLocally.fulfill()
+                        postsDeletedLocally.fulfill()
                     } else if mutationEvent.mutationType == MutationEvent.MutationType.delete.rawValue,
                               mutationEvent.version == 2 {
-                        await postsDeletedFromCloud.fulfill()
+                        postsDeletedFromCloud.fulfill()
                     }
                 }
             } catch {
                 XCTFail("Failed \(error)")
             }
         }
-        
+
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 try await Amplify.DataStore.delete(posts[index])
             }
         }
-        
-        await waitForExpectations([postsDeletedLocally, postsDeletedFromCloud], timeout: networkTimeout)
+
+        await fulfillment(of: [postsDeletedLocally, postsDeletedFromCloud], timeout: networkTimeout)
     }
-    
-    
+
+
     // MARK: - Helpers
-    
+
     func saveAndSyncPosts(concurrencyLimit: Int) async -> [Post] {
         var posts = [Post]()
         for index in 0 ..< concurrencyLimit {
-            let post = Post(title: "title \(index)",
-                            status: .active,
-                            content: "content \(index)",
-                            createdAt: .now())
+            let post = Post(
+                title: "title \(index)",
+                status: .active,
+                content: "content \(index)",
+                createdAt: .now()
+            )
             posts.append(post)
         }
-        
-        let postsSyncedToCloud = asyncExpectation(description: "All posts saved and synced to cloud",
-                                                  expectedFulfillmentCount: concurrencyLimit)
-        
+
+        let postsSyncedToCloud = expectation(description: "All posts saved and synced to cloud")
+        postsSyncedToCloud.expectedFulfillmentCount = concurrencyLimit
+
         let postsCopy = posts
         let mutationEvents = Amplify.DataStore.observe(Post.self)
         Task {
@@ -224,26 +227,26 @@ final class DataStoreStressTests: DataStoreStressBaseTest {
                     guard postsCopy.contains(where: { $0.id == mutationEvent.modelId }) else {
                         return
                     }
-                    
+
                     if mutationEvent.mutationType == MutationEvent.MutationType.create.rawValue,
                        mutationEvent.version == 1 {
-                        await postsSyncedToCloud.fulfill()
+                        postsSyncedToCloud.fulfill()
                     }
                 }
             } catch {
                 XCTFail("Failed \(error)")
             }
         }
-        
+
         let capturedPosts = posts
-        
+
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 _ = try await Amplify.DataStore.save(capturedPosts[index])
             }
         }
-        await waitForExpectations([postsSyncedToCloud], timeout: networkTimeout)
-        
+        await fulfillment(of: [postsSyncedToCloud], timeout: networkTimeout)
+
         return capturedPosts
     }
 }

@@ -6,10 +6,13 @@
 //
 
 import Foundation
-#if canImport(UIKit)
-import UIKit
-#elseif canImport(WatchKit)
+
+// Note: It's important to check for WatchKit first because a stripped-down version of UIKit is also
+// available on watchOS
+#if canImport(WatchKit)
 import WatchKit
+#elseif canImport(UIKit)
+import UIKit
 #elseif canImport(IOKit)
 import IOKit
 #endif
@@ -17,11 +20,26 @@ import IOKit
 import AppKit
 #endif
 
+/// Convenience type that may be used to access device info across different platforms.
+///
+/// Usage Example:
+///
+/// ```
+/// print(DeviceInfo.current.architecture) /* prints "x86_64", "arm64", or "unknown" */
+/// ```
+///
+/// - Tag: DeviceInfo
+@MainActor
 public struct DeviceInfo {
+
     private init() {}
 
-    public static var current: DeviceInfo = DeviceInfo()
+    /// - Tag: DeviceInfo.current
+    public static var current: DeviceInfo = .init()
 
+    /// Returns the name of the host or device
+    ///
+    /// - Tag: DeviceInfo.name
     public var name: String {
     #if canImport(WatchKit)
         WKInterfaceDevice.current().name
@@ -32,10 +50,16 @@ public struct DeviceInfo {
     #endif
     }
 
+    /// Returns the name of the host
+    ///
+    /// - Tag: DeviceInfo.hostName
     public var hostName: String {
         ProcessInfo.processInfo.hostName
     }
 
+    /// Returns "x86_64", "arm64", or "unknown" depending on the architecture of the device.
+    ///
+    /// - Tag: DeviceInfo.architecture
     public var architecture: String {
     #if arch(x86_64)
         "x86_64"
@@ -46,6 +70,9 @@ public struct DeviceInfo {
     #endif
     }
 
+    /// Returns the name of the model of the device
+    ///
+    /// - Tag: DeviceInfo.model
     public var model: String {
     #if canImport(WatchKit)
         WKInterfaceDevice.current().model
@@ -58,6 +85,10 @@ public struct DeviceInfo {
     #endif
     }
 
+    /// Returns a tuple with the name of the operating system, e.g. "watchOS", "iOS", or "macOS" and its
+    /// semantic version number
+    ///
+    /// - Tag: DeviceInfo.operatingSystem
     public var operatingSystem: (name: String, version: String) {
     #if canImport(WatchKit)
         let device = WKInterfaceDevice.current()
@@ -66,11 +97,16 @@ public struct DeviceInfo {
         let device = UIDevice.current
         return (name: device.systemName, version: device.systemVersion)
     #else
-        return (name: "macOS",
-                version: ProcessInfo.processInfo.operatingSystemVersionString)
+        return (
+            name: "macOS",
+            version: ProcessInfo.processInfo.operatingSystemVersionString
+        )
     #endif
     }
 
+    /// If available, returns the unique identifier for the device
+    ///
+    /// - Tag: DeviceInfo.identifierForVendor
     public var identifierForVendor: UUID? {
     #if canImport(WatchKit)
         WKInterfaceDevice.current().identifierForVendor
@@ -81,8 +117,13 @@ public struct DeviceInfo {
     #endif
     }
 
+    /// Returns the bounding rect of the main screen of the device
+    ///
+    /// - Tag: DeviceInfo.screenBounds
     public var screenBounds: CGRect {
-    #if canImport(WatchKit)
+    #if os(visionOS)
+        .zero
+    #elseif canImport(WatchKit)
         .zero
     #elseif canImport(UIKit)
         UIScreen.main.nativeBounds
@@ -93,8 +134,10 @@ public struct DeviceInfo {
 
 #if canImport(IOKit)
     private func value(forKey key: String) -> String? {
-        let service = IOServiceGetMatchingService(kIOMasterPortDefault,
-                                                  IOServiceMatching("IOPlatformExpertDevice"))
+        let service = IOServiceGetMatchingService(
+            kIOMainPortDefault,
+            IOServiceMatching("IOPlatformExpertDevice")
+        )
         var modelIdentifier: String?
         if let modelData = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0).takeRetainedValue() as? Data {
             modelIdentifier = String(data: modelData, encoding: .utf8)?.trimmingCharacters(in: .controlCharacters)

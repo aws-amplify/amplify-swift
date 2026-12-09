@@ -10,11 +10,10 @@ import Foundation
 extension Amplify {
 
     static func resolve(configuration: AmplifyConfiguration? = nil) throws -> AmplifyConfiguration {
-        if let configuration = configuration {
+        if let configuration {
             return configuration
         }
 
         return try AmplifyConfiguration(bundle: Bundle.main)
     }
-
 }

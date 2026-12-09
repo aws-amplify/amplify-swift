@@ -12,7 +12,9 @@ import XCTest
 @testable import AmplifyTestCommon
 @testable import AWSPluginsCore
 
-class MutationSyncMetadataTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class MutationSyncMetadataTests: XCTestCase, @unchecked Sendable {
 
     let postSyncJSON = """
     {
@@ -47,11 +49,7 @@ class MutationSyncMetadataTests: XCTestCase {
     func testDecodeMutationSync() {
         do {
             let decoder = JSONDecoder(dateDecodingStrategy: ModelDateFormatting.decodingStrategy)
-
-            guard let data = postSyncJSON.data(using: .utf8) else {
-                XCTFail("JSON could not be converted into data")
-                return
-            }
+            let data = Data(postSyncJSON.utf8)
             let mutationSync = try decoder.decode(MutationSync<Post>.self, from: data)
             let model = mutationSync.model
             XCTAssertEqual(model.id, "post-id")
@@ -75,11 +73,7 @@ class MutationSyncMetadataTests: XCTestCase {
     func testDecodeAnyModelMutationSync() {
         do {
             let decoder = JSONDecoder(dateDecodingStrategy: ModelDateFormatting.decodingStrategy)
-
-            guard let data = postSyncJSON.data(using: .utf8) else {
-                XCTFail("JSON could not be converted into data")
-                return
-            }
+            let data = Data(postSyncJSON.utf8)
             let mutationSync = try decoder.decode(MutationSync<AnyModel>.self, from: data)
             let model = mutationSync.model
             XCTAssertEqual(model.id, "post-id")

@@ -5,13 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
 import AmplifyTestCommon
+import XCTest
 
-class ModelCodableTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class ModelCodableTests: XCTestCase, @unchecked Sendable {
     let postJSONWithFractionalSeconds = """
-    {"id":"post-1","title":"title","content":"content","comments":[],"createdAt":"1970-01-12T13:46:40.123Z"}
+    {"comments":[],"content":"content","createdAt":"1970-01-12T13:46:40.123Z","id":"post-1","title":"title"}
     """
 
     let postJSONWithoutFractionalSeconds = """
@@ -23,28 +25,32 @@ class ModelCodableTests: XCTestCase {
         ModelRegistry.register(modelType: Comment.self)
     }
 
-    func testToJSON() {
-        let createdAt = Temporal.DateTime(Date(timeIntervalSince1970: 1_000_000.123))
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: createdAt)
-        XCTAssertEqual(try? post.toJSON(), postJSONWithFractionalSeconds)
+    func testToJSON() throws {
+        let createdAt = Temporal.DateTime(Date(timeIntervalSince1970: 1_000_000.123), timeZone: .utc)
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: createdAt
+        )
+        let j = try post.toJSON()
+        print(j)
+        XCTAssertEqual(try post.toJSON(), postJSONWithFractionalSeconds)
     }
 
-    func testDecodeWithFractionalSeconds() {
-        let post = try? ModelRegistry.decode(modelName: Post.modelName, from: postJSONWithFractionalSeconds) as? Post
+    func testDecodeWithFractionalSeconds() throws {
+        let post = try ModelRegistry.decode(modelName: Post.modelName, from: postJSONWithFractionalSeconds) as? Post
         XCTAssertEqual(post?.id, "post-1")
         XCTAssertEqual(post?.title, "title")
         XCTAssertEqual(post?.content, "content")
-        XCTAssertEqual(post?.createdAt, Temporal.DateTime(Date(timeIntervalSince1970: 1_000_000.123)))
+        XCTAssertEqual(post?.createdAt, Temporal.DateTime(Date(timeIntervalSince1970: 1_000_000.123), timeZone: .utc))
     }
 
-    func testDecodeWithoutFractionalSeconds() {
-        let post = try? ModelRegistry.decode(modelName: Post.modelName, from: postJSONWithoutFractionalSeconds) as? Post
+    func testDecodeWithoutFractionalSeconds() throws {
+        let post = try ModelRegistry.decode(modelName: Post.modelName, from: postJSONWithoutFractionalSeconds) as? Post
         XCTAssertEqual(post?.id, "post-1")
         XCTAssertEqual(post?.title, "title")
         XCTAssertEqual(post?.content, "content")
-        XCTAssertEqual(post?.createdAt, Temporal.DateTime(Date(timeIntervalSince1970: 1_000_000)))
+        XCTAssertEqual(post?.createdAt, Temporal.DateTime(Date(timeIntervalSince1970: 1_000_000), timeZone: .utc))
     }
 }

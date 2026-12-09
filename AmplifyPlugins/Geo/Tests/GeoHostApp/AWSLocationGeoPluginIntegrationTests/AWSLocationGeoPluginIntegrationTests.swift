@@ -5,26 +5,39 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import AWSLocation
+import XCTest
 
 @testable import Amplify
 @testable import AWSCognitoAuthPlugin
 @testable import AWSLocationGeoPlugin
 
-class AWSLocationGeoPluginIntergrationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSLocationGeoPluginIntergrationTests: XCTestCase, @unchecked Sendable {
     let timeout = 30.0
     let searchText = "coffee shop"
     let coordinates = Geo.Coordinates(latitude: 39.7392, longitude: -104.9903)
     let amplifyConfigurationFile = "testconfiguration/AWSLocationGeoPluginIntegrationTests-amplifyconfiguration"
+    let amplifyOutputsFile = "testconfiguration/AWSLocationGeoPluginIntegrationTests-amplify_outputs"
+
+    var useGen2Configuration: Bool {
+        ProcessInfo.processInfo.arguments.contains("GEN2")
+    }
 
     override func setUp() {
         continueAfterFailure = false
         do {
             try Amplify.add(plugin: AWSCognitoAuthPlugin())
             try Amplify.add(plugin: AWSLocationGeoPlugin())
-            let configuration = try TestConfigHelper.retrieveAmplifyConfiguration(forResource: amplifyConfigurationFile)
-            try Amplify.configure(configuration)
+
+            if useGen2Configuration {
+                let data = try TestConfigHelper.retrieve(forResource: amplifyOutputsFile)
+                try Amplify.configure(with: .data(data))
+            } else {
+                let configuration = try TestConfigHelper.retrieveAmplifyConfiguration(forResource: amplifyConfigurationFile)
+                try Amplify.configure(configuration)
+            }
         } catch {
             XCTFail("Failed to initialize and configure Amplify: \(error)")
         }

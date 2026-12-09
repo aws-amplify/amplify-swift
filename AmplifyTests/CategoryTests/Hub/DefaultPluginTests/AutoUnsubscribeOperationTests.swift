@@ -9,7 +9,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class AutoUnsubscribeOperationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AutoUnsubscribeOperationTests: XCTestCase, @unchecked Sendable {
 
     override func setUp() async throws {
         await Amplify.reset()
@@ -64,11 +66,11 @@ class AutoUnsubscribeOperationTests: XCTestCase {
 //        }
 //
 //        operation.doMockDispatch()
-//        wait(for: [listenerWasInvokedForCompleted], timeout: 0.1)
+//        await fulfillment(of: [listenerWasInvokedForCompleted], timeout: 0.1)
 //
 //        operation.doMockProgress()
 //        operation.doMockDispatch(result: .failure(StorageError.accessDenied("", "")))
-//        wait(for: [listenerWasInvokedForInProcess, listenerWasInvokedForFailed], timeout: 0.1)
+//        await fulfillment(of: [listenerWasInvokedForInProcess, listenerWasInvokedForFailed], timeout: 0.1)
     }
 
     /// - Given: An Amplify operation class
@@ -106,11 +108,11 @@ class AutoUnsubscribeOperationTests: XCTestCase {
 //        }
 //
 //        operation.doMockDispatch(result: .failure(StorageError.accessDenied("", "")))
-//        wait(for: [listenerWasInvokedForFailed], timeout: 0.1)
+//        await fulfillment(of: [listenerWasInvokedForFailed], timeout: 0.1)
 //
 //        operation.doMockProgress()
 //        operation.doMockDispatch()
-//        wait(for: [listenerWasInvokedForInProcess, listenerWasInvokedForCompleted], timeout: 0.1)
+//        await fulfillment(of: [listenerWasInvokedForInProcess, listenerWasInvokedForCompleted], timeout: 0.1)
     }
 
     /// - Given: An Amplify operation class
@@ -149,10 +151,10 @@ class AutoUnsubscribeOperationTests: XCTestCase {
 //
 //        operation.doMockProgress()
 //        operation.doMockDispatch()
-//        wait(for: [listenerWasInvokedForInProcess, listenerWasInvokedForCompleted], timeout: 0.1)
+//        await fulfillment(of: [listenerWasInvokedForInProcess, listenerWasInvokedForCompleted], timeout: 0.1)
 //
 //        operation.doMockDispatch(result: .failure(StorageError.accessDenied("", "")))
-//        wait(for: [listenerWasInvokedForFailed], timeout: 0.1)
+//        await fulfillment(of: [listenerWasInvokedForFailed], timeout: 0.1)
     }
 
     /// - Given: An Amplify operation class
@@ -191,10 +193,10 @@ class AutoUnsubscribeOperationTests: XCTestCase {
 //
 //        operation.doMockProgress()
 //        operation.doMockDispatch(result: .failure(StorageError.accessDenied("", "")))
-//        wait(for: [listenerWasInvokedForInProcess, listenerWasInvokedForFailed], timeout: 0.1)
+//        await fulfillment(of: [listenerWasInvokedForInProcess, listenerWasInvokedForFailed], timeout: 0.1)
 //
 //        operation.doMockProgress()
-//        wait(for: [listenerWasInvokedForCompleted], timeout: 0.1)
+//        await fulfillment(of: [listenerWasInvokedForCompleted], timeout: 0.1)
     }
 
 }

@@ -5,8 +5,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Combine
+import XCTest
 
 @testable import Amplify
 @testable import AWSDataStorePlugin
@@ -29,7 +29,9 @@ import Combine
  */
 
 @available(iOS 13.0, *)
-class DataStoreSchemaDriftTests: SyncEngineIntegrationV2TestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreSchemaDriftTests: SyncEngineIntegrationV2TestBase, @unchecked Sendable {
 
     var subscriptions: Set<AnyCancellable> = []
 
@@ -47,7 +49,7 @@ class DataStoreSchemaDriftTests: SyncEngineIntegrationV2TestBase {
         try startAmplify {
             startSuccess.fulfill()
         }
-        wait(for: [startSuccess], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [startSuccess], timeout: networkTimeout)
         // Save some data with the missing enum case, do this by directly calling API
         // with a custom variables object. Later, decoding will fail.
         let saveSuccessWithTransformationError = expectation(description: "saved success with transformation error")
@@ -60,11 +62,13 @@ class DataStoreSchemaDriftTests: SyncEngineIntegrationV2TestBase {
         input.updateValue("THREE", forKey: "enumValue")
         var variables = [String: Any]()
         variables.updateValue(input, forKey: "input")
-        let requestWithEnumThree = GraphQLRequest(document: request.document,
-                                                  variables: variables,
-                                                  responseType: request.responseType,
-                                                  decodePath: request.decodePath,
-                                                  options: request.options)
+        let requestWithEnumThree = GraphQLRequest(
+            document: request.document,
+            variables: variables,
+            responseType: request.responseType,
+            decodePath: request.decodePath,
+            options: request.options
+        )
         Amplify.API.mutate(request: requestWithEnumThree) { result in
             switch result {
             case .success(let response):
@@ -87,7 +91,7 @@ class DataStoreSchemaDriftTests: SyncEngineIntegrationV2TestBase {
             }
         }
 
-        wait(for: [saveSuccessWithTransformationError], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [saveSuccessWithTransformationError], timeout: networkTimeout)
 
         let dataStoreStartSuccess = expectation(description: "DataStore start success")
         Amplify.DataStore.start { result in
@@ -96,7 +100,7 @@ class DataStoreSchemaDriftTests: SyncEngineIntegrationV2TestBase {
             }
             dataStoreStartSuccess.fulfill()
         }
-        wait(for: [dataStoreStartSuccess], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [dataStoreStartSuccess], timeout: networkTimeout)
 
         // Assert that the sync engine does not retry on schema drift scenario
         guard let remoteSyncEngine = DataStoreInternal.getRemoteSyncEngine() else {
@@ -122,7 +126,7 @@ class DataStoreSchemaDriftTests: SyncEngineIntegrationV2TestBase {
                 syncEngineRestarting.fulfill()
             }
         }.store(in: &subscriptions)
-        wait(for: [syncEngineCleanedUp, syncEngineFailed], timeout: TestCommonConstants.networkTimeout)
-        wait(for: [syncEngineRestarting], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [syncEngineCleanedUp, syncEngineFailed], timeout: networkTimeout)
+        await fulfillment(of: [syncEngineRestarting], timeout: networkTimeout)
     }
 }

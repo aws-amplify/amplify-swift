@@ -5,13 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
+import XCTest
 @testable import AmplifyTestCommon
-@testable import AWSS3StoragePlugin
 @testable import AWSPluginsTestCommon
+@testable import AWSS3StoragePlugin
 
-extension Sequence where Element == PrefixTestData {
+extension Sequence<PrefixTestData> {
     /// Convert to asynchronous sequence.
     var async: AmplifyAsyncSequence<Self.Element> {
         let sequence = AmplifyAsyncSequence<Self.Element>()
@@ -22,15 +22,20 @@ extension Sequence where Element == PrefixTestData {
     }
 }
 
-struct PrefixTestData {
+struct PrefixTestData: Sendable {
     let accessLevel: StorageAccessLevel
     let targetIdentityId: String?
     let expectedPrefix: String
     let file: StaticString
     let line: UInt
 
-    init(_ accessLevel: StorageAccessLevel, _ targetIdentityId: String?, _ expectedPrefix: String,
-         file: StaticString = #filePath, line: UInt = #line) {
+    init(
+        _ accessLevel: StorageAccessLevel,
+        _ targetIdentityId: String?,
+        _ expectedPrefix: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
         self.accessLevel = accessLevel
         self.targetIdentityId = targetIdentityId
         self.expectedPrefix = expectedPrefix
@@ -44,7 +49,9 @@ struct PrefixTestData {
     }
 }
 
-class AWSS3PluginPrefixResolverTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSS3PluginPrefixResolverTests: XCTestCase, @unchecked Sendable {
 
     func testPassthroughPrefixResolver() async throws {
         let prefixResolver = PassThroughPrefixResolver()
@@ -58,14 +65,15 @@ class AWSS3PluginPrefixResolverTests: XCTestCase {
             .init(.private, "identityId", ""),
         ]
 
-        let done = asyncExpectation(description: "done", expectedFulfillmentCount: testData.count)
+        let done = expectation(description: "done")
+        done.expectedFulfillmentCount = testData.count
         Task {
             try await testData.async.forEach {
                 try await $0.assertEqual(prefixResolver: prefixResolver)
-                await done.fulfill()
+                done.fulfill()
             }
         }
-        await waitForExpectations([done])
+        await fulfillment(of: [done])
     }
 
     func testStorageAccessLevelAwarePrefixResolver() async throws {
@@ -82,14 +90,16 @@ class AWSS3PluginPrefixResolverTests: XCTestCase {
             .init(.private, "targetUserId", "private/targetUserId/"),
         ]
 
-        let done = asyncExpectation(description: "done", expectedFulfillmentCount: testData.count)
+        let done = expectation(description: "done")
+        done.expectedFulfillmentCount = testData.count
+
         Task {
             try await testData.async.forEach {
                 try await $0.assertEqual(prefixResolver: prefixResolver)
-                await done.fulfill()
+                done.fulfill()
             }
         }
-        await waitForExpectations([done])
+        await fulfillment(of: [done])
     }
 
 }

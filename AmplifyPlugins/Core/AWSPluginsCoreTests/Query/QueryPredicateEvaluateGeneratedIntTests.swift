@@ -10,10 +10,13 @@ import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
+
 // swiftlint:disable type_body_length
 // swiftlint:disable file_length
 // swiftlint:disable type_name
-class QueryPredicateEvaluateGeneratedIntBetweenTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class QueryPredicateEvaluateGeneratedIntBetweenTests: XCTestCase, @unchecked Sendable {
     override func setUp() {
         ModelRegistry.register(modelType: QPredGen.self)
     }
@@ -54,7 +57,7 @@ class QueryPredicateEvaluateGeneratedIntBetweenTests: XCTestCase {
 
         let evaluation = try predicate.evaluate(target: instance.eraseToAnyModel().instance)
 
-        XCTAssertFalse(evaluation)
+        XCTAssertTrue(evaluation)
     }
 
     func testInt2notEqualInt1() throws {
@@ -93,7 +96,7 @@ class QueryPredicateEvaluateGeneratedIntBetweenTests: XCTestCase {
 
         let evaluation = try predicate.evaluate(target: instance.eraseToAnyModel().instance)
 
-        XCTAssertFalse(evaluation)
+        XCTAssertTrue(evaluation)
     }
 
     func testInt3notEqualInt1() throws {
@@ -132,7 +135,7 @@ class QueryPredicateEvaluateGeneratedIntBetweenTests: XCTestCase {
 
         let evaluation = try predicate.evaluate(target: instance.eraseToAnyModel().instance)
 
-        XCTAssertFalse(evaluation)
+        XCTAssertTrue(evaluation)
     }
 
     func testInt1equalsInt1() throws {

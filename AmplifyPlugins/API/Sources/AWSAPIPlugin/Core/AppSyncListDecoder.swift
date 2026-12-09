@@ -5,8 +5,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import AWSPluginsCore
+import Foundation
 
 /// This decoder is registered and used to detect various data payloads objects to store
 /// inside an AppSyncListProvider when decoding to the Lazy `List` type as a "not yet loaded" List. If the data payload
@@ -18,14 +19,15 @@ public struct AppSyncListDecoder: ModelListDecoder {
         let appSyncAssociatedIdentifiers: [String]
         let appSyncAssociatedFields: [String]
         let apiName: String?
+        let authMode: AWSAuthorizationType?
     }
-    
+
     /// Used by the custom decoder implemented in the `List` type to detect if the payload can be
     /// decoded to an AppSyncListProvider.
     public static func decode<ModelType: Model>(modelType: ModelType.Type, decoder: Decoder) -> AnyModelListProvider<ModelType>? {
-        self.shouldDecodeToAppSyncListProvider(modelType: modelType, decoder: decoder)?.eraseToAnyModelListProvider()
+        shouldDecodeToAppSyncListProvider(modelType: modelType, decoder: decoder)?.eraseToAnyModelListProvider()
     }
-    
+
     static func shouldDecodeToAppSyncListProvider<ModelType: Model>(modelType: ModelType.Type, decoder: Decoder) -> AppSyncListProvider<ModelType>? {
         if let listPayload = try? AppSyncListPayload.init(from: decoder) {
             log.verbose("Creating loaded list of \(modelType.modelName)")
@@ -50,4 +52,11 @@ public struct AppSyncListDecoder: ModelListDecoder {
     }
 }
 
-extension AppSyncListDecoder: DefaultLogger { }
+extension AppSyncListDecoder: DefaultLogger {
+    public static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.api.displayName, forNamespace: String(describing: self))
+    }
+    public var log: Logger {
+        Self.log
+    }
+}

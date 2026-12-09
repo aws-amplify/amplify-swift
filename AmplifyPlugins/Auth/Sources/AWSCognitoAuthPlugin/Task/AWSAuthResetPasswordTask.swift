@@ -5,13 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import AWSCognitoIdentityProvider
 import AWSPluginsCore
 import ClientRuntime
-import AWSCognitoIdentityProvider
+import Foundation
+import InternalAWSCognitoAuth
 
-class AWSAuthResetPasswordTask: AuthResetPasswordTask, DefaultLogger {
+/// - Note: `final` and `@unchecked Sendable`: the task is constructed, run once, and discarded.
+final class AWSAuthResetPasswordTask: AuthResetPasswordTask, DefaultLogger, @unchecked Sendable {
 
     private let request: AuthResetPasswordRequest
     private let environment: AuthEnvironment
@@ -28,7 +30,6 @@ class AWSAuthResetPasswordTask: AuthResetPasswordTask, DefaultLogger {
     }
 
     func execute() async throws -> AuthResetPasswordResult {
-        log.verbose("Starting execution")
         if let validationError = request.hasError() {
             throw validationError
         }
@@ -36,13 +37,10 @@ class AWSAuthResetPasswordTask: AuthResetPasswordTask, DefaultLogger {
             let result = try await resetPassword()
             log.verbose("Received result")
             return result
-        } catch let error as ForgotPasswordOutputError {
-            throw error.authError
-        } catch let error as SdkError<ForgotPasswordOutputError> {
-            throw error.authError
-        } catch let error as AuthError {
-            throw error
-        } catch let error {
+        } catch {
+            if let authError = AuthError(converting: error) {
+                throw authError
+            }
             throw AuthError.unknown("Unable to execute auth task", error)
         }
     }
@@ -65,15 +63,17 @@ class AWSAuthResetPasswordTask: AuthResetPasswordTask, DefaultLogger {
         }
         let asfDeviceId = try await CognitoUserPoolASF.asfDeviceID(
             for: request.username,
-            credentialStoreClient: environment.credentialsClient)
-        let encodedData = CognitoUserPoolASF.encodedContext(
+            credentialStoreClient: environment.credentialsClient
+        )
+        let encodedData = await CognitoUserPoolASF.encodedContext(
             username: request.username,
             asfDeviceId: asfDeviceId,
             asfClient: environment.cognitoUserPoolASFFactory(),
-            userPoolConfiguration: userPoolConfigurationData)
+            userPoolConfiguration: userPoolConfigurationData
+        )
         let userContextData = CognitoIdentityProviderClientTypes.UserContextDataType(
             encodedData: encodedData)
-        let analyticsMetadata = userPoolEnvironment
+        let analyticsMetadata = await userPoolEnvironment
             .cognitoUserPoolAnalyticsHandlerFactory()
             .analyticsMetadata()
         let secretHash = ClientSecretHelper.calculateSecretHash(
@@ -86,7 +86,8 @@ class AWSAuthResetPasswordTask: AuthResetPasswordTask, DefaultLogger {
             clientMetadata: clientMetaData,
             secretHash: secretHash,
             userContextData: userContextData,
-            username: request.username)
+            username: request.username
+        )
 
         let result = try await userPoolService.forgotPassword(input: input)
 

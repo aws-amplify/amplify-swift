@@ -5,94 +5,104 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Combine
+import Foundation
 import XCTest
 
-@testable import Amplify
 import AWSPluginsCore
+@testable import Amplify
 
 extension AWSDataStoreLazyLoadCompositePKTests {
 
-    override func setUp() {
-        continueAfterFailure = true
-        setUpModelRegistrationOnly(withModels: CompositePKModels())
-    }
-
-    /*
-     - Given: DataStore is cleared
-     - When:
-        - Configured with `CompositePKModels`
-     - Then:
-        - All mutation GraphQL requests on `CompositePKParent` model have correct selection set
-        - All subscription GraphQL requests on `CompositePKParent` model have correct selection set
-     */
+    /// `CompositePKParent` GraphQL requests have the expected selection sets
+    ///
+    /// - Given: `CompositePKModels` are registered, and DataStore is not configured
+    /// - When:
+    ///    - Mutation and subscription requests are built for `CompositePKParent`
+    /// - Then:
+    ///    - All mutation GraphQL requests on `CompositePKParent` model have correct selection set
+    ///    - All subscription GraphQL requests on `CompositePKParent` model have correct selection set
+    ///
     func testCompositePKParent_withGraphQLOperations_generateCorrectSelectionSets() {
-        Operation.allOperations(on: CompositePKParent.schema, model: CompositePKParent.self).forEach { operation in
+        setUpModelRegistrationOnly(withModels: CompositePKModels())
+        continueAfterFailure = true
+        for operation in Operation.allOperations(on: CompositePKParent.schema, model: CompositePKParent.self) {
             let expectedDocument = operation.expectedDocument
             XCTAssertNotNil(expectedDocument)
             XCTAssertEqual(operation.graphQLRequest?.document, expectedDocument)
         }
     }
 
-    /*
-     - Given: DataStore is cleared
-     - When:
-        - Configured with `CompositePKModels`
-     - Then:
-        - All mutation GraphQL requests on `CompositePKChild` model have correct selection set
-        - All subscription GraphQL requests on `CompositePKChild` model have correct selection set
-     */
+    /// `CompositePKChild` GraphQL requests have the expected selection sets
+    ///
+    /// - Given: `CompositePKModels` are registered, and DataStore is not configured
+    /// - When:
+    ///    - Mutation and subscription requests are built for `CompositePKChild`
+    /// - Then:
+    ///    - All mutation GraphQL requests on `CompositePKChild` model have correct selection set
+    ///    - All subscription GraphQL requests on `CompositePKChild` model have correct selection set
+    ///
     func testCompositePKChild_withGraphQLOperations_generateCorrectSelectionSets() {
-        Operation.allOperations(on: CompositePKChild.schema, model: CompositePKChild.self).forEach { operation in
+        setUpModelRegistrationOnly(withModels: CompositePKModels())
+        continueAfterFailure = true
+        for operation in Operation.allOperations(on: CompositePKChild.schema, model: CompositePKChild.self) {
             let expectedDocument = operation.expectedDocument
             XCTAssertNotNil(expectedDocument)
             XCTAssertEqual(operation.graphQLRequest?.document, expectedDocument)
         }
     }
 
-    /*
-     - Given: DataStore is cleared
-     - When:
-        - Configured with `CompositePKModels`
-     - Then:
-        - All mutation GraphQL requests on `ChildSansBelongsTo` model have correct selection set
-        - All subscription GraphQL requests on `ChildSansBelongsTo` model have correct selection set
-     */
+    /// `ChildSansBelongsTo` GraphQL requests have the expected selection sets
+    ///
+    /// - Given: `CompositePKModels` are registered, and DataStore is not configured
+    /// - When:
+    ///    - Mutation and subscription requests are built for `ChildSansBelongsTo`
+    /// - Then:
+    ///    - All mutation GraphQL requests on `ChildSansBelongsTo` model have correct selection set
+    ///    - All subscription GraphQL requests on `ChildSansBelongsTo` model have correct selection set
+    ///
     func testChildSansBelongsTo_withGraphQLOperations_generateCorrectSelectionSets() {
-        Operation.allOperations(on: ChildSansBelongsTo.schema, model: ChildSansBelongsTo.self).forEach { operation in
+        setUpModelRegistrationOnly(withModels: CompositePKModels())
+        continueAfterFailure = true
+        for operation in Operation.allOperations(on: ChildSansBelongsTo.schema, model: ChildSansBelongsTo.self) {
             let expectedDocument = operation.expectedDocument
             XCTAssertNotNil(expectedDocument)
             XCTAssertEqual(operation.graphQLRequest?.document, expectedDocument)
         }
     }
 
-    /*
-     - Given: DataStore is cleared
-     - When:
-        - Configured with `CompositePKModels`
-     - Then:
-        - All mutation GraphQL requests on `ImplicitChild` model have correct selection set
-        - All subscription GraphQL requests on `ImplicitChild` model have correct selection set
-     */
+    /// `ImplicitChild` GraphQL requests have the expected selection sets
+    ///
+    /// - Given: `CompositePKModels` are registered, and DataStore is not configured
+    /// - When:
+    ///    - Mutation and subscription requests are built for `ImplicitChild`
+    /// - Then:
+    ///    - All mutation GraphQL requests on `ImplicitChild` model have correct selection set
+    ///    - All subscription GraphQL requests on `ImplicitChild` model have correct selection set
+    ///
     func testImplicitChild_withGraphQLOperations_generateCorrectSelectionSets() {
-        Operation.allOperations(on: ImplicitChild.schema, model: ImplicitChild.self).forEach { operation in
+        setUpModelRegistrationOnly(withModels: CompositePKModels())
+        continueAfterFailure = true
+        for operation in Operation.allOperations(on: ImplicitChild.schema, model: ImplicitChild.self) {
             let expectedDocument = operation.expectedDocument
             XCTAssertNotNil(expectedDocument)
             XCTAssertEqual(operation.graphQLRequest?.document, expectedDocument)
         }
     }
 
-    /*
-     - Given: DataStore is cleared
-     - When:
-        - Configured with `CompositePKModels`
-     - Then:
-        - All mutation GraphQL requests on `StrangeExplicitChild` model have correct selection set
-        - All subscription GraphQL requests on `StrangeExplicitChild` model have correct selection set
-     */
+    /// `StrangeExplicitChild` GraphQL requests have the expected selection sets
+    ///
+    /// - Given: `CompositePKModels` are registered, and DataStore is not configured
+    /// - When:
+    ///    - Mutation and subscription requests are built for `StrangeExplicitChild`
+    /// - Then:
+    ///    - All mutation GraphQL requests on `StrangeExplicitChild` model have correct selection set
+    ///    - All subscription GraphQL requests on `StrangeExplicitChild` model have correct selection set
+    ///
     func testStrangeExplicitChild_withGraphQLOperations_generateCorrectSelectionSets() {
-        Operation.allOperations(on: StrangeExplicitChild.schema, model: StrangeExplicitChild.self).forEach { operation in
+        setUpModelRegistrationOnly(withModels: CompositePKModels())
+        continueAfterFailure = true
+        for operation in Operation.allOperations(on: StrangeExplicitChild.schema, model: StrangeExplicitChild.self) {
             let expectedDocument = operation.expectedDocument
             XCTAssertNotNil(expectedDocument)
             XCTAssertEqual(operation.graphQLRequest?.document, expectedDocument)
@@ -101,7 +111,7 @@ extension AWSDataStoreLazyLoadCompositePKTests {
 }
 
 
-fileprivate enum Operation {
+private enum Operation {
     case mutation(String, ModelSchema, Model.Type)
     case subscription(GraphQLSubscriptionType, ModelSchema, Model.Type)
 
@@ -171,7 +181,7 @@ fileprivate enum Operation {
     }
 }
 
-fileprivate protocol RandomTestSampleInstance {
+private protocol RandomTestSampleInstance {
     static func randomInstance() -> Model
     static func mutationDocument(operation: String) -> String
     static func subscriptionDocument(operation: GraphQLSubscriptionType) -> String

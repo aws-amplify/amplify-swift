@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import InternalAmplifyKeychain
 
 struct KeychainStoreAttributes {
 
@@ -13,46 +14,20 @@ struct KeychainStoreAttributes {
     var service: String
     var accessGroup: String?
 
-    var label: String?
-    var comment: String?
 }
 
 extension KeychainStoreAttributes {
 
-    func query() -> [String: Any] {
-        var query: [String: Any] = [
-            KeychainStore.Constants.Class: itemClass,
-            KeychainStore.Constants.AttributeService: service
-        ]
-        if let accessGroup = accessGroup {
-            query[KeychainStore.Constants.AttributeAccessGroup] = accessGroup
-        }
-        query[KeychainStore.Constants.AttributeAccessible] = KeychainStore.Constants.AttributeAccessibleAfterFirstUnlockThisDeviceOnly
-        query[KeychainStore.Constants.UseDataProtectionKeyChain] = kCFBooleanTrue
-        return query
+    /// The same attributes as the shared keychain module's type, which builds every query.
+    var itemAttributes: KeychainItemAttributes {
+        KeychainItemAttributes(itemClass: itemClass, service: service, accessGroup: accessGroup)
     }
 
-    func fetchAll(for key: String?, and value: Data) -> [String: Any] {
+    func defaultGetQuery() -> [String: Any] {
+        itemAttributes.defaultGetQuery()
+    }
 
-        var attributes: [String: Any]
-
-        if key != nil {
-            attributes = query()
-            attributes[KeychainStore.Constants.AttributeAccount] = key
-        } else {
-            attributes = [String: Any]()
-        }
-
-        attributes[KeychainStore.Constants.ValueData] = value
-
-        if label != nil {
-            attributes[KeychainStore.Constants.AttributeLabel] = label
-        }
-        if comment != nil {
-            attributes[KeychainStore.Constants.AttributeComment] = comment
-        }
-
-        return attributes
-
+    func defaultSetQuery() -> [String: Any] {
+        itemAttributes.defaultSetQuery()
     }
 }

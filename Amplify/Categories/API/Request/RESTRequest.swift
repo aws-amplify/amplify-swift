@@ -8,7 +8,8 @@
 import Foundation
 
 /// REST Request
-public class RESTRequest {
+public class RESTRequest: @unchecked Sendable {
+    // `@unchecked`: the class isn't `final`; every stored property is a `Sendable` `let`.
 
     /// The name of REST API being invoked, as specified in `amplifyconfiguration.json`.
     /// Specify this parameter when more than one REST API is configured.
@@ -27,11 +28,13 @@ public class RESTRequest {
     public let body: Data?
 
     /// Initializer with all properties
-    public init(apiName: String? = nil,
-                path: String? = nil,
-                headers: [String: String]? = nil,
-                queryParameters: [String: String]? = nil,
-                body: Data? = nil) {
+    public init(
+        apiName: String? = nil,
+        path: String? = nil,
+        headers: [String: String]? = nil,
+        queryParameters: [String: String]? = nil,
+        body: Data? = nil
+    ) {
         let inputHeaders = headers ?? [:]
         self.headers = inputHeaders.merging(
             ["Cache-Control": "no-store"],

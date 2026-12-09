@@ -6,13 +6,14 @@
 //
 
 import Amplify
+import AWSPluginsCore
 import Combine
 import Foundation
-import AWSPluginsCore
 
+// swiftlint:disable type_body_length file_length
 /// Reconciles an incoming model mutation with the stored model. If there is no conflict (e.g., the incoming model has
 /// a later version than the stored model), then write the new data to the store.
-class ReconcileAndLocalSaveOperation: AsynchronousOperation {
+class ReconcileAndLocalSaveOperation: AsynchronousOperation, @unchecked Sendable {
 
     /// Disambiguation for the version of the model incoming from the remote API
     typealias RemoteModel = MutationSync<AnyModel>
@@ -25,9 +26,11 @@ class ReconcileAndLocalSaveOperation: AsynchronousOperation {
     /// sent from the remote API as part of the mutation.
     typealias AppliedModel = MutationSync<AnyModel>
 
-    let id: UUID = UUID()
-    private let workQueue = DispatchQueue(label: "com.amazonaws.ReconcileAndLocalSaveOperation",
-                                          target: DispatchQueue.global())
+    let id: UUID = .init()
+    private let workQueue = DispatchQueue(
+        label: "com.amazonaws.ReconcileAndLocalSaveOperation",
+        target: DispatchQueue.global()
+    )
 
     private weak var storageAdapter: StorageEngineAdapter?
     private let stateMachine: StateMachine<State, Action>
@@ -37,42 +40,46 @@ class ReconcileAndLocalSaveOperation: AsynchronousOperation {
     private var stateMachineSink: AnyCancellable?
     private var cancellables: Set<AnyCancellable>
     private let mutationEventPublisher: PassthroughSubject<ReconcileAndLocalSaveOperationEvent, DataStoreError>
-    public var publisher: AnyPublisher<ReconcileAndLocalSaveOperationEvent, DataStoreError> {
+    var publisher: AnyPublisher<ReconcileAndLocalSaveOperationEvent, DataStoreError> {
         return mutationEventPublisher.eraseToAnyPublisher()
     }
 
     var isEagerLoad: Bool = true
-    
-    init(modelSchema: ModelSchema,
-         remoteModels: [RemoteModel],
-         storageAdapter: StorageEngineAdapter?,
-         stateMachine: StateMachine<State, Action>? = nil) {
+
+    init(
+        modelSchema: ModelSchema,
+        remoteModels: [RemoteModel],
+        storageAdapter: StorageEngineAdapter?,
+        stateMachine: StateMachine<State, Action>? = nil
+    ) {
         self.modelSchema = modelSchema
         self.remoteModels = remoteModels
         self.storageAdapter = storageAdapter
         self.stopwatch = Stopwatch()
-        self.stateMachine = stateMachine ?? StateMachine(initialState: .waiting,
-                                                         resolver: Resolver.resolve(currentState:action:))
+        self.stateMachine = stateMachine ?? StateMachine(
+            initialState: .waiting,
+            resolver: Resolver.resolve(currentState:action:)
+        )
         self.mutationEventPublisher = PassthroughSubject<ReconcileAndLocalSaveOperationEvent, DataStoreError>()
 
         self.cancellables = Set<AnyCancellable>()
-        
+
         // `isEagerLoad` is true by default, unless the models contain the rootPath
         // which is indication that codegenerated model types support for lazy loading.
         if isEagerLoad && ModelRegistry.modelType(from: modelSchema.name)?.rootPath != nil {
             self.isEagerLoad = false
         }
-        
+
         super.init()
 
         self.stateMachineSink = self.stateMachine
             .$state
             .sink { [weak self] newState in
-                guard let self = self else {
+                guard let self else {
                     return
                 }
-                self.log.verbose("New state: \(newState)")
-                self.workQueue.async {
+                log.verbose("New state: \(newState)")
+                workQueue.async {
                     self.respond(to: newState)
                 }
             }
@@ -113,13 +120,21 @@ class ReconcileAndLocalSaveOperation: AsynchronousOperation {
 
     // MARK: - Responder methods
 
+    /// The reconcile function incorporates incoming mutation events into the local database through the following steps:
+    /// 1. Retrieve the local metadata of the models.
+    /// 2. Generate dispositions based on incoming mutation events and local metadata.
+    /// 3. Categorize dispositions into:
+    ///   3.1 Apply metadata only for those with existing pending mutations.
+    ///     3.1.1 Notify the count of these incoming mutation events as dropped items.
+    ///   3.2 Apply incoming mutation and metadata for those without existing pending mutations.
+    /// 4. Notify the final result.
     func reconcile(remoteModels: [RemoteModel]) {
         guard !isCancelled else {
             log.info("\(#function) - cancelled, aborting")
             return
         }
 
-        guard let storageAdapter = storageAdapter else {
+        guard let storageAdapter else {
             let error = DataStoreError.nilStorageAdapter()
             notifyDropped(count: remoteModels.count, error: error)
             stateMachine.notify(action: .errored(error))
@@ -131,20 +146,23 @@ class ReconcileAndLocalSaveOperation: AsynchronousOperation {
             return
         }
 
-        let remoteModelIds = remoteModels.map { $0.model.identifier }
-
         do {
             try storageAdapter.transaction {
-                queryPendingMutations(forModelIds: remoteModelIds)
+                self.queryLocalMetadata(remoteModels)
                     .subscribe(on: workQueue)
-                    .flatMap { mutationEvents -> Future<([RemoteModel], [LocalMetadata]), DataStoreError> in
-                        let remoteModelsToApply = self.reconcile(remoteModels, pendingMutations: mutationEvents)
-                        return self.queryLocalMetadata(remoteModelsToApply)
+                    .map { remoteModels, localMetadatas in
+                        self.getDispositions(for: remoteModels, localMetadatas: localMetadatas)
                     }
-                    .flatMap { (remoteModelsToApply, localMetadatas) -> Future<Void, DataStoreError> in
-                        let dispositions = self.getDispositions(for: remoteModelsToApply,
-                                                                localMetadatas: localMetadatas)
-                        return self.applyRemoteModelsDispositions(dispositions)
+                    .flatMap { dispositions in
+                        self.queryPendingMutations(withModels: dispositions.map(\.remoteModel.model))
+                            .map { pendingMutations in (pendingMutations, dispositions) }
+                    }
+                    .map { pendingMutations, dispositions in
+                        self.separateDispositions(pendingMutations: pendingMutations, dispositions: dispositions)
+                    }
+                    .flatMap { dispositions, dispositionOnlyApplyMetadata in
+                        self.waitAllPublisherFinishes(publishers: dispositionOnlyApplyMetadata.map(self.saveMetadata(disposition:)))
+                            .flatMap { _ in self.applyRemoteModelsDispositions(dispositions) }
                     }
                     .sink(
                         receiveCompletion: {
@@ -166,60 +184,76 @@ class ReconcileAndLocalSaveOperation: AsynchronousOperation {
         }
     }
 
-    func queryPendingMutations(forModelIds modelIds: [String]) -> Future<[MutationEvent], DataStoreError> {
+    func queryPendingMutations(withModels models: [Model]) -> Future<[MutationEvent], DataStoreError> {
         Future<[MutationEvent], DataStoreError> { promise in
-            var result: Result<[MutationEvent], DataStoreError> = .failure(Self.unfulfilledDataStoreError())
+            // `Future.Promise` is not `Sendable`, but Combine calls it at most once.
+            let promise = UncheckedSendable(promise)
+            // Each outcome goes straight to the promise. The accumulator `var` that used to hold it
+            // was mutated from the nested completion closure below, which the Swift 6 language mode
+            // rejects as mutation of a captured variable in concurrently-executing code.
             guard !self.isCancelled else {
                 self.log.info("\(#function) - cancelled, aborting")
-                result = .success([])
-                promise(result)
+                promise.value(.success([]))
                 return
             }
             guard let storageAdapter = self.storageAdapter else {
                 let error = DataStoreError.nilStorageAdapter()
-                self.notifyDropped(count: modelIds.count, error: error)
-                result = .failure(error)
-                promise(result)
+                self.notifyDropped(count: models.count, error: error)
+                promise.value(.failure(error))
                 return
             }
 
-            guard !modelIds.isEmpty else {
-                result = .success([])
-                promise(result)
+            guard !models.isEmpty else {
+                promise.value(.success([]))
                 return
             }
 
-            MutationEvent.pendingMutationEvents(for: modelIds,
-                                                storageAdapter: storageAdapter) { queryResult in
+            MutationEvent.pendingMutationEvents(
+                forModels: models,
+                storageAdapter: storageAdapter
+            ) { queryResult in
                 switch queryResult {
                 case .failure(let dataStoreError):
-                    self.notifyDropped(count: modelIds.count, error: dataStoreError)
-                    result = .failure(dataStoreError)
+                    self.notifyDropped(count: models.count, error: dataStoreError)
+                    promise.value(.failure(dataStoreError))
                 case .success(let mutationEvents):
-                    result = .success(mutationEvents)
+                    promise.value(.success(mutationEvents))
                 }
-                promise(result)
             }
         }
     }
 
-    func reconcile(_ remoteModels: [RemoteModel], pendingMutations: [MutationEvent]) -> [RemoteModel] {
-        guard !remoteModels.isEmpty else {
-            return []
+    func separateDispositions(
+        pendingMutations: [MutationEvent],
+        dispositions: [RemoteSyncReconciler.Disposition]
+    ) -> ([RemoteSyncReconciler.Disposition], [RemoteSyncReconciler.Disposition]) {
+        guard !dispositions.isEmpty else {
+            return ([], [])
         }
 
-        let remoteModelsToApply = RemoteSyncReconciler.filter(remoteModels,
-                                                              pendingMutations: pendingMutations)
-        notifyDropped(count: remoteModels.count - remoteModelsToApply.count)
-        return remoteModelsToApply
+
+        let pendingMutationModelIds = Set(pendingMutations.map(\.modelId))
+
+        let dispositionsToApply = dispositions.filter {
+            !pendingMutationModelIds.contains($0.remoteModel.model.identifier)
+        }
+
+        let dispositionsOnlyApplyMetadata = dispositions.filter {
+            pendingMutationModelIds.contains($0.remoteModel.model.identifier)
+        }
+
+        notifyDropped(count: dispositionsOnlyApplyMetadata.count)
+        return (dispositionsToApply, dispositionsOnlyApplyMetadata)
     }
 
     func queryLocalMetadata(_ remoteModels: [RemoteModel]) -> Future<([RemoteModel], [LocalMetadata]), DataStoreError> {
         Future<([RemoteModel], [LocalMetadata]), DataStoreError> { promise in
+            // `Future.Promise` is not `Sendable`, but Combine calls it at most once.
+            let promise = UncheckedSendable(promise)
             var result: Result<([RemoteModel], [LocalMetadata]), DataStoreError> =
                 .failure(Self.unfulfilledDataStoreError())
             defer {
-                promise(result)
+                promise.value(result)
             }
             guard !self.isCancelled else {
                 self.log.info("\(#function) - cancelled, aborting")
@@ -241,7 +275,8 @@ class ReconcileAndLocalSaveOperation: AsynchronousOperation {
             do {
                 let localMetadatas = try storageAdapter.queryMutationSyncMetadata(
                     for: remoteModels.map { $0.model.identifier },
-                       modelName: self.modelSchema.name)
+                    modelName: self.modelSchema.name
+                )
                 result = .success((remoteModels, localMetadatas))
             } catch {
                 let error = DataStoreError(error: error)
@@ -252,178 +287,187 @@ class ReconcileAndLocalSaveOperation: AsynchronousOperation {
         }
     }
 
-    func getDispositions(for remoteModels: [RemoteModel],
-                         localMetadatas: [LocalMetadata]) -> [RemoteSyncReconciler.Disposition] {
+    func getDispositions(
+        for remoteModels: [RemoteModel],
+        localMetadatas: [LocalMetadata]
+    ) -> [RemoteSyncReconciler.Disposition] {
         guard !remoteModels.isEmpty else {
             return []
         }
 
-        let dispositions = RemoteSyncReconciler.getDispositions(remoteModels,
-                                                                localMetadatas: localMetadatas)
+        let dispositions = RemoteSyncReconciler.getDispositions(
+            remoteModels,
+            localMetadatas: localMetadatas
+        )
         notifyDropped(count: remoteModels.count - dispositions.count)
         return dispositions
+    }
+
+    func applyRemoteModelsDisposition(
+        storageAdapter: StorageEngineAdapter,
+        disposition: RemoteSyncReconciler.Disposition
+    ) -> AnyPublisher<Result<Void, DataStoreError>, Never> {
+        let operation: Future<ApplyRemoteModelResult, DataStoreError>
+        switch disposition {
+        case .create, .update:
+            operation = save(storageAdapter: storageAdapter, remoteModel: disposition.remoteModel)
+        case .delete:
+            operation = delete(storageAdapter: storageAdapter, remoteModel: disposition.remoteModel)
+        }
+
+        return operation
+            .flatMap { self.saveMetadata(storageAdapter: storageAdapter, result: $0, mutationType: disposition.mutationType) }
+            .map { _ in Result.success(()) }
+            .catch { Just<Result<Void, DataStoreError>>(.failure($0))}
+            .eraseToAnyPublisher()
     }
 
     // TODO: refactor - move each the publisher constructions to its own utility method for readability of the
     // `switch` and a single method that you can invoke in the `map`
     func applyRemoteModelsDispositions(
-        _ dispositions: [RemoteSyncReconciler.Disposition]) -> Future<Void, DataStoreError> {
-        Future<Void, DataStoreError> { promise in
-            var result: Result<Void, DataStoreError> = .failure(Self.unfulfilledDataStoreError())
-            defer {
-                promise(result)
-            }
-            guard !self.isCancelled else {
-                self.log.info("\(#function) - cancelled, aborting")
-                result = .successfulVoid
-                return
-            }
-            guard let storageAdapter = self.storageAdapter else {
-                let error = DataStoreError.nilStorageAdapter()
-                self.notifyDropped(count: dispositions.count, error: error)
-                result = .failure(error)
-                return
-            }
-
-            guard !dispositions.isEmpty else {
-                result = .successfulVoid
-                return
-            }
-
-            let publishers = dispositions.map { disposition ->
-                Publishers.FlatMap<Future<Void, DataStoreError>,
-                                   Future<ReconcileAndLocalSaveOperation.ApplyRemoteModelResult, DataStoreError>> in
-
-                switch disposition {
-                case .create(let remoteModel):
-                    let publisher = self.save(storageAdapter: storageAdapter,
-                                              remoteModel: remoteModel)
-                        .flatMap { applyResult in
-                            self.saveMetadata(storageAdapter: storageAdapter,
-                                              applyResult: applyResult,
-                                              mutationType: .create)
-                        }
-                    return publisher
-                case .update(let remoteModel):
-                    let publisher = self.save(storageAdapter: storageAdapter,
-                                              remoteModel: remoteModel)
-                        .flatMap { applyResult in
-                            self.saveMetadata(storageAdapter: storageAdapter,
-                                              applyResult: applyResult,
-                                              mutationType: .update)
-                        }
-                    return publisher
-                case .delete(let remoteModel):
-                    let publisher = self.delete(storageAdapter: storageAdapter,
-                                                remoteModel: remoteModel)
-                        .flatMap { applyResult in
-                            self.saveMetadata(storageAdapter: storageAdapter,
-                                              applyResult: applyResult,
-                                              mutationType: .delete)
-                        }
-                    return publisher
-                }
-            }
-
-            Publishers.MergeMany(publishers)
-                .collect()
-                .sink(
-                    receiveCompletion: {
-                        if case .failure(let error) = $0 {
-                            result = .failure(error)
-                        }
-                    },
-                    receiveValue: { _ in
-                        result = .successfulVoid
-                    }
-                )
-                .store(in: &self.cancellables)
+        _ dispositions: [RemoteSyncReconciler.Disposition]
+    ) -> Future<Void, DataStoreError> {
+        guard !isCancelled else {
+            log.info("\(#function) - cancelled, aborting")
+            return Future { $0(.successfulVoid) }
         }
+
+        guard let storageAdapter else {
+            let error = DataStoreError.nilStorageAdapter()
+            notifyDropped(count: dispositions.count, error: error)
+            return Future { $0(.failure(error)) }
+        }
+
+        guard !dispositions.isEmpty else {
+            return Future { $0(.successfulVoid) }
+        }
+
+        let publishers = dispositions.map {
+            applyRemoteModelsDisposition(storageAdapter: storageAdapter, disposition: $0)
+        }
+
+        return waitAllPublisherFinishes(publishers: publishers)
     }
 
     enum ApplyRemoteModelResult {
-        case applied(RemoteModel)
+        case applied(RemoteModel, AppliedModel)
         case dropped
     }
 
-    private func delete(storageAdapter: StorageEngineAdapter,
-                        remoteModel: RemoteModel) -> Future<ApplyRemoteModelResult, DataStoreError> {
+    private func delete(
+        storageAdapter: StorageEngineAdapter,
+        remoteModel: RemoteModel
+    ) -> Future<ApplyRemoteModelResult, DataStoreError> {
         Future<ApplyRemoteModelResult, DataStoreError> { promise in
+            // `Future.Promise` is not `Sendable`, but Combine calls it at most once.
+            let promise = UncheckedSendable(promise)
             guard let modelType = ModelRegistry.modelType(from: self.modelSchema.name) else {
                 let error = DataStoreError.invalidModelName(self.modelSchema.name)
-                promise(.failure(error))
+                promise.value(.failure(error))
                 return
             }
 
-            storageAdapter.delete(untypedModelType: modelType,
-                                  modelSchema: self.modelSchema,
-                                  withIdentifier: remoteModel.model.identifier(schema: self.modelSchema),
-                                  condition: nil) { response in
+            storageAdapter.delete(
+                untypedModelType: modelType,
+                modelSchema: self.modelSchema,
+                withIdentifier: remoteModel.model.identifier(schema: self.modelSchema),
+                condition: nil
+            ) { response in
                 switch response {
                 case .failure(let dataStoreError):
                     self.notifyDropped(error: dataStoreError)
                     if storageAdapter.shouldIgnoreError(error: dataStoreError) {
-                        promise(.success(.dropped))
+                        promise.value(.success(.dropped))
                     } else {
-                        promise(.failure(dataStoreError))
+                        promise.value(.failure(dataStoreError))
                     }
                 case .success:
-                    promise(.success(.applied(remoteModel)))
+                    promise.value(.success(.applied(remoteModel, remoteModel)))
                 }
             }
         }
     }
 
-    private func save(storageAdapter: StorageEngineAdapter,
-                      remoteModel: RemoteModel) -> Future<ApplyRemoteModelResult, DataStoreError> {
+    private func save(
+        storageAdapter: StorageEngineAdapter,
+        remoteModel: RemoteModel
+    ) -> Future<ApplyRemoteModelResult, DataStoreError> {
         Future<ApplyRemoteModelResult, DataStoreError> { promise in
+            // `Future.Promise` is not `Sendable`, but Combine calls it at most once.
+            let promise = UncheckedSendable(promise)
             storageAdapter.save(untypedModel: remoteModel.model.instance, eagerLoad: self.isEagerLoad) { response in
                 switch response {
                 case .failure(let dataStoreError):
                     self.notifyDropped(error: dataStoreError)
                     if storageAdapter.shouldIgnoreError(error: dataStoreError) {
-                        promise(.success(.dropped))
+                        promise.value(.success(.dropped))
                     } else {
-                        promise(.failure(dataStoreError))
+                        promise.value(.failure(dataStoreError))
                     }
                 case .success(let savedModel):
                     let anyModel: AnyModel
                     do {
                         anyModel = try savedModel.eraseToAnyModel()
+                        let appliedModel = MutationSync(model: anyModel, syncMetadata: remoteModel.syncMetadata)
+                        promise.value(.success(.applied(remoteModel, appliedModel)))
                     } catch {
                         let dataStoreError = DataStoreError(error: error)
                         self.notifyDropped(error: dataStoreError)
-                        promise(.failure(dataStoreError))
-                        return
+                        promise.value(.failure(dataStoreError))
                     }
-                    let inProcessModel = MutationSync(model: anyModel, syncMetadata: remoteModel.syncMetadata)
-                    promise(.success(.applied(inProcessModel)))
                 }
             }
         }
     }
 
-    private func saveMetadata(storageAdapter: StorageEngineAdapter,
-                              applyResult: ApplyRemoteModelResult,
-                              mutationType: MutationEvent.MutationType) -> Future<Void, DataStoreError> {
-        Future<Void, DataStoreError> { promise in
-            guard case let .applied(inProcessModel) = applyResult else {
-                promise(.successfulVoid)
-                return
-            }
+    private func saveMetadata(
+        disposition: RemoteSyncReconciler.Disposition
+    ) -> AnyPublisher<Void, Never> {
+        guard let storageAdapter else {
+            return Just(()).eraseToAnyPublisher()
+        }
+        return saveMetadata(storageAdapter: storageAdapter, remoteModel: disposition.remoteModel, mutationType: disposition.mutationType)
+            .map { _ in () }
+            .catch { _ in Just(()) }
+            .eraseToAnyPublisher()
+    }
 
-            storageAdapter.save(inProcessModel.syncMetadata,
-                                condition: nil,
-                                eagerLoad: self.isEagerLoad) { result in
+    private func saveMetadata(
+        storageAdapter: StorageEngineAdapter,
+        result: ApplyRemoteModelResult,
+        mutationType: MutationEvent.MutationType
+    ) -> AnyPublisher<Void, DataStoreError> {
+        switch result {
+        case .applied(let remoteModel, let appliedModel):
+            return saveMetadata(storageAdapter: storageAdapter, remoteModel: remoteModel, mutationType: mutationType)
+                .map { MutationSync(model: appliedModel.model, syncMetadata: $0) }
+                .map { [weak self] in self?.notify(appliedModel: $0, mutationType: mutationType) }
+                .eraseToAnyPublisher()
+        case .dropped:
+            return Just(()).setFailureType(to: DataStoreError.self).eraseToAnyPublisher()
+        }
+    }
+
+    private func saveMetadata(
+        storageAdapter: StorageEngineAdapter,
+        remoteModel: RemoteModel,
+        mutationType: MutationEvent.MutationType
+    ) -> Future<MutationSyncMetadata, DataStoreError> {
+        Future { promise in
+            // `Future.Promise` is not `Sendable`, but Combine calls it at most once.
+            let promise = UncheckedSendable(promise)
+            storageAdapter.save(
+                remoteModel.syncMetadata,
+                condition: nil,
+                eagerLoad: self.isEagerLoad
+            ) { result in
                 switch result {
-                case .failure(let dataStoreError):
-                    self.notifyDropped(error: dataStoreError)
-                    promise(.failure(dataStoreError))
-                case .success(let syncMetadata):
-                    let appliedModel = MutationSync(model: inProcessModel.model, syncMetadata: syncMetadata)
-                    self.notify(savedModel: appliedModel, mutationType: mutationType)
-                    promise(.successfulVoid)
+                case .failure(let error):
+                    self.notifyDropped(error: error)
+                case .success:
+                    self.notifyHub(remoteModel: remoteModel, mutationType: mutationType)
                 }
+                promise.value(result)
             }
         }
     }
@@ -434,28 +478,52 @@ class ReconcileAndLocalSaveOperation: AsynchronousOperation {
         }
     }
 
-    private func notify(savedModel: AppliedModel,
-                        mutationType: MutationEvent.MutationType) {
-        let version = savedModel.syncMetadata.version
-
-        // TODO: Dispatch/notify error if we can't erase to any model? Would imply an error in JSON decoding,
-        // which shouldn't be possible this late in the process. Possibly notify global conflict/error handler?
-        guard let json = try? savedModel.model.instance.toJSON() else {
+    /// Inform the mutationEvents subscribers about the updated model,
+    /// which incorporates lazy loading information if applicable.
+    private func notify(appliedModel: AppliedModel, mutationType: MutationEvent.MutationType) {
+        guard let json = try? appliedModel.model.instance.toJSON() else {
             log.error("Could not notify mutation event")
             return
         }
-        let modelIdentifier = savedModel.model.instance.identifier(schema: modelSchema).stringValue
-        let mutationEvent = MutationEvent(modelId: modelIdentifier,
-                                          modelName: modelSchema.name,
-                                          json: json,
-                                          mutationType: mutationType,
-                                          version: version)
 
-        let payload = HubPayload(eventName: HubPayload.EventName.DataStore.syncReceived,
-                                 data: mutationEvent)
-        Amplify.Hub.dispatch(to: .dataStore, payload: payload)
-
+        let modelIdentifier = appliedModel.model.instance.identifier(schema: modelSchema).stringValue
+        let mutationEvent = MutationEvent(
+            modelId: modelIdentifier,
+            modelName: modelSchema.name,
+            json: json,
+            mutationType: mutationType,
+            version: appliedModel.syncMetadata.version
+        )
         mutationEventPublisher.send(.mutationEvent(mutationEvent))
+    }
+
+    /// Inform the remote mutationEvents to Hub event subscribers,
+    /// which only contains information received from AppSync server.
+    private func notifyHub(
+        remoteModel: RemoteModel,
+        mutationType: MutationEvent.MutationType
+    ) {
+        // TODO: Dispatch/notify error if we can't erase to any model? Would imply an error in JSON decoding,
+        // which shouldn't be possible this late in the process. Possibly notify global conflict/error handler?
+        guard let json = try? remoteModel.model.instance.toJSON() else {
+            log.error("Could not notify Hub mutation event")
+            return
+        }
+
+        let modelIdentifier = remoteModel.model.instance.identifier(schema: modelSchema).stringValue
+        let mutationEvent = MutationEvent(
+            modelId: modelIdentifier,
+            modelName: modelSchema.name,
+            json: json,
+            mutationType: mutationType,
+            version: remoteModel.syncMetadata.version
+        )
+
+        let payload = HubPayload(
+            eventName: HubPayload.EventName.DataStore.syncReceived,
+            data: mutationEvent
+        )
+        Amplify.Hub.dispatch(to: .dataStore, payload: payload)
     }
 
     private func notifyFinished() {
@@ -469,11 +537,32 @@ class ReconcileAndLocalSaveOperation: AsynchronousOperation {
     private static func unfulfilledDataStoreError(name: String = #function) -> DataStoreError {
         .unknown("\(name) did not fulfill promise", AmplifyErrorMessages.shouldNotHappenReportBugToAWS(), nil)
     }
+
+    private func waitAllPublisherFinishes(publishers: [AnyPublisher<some Any, Never>]) -> Future<Void, DataStoreError> {
+        Future { promise in
+            // `Future.Promise` is not `Sendable`, but Combine calls it at most once.
+            let promise = UncheckedSendable(promise)
+            Publishers.MergeMany(publishers)
+                .collect()
+                .sink(receiveCompletion: { _ in
+                    promise.value(.successfulVoid)
+                }, receiveValue: { _ in  })
+                .store(in: &self.cancellables)
+        }
+    }
 }
 
-extension ReconcileAndLocalSaveOperation: DefaultLogger { }
+extension ReconcileAndLocalSaveOperation: DefaultLogger {
+    static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.dataStore.displayName, forNamespace: String(describing: self))
+    }
+    var log: Logger {
+        Self.log
+    }
+}
 
 enum ReconcileAndLocalSaveOperationEvent {
     case mutationEvent(MutationEvent)
     case mutationEventDropped(modelName: String, error: DataStoreError? = nil)
 }
+// swiftlint:enable type_body_length file_length

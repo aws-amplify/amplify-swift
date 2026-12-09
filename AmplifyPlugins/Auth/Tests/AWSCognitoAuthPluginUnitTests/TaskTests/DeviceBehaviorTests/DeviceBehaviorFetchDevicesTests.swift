@@ -7,19 +7,20 @@
 
 import Foundation
 
-import XCTest
-import AWSCognitoIdentityProvider
 import Amplify
+import AWSCognitoIdentityProvider
+import ClientRuntime
+import XCTest
 @testable import AWSCognitoAuthPlugin
 @testable import AWSPluginsTestCommon
 
-class DeviceBehaviorFetchDevicesTests: BasePluginTest {
+class DeviceBehaviorFetchDevicesTests: BasePluginTest, @unchecked Sendable {
 
     override func setUp() {
         super.setUp()
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                try ListDevicesOutputResponse(httpResponse: MockHttpResponse.ok)
+            mockListDevicesOutput: { _ in
+                ListDevicesOutput()
             }
         )
     }
@@ -34,8 +35,8 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     ///
     func testFetchDevicesRequest() async throws {
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                ListDevicesOutputResponse(devices: [CognitoIdentityProviderClientTypes.DeviceType(deviceKey: "id")], paginationToken: nil)
+            mockListDevicesOutput: { _ in
+                ListDevicesOutput(devices: [CognitoIdentityProviderClientTypes.DeviceType(deviceKey: "id")], paginationToken: nil)
             }
         )
         let options = AuthFetchDevicesRequest.Options()
@@ -52,8 +53,8 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     ///
     func testFetchDevicesRequestWithoutOptions() async throws {
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                ListDevicesOutputResponse(devices: [CognitoIdentityProviderClientTypes.DeviceType(deviceKey: "id")], paginationToken: nil)
+            mockListDevicesOutput: { _ in
+                ListDevicesOutput(devices: [CognitoIdentityProviderClientTypes.DeviceType(deviceKey: "id")], paginationToken: nil)
             }
         )
         _ = try await plugin.fetchDevices()
@@ -61,17 +62,31 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
 
     /// Test a successful fetchDevices call
     ///
-    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successul response
+    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successful response
     /// - When:
     ///    - I invoke fetchDevices
     /// - Then:
     ///    - I should get a successful result with one device fetched
     ///
     func testSuccessfulListDevices() async throws {
-
+        let dateToTest = Date()
+        let deviceName = "test device"
+        let deviceId = "deviceId"
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                ListDevicesOutputResponse(devices: [CognitoIdentityProviderClientTypes.DeviceType(deviceKey: "id")], paginationToken: nil)
+            mockListDevicesOutput: { _ in
+                ListDevicesOutput(
+                    devices: [
+                        CognitoIdentityProviderClientTypes.DeviceType(
+                            deviceAttributes: [
+                                .init(name: "device_name", value: deviceName)
+                            ],
+                            deviceCreateDate: dateToTest,
+                            deviceKey: deviceId,
+                            deviceLastAuthenticatedDate: dateToTest,
+                            deviceLastModifiedDate: dateToTest
+                        )
+                    ], paginationToken: nil
+                )
             }
         )
         let listDevicesResult = try await plugin.fetchDevices()
@@ -79,6 +94,16 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
             XCTFail("Result should have device count of 1")
             return
         }
+        guard let awsAuthDevice = listDevicesResult.first as? AWSAuthDevice else {
+            XCTFail("Resultant device type should be AWSAuthDevice")
+            return
+        }
+        XCTAssertEqual(awsAuthDevice.name, deviceName)
+        XCTAssertEqual(awsAuthDevice.id, deviceId)
+        XCTAssertNotEqual(awsAuthDevice.attributes?.count, 0)
+        XCTAssertEqual(awsAuthDevice.createdDate, dateToTest)
+        XCTAssertEqual(awsAuthDevice.lastAuthenticatedDate, dateToTest)
+        XCTAssertEqual(awsAuthDevice.lastModifiedDate, dateToTest)
     }
 
     /// Test a fetchDevices call with invalid response from service
@@ -92,8 +117,8 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     func testListDevicesWithInvalidResult() async throws {
 
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                ListDevicesOutputResponse(devices: nil, paginationToken: nil)
+            mockListDevicesOutput: { _ in
+                ListDevicesOutput(devices: nil, paginationToken: nil)
             }
         )
         do {
@@ -122,8 +147,8 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     func testListDevicesWithInternalErrorException() async throws {
 
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                throw ListDevicesOutputError.internalErrorException(InternalErrorException(message: "internal error"))
+            mockListDevicesOutput: { _ in
+                throw AWSCognitoIdentityProvider.InternalErrorException()
             }
         )
         do {
@@ -150,8 +175,10 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     func testListDevicesWithInvalidParameterException() async throws {
 
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                throw ListDevicesOutputError.invalidParameterException(InvalidParameterException(message: "invalid parameter"))
+            mockListDevicesOutput: { _ in
+                throw AWSCognitoIdentityProvider.InvalidParameterException(
+                    message: "invalid parameter"
+                )
             }
         )
         do {
@@ -182,8 +209,10 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     func testListDevicesWithInvalidUserPoolConfigurationException() async throws {
 
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                throw ListDevicesOutputError.invalidUserPoolConfigurationException(InvalidUserPoolConfigurationException(message: "invalid user pool configuration"))
+            mockListDevicesOutput: { _ in
+                throw AWSCognitoIdentityProvider.InvalidUserPoolConfigurationException(
+                    message: "invalid user poo configuration"
+                )
             }
         )
         do {
@@ -210,8 +239,10 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     func testListDevicesWithNotAuthorizedException() async throws {
 
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                throw ListDevicesOutputError.notAuthorizedException(NotAuthorizedException(message: "not authorized"))
+            mockListDevicesOutput: { _ in
+                throw AWSCognitoIdentityProvider.NotAuthorizedException(
+                    message: "not authorized"
+                )
             }
         )
         do {
@@ -238,8 +269,10 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     func testListDevicesWithPasswordResetRequiredException() async throws {
 
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                throw ListDevicesOutputError.passwordResetRequiredException(PasswordResetRequiredException(message: "password reset required"))
+            mockListDevicesOutput: { _ in
+                throw AWSCognitoIdentityProvider.PasswordResetRequiredException(
+                    message: "password reset required"
+                )
             }
         )
         do {
@@ -270,8 +303,10 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     func testListDevicesWithResourceNotFoundException() async throws {
 
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                throw ListDevicesOutputError.resourceNotFoundException(ResourceNotFoundException(message: "resource not found"))
+            mockListDevicesOutput: { _ in
+                throw AWSCognitoIdentityProvider.ResourceNotFoundException(
+                    message: "resource not found"
+                )
             }
         )
         do {
@@ -302,8 +337,10 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     func testListDevicesWithTooManyRequestsException() async throws {
 
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                throw ListDevicesOutputError.tooManyRequestsException(TooManyRequestsException(message: "too many requests"))
+            mockListDevicesOutput: { _ in
+                throw AWSCognitoIdentityProvider.TooManyRequestsException(
+                    message: "too many requests"
+                )
             }
         )
         do {
@@ -334,8 +371,10 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     func testListDevicesWithUserNotConfirmedException() async throws {
 
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                throw ListDevicesOutputError.userNotConfirmedException(UserNotConfirmedException(message: "user not confirmed"))
+            mockListDevicesOutput: { _ in
+                throw AWSCognitoIdentityProvider.UserNotConfirmedException(
+                    message: "user not confirmed"
+                )
             }
         )
         do {
@@ -366,8 +405,10 @@ class DeviceBehaviorFetchDevicesTests: BasePluginTest {
     func testListDevicesWithUserNotFoundException() async throws {
 
         mockIdentityProvider = MockIdentityProvider(
-            mockListDevicesOutputResponse: { _ in
-                throw ListDevicesOutputError.userNotFoundException(UserNotFoundException(message: "user not found"))
+            mockListDevicesOutput: { _ in
+                throw AWSCognitoIdentityProvider.UserNotFoundException(
+                    message: "user not found"
+                )
             }
         )
         do {

@@ -6,12 +6,14 @@
 //
 
 import XCTest
-@testable import AWSPluginsCore
 @testable import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSAPIPlugin
+@testable import AWSPluginsCore
 
-class AppSyncListProviderTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AppSyncListProviderTests: XCTestCase, @unchecked Sendable {
     var mockAPIPlugin: MockAPICategoryPlugin!
 
     override func setUp() async throws {
@@ -59,7 +61,12 @@ class AppSyncListProviderTests: XCTestCase {
             ],
             "limit": 500
         ]
-        let appSyncPayload = AppSyncListPayload(graphQLData: json, apiName: "apiName", variables: variables)
+        let appSyncPayload = AppSyncListPayload(
+            graphQLData: json,
+            apiName: "apiName",
+            authMode: .amazonCognitoUserPools,
+            variables: variables
+        )
         let provider = try AppSyncListProvider<Post4>(payload: appSyncPayload)
         guard case .loaded(let elements, let nextToken, let filter) = provider.loadedState else {
             XCTFail("Should be in loaded state")
@@ -68,6 +75,7 @@ class AppSyncListProviderTests: XCTestCase {
         XCTAssertEqual(elements.count, 2)
         XCTAssertEqual(nextToken, "nextToken")
         XCTAssertEqual(provider.apiName, "apiName")
+        XCTAssertEqual(provider.authMode, .amazonCognitoUserPools)
         XCTAssertEqual(provider.limit, 500)
         XCTAssertNotNil(filter)
     }
@@ -82,7 +90,12 @@ class AppSyncListProviderTests: XCTestCase {
             ],
             "nextToken": "nextToken"
         ]
-        let appSyncPayload = AppSyncListPayload(graphQLData: json, apiName: nil, variables: nil)
+        let appSyncPayload = AppSyncListPayload(
+            graphQLData: json,
+            apiName: nil,
+            authMode: nil,
+            variables: nil
+        )
         do {
             _ = try AppSyncListProvider<Post4>(payload: appSyncPayload)
         } catch _ as DecodingError {
@@ -93,9 +106,12 @@ class AppSyncListProviderTests: XCTestCase {
     }
 
     func testInitWithModelMetadataShouldBeNotLoadedState() throws {
-        let modelMetadata = AppSyncListDecoder.Metadata(appSyncAssociatedIdentifiers: ["postId"],
-                                                        appSyncAssociatedFields: ["post"],
-                                                        apiName: "apiName")
+        let modelMetadata = AppSyncListDecoder.Metadata(
+            appSyncAssociatedIdentifiers: ["postId"],
+            appSyncAssociatedFields: ["post"],
+            apiName: "apiName",
+            authMode: nil
+        )
         let provider = AppSyncListProvider<Comment4>(metadata: modelMetadata)
         guard case .notLoaded(let associatedIdentifiers, let associatedFields) = provider.loadedState else {
             XCTFail("Should be in not loaded state")
@@ -108,19 +124,15 @@ class AppSyncListProviderTests: XCTestCase {
     func testLoadedStateLoadSuccess() async throws {
         let elements = [Post4(title: "title"), Post4(title: "title")]
         let listProvider = AppSyncListProvider(elements: elements)
-        let loadCompleted = asyncExpectation(description: "Load Completed")
-        
-        Task {
-            let posts = try await listProvider.load()
-            XCTAssertEqual(posts.count, 2)
-            await loadCompleted.fulfill()
-        }
-        await waitForExpectations([loadCompleted], timeout: 1)
+        let posts = try await listProvider.load()
+        XCTAssertEqual(posts.count, 2)
     }
 
     func testNotLoadedStateLoadSuccess() async throws {
         mockAPIPlugin.responders[.queryRequestResponse] =
-        QueryRequestResponder<JSONValue> { _ in
+        QueryRequestResponder<JSONValue> { request in
+            XCTAssertEqual(request.apiName, "apiName")
+            XCTAssertEqual(request.authMode as? AWSAuthorizationType, .amazonCognitoUserPools)
             let json: JSONValue = [
                 "items": [
                     [
@@ -133,25 +145,21 @@ class AppSyncListProviderTests: XCTestCase {
                 ],
                 "nextToken": "nextToken"
             ]
-            let event: GraphQLOperation<JSONValue>.OperationResult = .success(.success(json))
-            return event
+            return .success(json)
         }
-        let modelMetadata = AppSyncListDecoder.Metadata(appSyncAssociatedIdentifiers: ["postId"],
-                                                        appSyncAssociatedFields: ["post"],
-                                                        apiName: "apiName")
+        let modelMetadata = AppSyncListDecoder.Metadata(
+            appSyncAssociatedIdentifiers: ["postId"],
+            appSyncAssociatedFields: ["post"],
+            apiName: "apiName",
+            authMode: .amazonCognitoUserPools
+        )
         let provider = AppSyncListProvider<Comment4>(metadata: modelMetadata)
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return
         }
-        let loadCompleted = asyncExpectation(description: "Load Completed")
-        
-        Task {
-            _ = try await provider.load()
-            await loadCompleted.fulfill()
-        }
-        await waitForExpectations([loadCompleted], timeout: 1)
-        
+        _ = try await provider.load()
+
         guard case .loaded(let elements, let nextToken, let filterOptional) = provider.loadedState else {
             XCTFail("Should be loaded")
             return
@@ -166,42 +174,40 @@ class AppSyncListProviderTests: XCTestCase {
         }
         XCTAssertEqual(postId, "postId")
     }
-    
+
     func testNotLoadedStateSynchronousLoadFailure() async {
-        mockAPIPlugin.responders[.queryRequestResponse] =
-        QueryRequestResponder<JSONValue> { _ in
-            let event: GraphQLOperation<JSONValue>.OperationResult = .failure(APIError.unknown("", "", nil))
-            return event
+        mockAPIPlugin.responders[.queryRequestResponse] = QueryRequestResponder<JSONValue> { _ in
+            throw APIError.unknown("", "", nil)
         }
-        let modelMetadata = AppSyncListDecoder.Metadata(appSyncAssociatedIdentifiers: ["postId"],
-                                                        appSyncAssociatedFields: ["post"],
-                                                        apiName: "apiName")
+        let modelMetadata = AppSyncListDecoder.Metadata(
+            appSyncAssociatedIdentifiers: ["postId"],
+            appSyncAssociatedFields: ["post"],
+            apiName: "apiName",
+            authMode: nil
+        )
         let provider = AppSyncListProvider<Comment4>(metadata: modelMetadata)
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return
         }
-        let loadCompleted = asyncExpectation(description: "Load Completed")
-        Task {
-            do {
-                _ = try await provider.load()
-                XCTFail("Should have failed")
-            } catch let coreError as CoreError {
-                guard case .listOperation(_, _, let underlyingError) = coreError,
-                      (underlyingError as? APIError) != nil else {
-                    XCTFail("Unexpected error \(coreError)")
-                    return
-                }
-                guard case .notLoaded = provider.loadedState else {
-                    XCTFail("Should not be loaded")
-                    return
-                }
-                await loadCompleted.fulfill()
+        do {
+            _ = try await provider.load()
+            XCTFail("Should have failed")
+        } catch let coreError as CoreError {
+            guard case .listOperation(_, _, let underlyingError) = coreError,
+                  (underlyingError as? APIError) != nil else {
+                XCTFail("Unexpected error \(coreError)")
+                return
             }
+            guard case .notLoaded = provider.loadedState else {
+                XCTFail("Should not be loaded")
+                return
+            }
+        } catch {
+            XCTFail("Unexpected error \(error)")
         }
-        await waitForExpectations([loadCompleted], timeout: 1)
     }
-    
+
     func testNotLoadedStateLoadWithCompletionSuccess() async {
         mockAPIPlugin.responders[.queryRequestResponse] =
         QueryRequestResponder<JSONValue> { _ in
@@ -217,25 +223,25 @@ class AppSyncListProviderTests: XCTestCase {
                 ],
                 "nextToken": "nextToken"
             ]
-            let event: GraphQLOperation<JSONValue>.OperationResult = .success(.success(json))
-            return event
+            return .success(json)
         }
-        let modelMetadata = AppSyncListDecoder.Metadata(appSyncAssociatedIdentifiers: ["postId"],
-                                                        appSyncAssociatedFields: ["post"],
-                                                        apiName: "apiName")
+        let modelMetadata = AppSyncListDecoder.Metadata(
+            appSyncAssociatedIdentifiers: ["postId"],
+            appSyncAssociatedFields: ["post"],
+            apiName: "apiName",
+            authMode: nil
+        )
         let provider = AppSyncListProvider<Comment4>(metadata: modelMetadata)
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return
         }
-        let loadComplete = asyncExpectation(description: "Load completed")
-        Task {
+        do {
             _ = try await provider.load()
-            await loadComplete.fulfill()
+        } catch {
+            XCTFail("Unexpected error \(error)")
         }
-        
-        await waitForExpectations([loadComplete], timeout: 1)
-        
+
         guard case .loaded(let elements, let nextToken, let filterOptional) = provider.loadedState else {
             XCTFail("Should be loaded")
             return
@@ -252,34 +258,32 @@ class AppSyncListProviderTests: XCTestCase {
     }
 
     func testNotLoadedStateLoadWithCompletionFailure_APIError() async {
-        mockAPIPlugin.responders[.queryRequestResponse] =
-        QueryRequestResponder<JSONValue> { _ in
-            let event: GraphQLOperation<JSONValue>.OperationResult = .failure(APIError.unknown("", "", nil))
-            return event
+        mockAPIPlugin.responders[.queryRequestResponse] = QueryRequestResponder<JSONValue> { _ in
+            throw APIError.unknown("", "", nil)
         }
-        let modelMetadata = AppSyncListDecoder.Metadata(appSyncAssociatedIdentifiers: ["postId"],
-                                                        appSyncAssociatedFields: ["post"],
-                                                        apiName: "apiName")
+        let modelMetadata = AppSyncListDecoder.Metadata(
+            appSyncAssociatedIdentifiers: ["postId"],
+            appSyncAssociatedFields: ["post"],
+            apiName: "apiName",
+            authMode: nil
+        )
         let provider = AppSyncListProvider<Comment4>(metadata: modelMetadata)
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return
         }
-        let loadComplete = asyncExpectation(description: "Load completed")
-        Task {
-            do {
-                _ = try await provider.load()
-                XCTFail("Should have failed")
-            } catch let error as CoreError {
-                guard case .listOperation(_, _, let underlyingError) = error,
-                      (underlyingError as? APIError) != nil else {
-                    XCTFail("Unexpected error \(error)")
-                    return
-                }
-                await loadComplete.fulfill()
+        do {
+            _ = try await provider.load()
+            XCTFail("Should have failed")
+        } catch let error as CoreError {
+            guard case .listOperation(_, _, let underlyingError) = error,
+                  (underlyingError as? APIError) != nil else {
+                XCTFail("Unexpected error \(error)")
+                return
             }
+        } catch {
+            XCTFail("Unexpected error \(error)")
         }
-        await waitForExpectations([loadComplete], timeout: 1)
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return
@@ -287,43 +291,38 @@ class AppSyncListProviderTests: XCTestCase {
     }
 
     func testNotLoadedStateLoadWithCompletionFailure_GraphQLErrorResponse() async {
-        mockAPIPlugin.responders[.queryRequestResponse] =
-        QueryRequestResponder<JSONValue> { _ in
-            let event: GraphQLOperation<JSONValue>.OperationResult = .success(
-                .failure(GraphQLResponseError.error([GraphQLError]())))
-            return event
+        mockAPIPlugin.responders[.queryRequestResponse] = QueryRequestResponder<JSONValue> { _ in
+            return .failure(GraphQLResponseError.error([GraphQLError]()))
         }
-        let modelMetadata = AppSyncListDecoder.Metadata(appSyncAssociatedIdentifiers: ["postId"],
-                                                 appSyncAssociatedFields: ["post"],
-                                                 apiName: "apiName")
+        let modelMetadata = AppSyncListDecoder.Metadata(
+            appSyncAssociatedIdentifiers: ["postId"],
+            appSyncAssociatedFields: ["post"],
+            apiName: "apiName",
+            authMode: nil
+        )
         let provider = AppSyncListProvider<Comment4>(metadata: modelMetadata)
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return
         }
-        let loadComplete = asyncExpectation(description: "Load completed")
-        Task {
-            
-            do {
-                _ = try await provider.load()
-                XCTFail("Should have failed")
-            } catch let error as CoreError {
-                guard case .listOperation(_, _, let underlyingError) = error,
-                      (underlyingError as? GraphQLResponseError<JSONValue>) != nil else {
-                    XCTFail("Unexpected error \(error)")
-                    return
-                }
-                await loadComplete.fulfill()
+        do {
+            _ = try await provider.load()
+            XCTFail("Should have failed")
+        } catch let error as CoreError {
+            guard case .listOperation(_, _, let underlyingError) = error,
+                  (underlyingError as? GraphQLResponseError<JSONValue>) != nil else {
+                XCTFail("Unexpected error \(error)")
+                return
             }
-            
+        } catch {
+            XCTFail("Unexpected error \(error)")
         }
-        await waitForExpectations([loadComplete], timeout: 1)
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return
         }
     }
-    
+
     func testNotLoadedStateLoadWithCompletionFailure_AWSAppSyncListResponseFailure() async {
         mockAPIPlugin.responders[.queryRequestResponse] =
         QueryRequestResponder<JSONValue> { _ in
@@ -339,32 +338,30 @@ class AppSyncListProviderTests: XCTestCase {
                 ],
                 "nextToken": "nextToken"
             ]
-            let event: GraphQLOperation<JSONValue>.OperationResult = .success(.success(json))
-            return event
+            return .success(json)
         }
-        let modelMetadata = AppSyncListDecoder.Metadata(appSyncAssociatedIdentifiers: ["postId"],
-                                                        appSyncAssociatedFields: ["post"],
-                                                        apiName: "apiName")
+        let modelMetadata = AppSyncListDecoder.Metadata(
+            appSyncAssociatedIdentifiers: ["postId"],
+            appSyncAssociatedFields: ["post"],
+            apiName: "apiName",
+            authMode: nil
+        )
         let provider = AppSyncListProvider<Comment4>(metadata: modelMetadata)
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return
         }
-        let loadComplete = asyncExpectation(description: "Load completed")
-        Task {
-            do {
-                _ = try await provider.load()
-                XCTFail("Should have failed")
-            } catch let error as CoreError {
-                guard case .listOperation = error else {
-                    XCTFail("Unexpected error \(error)")
-                    return
-                }
-                await loadComplete.fulfill()
-                
+        do {
+            _ = try await provider.load()
+            XCTFail("Should have failed")
+        } catch let error as CoreError {
+            guard case .listOperation = error else {
+                XCTFail("Unexpected error \(error)")
+                return
             }
+        } catch {
+            XCTFail("Unexpected error \(error)")
         }
-        await waitForExpectations([loadComplete], timeout: 1)
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return

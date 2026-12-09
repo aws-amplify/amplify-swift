@@ -5,13 +5,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
-@testable import AWSCognitoAuthPlugin
-import AWSCognitoIdentityProvider
+import AmplifyCognitoASF
 import AWSCognitoIdentity
-import ClientRuntime
-@testable import Amplify
+import AWSCognitoIdentityProvider
 import AWSPluginsCore
+import ClientRuntime
+import Foundation
+import InternalAmplifyKeychain
+@testable import Amplify
+@testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
 enum Defaults {
 
@@ -30,7 +33,7 @@ enum Defaults {
             "UserAgent": "aws-amplify/cli",
             "Version": "0.1.0",
             "IdentityManager": [
-                "Default": []
+                "Default": [String: String]()
             ],
             "CredentialsProvider": [
                 "CognitoIdentity": [
@@ -72,17 +75,19 @@ enum Defaults {
     static func makeUserPoolAnalytics() -> UserPoolAnalyticsBehavior {
         MockAnalyticsHandler()
     }
-    
+
     static func makeIdentity() throws -> CognitoIdentityBehavior {
         let getId: MockIdentity.MockGetIdResponse = { _ in
             return .init(identityId: "mockIdentityId")
         }
 
         let getCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
-            let credentials = CognitoIdentityClientTypes.Credentials(accessKeyId: "accessKey",
-                                                                     expiration: Date(),
-                                                                     secretKey: "secret",
-                                                                     sessionToken: "session")
+            let credentials = CognitoIdentityClientTypes.Credentials(
+                accessKeyId: "accessKey",
+                expiration: Date(),
+                secretKey: "secret",
+                sessionToken: "session"
+            )
             return .init(credentials: credentials, identityId: "responseIdentityID")
         }
         return MockIdentity(mockGetIdResponse: getId, mockGetCredentialsResponse: getCredentials)
@@ -90,17 +95,21 @@ enum Defaults {
 
     static func makeDefaultUserPoolConfigData(withHostedUI: HostedUIConfigurationData? = nil)
     -> UserPoolConfigurationData {
-        UserPoolConfigurationData(poolId: userPoolId,
-                                  clientId: appClientId,
-                                  region: regionString,
-                                  clientSecret: appClientSecret,
-                                  pinpointAppId: "",
-                                  hostedUIConfig: withHostedUI)
+        UserPoolConfigurationData(
+            poolId: userPoolId,
+            clientId: appClientId,
+            region: regionString,
+            clientSecret: appClientSecret,
+            pinpointAppId: "",
+            hostedUIConfig: withHostedUI
+        )
     }
 
     static func makeIdentityConfigData() -> IdentityPoolConfigurationData {
-        IdentityPoolConfigurationData(poolId: identityPoolId,
-                                      region: regionString)
+        IdentityPoolConfigurationData(
+            poolId: identityPoolId,
+            region: regionString
+        )
     }
 
     static func makeDefaultAuthConfigData(withHostedUI: HostedUIConfigurationData? = nil) -> AuthConfiguration {
@@ -113,13 +122,13 @@ enum Defaults {
         return MockAmplifyStore()
     }
 
-    static func makeLegacyStore(service: String) -> KeychainStoreBehavior {
+    static func makeLegacyStore(service: String) -> any KeychainItemStoreBehavior {
         return MockLegacyStore()
     }
 
     static func makeDefaultCredentialStoreEnvironment(
-        amplifyStoreFactory: @escaping () -> AmplifyAuthCredentialStoreBehavior = makeAmplifyStore,
-        legacyStoreFactory: @escaping (String) -> KeychainStoreBehavior = makeLegacyStore(service: )
+        amplifyStoreFactory: @escaping @Sendable () -> AmplifyAuthCredentialStoreBehavior = makeAmplifyStore,
+        legacyStoreFactory: @escaping @Sendable (String) -> any KeychainItemStoreBehavior = makeLegacyStore(service: )
     ) -> CredentialEnvironment {
         CredentialEnvironment(
             authConfiguration: makeDefaultAuthConfigData(),
@@ -127,14 +136,14 @@ enum Defaults {
                 amplifyCredentialStoreFactory: amplifyStoreFactory,
                 legacyKeychainStoreFactory: legacyStoreFactory
             ),
-            logger: Amplify.Logging.logger(forCategory: "awsCognitoAuthPluginTest")
+            logger: AmplifyEngineLogRouter(scope: .category("awsCognitoAuthPluginTest"))
         )
     }
 
     static func makeDefaultAuthEnvironment(
         authZEnvironment: BasicAuthorizationEnvironment? = nil,
-        identityPoolFactory: @escaping () throws -> CognitoIdentityBehavior = makeIdentity,
-        userPoolFactory: @escaping () throws -> CognitoUserPoolBehavior = makeDefaultUserPool,
+        identityPoolFactory: @escaping @Sendable () throws -> CognitoIdentityBehavior = makeIdentity,
+        userPoolFactory: @escaping @Sendable () throws -> CognitoUserPoolBehavior = makeDefaultUserPool,
         hostedUIEnvironment: HostedUIEnvironment? = nil
     ) -> AuthEnvironment {
         let userPoolConfigData = makeDefaultUserPoolConfigData()
@@ -148,13 +157,17 @@ enum Defaults {
             userPoolConfiguration: userPoolConfigData,
             cognitoUserPoolFactory: userPoolFactory,
             cognitoUserPoolASFFactory: makeDefaultASF,
-            cognitoUserPoolAnalyticsHandlerFactory: makeUserPoolAnalytics)
-        let authenticationEnvironment = BasicAuthenticationEnvironment(srpSignInEnvironment: srpSignInEnvironment,
-                                                                       userPoolEnvironment: userPoolEnvironment,
-                                                                       hostedUIEnvironment: hostedUIEnvironment)
+            cognitoUserPoolAnalyticsHandlerFactory: makeUserPoolAnalytics
+        )
+        let authenticationEnvironment = BasicAuthenticationEnvironment(
+            srpSignInEnvironment: srpSignInEnvironment,
+            userPoolEnvironment: userPoolEnvironment,
+            hostedUIEnvironment: hostedUIEnvironment
+        )
         let authorizationEnvironment = BasicAuthorizationEnvironment(
             identityPoolConfiguration: identityPoolConfigData,
-            cognitoIdentityFactory: identityPoolFactory)
+            cognitoIdentityFactory: identityPoolFactory
+        )
         let authEnv = AuthEnvironment(
             configuration: Defaults.makeDefaultAuthConfigData(),
             userPoolConfigData: userPoolConfigData,
@@ -162,7 +175,7 @@ enum Defaults {
             authenticationEnvironment: authenticationEnvironment,
             authorizationEnvironment: authZEnvironment ?? authorizationEnvironment,
             credentialsClient: makeCredentialStoreOperationBehavior(),
-            logger: Amplify.Logging.logger(forCategory: "awsCognitoAuthPluginTest")
+            logger: AmplifyEngineLogRouter(scope: .category("awsCognitoAuthPluginTest"))
         )
         Amplify.Logging.logLevel = .verbose
         return authEnv
@@ -170,44 +183,59 @@ enum Defaults {
 
     static func makeDefaultAuthStateMachine(
         initialState: AuthState? = nil,
-        identityPoolFactory: @escaping () throws -> CognitoIdentityBehavior = makeIdentity,
-        userPoolFactory: @escaping () throws -> CognitoUserPoolBehavior = makeDefaultUserPool,
-        hostedUIEnvironment: HostedUIEnvironment? = nil) ->
+        identityPoolFactory: @escaping @Sendable () throws -> CognitoIdentityBehavior = makeIdentity,
+        userPoolFactory: @escaping @Sendable () throws -> CognitoUserPoolBehavior = makeDefaultUserPool,
+        hostedUIEnvironment: HostedUIEnvironment? = nil
+    ) ->
     AuthStateMachine {
 
-        let environment = makeDefaultAuthEnvironment(identityPoolFactory: identityPoolFactory,
-                                                     userPoolFactory: userPoolFactory,
-                                                     hostedUIEnvironment: hostedUIEnvironment)
-        return AuthStateMachine(resolver: AuthState.Resolver(),
-                                environment: environment,
-                                initialState: initialState)
+        let environment = makeDefaultAuthEnvironment(
+            identityPoolFactory: identityPoolFactory,
+            userPoolFactory: userPoolFactory,
+            hostedUIEnvironment: hostedUIEnvironment
+        )
+        return AuthStateMachine(
+            resolver: AuthState.Resolver(logger: AmplifyEngineLogRouter()),
+            environment: environment,
+            initialState: initialState
+        )
     }
 
     static func makeDefaultCredentialStateMachine() -> CredentialStoreStateMachine {
-        return CredentialStoreStateMachine(resolver: CredentialStoreState.Resolver(),
-                                           environment: makeDefaultCredentialStoreEnvironment(),
-                                           initialState: .idle)
+        return CredentialStoreStateMachine(
+            resolver: CredentialStoreState.Resolver(),
+            environment: makeDefaultCredentialStoreEnvironment(),
+            initialState: .idle
+        )
     }
 
-    static func authStateMachineWith(environment: AuthEnvironment = makeDefaultAuthEnvironment(),
-                                     initialState: AuthState? = nil)
+    static func authStateMachineWith(
+        environment: AuthEnvironment = makeDefaultAuthEnvironment(),
+        initialState: AuthState? = nil
+    )
     -> AuthStateMachine {
-        return AuthStateMachine(resolver: AuthState.Resolver(),
-                                environment: environment,
-                                initialState: initialState)
+        return AuthStateMachine(
+            resolver: AuthState.Resolver(logger: AmplifyEngineLogRouter()),
+            environment: environment,
+            initialState: initialState
+        )
     }
 
-    static func makeAuthState(tokens: AWSCognitoUserPoolTokens,
-                              signedInDate: Date = Date(),
-                              signInMethod: SignInMethod = .apiBased(.userSRP)) -> AuthState {
+    static func makeAuthState(
+        tokens: EngineUserPoolTokens,
+        signedInDate: Date = Date(),
+        signInMethod: SignInMethod = .apiBased(.userSRP)
+    ) -> AuthState {
 
-        let signedInData = SignedInData(signedInDate: signedInDate,
-                                        signInMethod: signInMethod,
-                                        cognitoUserPoolTokens: tokens)
+        let signedInData = SignedInData(
+            signedInDate: signedInDate,
+            signInMethod: signInMethod,
+            cognitoUserPoolTokens: tokens
+        )
 
         let authNState: AuthenticationState = .signedIn(signedInData)
         let authZState: AuthorizationState = .configured
-        let authState: AuthState = .configured(authNState, authZState)
+        let authState: AuthState = .configured(authNState, authZState, .notStarted)
 
         return authState
     }
@@ -219,11 +247,13 @@ enum Defaults {
         )
     }
 
-    static func makeCognitoUserPoolTokens(idToken: String = "XX",
-                                          accessToken: String = "",
-                                          refreshToken: String = "XX",
-                                          expiresIn: Int = 300) -> AWSCognitoUserPoolTokens {
-        AWSCognitoUserPoolTokens(idToken: idToken, accessToken: accessToken, refreshToken: refreshToken, expiresIn: expiresIn)
+    static func makeCognitoUserPoolTokens(
+        idToken: String = "XX",
+        accessToken: String = "",
+        refreshToken: String = "XX",
+        expiresIn: Int = 300
+    ) -> EngineUserPoolTokens {
+        EngineUserPoolTokens(idToken: idToken, accessToken: accessToken, refreshToken: refreshToken, expiresIn: expiresIn)
     }
 
 }
@@ -246,8 +276,7 @@ struct MockCredentialStoreOperationClient: CredentialStoreStateBehavior {
                 let device = try mockAmplifyStore.retrieveASFDevice(for: username)
                 return .asfDeviceId(device, username)
             }
-        }
-        catch KeychainStoreError.itemNotFound {
+        } catch EngineCredentialStoreError.itemNotFound {
             switch type {
             case .amplifyCredentials:
                 return .amplifyCredentials(.testData)
@@ -255,12 +284,12 @@ struct MockCredentialStoreOperationClient: CredentialStoreStateBehavior {
                 return .deviceMetadata(.metadata(.init(
                     deviceKey: "key",
                     deviceGroupKey: "key",
-                    deviceSecret: "secret")), username)
+                    deviceSecret: "secret"
+                )), username)
             case .asfDeviceId(username: let username):
                 return .asfDeviceId("id", username)
             }
-        }
-        catch {
+        } catch {
             fatalError()
         }
     }
@@ -281,9 +310,10 @@ struct MockCredentialStoreOperationClient: CredentialStoreStateBehavior {
     }
 }
 
-class MockAmplifyStore: AmplifyAuthCredentialStoreBehavior {
+// `@unchecked Sendable`: test double driven by a single test at a time.
+final class MockAmplifyStore: AmplifyAuthCredentialStoreBehavior, @unchecked Sendable {
     let credentialsKey = "amplifyCredentials"
-    static var dict = AtomicDictionary<String, Data>()
+    static let dict = AtomicDictionary<String, Data>()
 
     func saveCredential(_ credential: AmplifyCredentials) throws {
         let value = (try? JSONEncoder().encode(credential)) ?? Data()
@@ -292,8 +322,9 @@ class MockAmplifyStore: AmplifyAuthCredentialStoreBehavior {
 
     func retrieveCredential() throws -> AmplifyCredentials {
         guard let data = Self.dict.getValue(forKey: credentialsKey),
-              let cred = (try? JSONDecoder().decode(AmplifyCredentials.self, from: data)) else {
-            throw KeychainStoreError.itemNotFound
+              let cred = (try? JSONDecoder().decode(AmplifyCredentials.self, from: data))
+        else {
+            throw EngineCredentialStoreError.itemNotFound
         }
         return cred
     }
@@ -302,7 +333,7 @@ class MockAmplifyStore: AmplifyAuthCredentialStoreBehavior {
         Self.dict.removeValue(forKey: credentialsKey)
     }
 
-    func getKeychainStore() -> KeychainStoreBehavior {
+    func getKeychainStore() -> any KeychainItemStoreBehavior {
         return MockLegacyStore()
     }
 
@@ -313,8 +344,9 @@ class MockAmplifyStore: AmplifyAuthCredentialStoreBehavior {
 
     func retrieveDevice(for username: String) throws -> DeviceMetadata {
         guard let data = Self.dict.getValue(forKey: username),
-              let device = (try? JSONDecoder().decode(DeviceMetadata.self, from: data)) else {
-            throw KeychainStoreError.itemNotFound
+              let device = (try? JSONDecoder().decode(DeviceMetadata.self, from: data))
+        else {
+            throw EngineCredentialStoreError.itemNotFound
         }
         return device
     }
@@ -331,8 +363,9 @@ class MockAmplifyStore: AmplifyAuthCredentialStoreBehavior {
 
     func retrieveASFDevice(for username: String) throws -> String {
         guard let data = Self.dict.getValue(forKey: username),
-              let device = (try? JSONDecoder().decode(String.self, from: data)) else {
-            throw KeychainStoreError.itemNotFound
+              let device = (try? JSONDecoder().decode(String.self, from: data))
+        else {
+            throw EngineCredentialStoreError.itemNotFound
         }
         return device
     }
@@ -342,47 +375,48 @@ class MockAmplifyStore: AmplifyAuthCredentialStoreBehavior {
     }
 }
 
-struct MockLegacyStore: KeychainStoreBehavior {
-    func _getString(_ key: String) throws -> String {
-        return ""
-    }
-
-    func _getData(_ key: String) throws -> Data {
+struct MockLegacyStore: LegacyKeychainItemStoreDouble {
+    func getData(_ key: String) throws -> Data {
         return Data()
     }
 
-    func _set(_ value: String, key: String) throws {
+    func set(_ value: Data, key: String) throws {
 
     }
 
-    func _set(_ value: Data, key: String) throws {
+    func remove(_ key: String) throws {
 
     }
 
-    func _remove(_ key: String) throws {
+    func removeAll() throws {
 
     }
 
-    func _removeAll() throws {
-
+    func hasItems() throws -> Bool {
+        return false
     }
 
 }
 
 struct MockASF: AdvancedSecurityBehavior {
-    func userContextData(for username: String,
-                         deviceInfo: ASFDeviceBehavior,
-                         appInfo: ASFAppInfoBehavior,
-                         configuration: UserPoolConfigurationData) throws -> String {
+    func userContextData(
+        for username: String,
+        deviceInfo: ASFDeviceBehavior,
+        appInfo: ASFAppInfoBehavior,
+        configuration: UserPoolConfigurationData
+    ) throws -> String {
         return ""
     }
 
+    func device(id: String) -> ASFDeviceBehavior {
+        FixedASFDevice(id: id)
+    }
 }
 
 extension AmplifyConfiguration {
 
     static func testData() -> AmplifyConfiguration {
-        return try! AmplifyConfiguration.decodeAmplifyConfiguration(from: json.data(using: .utf8)!)
+        return try! AmplifyConfiguration.decodeAmplifyConfiguration(from: Data(json.utf8))
     }
 
     static let json: String = """

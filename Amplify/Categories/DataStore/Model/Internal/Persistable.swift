@@ -20,7 +20,10 @@ import Foundation
 /// - `Temporal.Time`
 /// - Warning: Although this has `public` access, it is intended for internal use and should not be used directly
 ///   by host applications. The behavior of this may change without warning.
-public protocol Persistable {}
+/// - Note: `Sendable` because persistable values are stored on models and carried inside query
+///   predicates, both of which cross task boundaries. The conforming standard-library and `Temporal`
+///   types are all value types.
+public protocol Persistable: Encodable, Sendable {}
 
 extension Bool: Persistable {}
 extension Double: Persistable {}
@@ -30,7 +33,7 @@ extension Temporal.Date: Persistable {}
 extension Temporal.DateTime: Persistable {}
 extension Temporal.Time: Persistable {}
 
-struct PersistableHelper {
+enum PersistableHelper {
 
     /// Polymorphic utility that allows two persistable references to be checked
     /// for equality regardless of their concrete type.
@@ -46,7 +49,7 @@ struct PersistableHelper {
     ///   directly by host applications. The behavior of this may change without warning. Though it is not used by host
     ///   application making any change to these `public` types should be backward compatible, otherwise it will be a
     ///   breaking change.
-    public static func isEqual(_ lhs: Persistable?, _ rhs: Persistable?) -> Bool {
+    static func isEqual(_ lhs: Persistable?, _ rhs: Persistable?) -> Bool {
         if lhs == nil && rhs == nil {
             return true
         }
@@ -65,13 +68,19 @@ struct PersistableHelper {
             return lhs == rhs
         case let (lhs, rhs) as (String, String):
             return lhs == rhs
+        case let (lhs, rhs) as (any EnumPersistable, String):
+            return lhs.rawValue == rhs
+        case let (lhs, rhs) as (String, any EnumPersistable):
+            return lhs == rhs.rawValue
+        case let (lhs, rhs) as (any EnumPersistable, any EnumPersistable):
+            return lhs.rawValue == rhs.rawValue
         default:
             return false
         }
     }
 
     // We are promoting Int to Double in the case where we are comparing these two types
-    public static func isEqual(_ lhs: Any?, _ rhs: Persistable?) -> Bool {
+    static func isEqual(_ lhs: Any?, _ rhs: Persistable?) -> Bool {
         if lhs == nil && rhs == nil {
             return true
         }
@@ -94,13 +103,19 @@ struct PersistableHelper {
             return lhs == Double(rhs)
         case let (lhs, rhs) as (String, String):
             return lhs == rhs
+        case let (lhs, rhs) as (any EnumPersistable, String):
+            return lhs.rawValue == rhs
+        case let (lhs, rhs) as (String, any EnumPersistable):
+            return lhs == rhs.rawValue
+        case let (lhs, rhs) as (any EnumPersistable, any EnumPersistable):
+            return lhs.rawValue == rhs.rawValue
         default:
             return false
         }
     }
 
     // We are promoting Int to Double in the case where we are comparing these two types
-    public static func isLessOrEqual(_ lhs: Any?, _ rhs: Persistable?) -> Bool {
+    static func isLessOrEqual(_ lhs: Any?, _ rhs: Persistable?) -> Bool {
         if lhs == nil && rhs == nil {
             return true
         }
@@ -122,13 +137,19 @@ struct PersistableHelper {
             return lhs <= Double(rhs)
         case let (lhs, rhs) as (String, String):
             return lhs <= rhs
+        case let (lhs, rhs) as (any EnumPersistable, String):
+            return lhs.rawValue <= rhs
+        case let (lhs, rhs) as (String, any EnumPersistable):
+            return lhs <= rhs.rawValue
+        case let (lhs, rhs) as (any EnumPersistable, any EnumPersistable):
+            return lhs.rawValue <= rhs.rawValue
         default:
             return false
         }
     }
 
     // We are promoting Int to Double in the case where we are comparing these two types
-    public static func isLessThan(_ lhs: Any?, _ rhs: Persistable?) -> Bool {
+    static func isLessThan(_ lhs: Any?, _ rhs: Persistable?) -> Bool {
         if lhs == nil && rhs == nil {
             return false
         }
@@ -150,13 +171,19 @@ struct PersistableHelper {
             return lhs < Double(rhs)
         case let (lhs, rhs) as (String, String):
             return lhs < rhs
+        case let (lhs, rhs) as (any EnumPersistable, String):
+            return lhs.rawValue < rhs
+        case let (lhs, rhs) as (String, any EnumPersistable):
+            return lhs < rhs.rawValue
+        case let (lhs, rhs) as (any EnumPersistable, any EnumPersistable):
+            return lhs.rawValue < rhs.rawValue
         default:
             return false
         }
     }
 
     // We are promoting Int to Double in the case where we are comparing these two types
-    public static func isGreaterOrEqual(_ lhs: Any?, _ rhs: Persistable?) -> Bool {
+    static func isGreaterOrEqual(_ lhs: Any?, _ rhs: Persistable?) -> Bool {
         if lhs == nil && rhs == nil {
             return true
         }
@@ -178,13 +205,19 @@ struct PersistableHelper {
             return lhs >= Double(rhs)
         case let (lhs, rhs) as (String, String):
             return lhs >= rhs
+        case let (lhs, rhs) as (any EnumPersistable, String):
+            return lhs.rawValue >= rhs
+        case let (lhs, rhs) as (String, any EnumPersistable):
+            return lhs >= rhs.rawValue
+        case let (lhs, rhs) as (any EnumPersistable, any EnumPersistable):
+            return lhs.rawValue >= rhs.rawValue
         default:
             return false
         }
     }
 
     // We are promoting Int to Double in the case where we are comparing these two types
-    public static func isGreaterThan(_ lhs: Any?, _ rhs: Persistable?) -> Bool {
+    static func isGreaterThan(_ lhs: Any?, _ rhs: Persistable?) -> Bool {
         if lhs == nil && rhs == nil {
             return false
         }
@@ -206,12 +239,18 @@ struct PersistableHelper {
             return Double(lhs) > rhs
         case let (lhs, rhs) as (String, String):
             return lhs > rhs
+        case let (lhs, rhs) as (any EnumPersistable, String):
+            return lhs.rawValue > rhs
+        case let (lhs, rhs) as (String, any EnumPersistable):
+            return lhs > rhs.rawValue
+        case let (lhs, rhs) as (any EnumPersistable, any EnumPersistable):
+            return lhs.rawValue > rhs.rawValue
         default:
             return false
         }
     }
 
-    public static func isBetween(_ start: Persistable, _ end: Persistable, _ value: Any?) -> Bool {
+    static func isBetween(_ start: Persistable, _ end: Persistable, _ value: Any?) -> Bool {
         if value == nil {
             return false
         }

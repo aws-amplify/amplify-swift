@@ -5,15 +5,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-/// Emotion identified in an entity(faces/celebrities)
-/// as a result of identify() API with associated `EmotionType`
-/// and confidence value
-public struct Emotion {
-    public let emotion: EmotionType
-    public let confidence: Double
+public extension Predictions {
+    /// Emotion identified in an entity(faces/celebrities)
+    /// as a result of identify() API with associated `EmotionType`
+    /// and confidence value
+    struct Emotion: Sendable {
+        public let emotion: Kind
+        public let confidence: Double
 
-    public init(emotion: EmotionType, confidence: Double) {
-        self.emotion = emotion
-        self.confidence = confidence
+        public init(
+            emotion: Kind,
+            confidence: Double
+        ) {
+            self.emotion = emotion
+            self.confidence = confidence
+        }
     }
 }

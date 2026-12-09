@@ -13,15 +13,18 @@ import Foundation
 // circular reference issues with structs and a
 // hasOne+belongsTo relationship
 // TODO: replace this with a struct when the above issue is solved.
-public class UserAccount: Model {
+// `@unchecked Sendable`: test fixture class with `var` properties, driven by one test at a time.
+public class UserAccount: Model, @unchecked Sendable {
 
     public let id: String
 
     // hasOne(associatedWith: "account")
     public var profile: UserProfile?
 
-    public init(id: String = UUID().uuidString,
-                profile: UserProfile? = nil) {
+    public init(
+        id: String = UUID().uuidString,
+        profile: UserProfile? = nil
+    ) {
         self.id = id
         self.profile = profile
     }

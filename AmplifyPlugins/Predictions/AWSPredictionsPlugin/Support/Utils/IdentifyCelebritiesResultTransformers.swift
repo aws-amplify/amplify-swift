@@ -5,19 +5,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
-import AWSRekognition
 import Amplify
+import AWSRekognition
+import Foundation
 
-class IdentifyCelebritiesResultTransformers: IdentifyResultTransformers {
-    static func processCelebs(_ rekognitionCelebs: [AWSRekognitionCelebrity]) -> [Celebrity] {
-        var celebs = [Celebrity]()
+enum IdentifyCelebritiesResultTransformers {
+    static func processCelebs(
+        _ rekognitionCelebs: [RekognitionClientTypes.Celebrity]
+    ) -> [Predictions.Celebrity] {
+        var celebs = [Predictions.Celebrity]()
         for rekognitionCeleb in rekognitionCelebs {
 
             guard let name = rekognitionCeleb.name,
-                let identifier = rekognitionCeleb.identifier,
+                let identifier = rekognitionCeleb.id,
                 let face = rekognitionCeleb.face,
-                let stringUrls = rekognitionCeleb.urls else {
+                let stringUrls = rekognitionCeleb.urls
+            else {
                 continue
             }
             var urls = [URL]()
@@ -31,21 +34,20 @@ class IdentifyCelebritiesResultTransformers: IdentifyResultTransformers {
                 continue
             }
 
-            let pose = Pose(
-                pitch: Double(truncating: pitch),
-                roll: Double(truncating: roll),
-                yaw: Double(truncating: yaw))
+            let pose = Predictions.Pose(
+                pitch: Double(pitch),
+                roll: Double(roll),
+                yaw: Double(yaw)
+            )
 
-            let metadata = CelebrityMetadata(name: name, identifier: identifier, urls: urls, pose: pose)
+            let metadata = Predictions.Celebrity.Metadata(name: name, identifier: identifier, urls: urls, pose: pose)
 
-            guard let boundingBox = processBoundingBox(face.boundingBox) else {
+            guard let boundingBox = IdentifyResultTransformers.processBoundingBox(face.boundingBox) else {
                 continue
             }
 
-            let landmarks = processLandmarks(face.landmarks)
-
-            let celeb = Celebrity(metadata: metadata, boundingBox: boundingBox, landmarks: landmarks)
-
+            let landmarks = IdentifyResultTransformers.processLandmarks(face.landmarks)
+            let celeb = Predictions.Celebrity(metadata: metadata, boundingBox: boundingBox, landmarks: landmarks)
             celebs.append(celeb)
         }
 

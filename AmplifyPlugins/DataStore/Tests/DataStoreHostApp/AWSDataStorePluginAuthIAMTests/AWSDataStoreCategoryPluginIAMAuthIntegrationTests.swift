@@ -9,15 +9,19 @@ import XCTest
 
 @testable import Amplify
 
-class AWSDataStoreCategoryPluginIAMAuthIntegrationTests: AWSDataStoreAuthBaseTest {
+class AWSDataStoreCategoryPluginIAMAuthIntegrationTests: AWSDataStoreAuthBaseTest, @unchecked Sendable {
 
     /// Given: a user signed in with IAM, a model with `allow private`  auth rule with IAM as provider
     /// When: DataStore query/mutation operations are sent with IAM
     /// Then: DataStore is successfully initialized, query returns a result,
     ///      mutation is processed for authenticated users
     func testIAMAllowPrivate() async {
-        await setup(withModels: IAMPrivateModelRegistration(),
-              testType: .defaultAuthIAM)
+        let testId = UUID().uuidString
+        await setup(
+            withModels: IAMPrivateModelRegistration(),
+            testType: .defaultAuthIAM,
+            testId: testId
+        )
 
         await signIn(user: user1)
 
@@ -25,9 +29,13 @@ class AWSDataStoreCategoryPluginIAMAuthIntegrationTests: AWSDataStoreAuthBaseTes
 
         await assertDataStoreReady(expectations)
 
+        let authTypeExpectation = assertUsedAuthTypes(testId: testId, authTypes: [.awsIAM])
+
         // Query
-        await assertQuerySuccess(modelType: TodoIAMPrivate.self,
-                           expectations) { error in
+        await assertQuerySuccess(
+            modelType: TodoIAMPrivate.self,
+            expectations
+        ) { error in
             XCTFail("Error query \(error)")
         }
 
@@ -38,24 +46,32 @@ class AWSDataStoreCategoryPluginIAMAuthIntegrationTests: AWSDataStoreAuthBaseTes
             XCTFail("Error mutation \(error)")
         }
 
-        assertUsedAuthTypes([.awsIAM])
+        await fulfillment(of: [authTypeExpectation], timeout: 5)
     }
 
     /// Given: a guest user,  a model with `allow public` auth rule with IAM as provider
     /// When: DataStore query/mutation operations are sent with IAM
     /// Then: DataStore is successfully initialized, query returns a result,
     ///      mutation is processed for unauthenticated users
-    func testIAMAllowPublic() async{
-        await setup(withModels: IAMPublicModelRegistration(),
-              testType: .defaultAuthIAM)
+    func testIAMAllowPublic() async {
+        let testId = UUID().uuidString
+        await setup(
+            withModels: IAMPublicModelRegistration(),
+            testType: .defaultAuthIAM,
+            testId: testId
+        )
 
         let expectations = makeExpectations()
 
         await assertDataStoreReady(expectations)
 
+        let authTypeExpectation = assertUsedAuthTypes(testId: testId, authTypes: [.awsIAM])
+
         // Query
-        await assertQuerySuccess(modelType: TodoIAMPublic.self,
-                           expectations) { error in
+        await assertQuerySuccess(
+            modelType: TodoIAMPublic.self,
+            expectations
+        ) { error in
             XCTFail("Error query \(error)")
         }
 
@@ -66,21 +82,21 @@ class AWSDataStoreCategoryPluginIAMAuthIntegrationTests: AWSDataStoreAuthBaseTes
             XCTFail("Error mutation \(error)")
         }
 
-        assertUsedAuthTypes([.awsIAM])
+        await fulfillment(of: [authTypeExpectation], timeout: 5)
     }
 }
 
 // MARK: - Models registration
 extension AWSDataStoreCategoryPluginIAMAuthIntegrationTests {
     struct IAMPrivateModelRegistration: AmplifyModelRegistration {
-        public let version: String = "version"
+        let version: String = "version"
         func registerModels(registry: ModelRegistry.Type) {
             ModelRegistry.register(modelType: TodoIAMPrivate.self)
         }
     }
 
     struct IAMPublicModelRegistration: AmplifyModelRegistration {
-        public let version: String = "version"
+        let version: String = "version"
         func registerModels(registry: ModelRegistry.Type) {
             ModelRegistry.register(modelType: TodoIAMPublic.self)
         }

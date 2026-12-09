@@ -5,13 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import AWSDataStorePlugin
-import DataStoreHostApp
+import XCTest
 @testable import Amplify
+#if !os(watchOS)
 @testable import DataStoreHostApp
+#endif
 
-class AWSDataStoreCategoryPluginAuthIntegrationTests: AWSDataStoreAuthBaseTest {
+class AWSDataStoreCategoryPluginAuthIntegrationTests: AWSDataStoreAuthBaseTest, @unchecked Sendable {
     let syncReceived = HubPayload.EventName.DataStore.syncReceived
     let syncStarted = HubPayload.EventName.DataStore.syncStarted
 
@@ -39,17 +40,18 @@ class AWSDataStoreCategoryPluginAuthIntegrationTests: AWSDataStoreAuthBaseTest {
             return
         }
 
-        let syncReceivedInvoked = asyncExpectation(description: "Received SyncReceived event")
+        let syncReceivedInvoked = expectation(description: "Received SyncReceived event")
         var remoteTodoOptional: TodoExplicitOwnerField?
         let syncReceivedListener = Amplify.Hub.listen(to: .dataStore, eventName: syncReceived) { payload in
             guard let mutationEvent = payload.data as? MutationEvent,
-                let todo = try? mutationEvent.decodeModel() as? TodoExplicitOwnerField else {
+                let todo = try? mutationEvent.decodeModel() as? TodoExplicitOwnerField
+            else {
                     print("Can't cast payload as mutation event")
                     return
             }
-            if todo.id == savedLocalTodo.id {
+            if todo.id == savedLocalTodo.id && todo.owner != nil {
                 remoteTodoOptional = todo
-                Task { await syncReceivedInvoked.fulfill() }
+                syncReceivedInvoked.fulfill()
             }
         }
         guard try await HubListenerTestUtilities.waitForListener(with: syncReceivedListener, timeout: 5.0) else {
@@ -59,7 +61,7 @@ class AWSDataStoreCategoryPluginAuthIntegrationTests: AWSDataStoreAuthBaseTest {
 
         try await signIn(user: user1)
 
-        await waitForExpectations([syncReceivedInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [syncReceivedInvoked], timeout: 20)
         Amplify.Hub.removeListener(syncReceivedListener)
         guard let remoteTodo = remoteTodoOptional else {
             XCTFail("Should have received a SyncReceived event with the remote note reconciled to local store")
@@ -83,7 +85,7 @@ extension AWSDataStoreCategoryPluginAuthIntegrationTests {
     private struct ModelsRegistration: AmplifyModelRegistration {
         var version: String = "version"
 
-        public func registerModels(registry: ModelRegistry.Type) {
+        func registerModels(registry: ModelRegistry.Type) {
             ModelRegistry.register(modelType: TodoExplicitOwnerField.self)
             ModelRegistry.register(modelType: TodoImplicitOwnerField.self)
           }

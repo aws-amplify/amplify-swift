@@ -5,12 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
 import AWSPluginsCore
+import XCTest
 @testable import AWSS3StoragePlugin
 
-class AWSS3StoragePluginAccessLevelTests: AWSS3StoragePluginTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSS3StoragePluginAccessLevelTests: AWSS3StoragePluginTestBase, @unchecked Sendable {
 
     struct StorageAccessLevelsTestRun {
         let label: String
@@ -23,8 +25,10 @@ class AWSS3StoragePluginAccessLevelTests: AWSS3StoragePluginTestBase {
     /// Then: Operation completes successfully with no items since there are no keys at that location.
     func testListFromProtectedForUnauthenticatedUser() async throws {
         let key = UUID().uuidString
-        let options = StorageListRequest.Options(accessLevel: .protected,
-                                                 path: key)
+        let options = StorageListRequest.Options(
+            accessLevel: .protected,
+            path: key
+        )
         let items = try await Amplify.Storage.list(options: options).items
         XCTAssertEqual(items.count, 0)
     }
@@ -35,11 +39,13 @@ class AWSS3StoragePluginAccessLevelTests: AWSS3StoragePluginTestBase {
     func testListFromPrivateForUnauthenticatedUserForReturnAccessDenied() async throws {
         do {
             let key = UUID().uuidString
-            let options = StorageListRequest.Options(accessLevel: .private,
-                                                     path: key)
+            let options = StorageListRequest.Options(
+                accessLevel: .private,
+                path: key
+            )
             _ = try await Amplify.Storage.list(options: options).items
             XCTFail("Expecting failure")
-        } catch StorageError.accessDenied(let description, _, _){
+        } catch StorageError.accessDenied(let description, _, _) {
             XCTAssertEqual(description, StorageErrorConstants.accessDenied.errorDescription)
         } catch {
             XCTFail(String(describing: error))
@@ -66,16 +72,14 @@ class AWSS3StoragePluginAccessLevelTests: AWSS3StoragePluginTestBase {
         }
 
         let key = UUID().uuidString
-        guard let dataInput = UUID().uuidString.data(using: .utf8) else {
-            XCTFail("Failed to create test data")
-            return
-        }
-
+        let dataInput = Data(UUID().uuidString.utf8)
         do {
             logger.debug("Upload [\(accessLevel)]")
             let uploadDataOptions = StorageUploadDataRequest.Options(accessLevel: accessLevel)
-            let uploadKey = try await Amplify.Storage.uploadData(key: key, data: dataInput, options: uploadDataOptions).value
-            XCTAssertEqual(key, uploadKey)
+            await wait {
+                let uploadKey = try await Amplify.Storage.uploadData(key: key, data: dataInput, options: uploadDataOptions).value
+                XCTAssertEqual(key, uploadKey)
+            }
 
             logger.debug("Remove [\(accessLevel)]")
             let removeOptions = StorageRemoveRequest.Options(accessLevel: accessLevel)
@@ -107,7 +111,6 @@ class AWSS3StoragePluginAccessLevelTests: AWSS3StoragePluginTestBase {
 
         let username = AWSS3StoragePluginTestBase.user1.lowercased()
         let password = AWSS3StoragePluginTestBase.password
-
         logger.debug("Signing in as user1")
         let result = try await Amplify.Auth.signIn(username: username, password: password)
         XCTAssertTrue(result.isSignedIn)
@@ -122,18 +125,19 @@ class AWSS3StoragePluginAccessLevelTests: AWSS3StoragePluginTestBase {
             logger.debug("Testing storage access level: \(accessLevel)")
 
             let key = UUID().uuidString
-            guard let dataInput = UUID().uuidString.data(using: .utf8) else {
-                XCTFail("Failed to create test data")
-                return
-            }
+            let dataInput = Data(UUID().uuidString.utf8)
             logger.debug("Upload [\(accessLevel)]")
             let uploadDataOptions = StorageUploadDataRequest.Options(accessLevel: accessLevel)
-            let uploadKey = try await Amplify.Storage.uploadData(key: key, data: dataInput, options: uploadDataOptions).value
-            XCTAssertEqual(key, uploadKey)
+            await wait {
+                let uploadKey = try await Amplify.Storage.uploadData(key: key, data: dataInput, options: uploadDataOptions).value
+                XCTAssertEqual(key, uploadKey)
+            }
 
             logger.debug("List [\(accessLevel)]")
-            let listOptions = StorageListRequest.Options(accessLevel: accessLevel,
-                                                         path: key)
+            let listOptions = StorageListRequest.Options(
+                accessLevel: accessLevel,
+                path: key
+            )
             let keys = try await Amplify.Storage.list(options: listOptions).items
             XCTAssertEqual(keys.count, 1)
 
@@ -171,7 +175,7 @@ class AWSS3StoragePluginAccessLevelTests: AWSS3StoragePluginTestBase {
             // user 2 can read upload by user 1 with protected access
             .init(label: "Protected", key: UUID().uuidString, accessLevel: .protected),
             // user 2 can get access denied error from upload by user 1 with private access
-            .init(label: "Private", key: UUID().uuidString, accessLevel: .private)
+            .init(label: "Private", key: UUID().uuidString, accessLevel: .private),
         ]
 
         for testRun in testRuns {
@@ -190,11 +194,15 @@ class AWSS3StoragePluginAccessLevelTests: AWSS3StoragePluginTestBase {
 
                     logger.debug("Uploading as user1 with \(testRun.accessLevel) access level")
                     let options = StorageUploadDataRequest.Options(accessLevel: testRun.accessLevel)
-                    _ = try await Amplify.Storage.uploadData(key: testRun.key, data: testRun.key.data(using: .utf8)!, options: options).value
+                    await wait {
+                        _ = try await Amplify.Storage.uploadData(key: testRun.key, data: Data(testRun.key.utf8), options: options).value
+                    }
 
                     logger.debug("Getting list as user1")
-                    let listOptions1 = StorageListRequest.Options(accessLevel: testRun.accessLevel,
-                                                                 path: testRun.key)
+                    let listOptions1 = StorageListRequest.Options(
+                        accessLevel: testRun.accessLevel,
+                        path: testRun.key
+                    )
                     let keys1 = try await Amplify.Storage.list(options: listOptions1).items.filter {
                         $0.key == testRun.key
                     }
@@ -219,9 +227,11 @@ class AWSS3StoragePluginAccessLevelTests: AWSS3StoragePluginTestBase {
                         // check for Access Denied error
                         do {
                             logger.debug("Getting list as user2")
-                            let listOptions2 = StorageListRequest.Options(accessLevel: testRun.accessLevel,
-                                                                          targetIdentityId: user1IdentityId,
-                                                                          path: testRun.key)
+                            let listOptions2 = StorageListRequest.Options(
+                                accessLevel: testRun.accessLevel,
+                                targetIdentityId: user1IdentityId,
+                                path: testRun.key
+                            )
                             try await Amplify.Storage.list(options: listOptions2)
                             XCTFail("Expecting validation error")
                         } catch StorageError.validation(_, let errorDescription, _, _) {
@@ -241,17 +251,21 @@ class AWSS3StoragePluginAccessLevelTests: AWSS3StoragePluginTestBase {
                         await remove(key: testRun.key, accessLevel: testRun.accessLevel)
                     } else {
                         logger.debug("Getting list as user2: \(testRun.accessLevel)")
-                        let listOptions2 = StorageListRequest.Options(accessLevel: testRun.accessLevel,
-                                                                      targetIdentityId: targetIdentityId,
-                                                                      path: testRun.key)
+                        let listOptions2 = StorageListRequest.Options(
+                            accessLevel: testRun.accessLevel,
+                            targetIdentityId: targetIdentityId,
+                            path: testRun.key
+                        )
                         let keys2 = try await Amplify.Storage.list(options: listOptions2).items.filter {
                             $0.key == testRun.key
                         }
                         XCTAssertEqual(keys2.count, 1)
 
                         logger.debug("Downloading as user2")
-                        let downloadDataOptions = StorageDownloadDataRequest.Options(accessLevel: testRun.accessLevel,
-                                                                                     targetIdentityId: targetIdentityId)
+                        let downloadDataOptions = StorageDownloadDataRequest.Options(
+                            accessLevel: testRun.accessLevel,
+                            targetIdentityId: targetIdentityId
+                        )
                         let data = try await Amplify.Storage.downloadData(key: testRun.key, options: downloadDataOptions).value
                         XCTAssertNotNil(data)
 

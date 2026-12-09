@@ -9,7 +9,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class ModelFieldAssociationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class ModelFieldAssociationTests: XCTestCase, @unchecked Sendable {
 
     override func setUp() {
         ModelRegistry.register(modelType: Post.self)
@@ -28,7 +30,7 @@ class ModelFieldAssociationTests: XCTestCase {
 
     func testHasManyWithCodingKeys() {
         let hasMany = ModelAssociation.hasMany(associatedWith: Comment.keys.post)
-        guard case .hasMany(let fieldName, let targetNames) = hasMany else {
+        guard case .hasMany(let fieldName, _) = hasMany else {
             XCTFail("Should create hasMany association")
             return
         }
@@ -37,22 +39,35 @@ class ModelFieldAssociationTests: XCTestCase {
 
     func testHasOneWithCodingKeys() {
         let hasOne = ModelAssociation.hasOne(associatedWith: Comment.keys.post, targetNames: [])
-        guard case .hasOne(let fieldName, let target) = hasOne else {
+        guard case .hasOne(let fieldName, let fieldNames, let target) = hasOne else {
             XCTFail("Should create hasOne association")
             return
         }
         XCTAssertEqual(fieldName, Comment.keys.post.stringValue)
+        XCTAssertEqual(fieldNames, [])
         XCTAssertEqual(target, [])
     }
 
     func testHasOneWithCodingKeysWithTargetName() {
         let hasOne = ModelAssociation.hasOne(associatedWith: Comment.keys.post, targetNames: ["postID"])
-        guard case .hasOne(let fieldName, let target) = hasOne else {
+        guard case .hasOne(let fieldName, let fieldNames, let target) = hasOne else {
             XCTFail("Should create hasOne association")
             return
         }
         XCTAssertEqual(fieldName, Comment.keys.post.stringValue)
+        XCTAssertEqual(fieldNames, [])
         XCTAssertEqual(target, ["postID"])
+    }
+
+    func testHasOneWithCodingKeysWithAssociatedFields() {
+        let hasOne = ModelAssociation.hasOne(associatedFields: [Comment.keys.post])
+        guard case .hasOne(let fieldName, let fieldNames, let target) = hasOne else {
+            XCTFail("Should create hasOne association")
+            return
+        }
+        XCTAssertEqual(fieldName, nil)
+        XCTAssertEqual(fieldNames, ["post"])
+        XCTAssertEqual(target, [])
     }
 
     func testBelongsToWithTargetName() {
@@ -67,9 +82,11 @@ class ModelFieldAssociationTests: XCTestCase {
 
     func testModelFieldWithBelongsToAssociation() {
         let belongsTo = ModelAssociation.belongsTo(associatedWith: nil, targetNames: ["commentPostId"])
-        let field = ModelField.init(name: "post",
-                                    type: .model(type: Post.self),
-                                    association: belongsTo)
+        let field = ModelField.init(
+            name: "post",
+            type: .model(type: Post.self),
+            association: belongsTo
+        )
 
         XCTAssertEqual("Post", field.associatedModelName)
         XCTAssertTrue(field.hasAssociation)
@@ -78,10 +95,12 @@ class ModelFieldAssociationTests: XCTestCase {
 
     func testModelFieldWithHasManyAssociation() {
         let hasMany = ModelAssociation.hasMany(associatedWith: Comment.keys.post)
-        let field = ModelField.init(name: "comments",
-                                    type: .collection(of: Comment.self),
-                                    isArray: true,
-                                    association: hasMany)
+        let field = ModelField.init(
+            name: "comments",
+            type: .collection(of: Comment.self),
+            isArray: true,
+            association: hasMany
+        )
 
         XCTAssertEqual("Comment", field.associatedModelName)
         XCTAssertTrue(field.hasAssociation)
@@ -91,9 +110,11 @@ class ModelFieldAssociationTests: XCTestCase {
 
     func testModelFieldWithHasOneAssociation() {
         let hasOne = ModelAssociation.hasOne(associatedWith: Comment.keys.post, targetNames: ["postID"])
-        let field = ModelField.init(name: "comment",
-                                    type: .model(type: Comment.self),
-                                    association: hasOne)
+        let field = ModelField.init(
+            name: "comment",
+            type: .model(type: Comment.self),
+            association: hasOne
+        )
 
         XCTAssertEqual("Comment", field.associatedModelName)
         XCTAssertTrue(field.hasAssociation)

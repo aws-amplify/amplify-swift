@@ -5,21 +5,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
-import Amplify
+@preconcurrency import Amplify
 import AmplifyTestCommon
+import XCTest
+import XCTest
 @testable import AWSAPIPlugin
 
-class ListTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class ListTests: XCTestCase, @unchecked Sendable {
 
     override class func setUp() {
         ModelListDecoderRegistry.registerDecoder(AppSyncListDecoder.self)
     }
 
     func testDecodeToResponseTypeList() async throws {
-        let request = GraphQLRequest<List<Comment4>>(document: "",
-                                                     responseType: List<Comment4>.self,
-                                                     decodePath: "listComments")
+        let request = GraphQLRequest<List<Comment4>>(
+            document: "",
+            responseType: List<Comment4>.self,
+            decodePath: "listComments"
+        )
         let decoder = GraphQLResponseDecoder(request: request.toOperationRequest(operationType: .query))
         let graphQLData: [String: JSONValue] = [
             "listComments": [

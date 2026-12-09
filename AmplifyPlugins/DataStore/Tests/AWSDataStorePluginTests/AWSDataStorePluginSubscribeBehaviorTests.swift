@@ -5,22 +5,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Combine
+import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
 
-class AWSDataStorePluginSubscribeBehaviorTests: BaseDataStoreTests {
+class AWSDataStorePluginSubscribeBehaviorTests: BaseDataStoreTests, @unchecked Sendable {
 
     /// Calling the observeQuery API will eventually return a snapshot as it internally performs an initial query to SQL
     func testObserveQuery() throws {
         let snapshotReceived = expectation(description: "query snapshot received")
         let predicate = Post.keys.content.contains("someValue")
-        let subscription = Amplify.DataStore.observeQuery(for: Post.self,
-                                                  where: predicate,
-                                                  sort: .ascending(Post.keys.createdAt))
+        let subscription = Amplify.DataStore.observeQuery(
+            for: Post.self,
+            where: predicate,
+            sort: .ascending(Post.keys.createdAt)
+        )
         let sink = Amplify.Publisher.create(subscription)
             .sink { completed in
                 switch completed {

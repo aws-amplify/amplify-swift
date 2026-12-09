@@ -5,14 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Combine
+import Foundation
 import XCTest
 
-@testable import Amplify
 import AWSPluginsCore
+@testable import Amplify
 
-class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
+class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest, @unchecked Sendable {
 
     /*
      - Given: DataStore is cleared
@@ -34,7 +34,7 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
     func testSaveHasOneParent_withoutChild_success() async throws {
         await setup(withModels: HasOneModels())
         let parent = HasOneParent()
-        try await saveAndWaitForSync(parent)
+        try await createAndWaitForSync(parent)
     }
 
     /*
@@ -47,7 +47,7 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
     func testSaveHasOneChild_success() async throws {
         await setup(withModels: HasOneModels())
         let child = HasOneChild()
-        try await saveAndWaitForSync(child)
+        try await createAndWaitForSync(child)
     }
 
     /*
@@ -60,16 +60,16 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
     func testSaveHasOneParent_withChild_success() async throws {
         await setup(withModels: HasOneModels())
         let child = HasOneChild()
-        try await saveAndWaitForSync(child)
+        try await createAndWaitForSync(child)
         // populating `hasOneParentChildId` is required to sync successfully
         let parent = HasOneParent(child: child, hasOneParentChildId: child.id)
-        try await saveAndWaitForSync(parent)
-        
+        try await createAndWaitForSync(parent)
+
         // Query from API
         let response = try await Amplify.API.query(request: .get(HasOneParent.self, byId: parent.id))
         switch response {
         case .success(let queriedParent):
-            guard let queriedParent = queriedParent else {
+            guard let queriedParent else {
                 XCTFail("Unexpected, query should return model")
                 return
             }
@@ -81,19 +81,19 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
         case .failure(let error):
             XCTFail("Error querying for parent directly from AppSync \(error)")
         }
-        
+
         // Query from DataStore
         let queriedParent = try await query(for: parent)
-        
+
         // The child can be lazy loaded.
         assertLazyReference(queriedParent._child, state: .notLoaded(identifiers: [.init(name: "id", value: child.id)]))
         let queriedParentChild = try await queriedParent.child!
         XCTAssertEqual(queriedParentChild.id, child.id)
-        
+
         // The child model id can be found on the explicit field.
         let childId = queriedParent.hasOneParentChildId
         XCTAssertEqual(childId, child.id)
-        
+
         // Delete
         try await deleteAndWaitForSync(parent)
         try await assertModelDoesNotExist(parent)
@@ -113,21 +113,23 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
     func testUpdateHasOneParent_withNewChild_success() async throws {
         await setup(withModels: HasOneModels())
         let child = HasOneChild()
-        let savedChild = try await saveAndWaitForSync(child)
+        let savedChild = try await createAndWaitForSync(child)
         let parent = HasOneParent(child: savedChild, hasOneParentChildId: savedChild.id)
-        let savedParent = try await saveAndWaitForSync(parent)
+        let savedParent = try await createAndWaitForSync(parent)
 
         var queriedParent = try await query(for: savedParent)
         XCTAssertEqual(queriedParent.hasOneParentChildId, savedChild.id)
 
         // The child can be lazy loaded.
-        assertLazyReference(queriedParent._child,
-                            state: .notLoaded(identifiers: [
-                                .init(name: HasOneChild.keys.id.stringValue, value: child.id)
-                            ]))
+        assertLazyReference(
+            queriedParent._child,
+            state: .notLoaded(identifiers: [
+                .init(name: HasOneChild.keys.id.stringValue, value: child.id)
+            ])
+        )
 
         let newChild = HasOneChild()
-        let savedNewChild = try await saveAndWaitForSync(newChild)
+        let savedNewChild = try await createAndWaitForSync(newChild)
 
         // Update parent to new child
         queriedParent.setChild(savedNewChild)
@@ -154,7 +156,7 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
         await setup(withModels: HasOneModels())
         try await startAndWaitForReady()
         let child = HasOneChild()
-        let mutationEventReceived = asyncExpectation(description: "Received mutation event")
+        let mutationEventReceived = expectation(description: "Received mutation event")
         let mutationEvents = Amplify.DataStore.observe(HasOneChild.self)
 
         Task {
@@ -162,9 +164,8 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
                 if let version = mutationEvent.version,
                    version == 1,
                    let receivedChild = try? mutationEvent.decodeModel(as: HasOneChild.self),
-                   receivedChild.identifier == child.identifier
-                {
-                    await mutationEventReceived.fulfill()
+                   receivedChild.identifier == child.identifier {
+                    mutationEventReceived.fulfill()
                 }
             }
         }
@@ -176,7 +177,7 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
             XCTFail("Failed to send mutation request \(error)")
         }
 
-        await waitForExpectations([mutationEventReceived], timeout: 60)
+        await fulfillment(of: [mutationEventReceived], timeout: 60)
         mutationEvents.cancel()
     }
 
@@ -191,7 +192,7 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
     func testDeleteHasOneChild_success() async throws {
         await setup(withModels: HasOneModels())
         let child = HasOneChild()
-        let savedChild = try await saveAndWaitForSync(child)
+        let savedChild = try await createAndWaitForSync(child)
         try await assertModelExists(savedChild)
 
         try await deleteAndWaitForSync(savedChild)
@@ -209,7 +210,7 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
     func testDeleteHasOneParent_withoutChild_success() async throws {
         await setup(withModels: HasOneModels())
         let parent = HasOneParent()
-        let savedParent = try await saveAndWaitForSync(parent)
+        let savedParent = try await createAndWaitForSync(parent)
         try await assertModelExists(savedParent)
 
         try await deleteAndWaitForSync(savedParent)
@@ -227,9 +228,9 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
     func testDeleteHasOneParent_withChild_success() async throws {
         await setup(withModels: HasOneModels())
         let child = HasOneChild()
-        let savedChild = try await saveAndWaitForSync(child)
+        let savedChild = try await createAndWaitForSync(child)
         let parent = HasOneParent(child: savedChild, hasOneParentChildId: savedChild.id)
-        let savedParent = try await saveAndWaitForSync(parent)
+        let savedParent = try await createAndWaitForSync(parent)
 
         let queriedParent = try await query(for: savedParent)
         XCTAssertEqual(queriedParent.hasOneParentChildId, savedChild.id)
@@ -250,9 +251,9 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
     func testDeleteHasOneChild_withParent_success() async throws {
         await setup(withModels: HasOneModels())
         let child = HasOneChild()
-        let savedChild = try await saveAndWaitForSync(child)
+        let savedChild = try await createAndWaitForSync(child)
         let parent = HasOneParent(child: savedChild, hasOneParentChildId: savedChild.id)
-        let savedParent = try await saveAndWaitForSync(parent)
+        let savedParent = try await createAndWaitForSync(parent)
 
         let queriedParent = try await query(for: savedParent)
         XCTAssertEqual(queriedParent.hasOneParentChildId, savedChild.id)
@@ -268,9 +269,9 @@ class AWSDataStoreLazyLoadHasOneTests: AWSDataStoreLazyLoadBaseTest {
 }
 
 extension AWSDataStoreLazyLoadHasOneTests {
-    
+
     struct HasOneModels: AmplifyModelRegistration {
-        public let version: String = "version"
+        let version: String = "version"
         func registerModels(registry: ModelRegistry.Type) {
             ModelRegistry.register(modelType: HasOneChild.self)
             ModelRegistry.register(modelType: HasOneParent.self)

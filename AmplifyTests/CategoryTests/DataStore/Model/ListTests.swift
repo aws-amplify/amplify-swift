@@ -10,7 +10,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class ListTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class ListTests: XCTestCase, @unchecked Sendable {
 
     override func setUp() {
         ModelListDecoderRegistry.reset()
@@ -43,13 +45,15 @@ class ListTests: XCTestCase {
         var errorOnNextPage: CoreError?
         var nextPage: List<Element>?
         var state: ModelListProviderState<Element>?
-        
-        public init(elements: [Element] = [Element](),
-                    error: CoreError? = nil,
-                    errorOnLoad: CoreError? = nil,
-                    errorOnNextPage: CoreError? = nil,
-                    nextPage: List<Element>? = nil,
-                    state: ModelListProviderState<Element>? = nil) {
+
+        init(
+            elements: [Element] = [Element](),
+            error: CoreError? = nil,
+            errorOnLoad: CoreError? = nil,
+            errorOnNextPage: CoreError? = nil,
+            nextPage: List<Element>? = nil,
+            state: ModelListProviderState<Element>? = nil
+        ) {
             self.elements = elements
             self.error = error
             self.errorOnLoad = errorOnLoad
@@ -58,12 +62,12 @@ class ListTests: XCTestCase {
             self.state = state
         }
 
-        public func getState() -> ModelListProviderState<Element> {
+        func getState() -> ModelListProviderState<Element> {
             state ?? .notLoaded(associatedIdentifiers: [""], associatedFields: [""])
         }
-        
-        public func load(completion: (Result<[Element], CoreError>) -> Void) {
-            if let error = error {
+
+        func load(completion: (Result<[Element], CoreError>) -> Void) {
+            if let error {
                 completion(.failure(error))
             } else if let error = errorOnLoad {
                 completion(.failure(error))
@@ -71,9 +75,9 @@ class ListTests: XCTestCase {
                 completion(.success(elements))
             }
         }
-        
-        public func load() async throws -> [Element] {
-            if let error = error {
+
+        func load() async throws -> [Element] {
+            if let error {
                 throw error
             } else if let error = errorOnLoad {
                 throw error
@@ -82,34 +86,34 @@ class ListTests: XCTestCase {
             }
         }
 
-        public func hasNextPage() -> Bool {
+        func hasNextPage() -> Bool {
             return nextPage != nil
         }
 
-        public func getNextPage(completion: (Result<List<Element>, CoreError>) -> Void) {
-            if let error = error {
+        func getNextPage(completion: (Result<List<Element>, CoreError>) -> Void) {
+            if let error {
                 completion(.failure(error))
             } else if let error = errorOnNextPage {
                 completion(.failure(error))
-            } else if let nextPage = nextPage {
+            } else if let nextPage {
                 completion(.success(nextPage))
             } else {
                 fatalError("Mock not implemented")
             }
         }
-        
-        public func getNextPage() async throws -> List<Element> {
-            if let error = error {
+
+        func getNextPage() async throws -> List<Element> {
+            if let error {
                 throw error
             } else if let error = errorOnNextPage {
                 throw error
-            } else if let nextPage = nextPage {
+            } else if let nextPage {
                 return nextPage
             } else {
                 fatalError("Mock not implemented")
             }
         }
-        
+
         func encode(to encoder: Encoder) throws {
             try elements.encode(to: encoder)
         }
@@ -131,13 +135,13 @@ class ListTests: XCTestCase {
 
         let serializedData = try ListTests.encode(json: data)
         let list = try ListTests.decode(serializedData, responseType: BasicModel.self)
-        let fetchSuccess = asyncExpectation(description: "fetch successful")
+        let fetchSuccess = expectation(description: "fetch successful")
         Task {
             try await list.fetch()
-            await fetchSuccess.fulfill()
+            fetchSuccess.fulfill()
         }
-        await waitForExpectations([fetchSuccess], timeout: 1.0)
-        
+        await fulfillment(of: [fetchSuccess], timeout: 1.0)
+
         XCTAssertEqual(list.count, 2)
         XCTAssertEqual(list.startIndex, 0)
         XCTAssertEqual(list.endIndex, 2)
@@ -145,10 +149,10 @@ class ListTests: XCTestCase {
         XCTAssertNotNil(list[0])
         let iterateSuccess = expectation(description: "Iterate over the list successfullly")
         iterateSuccess.expectedFulfillmentCount = 2
-        list.makeIterator().forEach { _ in
+        for _ in list.makeIterator() {
             iterateSuccess.fulfill()
         }
-        wait(for: [iterateSuccess], timeout: 1)
+        await fulfillment(of: [iterateSuccess], timeout: 1)
         let json = try? ListTests.toJSON(list: list)
         XCTAssertEqual(json, """
             [{\"id\":\"1\"},{\"id\":\"2\"}]
@@ -165,12 +169,12 @@ class ListTests: XCTestCase {
         let serializedData = try ListTests.encode(json: data)
         let list = try ListTests.decode(serializedData, responseType: BasicModel.self)
         XCTAssertNotNil(list)
-        let fetchSuccess = asyncExpectation(description: "fetch successful")
+        let fetchSuccess = expectation(description: "fetch successful")
         Task {
             try await list.fetch()
-            await fetchSuccess.fulfill()
+            fetchSuccess.fulfill()
         }
-        await waitForExpectations([fetchSuccess], timeout: 1.0)
+        await fulfillment(of: [fetchSuccess], timeout: 1.0)
         XCTAssertEqual(list.count, 2)
         XCTAssertEqual(list.startIndex, 0)
         XCTAssertEqual(list.endIndex, 2)
@@ -178,10 +182,10 @@ class ListTests: XCTestCase {
         XCTAssertNotNil(list[0])
         let iterateSuccess = expectation(description: "Iterate over the list successfullly")
         iterateSuccess.expectedFulfillmentCount = 2
-        list.makeIterator().forEach { _ in
+        for _ in list.makeIterator() {
             iterateSuccess.fulfill()
         }
-        await waitForExpectations(timeout: 1)
+        await fulfillment(of: [iterateSuccess], timeout: 1)
         XCTAssertFalse(list.listProvider.hasNextPage())
         do {
             _ = try await list.listProvider.getNextPage()
@@ -197,12 +201,12 @@ class ListTests: XCTestCase {
         let serializedData = try ListTests.encode(json: data)
         let list = try ListTests.decode(serializedData, responseType: BasicModel.self)
         XCTAssertNotNil(list)
-        let fetchSuccess = asyncExpectation(description: "fetch successful")
+        let fetchSuccess = expectation(description: "fetch successful")
         Task {
             try await list.fetch()
-            await fetchSuccess.fulfill()
+            fetchSuccess.fulfill()
         }
-        await waitForExpectations([fetchSuccess], timeout: 1.0)
+        await fulfillment(of: [fetchSuccess], timeout: 1.0)
         XCTAssertEqual(list.count, 0)
         let json = try? ListTests.toJSON(list: list)
         XCTAssertEqual(json, "[]")
@@ -217,7 +221,7 @@ class ListTests: XCTestCase {
             XCTFail("Should not be loaded")
             return
         }
-        let fetchCompleted = asyncExpectation(description: "fetch completed")
+        let fetchCompleted = expectation(description: "fetch completed")
         Task {
             do {
                 _ = try await list.fetch()
@@ -225,9 +229,9 @@ class ListTests: XCTestCase {
             } catch {
                 XCTAssertNotNil(error)
             }
-            await fetchCompleted.fulfill()
+            fetchCompleted.fulfill()
         }
-        await waitForExpectations([fetchCompleted], timeout: 1.0)
+        await fulfillment(of: [fetchCompleted], timeout: 1.0)
     }
 
     // MARK: - Helpers
@@ -238,7 +242,7 @@ class ListTests: XCTestCase {
         return try encoder.encode(json)
     }
 
-    private static func toJSON<ModelType: Model>(list: List<ModelType>) throws -> String {
+    private static func toJSON(list: List<some Model>) throws -> String {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = ModelDateFormatting.encodingStrategy
         let data = try encoder.encode(list)

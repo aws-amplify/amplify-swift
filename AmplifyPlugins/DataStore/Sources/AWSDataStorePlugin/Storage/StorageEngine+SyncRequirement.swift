@@ -6,42 +6,72 @@
 //
 
 import Amplify
+import AWSPluginsCore
 import Combine
 import Foundation
-import AWSPluginsCore
 
 extension StorageEngine {
 
-    func startSync(completion: @escaping DataStoreCallback<Void>) {
-        guard let api = tryGetAPIPlugin() else {
-            log.info("Unable to find suitable API plugin for syncEngine. syncEngine will not be started")
-            completion(.failure(.configuration("Unable to find suitable API plugin for syncEngine. syncEngine will not be started",
-                                               "Ensure the API category has been setup and configured for your project", nil)))
-            return
-        }
-        guard let apiGraphQL = api as? APICategoryGraphQLBehaviorExtended else {
-            log.info("Unable to find GraphQL API plugin for syncEngine. syncEngine will not be started")
-            completion(.failure(.configuration("Unable to find suitable GraphQL API plugin for syncEngine. syncEngine will not be started",
-                                               "Ensure the API category has been setup and configured for your project", nil)))
-            return
-        }
-        
-        let authPluginRequired = StorageEngine.requiresAuthPlugin(api)
+    func startSync() -> Result<SyncEngineInitResult, DataStoreError> {
+        let (result, syncEngine) = initalizeSyncEngine()
 
-        guard authPluginRequired else {
-            syncEngine?.start(api: apiGraphQL, auth: nil)
-            completion(.successfulVoid)
-            return
+        if let syncEngine, !syncEngine.isSyncing() {
+            guard let api = tryGetAPIPlugin() else {
+               log.info("Unable to find suitable API plugin for syncEngine. syncEngine will not be started")
+               return .failure(.configuration(
+                   "Unable to find suitable API plugin for syncEngine. syncEngine will not be started",
+                   "Ensure the API category has been setup and configured for your project",
+                   nil
+               ))
+            }
+
+            let authPluginRequired = StorageEngine.requiresAuthPlugin(
+                api,
+                authModeStrategy: dataStoreConfiguration.authModeStrategyType
+            )
+            guard authPluginRequired else {
+                syncEngine.start(api: api, auth: nil)
+                return .success(.successfullyInitialized)
+            }
+
+            guard let auth = tryGetAuthPlugin() else {
+                log.warn("Unable to find suitable Auth plugin for syncEngine. Models require auth")
+                return .failure(.configuration(
+                    "Unable to find suitable Auth plugin for syncEngine. Models require auth",
+                    "Ensure the Auth category has been setup and configured for your project",
+                    nil
+                ))
+            }
+
+            syncEngine.start(api: api, auth: auth)
         }
 
-        guard let auth = tryGetAuthPlugin() else {
-            log.warn("Unable to find suitable Auth plugin for syncEngine. Models require auth")
-            completion(.failure(.configuration("Unable to find suitable Auth plugin for syncEngine. Models require auth",
-                                               "Ensure the Auth category has been setup and configured for your project", nil)))
-            return
+        return .success(result)
+    }
+
+    private func initalizeSyncEngine() -> (SyncEngineInitResult, RemoteSyncEngineBehavior?) {
+        if let syncEngine {
+            return (.alreadyInitialized, syncEngine)
+        } else {
+            if isSyncEnabled, syncEngine == nil {
+                syncEngine = try? RemoteSyncEngine(
+                    storageAdapter: storageAdapter,
+                    dataStoreConfiguration: dataStoreConfiguration
+                )
+
+                syncEngineSink = syncEngine?.publisher.sink(
+                    receiveCompletion: onReceiveCompletion(receiveCompletion:),
+                    receiveValue: onReceive(receiveValue:)
+                )
+            }
+            return (.successfullyInitialized, syncEngine)
         }
-        syncEngine?.start(api: apiGraphQL, auth: auth)
-        completion(.successfulVoid)
+    }
+
+    /// Expresses whether the `StorageEngine` syncs from a remote source
+    /// based on whether the `AWSAPIPlugin` is present.
+    var syncsFromRemote: Bool {
+        tryGetAPIPlugin() != nil
     }
 
     private func tryGetAPIPlugin() -> APICategoryPlugin? {
@@ -60,20 +90,47 @@ extension StorageEngine {
         }
     }
 
-    static func requiresAuthPlugin(_ apiPlugin: APICategoryPlugin) -> Bool {
+    static func requiresAuthPlugin(
+        _ apiPlugin: APICategoryPlugin,
+        authModeStrategy: AuthModeStrategyType
+    ) -> Bool {
         let modelsRequireAuthPlugin = ModelRegistry.modelSchemas.contains { schema in
             guard schema.isSyncable  else {
                 return false
             }
-            return StorageEngine.requiresAuthPlugin(apiPlugin, authRules: schema.authRules)
+            return requiresAuthPlugin(
+                apiPlugin,
+                authRules: schema.authRules,
+                authModeStrategy: authModeStrategy
+            )
         }
 
         return modelsRequireAuthPlugin
     }
 
-    static func requiresAuthPlugin(_ apiPlugin: APICategoryPlugin, authRules: [AuthRule]) -> Bool {
-        if let rulesRequireAuthPlugin = authRules.requireAuthPlugin {
-            return rulesRequireAuthPlugin
+    static func requiresAuthPlugin(
+        _ apiPlugin: APICategoryPlugin,
+        authRules: [AuthRule],
+        authModeStrategy: AuthModeStrategyType
+    ) -> Bool {
+        switch authModeStrategy {
+        case .default:
+            if authRules.isEmpty {
+                return false
+            }
+            // Only use the auth rule as determination for auth plugin requirement when there is
+            // exactly one. If there is more than one auth rule AND multi-auth is not enabled,
+            // then immediately fall back to using the default auth type configured on the APIPlugin because
+            // we do not have enough information to know which provider to use to make the determination.
+            if authRules.count == 1,
+               let singleAuthRule = authRules.first,
+               let ruleRequireAuthPlugin = singleAuthRule.requiresAuthPlugin {
+                return ruleRequireAuthPlugin
+            }
+        case .multiAuth:
+            if let rulesRequireAuthPlugin = authRules.requireAuthPlugin {
+                return rulesRequireAuthPlugin
+            }
         }
 
         // Fall back to the endpoint's auth type if a determination cannot be made from the auth rules. This can
@@ -111,7 +168,7 @@ extension StorageEngine {
     }
 }
 
-internal extension AuthRules {
+extension AuthRules {
     /// Convenience method to check whether we need Auth plugin
     /// - Returns: true  If **any** of the rules uses a provider that requires the Auth plugin, `nil` otherwise
     var requireAuthPlugin: Bool? {
@@ -127,9 +184,9 @@ internal extension AuthRules {
     }
 }
 
-internal extension AuthRule {
+extension AuthRule {
     var requiresAuthPlugin: Bool? {
-        guard let provider = self.provider else {
+        guard let provider else {
             return nil
         }
 

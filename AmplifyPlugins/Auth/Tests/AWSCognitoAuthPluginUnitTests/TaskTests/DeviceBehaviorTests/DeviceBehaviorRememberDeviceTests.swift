@@ -7,19 +7,20 @@
 
 import Foundation
 
-import XCTest
-import AWSCognitoIdentityProvider
 import Amplify
+import AWSCognitoIdentityProvider
+import ClientRuntime
+import XCTest
 @testable import AWSCognitoAuthPlugin
 @testable import AWSPluginsTestCommon
 
-class DeviceBehaviorRememberDeviceTests: BasePluginTest {
+class DeviceBehaviorRememberDeviceTests: BasePluginTest, @unchecked Sendable {
 
     override func setUp() {
         super.setUp()
         mockIdentityProvider = MockIdentityProvider(
             mockRememberDeviceResponse: { _ in
-                try UpdateDeviceStatusOutputResponse(httpResponse: MockHttpResponse.ok)
+                UpdateDeviceStatusOutput()
             }
         )
     }
@@ -51,7 +52,7 @@ class DeviceBehaviorRememberDeviceTests: BasePluginTest {
 
     /// Test a successful rememberDevice call
     ///
-    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successul response
+    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successful response
     /// - When:
     ///    - I invoke rememberDevice
     /// - Then:
@@ -76,7 +77,9 @@ class DeviceBehaviorRememberDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockRememberDeviceResponse: { _ in
-                throw UpdateDeviceStatusOutputError.internalErrorException(InternalErrorException(message: "internal error"))
+                throw AWSCognitoIdentityProvider.InternalErrorException(
+                    message: "internal error"
+                )
             }
         )
         do {
@@ -104,7 +107,9 @@ class DeviceBehaviorRememberDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockRememberDeviceResponse: { _ in
-                throw UpdateDeviceStatusOutputError.invalidParameterException(InvalidParameterException(message: "invalid parameter"))
+                throw AWSCognitoIdentityProvider.InvalidParameterException(
+                    message: "invalid parameter"
+                )
             }
         )
         do {
@@ -136,7 +141,7 @@ class DeviceBehaviorRememberDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockRememberDeviceResponse: { _ in
-                throw UpdateDeviceStatusOutputError.invalidUserPoolConfigurationException(InvalidUserPoolConfigurationException(message: "invalid user pool configuration"))
+                throw AWSCognitoIdentityProvider.InvalidUserPoolConfigurationException()
             }
         )
         do {
@@ -164,7 +169,9 @@ class DeviceBehaviorRememberDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockRememberDeviceResponse: { _ in
-                throw UpdateDeviceStatusOutputError.notAuthorizedException(NotAuthorizedException(message: "not authorized"))
+                throw AWSCognitoIdentityProvider.NotAuthorizedException(
+                    message: "not authorized"
+                )
             }
         )
         do {
@@ -192,7 +199,9 @@ class DeviceBehaviorRememberDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockRememberDeviceResponse: { _ in
-                throw UpdateDeviceStatusOutputError.passwordResetRequiredException(PasswordResetRequiredException(message: "password reset required"))
+                throw AWSCognitoIdentityProvider.PasswordResetRequiredException(
+                    message: "password reset required"
+                )
             }
         )
         do {
@@ -224,7 +233,9 @@ class DeviceBehaviorRememberDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockRememberDeviceResponse: { _ in
-                throw UpdateDeviceStatusOutputError.resourceNotFoundException(ResourceNotFoundException(message: "resource not found"))
+                throw AWSCognitoIdentityProvider.ResourceNotFoundException(
+                    message: "resource not found"
+                )
             }
         )
         do {
@@ -256,7 +267,9 @@ class DeviceBehaviorRememberDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockRememberDeviceResponse: { _ in
-                throw UpdateDeviceStatusOutputError.tooManyRequestsException(TooManyRequestsException(message: "too many requests"))
+                throw AWSCognitoIdentityProvider.TooManyRequestsException(
+                    message: "too many requests"
+                )
             }
         )
         do {
@@ -288,7 +301,9 @@ class DeviceBehaviorRememberDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockRememberDeviceResponse: { _ in
-                throw UpdateDeviceStatusOutputError.userNotConfirmedException(UserNotConfirmedException(message: "user not confirmed"))
+                throw AWSCognitoIdentityProvider.UserNotConfirmedException(
+                    message: "user not confirmed"
+                )
             }
         )
         do {
@@ -320,7 +335,9 @@ class DeviceBehaviorRememberDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockRememberDeviceResponse: { _ in
-                throw UpdateDeviceStatusOutputError.userNotFoundException(UserNotFoundException(message: "user not found"))
+                throw AWSCognitoIdentityProvider.UserNotFoundException(
+                    message: "user not found"
+                )
             }
         )
         do {

@@ -4,30 +4,35 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-import XCTest
+
 import AWSPluginsCore
+import XCTest
 
 @testable import Amplify
-@testable import AmplifyTestCommon
+@testable import DataStoreHostApp
 @testable import AWSDataStorePlugin
 
-class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase, @unchecked Sendable {
 
-    func testCreateMutateDelete() throws {
+    func testCreateMutateDelete() async throws {
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
-        try startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForSync()
 
         let title = "This is a new post I created"
         let date = Temporal.DateTime.now().iso8601String
 
         let newPost = try PostWrapper(
             title: title,
-            content: "Original content from DataStoreEndToEndTests at \(date)")
+            content: "Original content from DataStoreEndToEndTests at \(date)"
+        )
 
         let updatedPost = try PostWrapper(
             id: newPost.idString(),
             title: title,
-            content: "UPDATED CONTENT from DataStoreEndToEndTests at \(date)")
+            content: "UPDATED CONTENT from DataStoreEndToEndTests at \(date)"
+        )
 
         let createReceived = expectation(description: "Create notification received")
         let updateReceived = expectation(description: "Update notification received")
@@ -35,7 +40,10 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
 
         let hubListener = Amplify.Hub.listen(
             to: .dataStore,
-            eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
+            eventName: HubPayload.EventName.DataStore.syncReceived
+        ) { [newPostModel = newPost.model, updatedPostModel = updatedPost.model] payload in
+                let newPost = PostWrapper(model: newPostModel)
+                let updatedPost = PostWrapper(model: updatedPostModel)
                 guard let mutationEvent = payload.data as? MutationEvent
                     else {
                         XCTFail("Can't cast payload as mutation event")
@@ -67,22 +75,22 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
                 }
         }
 
-        guard try HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
+        guard try await HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
             XCTFail("Listener not registered for hub")
             return
         }
 
         plugin.save(newPost.model, modelSchema: Post.schema) { _ in }
 
-        wait(for: [createReceived], timeout: networkTimeout)
+        await fulfillment(of: [createReceived], timeout: networkTimeout)
 
         plugin.save(updatedPost.model, modelSchema: Post.schema) { _ in }
 
-        wait(for: [updateReceived], timeout: networkTimeout)
+        await fulfillment(of: [updateReceived], timeout: networkTimeout)
 
         plugin.delete(updatedPost.model, modelSchema: Post.schema) { _ in }
 
-        wait(for: [deleteReceived], timeout: networkTimeout)
+        await fulfillment(of: [deleteReceived], timeout: networkTimeout)
     }
 
     /// - Given: A post that has been saved
@@ -90,9 +98,9 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
     ///    - attempt to update the existing post with a condition that matches existing data
     /// - Then:
     ///    - the update with condition that matches existing data will be applied and returned.
-    func testCreateThenMutateWithCondition() throws {
+    func testCreateThenMutateWithCondition() async throws {
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
-        try startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForSync()
 
         let title = "This is a new post I created"
         let date = Temporal.DateTime.now().iso8601String
@@ -102,7 +110,8 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
         let newPost = try PostWrapper(
             title: title,
             content: "Original content from DataStoreEndToEndTests at \(date)",
-            createdAt: date)
+            createdAt: date
+        )
 
         let updatedPost = try PostWrapper(
             id: newPost.idString(),
@@ -116,7 +125,10 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
 
         let hubListener = Amplify.Hub.listen(
             to: .dataStore,
-            eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
+            eventName: HubPayload.EventName.DataStore.syncReceived
+        ) { [newPostModel = newPost.model, updatedPostModel = updatedPost.model] payload in
+                let newPost = PostWrapper(model: newPostModel)
+                let updatedPost = PostWrapper(model: updatedPostModel)
                 guard let mutationEvent = payload.data as? MutationEvent
                     else {
                         XCTFail("Can't cast payload as mutation event")
@@ -144,18 +156,18 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
                 }
         }
 
-        guard try HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
+        guard try await HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
             XCTFail("Listener not registered for hub")
             return
         }
 
         plugin.save(newPost.model, modelSchema: Post.schema) { _ in }
 
-        wait(for: [createReceived], timeout: networkTimeout)
+        await fulfillment(of: [createReceived], timeout: networkTimeout)
 
         plugin.save(updatedPost.model, modelSchema: Post.schema, where: post.title == title) { _ in }
 
-        wait(for: [updateReceived], timeout: networkTimeout)
+        await fulfillment(of: [updateReceived], timeout: networkTimeout)
     }
 
     /// Ensure DataStore.stop followed by DataStore.start is successful
@@ -167,9 +179,9 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
     /// - Then:
     ///    - Saving a post should be successful
     ///
-    func testStopStart() throws {
+    func testStopStart() async throws {
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
-        try startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForSync()
         let stopStartSuccess = expectation(description: "stop then start successful")
         plugin.stop { result in
             switch result {
@@ -186,8 +198,8 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
                 XCTFail("\(error)")
             }
         }
-        wait(for: [stopStartSuccess], timeout: networkTimeout)
-        try validateSavePost(plugin: plugin)
+        await fulfillment(of: [stopStartSuccess], timeout: networkTimeout)
+        try await validateSavePost(plugin: plugin)
 
     }
 
@@ -198,7 +210,7 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
     ///   - I call DataStore.query()
     /// - Then:
     ///   - DataStore is automatically started
-    func testQueryImplicitlyStarts() throws {
+    func testQueryImplicitlyStarts() async throws {
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
         let dataStoreStarted = expectation(description: "dataStoreStarted")
         let sink = Amplify
@@ -211,13 +223,13 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
         try startAmplify {
             amplifyStarted.fulfill()
         }
-        wait(for: [amplifyStarted], timeout: 1.0)
+        await fulfillment(of: [amplifyStarted], timeout: 1.0)
 
         // We expect the query to complete, but not to return a value. Thus, we'll ignore the error
         let queryCompleted = expectation(description: "queryCompleted")
         plugin.query(FlutterSerializedModel.self, modelSchema: Post.schema, where: Post.keys.id.eq("123")) { _ in queryCompleted.fulfill() }
 
-        wait(for: [dataStoreStarted, queryCompleted], timeout: networkTimeout)
+        await fulfillment(of: [dataStoreStarted, queryCompleted], timeout: networkTimeout)
         sink.cancel()
     }
 
@@ -230,9 +242,9 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
     /// - Then:
     ///    - Saving a post should be successful
     ///
-    func testClearStart() throws {
+    func testClearStart() async throws {
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
-        try startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForSync()
         let clearStartSuccess = expectation(description: "clear then start successful")
         plugin.clear { result in
             switch result {
@@ -249,21 +261,24 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
                 XCTFail("\(error)")
             }
         }
-        wait(for: [clearStartSuccess], timeout: networkTimeout)
-        try validateSavePost(plugin: plugin)
+        await fulfillment(of: [clearStartSuccess], timeout: networkTimeout)
+        try await validateSavePost(plugin: plugin)
     }
 
     // MARK: - Helpers
-    func validateSavePost(plugin: AWSDataStorePlugin) throws {
+    func validateSavePost(plugin: AWSDataStorePlugin) async throws {
         let date = Temporal.DateTime.now()
         let newPost = try PostWrapper(
             title: "This is a new post I created",
             content: "Original content from DataStoreEndToEndTests at \(date)",
-            createdAt: Temporal.DateTime.now().iso8601String)
+            createdAt: Temporal.DateTime.now().iso8601String
+        )
         let createReceived = expectation(description: "Create notification received")
         let hubListener = Amplify.Hub.listen(
             to: .dataStore,
-            eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
+            eventName: HubPayload.EventName.DataStore.syncReceived
+        ) { [newPostModel = newPost.model] payload in
+                let newPost = PostWrapper(model: newPostModel)
                 guard let mutationEvent = payload.data as? MutationEvent
                     else {
                         XCTFail("Can't cast payload as mutation event")
@@ -284,12 +299,12 @@ class DataStoreEndToEndTests: SyncEngineFlutterIntegrationTestBase {
                 }
         }
 
-        guard try HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
+        guard try await HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
             XCTFail("Listener not registered for hub")
             return
         }
 
         plugin.save(newPost.model, modelSchema: Post.schema) { _ in }
-        wait(for: [createReceived], timeout: networkTimeout)
+        await fulfillment(of: [createReceived], timeout: networkTimeout)
     }
 }

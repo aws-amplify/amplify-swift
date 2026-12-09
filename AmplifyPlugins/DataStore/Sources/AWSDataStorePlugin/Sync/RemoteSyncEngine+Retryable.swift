@@ -16,6 +16,7 @@ extension RemoteSyncEngine {
     }
 
     func scheduleRestartOrTerminate(error: AmplifyError) {
+        Self.log.debug("scheduling restart or terminate on error: \(error)")
         let advice = getRetryAdvice(error: error)
         if advice.shouldRetry {
             scheduleRestart(advice: advice)
@@ -43,9 +44,11 @@ extension RemoteSyncEngine {
             urlErrorOptional = urlError
         }
 
-        let advice = requestRetryablePolicy.retryRequestAdvice(urlError: urlErrorOptional,
-                                                               httpURLResponse: nil,
-                                                               attemptNumber: currentAttemptNumber)
+        let advice = requestRetryablePolicy.retryRequestAdvice(
+            urlError: urlErrorOptional,
+            httpURLResponse: nil,
+            attemptNumber: currentAttemptNumber
+        )
         return advice
     }
 
@@ -53,6 +56,8 @@ extension RemoteSyncEngine {
         log.verbose("\(#function) scheduling retry for restarting remote sync engine")
         remoteSyncTopicPublisher.send(.schedulingRestart)
         resolveReachabilityPublisher()
+        // A replaced notifier keeps itself alive through its timer and would still restart the engine
+        mutationRetryNotifier?.cancel()
         mutationRetryNotifier = MutationRetryNotifier(
             advice: advice,
             networkReachabilityPublisher: networkReachabilityPublisher

@@ -10,11 +10,14 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class DefaultHubPluginCustomChannelTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DefaultHubPluginCustomChannelTests: XCTestCase, @unchecked Sendable {
 
     var plugin: HubCategoryPlugin {
         guard let plugin = try? Amplify.Hub.getPlugin(for: "awsHubPlugin"),
-            plugin.key == "awsHubPlugin" else {
+            plugin.key == "awsHubPlugin"
+        else {
                 fatalError("Could not access AWSHubPlugin")
         }
         return plugin
@@ -51,7 +54,7 @@ class DefaultHubPluginCustomChannelTests: XCTestCase {
 
         plugin.dispatch(to: .custom("CustomChannel1"), payload: HubPayload(eventName: "TEST_EVENT"))
 
-        await waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [eventReceived], timeout: 0.5)
     }
 
     /// Given: A listener to a custom channel
@@ -72,7 +75,7 @@ class DefaultHubPluginCustomChannelTests: XCTestCase {
 
         plugin.dispatch(to: .custom("CustomChannel2"), payload: HubPayload(eventName: "TEST_EVENT"))
 
-        await waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [eventReceived], timeout: 0.5)
     }
 
     /// Given: Multiple listeners to a custom channel
@@ -102,7 +105,7 @@ class DefaultHubPluginCustomChannelTests: XCTestCase {
 
         plugin.dispatch(to: .custom("CustomChannel1"), payload: HubPayload(eventName: "TEST_EVENT"))
 
-        await waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [listener1Invoked, listener2Invoked], timeout: 0.5)
     }
 
 }

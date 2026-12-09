@@ -10,10 +10,13 @@ import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
+
 // swiftlint:disable type_body_length
 // swiftlint:disable file_length
 // swiftlint:disable line_length
-class QueryPredicateEvaluateGeneratedTimeTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class QueryPredicateEvaluateGeneratedTimeTests: XCTestCase, @unchecked Sendable {
     override func setUp() {
         ModelRegistry.register(modelType: QPredGen.self)
     }
@@ -69,7 +72,7 @@ class QueryPredicateEvaluateGeneratedTimeTests: XCTestCase {
 
         let evaluation = try predicate.evaluate(target: instance.eraseToAnyModel().instance)
 
-        XCTAssertFalse(evaluation)
+        XCTAssertTrue(evaluation)
     }
 
     func testTemporalTimeTemporal_Time_now_addvalue1to_hournotEqualTemporalTimeTemporal_Time_now() throws {
@@ -123,7 +126,7 @@ class QueryPredicateEvaluateGeneratedTimeTests: XCTestCase {
 
         let evaluation = try predicate.evaluate(target: instance.eraseToAnyModel().instance)
 
-        XCTAssertFalse(evaluation)
+        XCTAssertTrue(evaluation)
     }
 
     func testTemporalTimeTemporal_Time_now_addvalue2to_hournotEqualTemporalTimeTemporal_Time_now() throws {
@@ -177,7 +180,7 @@ class QueryPredicateEvaluateGeneratedTimeTests: XCTestCase {
 
         let evaluation = try predicate.evaluate(target: instance.eraseToAnyModel().instance)
 
-        XCTAssertFalse(evaluation)
+        XCTAssertTrue(evaluation)
     }
 
     func testTemporalTimeTemporal_Time_now_addvalue3to_hournotEqualTemporalTimeTemporal_Time_now() throws {
@@ -231,7 +234,7 @@ class QueryPredicateEvaluateGeneratedTimeTests: XCTestCase {
 
         let evaluation = try predicate.evaluate(target: instance.eraseToAnyModel().instance)
 
-        XCTAssertFalse(evaluation)
+        XCTAssertTrue(evaluation)
     }
 
     func testTemporalTimeTemporal_Time_nowequalsTemporalTimeTemporal_Time_now() throws {

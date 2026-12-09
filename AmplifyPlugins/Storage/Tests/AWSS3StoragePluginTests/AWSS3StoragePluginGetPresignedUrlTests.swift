@@ -1,18 +1,20 @@
-////
+//
 // Copyright Amazon.com Inc. or its affiliates.
 // All Rights Reserved.
 //
 // SPDX-License-Identifier: Apache-2.0
 //
 
-@testable import AWSS3StoragePlugin
 @testable import AmplifyTestCommon
 @testable import AWSPluginsTestCommon
+@testable import AWSS3StoragePlugin
 
 import Amplify
 import XCTest
 
-final class AWSS3StoragePluginGetPresignedUrlTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+final class AWSS3StoragePluginGetPresignedUrlTests: XCTestCase, @unchecked Sendable {
 
     var systemUnderTest: AWSS3StoragePlugin!
     var storageService: MockAWSS3StorageService!
@@ -32,12 +34,14 @@ final class AWSS3StoragePluginGetPresignedUrlTests: XCTestCase {
         testData = Data(UUID().uuidString.utf8)
         queue = OperationQueue()
         systemUnderTest = AWSS3StoragePlugin()
-        systemUnderTest.configure(storageService: storageService,
-                                  authService: authService,
-                                  defaultAccessLevel: defaultAccessLevel,
-                                  queue: queue)
+        systemUnderTest.configure(
+            storageService: storageService,
+            authService: authService,
+            defaultAccessLevel: defaultAccessLevel,
+            queue: queue
+        )
         let url = try XCTUnwrap(testURL)
-        storageService.getPreSignedURLHandler = { (_, _, _) in
+        storageService.getPreSignedURLHandler = { _, _, _ in
             return url
         }
     }
@@ -57,6 +61,7 @@ final class AWSS3StoragePluginGetPresignedUrlTests: XCTestCase {
     /// - Given: A valid object key
     /// - When: An attempt to generate a pre-signed URL for it is performed
     /// - Then: The underlying auth service and storage services are used to build it
+    @available(*, deprecated)
     func testPluginGetURLAsync() async throws {
         let output = try await systemUnderTest.getURL(key: testKey, options: nil)
         XCTAssertEqual(testURL, output)
@@ -65,19 +70,20 @@ final class AWSS3StoragePluginGetPresignedUrlTests: XCTestCase {
         ])
         let expectedServiceKey = "public/" + testKey
         XCTAssertEqual(storageService.interactions, [
-            "getPreSignedURL(serviceKey:signingOperation:expires:) \(expectedServiceKey) getObject 18000"
+            "getPreSignedURL(serviceKey:signingOperation:metadata:accelerate:expires:) \(expectedServiceKey) getObject nil 18000"
         ])
     }
-    
+
     /// - Given: An empty string as an object key
     /// - When: An attempt to generate a pre-signed URL for it is performed
     /// - Then: A StorageError.validation is thrown
+    @available(*, deprecated)
     func testGetURLOperationValidationError() async throws {
         let options = StorageGetURLRequest.Options(expires: 0)
         do {
             _ = try await systemUnderTest.getURL(key: "", options: options)
             XCTFail("Expecting error")
-        } catch StorageError.validation(let field, let description, let recovery, _){
+        } catch StorageError.validation(let field, let description, let recovery, _) {
             XCTAssertEqual(field, "key")
             XCTAssertEqual(recovery, "Specify a non-empty key.")
             XCTAssertEqual(description, "The `key` is specified but is empty.")
@@ -87,6 +93,7 @@ final class AWSS3StoragePluginGetPresignedUrlTests: XCTestCase {
     /// - Given: An auth service in an invalid state
     /// - When: An attempt to generate a pre-signed URL is performed
     /// - Then: A StorageError.authError is thrown
+    @available(*, deprecated)
     func testGetURLOperationGetIdentityIdError() async throws {
         let authError = AuthError.service(UUID().uuidString, UUID().uuidString, UUID().uuidString)
         authService.getIdentityIdError = authError
@@ -105,10 +112,11 @@ final class AWSS3StoragePluginGetPresignedUrlTests: XCTestCase {
     /// - Given: A newly-configured storage plugin
     /// - When: An attempt to generate a pre-signed URL is performed using a `protected` access level
     /// - Then: A service key with `protected` in its path is passed to the storage service to generate the URL
+    @available(*, deprecated)
     func testGetOperationGetPresignedURL() async throws {
         let testIdentityId = UUID().uuidString
         authService.identityId = testIdentityId
-        let expectedExpires = Int.random(in: 100..<200)
+        let expectedExpires = Int.random(in: 100 ..< 200)
 
         let options = StorageGetURLRequest.Options(accessLevel: .protected, expires: expectedExpires)
         let output = try await systemUnderTest.getURL(key: testKey, options: options)
@@ -120,19 +128,20 @@ final class AWSS3StoragePluginGetPresignedUrlTests: XCTestCase {
 
         let expectedServiceKey = StorageAccessLevel.protected.rawValue + "/" + testIdentityId + "/" + testKey
         XCTAssertEqual(storageService.interactions, [
-            "getPreSignedURL(serviceKey:signingOperation:expires:) \(expectedServiceKey) getObject \(expectedExpires)"
+            "getPreSignedURL(serviceKey:signingOperation:metadata:accelerate:expires:) \(expectedServiceKey) getObject nil \(expectedExpires)"
         ])
     }
 
     /// - Given: An storage service in an invalid state
     /// - When: An attempt to generate a pre-signed URL is performed
     /// - Then: A StorageError.service is thrown
+    @available(*, deprecated)
     func testGetOperationGetPresignedURLFailed() async throws {
         let testIdentityId = UUID().uuidString
         authService.identityId = testIdentityId
 
         let error = StorageError.service(UUID().uuidString, UUID().uuidString)
-        storageService.getPreSignedURLHandler = { (_,_,_) in
+        storageService.getPreSignedURLHandler = { _, _, _ in
             throw error
         }
 
@@ -152,13 +161,14 @@ final class AWSS3StoragePluginGetPresignedUrlTests: XCTestCase {
 
         let expectedServiceKey = StorageAccessLevel.protected.rawValue + "/" + testIdentityId + "/" + testKey
         XCTAssertEqual(storageService.interactions, [
-            "getPreSignedURL(serviceKey:signingOperation:expires:) \(expectedServiceKey) getObject \(expectedExpires)"
+            "getPreSignedURL(serviceKey:signingOperation:metadata:accelerate:expires:) \(expectedServiceKey) getObject nil \(expectedExpires)"
         ])
     }
 
     /// - Given: A newly-configured storage plugin
     /// - When: An attempt to generate a pre-signed URL is performed using a `targetIdentityId` value
     /// - Then: A service key with that includes the given identity in its path is passed to the storage service to generate the URL
+    @available(*, deprecated)
     func testGetOperationGetPresignedURLFromTargetIdentityId() async throws {
         let testIdentityId = UUID().uuidString
         authService.identityId = testIdentityId
@@ -170,10 +180,140 @@ final class AWSS3StoragePluginGetPresignedUrlTests: XCTestCase {
             "getIdentityID()"
         ])
 
-        let expectedExpires = 18000
+        let expectedExpires = 18_000
         let expectedServiceKey = StorageAccessLevel.protected.rawValue + "/" + testIdentityId + "/" + testKey
         XCTAssertEqual(storageService.interactions, [
-            "getPreSignedURL(serviceKey:signingOperation:expires:) \(expectedServiceKey) getObject \(expectedExpires)"
+            "getPreSignedURL(serviceKey:signingOperation:metadata:accelerate:expires:) \(expectedServiceKey) getObject nil \(expectedExpires)"
+        ])
+    }
+
+    /// - Given: A key to a non-existent S3 object
+    /// - When: An attempt to generate a pre-signed URL is performed using the `validateObjectExistence` option
+    /// - Then: The plugin throws an AmplifyStorageError.notFound error
+    @available(*, deprecated)
+    func testGetURLNonExistentKeyWithValidateObjectExistenceOption() async throws {
+        storageService.validateObjectExistenceHandler = { key in
+            throw StorageError.keyNotFound(key, "", "")
+        }
+        let nonExistentKey = UUID().uuidString
+        let options = StorageGetURLRequest.Options(
+            pluginOptions: AWSStorageGetURLOptions(
+                validateObjectExistence: true
+            )
+        )
+        do {
+            let url = try await systemUnderTest.getURL(key: nonExistentKey, options: options)
+            XCTFail("Expecting error but got url: \(url)")
+        } catch StorageError.keyNotFound(let key, _, _, _) {
+            XCTAssertTrue(key.contains(nonExistentKey), "nonExistentKey: \(nonExistentKey), key: \(key)")
+        }
+    }
+
+    /// - Given: A key to a non-existent S3 object
+    /// - When: An attempt to generate a pre-signed URL is performed without using the `validateObjectExistence` option
+    /// - Then: The plugin returns without an error
+    @available(*, deprecated)
+    func testGetURLNonExistentKeyWithoutValidateObjectExistenceOption() async throws {
+        storageService.validateObjectExistenceHandler = { key in
+            throw StorageError.keyNotFound(key, "", "")
+        }
+        let nonExistentKey = UUID().uuidString
+        let options = StorageGetURLRequest.Options(
+            pluginOptions: AWSStorageGetURLOptions(
+                validateObjectExistence: false
+            )
+        )
+        _ = try await systemUnderTest.getURL(key: nonExistentKey, options: options)
+    }
+
+    // MARK: - PUT URL Generation Tests (path-based API)
+
+    /// - Given: A valid storage path and PUT method specified in pluginOptions
+    /// - When: An attempt to generate a pre-signed URL is performed via the path-based API
+    /// - Then: The storage service is called with putObject signing operation
+    func testGetURLWithPutMethodUsesPutObjectSigning() async throws {
+        let path = StringStoragePath.fromString("public/\(testKey!)")
+        let options = StorageGetURLRequest.Options(
+            pluginOptions: AWSStorageGetURLOptions(
+                method: .put
+            )
+        )
+        let output = try await systemUnderTest.getURL(path: path, options: options)
+        XCTAssertEqual(testURL, output)
+
+        let expectedServiceKey = "public/" + testKey
+        XCTAssertEqual(storageService.interactions, [
+            "getPreSignedURL(serviceKey:signingOperation:metadata:accelerate:expires:) \(expectedServiceKey) putObject nil 18000"
+        ])
+    }
+
+    /// - Given: A valid storage path with PUT method and validateObjectExistence set to true
+    /// - When: An attempt to generate a pre-signed URL is performed via the path-based API
+    /// - Then: The storage service skips the existence check and generates the URL with putObject signing
+    func testGetURLWithPutMethodSkipsObjectExistenceValidation() async throws {
+        var validateObjectExistenceCalled = false
+        storageService.validateObjectExistenceHandler = { _ in
+            validateObjectExistenceCalled = true
+        }
+
+        let path = StringStoragePath.fromString("public/\(testKey!)")
+        let options = StorageGetURLRequest.Options(
+            pluginOptions: AWSStorageGetURLOptions(
+                validateObjectExistence: true,
+                method: .put
+            )
+        )
+        let output = try await systemUnderTest.getURL(path: path, options: options)
+        XCTAssertEqual(testURL, output)
+        XCTAssertFalse(validateObjectExistenceCalled, "validateObjectExistence should not be called for PUT method")
+
+        let expectedServiceKey = "public/" + testKey
+        XCTAssertEqual(storageService.interactions, [
+            "getPreSignedURL(serviceKey:signingOperation:metadata:accelerate:expires:) \(expectedServiceKey) putObject nil 18000"
+        ])
+    }
+
+    /// - Given: A valid storage path with GET method and validateObjectExistence set to true
+    /// - When: An attempt to generate a pre-signed URL is performed via the path-based API
+    /// - Then: The storage service validates object existence before generating the URL with getObject signing
+    func testGetURLWithGetMethodPerformsObjectExistenceValidation() async throws {
+        var validateObjectExistenceCalled = false
+        storageService.validateObjectExistenceHandler = { _ in
+            validateObjectExistenceCalled = true
+        }
+
+        let path = StringStoragePath.fromString("public/\(testKey!)")
+        let options = StorageGetURLRequest.Options(
+            pluginOptions: AWSStorageGetURLOptions(
+                validateObjectExistence: true,
+                method: .get
+            )
+        )
+        let output = try await systemUnderTest.getURL(path: path, options: options)
+        XCTAssertEqual(testURL, output)
+        XCTAssertTrue(validateObjectExistenceCalled, "validateObjectExistence should be called for GET method")
+
+        let expectedServiceKey = "public/" + testKey
+        XCTAssertTrue(storageService.interactions.contains(
+            "validateObjectExistence(serviceKey:) \(expectedServiceKey)"
+        ))
+        XCTAssertTrue(storageService.interactions.contains(
+            "getPreSignedURL(serviceKey:signingOperation:metadata:accelerate:expires:) \(expectedServiceKey) getObject nil 18000"
+        ))
+    }
+
+    /// - Given: A valid storage path with no pluginOptions
+    /// - When: An attempt to generate a pre-signed URL is performed via the path-based API
+    /// - Then: The storage service is called with getObject signing operation (default behavior)
+    func testGetURLWithNoPluginOptionsUsesGetObjectSigning() async throws {
+        let path = StringStoragePath.fromString("public/\(testKey!)")
+        let options = StorageGetURLRequest.Options()
+        let output = try await systemUnderTest.getURL(path: path, options: options)
+        XCTAssertEqual(testURL, output)
+
+        let expectedServiceKey = "public/" + testKey
+        XCTAssertEqual(storageService.interactions, [
+            "getPreSignedURL(serviceKey:signingOperation:metadata:accelerate:expires:) \(expectedServiceKey) getObject nil 18000"
         ])
     }
 }

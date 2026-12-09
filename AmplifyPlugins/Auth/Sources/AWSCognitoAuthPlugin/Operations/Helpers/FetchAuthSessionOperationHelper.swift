@@ -5,19 +5,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import Amplify
+import AWSPluginsCore
+import Foundation
+import InternalAWSCognitoAuth
 
-class FetchAuthSessionOperationHelper: DefaultLogger {
-
-
+/// - Note: `final` and `@unchecked Sendable`: the helper is used from detached auth tasks and its
+///   state is confined to a single fetch.
+final class FetchAuthSessionOperationHelper: @unchecked Sendable {
 
     typealias FetchAuthSessionCompletion = (Result<AuthSession, AuthError>) -> Void
+    var environment: Environment?
 
-    func fetch(_ authStateMachine: AuthStateMachine,
-               forceRefresh: Bool = false) async throws -> AuthSession {
+    func fetch(
+        _ authStateMachine: AuthStateMachine,
+        forceRefresh: Bool = false
+    ) async throws -> AWSAuthCognitoSession {
         let state = await authStateMachine.currentState
-        guard case .configured(_, let authorizationState) = state  else {
+        guard case .configured(_, let authorizationState, _) = state  else {
             let message = "Auth state machine not in configured state: \(state)"
             let error = AuthError.invalidState(message, "", nil)
             throw error
@@ -38,18 +44,21 @@ class FetchAuthSessionOperationHelper: DefaultLogger {
             return try await refreshIfRequired(
                 existingCredentials: credentials,
                 authStateMachine: authStateMachine,
-                forceRefresh: forceRefresh)
+                forceRefresh: forceRefresh
+            )
 
         case .error(let error):
-            if case .sessionExpired = error {
+            if case .sessionExpired(let error) = error {
                 log.verbose("Session is expired")
-                let session = AuthCognitoSignedInSessionHelper.makeExpiredSignedInSession()
+                let session = AuthCognitoSignedInSessionHelper.makeExpiredSignedInSession(
+                    underlyingError: error)
                 return session
             } else if case .sessionError(_, let credentials) = error {
                 return try await refreshIfRequired(
                     existingCredentials: credentials,
                     authStateMachine: authStateMachine,
-                    forceRefresh: forceRefresh)
+                    forceRefresh: forceRefresh
+                )
             } else {
                 log.verbose("Session is in error state \(error)")
                 let event = AuthorizationEvent(eventType: .fetchUnAuthSession)
@@ -65,33 +74,31 @@ class FetchAuthSessionOperationHelper: DefaultLogger {
     func refreshIfRequired(
         existingCredentials credentials: AmplifyCredentials,
         authStateMachine: AuthStateMachine,
-        forceRefresh: Bool) async throws -> AuthSession {
+        forceRefresh: Bool
+    ) async throws -> AWSAuthCognitoSession {
 
-            var event: AuthorizationEvent
             if forceRefresh || !credentials.areValid() {
-                if case .identityPoolWithFederation(
-                    let federatedToken,
-                    let identityId,
-                    _
-                ) = credentials {
-                    event = AuthorizationEvent(
-                        eventType: .startFederationToIdentityPool(federatedToken, identityId)
-                    )
-                } else {
-                    event = AuthorizationEvent(eventType: .refreshSession(forceRefresh))
+                let event = switch credentials {
+                case .identityPoolWithFederation(let federatedToken, let identityId, _):
+                    AuthorizationEvent(eventType: .startFederationToIdentityPool(federatedToken, identityId))
+                case .noCredentials:
+                    AuthorizationEvent(eventType: .fetchUnAuthSession)
+                case .userPoolOnly, .identityPoolOnly, .userPoolAndIdentityPool:
+                    AuthorizationEvent(eventType: .refreshSession(forceRefresh))
                 }
                 await authStateMachine.send(event)
                 return try await listenForSession(authStateMachine: authStateMachine)
+            } else {
+                return credentials.cognitoSession
             }
-            return credentials.cognitoSession
         }
 
-    func listenForSession(authStateMachine: AuthStateMachine) async throws -> AuthSession {
+    func listenForSession(authStateMachine: AuthStateMachine) async throws -> AWSAuthCognitoSession {
 
         let stateSequences = await authStateMachine.listen()
         log.verbose("Waiting for session to establish")
         for await state in stateSequences {
-            guard case .configured(let authenticationState, let authorizationState) = state  else {
+            guard case .configured(let authenticationState, let authorizationState, _) = state  else {
                 let message = "Auth state machine not in configured state: \(state)"
                 let error = AuthError.invalidState(message, "", nil)
                 throw error
@@ -101,79 +108,105 @@ class FetchAuthSessionOperationHelper: DefaultLogger {
             case .sessionEstablished(let credentials):
                 return credentials.cognitoSession
             case .error(let authorizationError):
-                return try sessionResultWithError(
+                return try await sessionResultWithError(
                     authorizationError,
-                    authenticationState: authenticationState)
+                    authenticationState: authenticationState
+                )
             default: continue
             }
         }
-        throw AuthError.invalidState("Could not fetch session due to internal error",
-                                     "Auth plugin is in an invalid state")
+        throw AuthError.invalidState(
+            "Could not fetch session due to internal error",
+            "Auth plugin is in an invalid state"
+        )
     }
 
-    func sessionResultWithError(_ error: AuthorizationError,
-                                authenticationState: AuthenticationState)
-    throws -> AuthSession {
-        log.verbose("Received error - \(error)")
+    func sessionResultWithError(
+        _ error: AuthorizationError,
+        authenticationState: AuthenticationState
+    ) async throws -> AWSAuthCognitoSession {
+        log.verbose("Received fetch auth session error - \(error)")
 
         var isSignedIn = false
+        var authError: AuthError = error.authError
+
         if case .signedIn = authenticationState {
             isSignedIn = true
         }
+
         switch error {
         case .sessionError(let fetchError, let credentials):
-            return try sessionResultWithFetchError(fetchError,
-                                                   authenticationState: authenticationState,
-                                                   existingCredentials: credentials)
-        case .sessionExpired:
-            let session = AuthCognitoSignedInSessionHelper.makeExpiredSignedInSession()
+            if (fetchError == .notAuthorized || fetchError == .noCredentialsToRefresh) && !isSignedIn {
+                return AuthCognitoSignedOutSessionHelper.makeSessionWithNoGuestAccess()
+            } else if case .noIdentityPool = fetchError {
+                // A missing identity pool must not fail the user-pool token result.
+                return credentials.cognitoSession
+            } else {
+                authError = fetchError.authError
+            }
+        case .sessionExpired(let error):
+            await setRefreshTokenExpiredInSignedInData()
+            let session = AuthCognitoSignedInSessionHelper.makeExpiredSignedInSession(
+                underlyingError: error)
+
             return session
         default:
-            let message = "Unknown error occurred"
-            let error = AuthError.unknown(message)
-            let session = AWSAuthCognitoSession(isSignedIn: isSignedIn,
-                                                identityIdResult: .failure(error),
-                                                awsCredentialsResult: .failure(error),
-                                                cognitoTokensResult: .failure(error))
-            return session
-        }
-    }
-
-    func sessionResultWithFetchError(_ error: FetchSessionError,
-                                     authenticationState: AuthenticationState,
-                                     existingCredentials: AmplifyCredentials)
-    throws -> AuthSession {
-
-        var isSignedIn = false
-        if case .signedIn = authenticationState {
-            isSignedIn = true
+            break
         }
 
-        switch error {
-
-        case .notAuthorized, .noCredentialsToRefresh:
-            if !isSignedIn {
-                return AuthCognitoSignedOutSessionHelper.makeSessionWithNoGuestAccess()
-            }
-
-        case .service(let error):
-            if let authError = (error as? AuthErrorConvertible)?.authError {
-                let session = AWSAuthCognitoSession(isSignedIn: isSignedIn,
-                                                    identityIdResult: .failure(authError),
-                                                    awsCredentialsResult: .failure(authError),
-                                                    cognitoTokensResult: .failure(authError))
-                return session
-            }
-        default: break
-
-        }
-        let message = "Unknown error occurred"
-        let error = AuthError.unknown(message)
-        let session = AWSAuthCognitoSession(isSignedIn: isSignedIn,
-                                            identityIdResult: .failure(error),
-                                            awsCredentialsResult: .failure(error),
-                                            cognitoTokensResult: .failure(error))
+        let session = AWSAuthCognitoSession(
+            isSignedIn: isSignedIn,
+            identityIdResult: .failure(authError),
+            awsCredentialsResult: .failure(authError),
+            cognitoTokensResult: .failure(authError)
+        )
         return session
     }
 
+    func setRefreshTokenExpiredInSignedInData() async {
+        let credentialStoreClient = (environment as? AuthEnvironment)?.credentialsClient
+        do {
+            let data = try await credentialStoreClient?.fetchData(
+                type: .amplifyCredentials
+            )
+            guard case .amplifyCredentials(var credentials) = data else {
+                return
+            }
+
+            // Update SignedInData based on credential type
+            switch credentials {
+            case .userPoolOnly(var signedInData):
+                signedInData.isRefreshTokenExpired = true
+                credentials = .userPoolOnly(signedInData: signedInData)
+
+            case .userPoolAndIdentityPool(var signedInData, let identityId, let awsCredentials):
+                signedInData.isRefreshTokenExpired = true
+                credentials = .userPoolAndIdentityPool(
+                    signedInData: signedInData,
+                    identityID: identityId,
+                    credentials: awsCredentials
+                )
+
+            case .identityPoolOnly, .identityPoolWithFederation, .noCredentials:
+                return
+            }
+
+            try await credentialStoreClient?.storeData(data: .amplifyCredentials(credentials))
+        } catch EngineCredentialStoreError.itemNotFound {
+            let logger = (environment as? LoggerProvider)?.logger
+            logger?.info("No existing credentials found.")
+        } catch {
+            let logger = (environment as? LoggerProvider)?.logger
+            logger?.error("Unable to update credentials with error: \(error)")
+        }
+    }
+}
+
+extension FetchAuthSessionOperationHelper {
+    /// Routed through `environment` when it is set. `AWSAuthTaskHelper`'s helper has no environment,
+    /// so its lines go through the global router.
+    var log: EngineLogger {
+        let scope = EngineLogScope.category("FetchAuthSessionOperationHelper")
+        return (environment as? LoggerProvider)?.logger.scoped(scope) ?? EngineLog.logger(scope)
+    }
 }

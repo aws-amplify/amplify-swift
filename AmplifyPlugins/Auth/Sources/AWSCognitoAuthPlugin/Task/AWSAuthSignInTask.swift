@@ -4,11 +4,14 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-import Foundation
+
 import Amplify
 import AWSPluginsCore
+import Foundation
+import InternalAWSCognitoAuth
 
-class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
+/// - Note: `final` and `@unchecked Sendable`: the task is constructed, run once, and discarded.
+final class AWSAuthSignInTask: AuthSignInTask, DefaultLogger, @unchecked Sendable {
 
     private let request: AuthSignInRequest
     private let authStateMachine: AuthStateMachine
@@ -19,9 +22,11 @@ class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
         HubPayload.EventName.Auth.signInAPI
     }
 
-    init(_ request: AuthSignInRequest,
-         authStateMachine: AuthStateMachine,
-         configuration: AuthConfiguration) {
+    init(
+        _ request: AuthSignInRequest,
+        authStateMachine: AuthStateMachine,
+        configuration: AuthConfiguration
+    ) {
         self.request = request
         self.authStateMachine = authStateMachine
         self.taskHelper = AWSAuthTaskHelper(authStateMachine: authStateMachine)
@@ -29,14 +34,14 @@ class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
     }
 
     func execute() async throws -> AuthSignInResult {
-        log.verbose("Starting execution")
         await taskHelper.didStateMachineConfigured()
-        //Check if we have a user pool configuration
+        // Check if we have a user pool configuration
         guard let userPoolConfiguration = authConfiguration.getUserPoolConfiguration() else {
             let message = AuthPluginErrorConstants.configurationError
             let authError = AuthError.configuration(
                 "Could not find user pool configuration",
-                message)
+                message
+            )
             throw authError
         }
 
@@ -45,7 +50,7 @@ class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
         let authflowType = authFlowType(userPoolConfiguration: userPoolConfiguration)
         do {
             log.verbose("Signing with \(authflowType)")
-           let result = try await doSignIn(authflowType: authflowType)
+            let result = try await doSignIn(authflowType: authflowType)
             log.verbose("Received result")
             return result
         } catch {
@@ -59,7 +64,7 @@ class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
         let stateSequences = await authStateMachine.listen()
         log.verbose("Validating current state")
         for await state in stateSequences {
-            guard case .configured(let authenticationState, _) = state else {
+            guard case .configured(let authenticationState, _, _) = state else {
                 continue
             }
 
@@ -67,7 +72,8 @@ class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
             case .signedIn:
                 let error = AuthError.invalidState(
                     "There is already a user in signedIn state. SignOut the user first before calling signIn",
-                    AuthPluginErrorConstants.invalidStateError, nil)
+                    AuthPluginErrorConstants.invalidStateError, nil
+                )
                 throw error
             case .signingIn:
                 log.verbose("Cancelling existing signIn flow")
@@ -80,13 +86,16 @@ class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
     }
 
     private func doSignIn(authflowType: AuthFlowType) async throws -> AuthSignInResult {
+        // Listen before sending, so the loop sees every state the event leads to. Listening after the
+        // send started from whatever state the machine had reached by then, which depended on how fast
+        // the first sign-in action ran.
         let stateSequences = await authStateMachine.listen()
         log.verbose("Sending signIn event")
         await sendSignInEvent(authflowType: authflowType)
+
         log.verbose("Waiting for signin to complete")
         for await state in stateSequences {
-            guard case .configured(let authNState,
-                                   let authZState) = state else { continue }
+            guard case .configured(let authNState, let authZState, _) = state else { continue }
 
             switch authNState {
 
@@ -95,12 +104,10 @@ class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
                     return AuthSignInResult(nextStep: .done)
                 } else if case .error(let error) = authZState {
                     log.verbose("Authorization reached an error state \(error)")
-                    let error = AuthError.unknown("Sign in reached an error state", error)
-                    throw error
+                    throw error.authError
                 }
             case .error(let error):
                 throw error.authError
-
             case .signingIn(let signInState):
                 guard let result = try UserPoolSignInHelper.checkNextStep(signInState) else {
                     continue
@@ -123,7 +130,7 @@ class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
         let stateSequences = await authStateMachine.listen()
         log.verbose("Wait for signIn to cancel")
         for await state in stateSequences {
-            guard case .configured(let authenticationState, _) = state else {
+            guard case .configured(let authenticationState, _, _) = state else {
                 continue
             }
             switch authenticationState {
@@ -135,11 +142,16 @@ class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
     }
 
     private func sendSignInEvent(authflowType: AuthFlowType) async {
+        var presentationAnchor: AuthUIPresentationAnchor? = nil
+    #if os(iOS) || os(macOS) || os(visionOS)
+        presentationAnchor = request.options.presentationAnchorForWebAuthn
+    #endif
         let signInData = SignInEventData(
             username: request.username,
             password: request.password,
             clientMetadata: clientMetadata(),
-            signInMethod: .apiBased(authflowType)
+            signInMethod: .apiBased(EngineAuthFlowType(authflowType)),
+            presentationAnchor: presentationAnchor
         )
         let event = AuthenticationEvent.init(eventType: .signInRequested(signInData))
         await authStateMachine.send(event)
@@ -150,7 +162,7 @@ class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
         if let flowType = (request.options.pluginOptions as? AWSAuthSignInOptions)?.authFlowType {
             return flowType
         }
-        return userPoolConfiguration.authFlowType
+        return AuthFlowType(userPoolConfiguration.authFlowType)
     }
 
     private func clientMetadata() -> [String: String] {
@@ -159,10 +171,16 @@ class AWSAuthSignInTask: AuthSignInTask, DefaultLogger {
 
         // Since InitiateAuth API explicitly doesn't accept validationData,
         // we can pass this data to the Lambda function by using the ClientMetadata parameter
-        var clientMetadata = pluginOptions?.metadata ?? [:]
-        for (key, value) in pluginOptions?.validationData ?? [:] {
-            clientMetadata[key] = value
-        }
+
+        let clientMetadata = (pluginOptions?.metadata ?? [:]).merging(
+            // we're adding `validationData` to the `clientMetadata` here
+            // to prevent breaking behavioral changes.
+            // in vNext, the `validationData` property will be removed
+            // and we'll use only the `metadata` property.
+            pluginOptions?.legacyValidationData ?? [:],
+            uniquingKeysWith: { _, new in new }
+        )
+
         return clientMetadata
     }
 }

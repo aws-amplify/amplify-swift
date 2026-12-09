@@ -11,9 +11,11 @@ import XCTest
 
 /// Uses internal methods of the Amplify configuration system to ensure we are throwing expected errors in exceptional
 /// circumstances
-class AmplifyConfigurationInitializationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AmplifyConfigurationInitializationTests: XCTestCase, @unchecked Sendable {
 
-    static var tempDir: URL = {
+    static let tempDir: URL = {
         let fileManager = FileManager.default
         let tempDir = fileManager.temporaryDirectory.appendingPathComponent("ConfigurationInternalsTests")
         return tempDir
@@ -97,7 +99,7 @@ class AmplifyConfigurationInitializationTests: XCTestCase {
             .appendingPathComponent("amplifyconfiguration.json")
 
         let poorlyFormedJSON = #"{"foo"}"#
-        let configData = poorlyFormedJSON.data(using: .utf8)!
+        let configData = Data(poorlyFormedJSON.utf8)
         try configData.write(to: configFilePath)
 
         XCTAssertThrowsError(try AmplifyConfiguration(configurationFile: configFilePath)) { error in
@@ -117,7 +119,7 @@ class AmplifyConfigurationInitializationTests: XCTestCase {
             .appendingPathComponent("amplifyconfiguration.json")
 
         let poorlyFormedJSON = #"{"foo": true}"#
-        let configData = poorlyFormedJSON.data(using: .utf8)!
+        let configData = Data(poorlyFormedJSON.utf8)
         try configData.write(to: configFilePath)
 
         let amplifyConfig = try AmplifyConfiguration(configurationFile: configFilePath)
@@ -142,6 +144,8 @@ class AmplifyConfigurationInitializationTests: XCTestCase {
                 XCTAssertNil(amplifyConfig.logging)
             case .predictions:
                 XCTAssertNil(amplifyConfig.predictions)
+            case .pushNotifications:
+                XCTAssertNil(amplifyConfig.notifications)
             case .storage:
                 XCTAssertNil(amplifyConfig.storage)
             }
@@ -165,23 +169,27 @@ class AmplifyConfigurationInitializationTests: XCTestCase {
         let config = AmplifyConfiguration(analytics: analyticsConfiguration)
         try Amplify.configure(config)
 
-        await waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [notificationReceived], timeout: 1.0)
     }
 
     // MARK: - Utilities
 
     /// Creates the directory used as the container for the test bundle; each test will need this.
     static func makeTempDir() throws {
-        try FileManager.default.createDirectory(at: tempDir,
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: tempDir,
+            withIntermediateDirectories: true
+        )
     }
 
     /// Creates a Bundle object from the container directory
     static func makeTestBundle(withConfigFileName: Data? = nil) throws -> Bundle {
         let customBundleDir = tempDir.appendingPathComponent("TestBundle.bundle")
 
-        try FileManager.default.createDirectory(at: customBundleDir,
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: customBundleDir,
+            withIntermediateDirectories: true
+        )
 
         guard let testBundle = Bundle(path: customBundleDir.path) else {
             throw "Could not create test bundle at \(customBundleDir.path)"

@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
+import XCTest
 
 // These tests must be run with ThreadSanitizer enabled
-class AtomicValueTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AtomicValueTests: XCTestCase, @unchecked Sendable {
 
     func testPerformance() {
         let atomicInt = AtomicValue(initialValue: 0)
@@ -70,7 +72,7 @@ class AtomicValueTests: XCTestCase {
         }
     }
 
-    func testWithNullable() {
+    func testWithNullable() async {
         let deinitialized = expectation(description: "deinitialized")
         let atomicNotifier = AtomicValue<InvocationCounter?>(
             initialValue: InvocationCounter(fulfillingOnDeinit: deinitialized)
@@ -83,7 +85,7 @@ class AtomicValueTests: XCTestCase {
             }
         }
 
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [deinitialized], timeout: 1)
     }
 }
 

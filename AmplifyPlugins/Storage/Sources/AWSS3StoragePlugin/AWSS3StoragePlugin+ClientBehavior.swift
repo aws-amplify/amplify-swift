@@ -7,16 +7,18 @@
 
 import Foundation
 
-import AWSS3
 import Amplify
 import AWSPluginsCore
+import AWSS3
 
-extension AWSS3StoragePlugin {
+public extension AWSS3StoragePlugin {
 
     /// Retrieve the escape hatch to perform low level operations on S3.
     ///
     /// - Returns: S3 client
-    public func getEscapeHatch() -> S3Client {
-        return storageService.getEscapeHatch()
+    ///
+    /// - Tag: AWSS3StoragePlugin.getEscapeHatch
+    func getEscapeHatch() -> S3Client {
+        return defaultStorageService.getEscapeHatch()
     }
 }

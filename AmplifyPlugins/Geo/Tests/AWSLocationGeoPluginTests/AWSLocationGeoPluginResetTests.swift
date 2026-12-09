@@ -5,12 +5,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-@testable import AWSLocationGeoPlugin
+import Amplify
 import XCTest
+@testable import AWSLocationGeoPlugin
 
-class AWSLocationGeoPluginResetTests: AWSLocationGeoPluginTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSLocationGeoPluginResetTests: AWSLocationGeoPluginTestBase, @unchecked Sendable {
     func testReset() async {
-        geoPlugin.reset()
+        let resettable = geoPlugin as Resettable
+        await resettable.reset()
         XCTAssertNil(geoPlugin.locationService)
         XCTAssertNil(geoPlugin.authService)
         XCTAssertNil(geoPlugin.pluginConfig)

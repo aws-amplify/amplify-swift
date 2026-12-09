@@ -12,7 +12,9 @@ import AWSPluginsCore
 @testable import Amplify
 @testable import AWSDataStorePlugin
 
-class DataStoreHubEventTests: HubEventsIntegrationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreHubEventTests: HubEventsIntegrationTestBase, @unchecked Sendable {
 
     struct TestModelRegistration: AmplifyModelRegistration {
         func registerModels(registry: ModelRegistry.Type) {
@@ -25,7 +27,7 @@ class DataStoreHubEventTests: HubEventsIntegrationTestBase {
 
     /// - Given:
     ///    - registered two models from `TestModelRegistration`
-    ///    - no pending MutationEvents in MutationEvent database
+    ///    - no pending MutationEvents in MutationEvent database by clearing the local datastore
     /// - When:
     ///    - DataStore's remote sync engine is initialized
     /// - Then:
@@ -37,12 +39,21 @@ class DataStoreHubEventTests: HubEventsIntegrationTestBase {
     ///      {modelName: "Some Model name", isFullSync: true/false, isDeltaSync: false/true, createCount: #, updateCount: #, deleteCount: #}
     ///    - syncQueriesReady received, payload should be nil
     func testDataStoreConfiguredDispatchesHubEvents() async throws {
-        Amplify.Logging.logLevel = .verbose
+        try configureAmplify(withModels: TestModelRegistration())
+        try await Amplify.DataStore.clear()
+        await Amplify.reset()
+        try await Task.sleep(seconds: 1)
+
         let networkStatusReceived = expectation(description: "networkStatus received")
+        networkStatusReceived.assertForOverFulfill = false
         var networkStatusActive = false
+        // Each of these is dispatched again if the sync engine restarts.
         let subscriptionsEstablishedReceived = expectation(description: "subscriptionsEstablished received")
+        subscriptionsEstablishedReceived.assertForOverFulfill = false
         let syncQueriesStartedReceived = expectation(description: "syncQueriesStarted received")
+        syncQueriesStartedReceived.assertForOverFulfill = false
         let outboxStatusReceived = expectation(description: "outboxStatus received")
+        outboxStatusReceived.assertForOverFulfill = false
 
         let hubListener = Amplify.Hub.publisher(for: .dataStore).sink { payload in
             if payload.eventName == HubPayload.EventName.DataStore.networkStatus {
@@ -82,7 +93,13 @@ class DataStoreHubEventTests: HubEventsIntegrationTestBase {
 
         await startAmplify(withModels: TestModelRegistration())
 
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(of: [
+            networkStatusReceived,
+            subscriptionsEstablishedReceived,
+            syncQueriesStartedReceived,
+            outboxStatusReceived
+        ], timeout: networkTimeout)
+
         hubListener.cancel()
     }
 
@@ -101,6 +118,8 @@ class DataStoreHubEventTests: HubEventsIntegrationTestBase {
         let post = Post(title: "title", content: "content", createdAt: .now())
 
         let outboxMutationEnqueuedReceived = expectation(description: "outboxMutationEnqueued received")
+        // A sync engine restart enqueues the pending mutation again.
+        outboxMutationEnqueuedReceived.assertForOverFulfill = false
         let outboxMutationProcessedReceived = expectation(description: "outboxMutationProcessed received")
 
         let hubListener = Amplify.Hub.publisher(for: .dataStore).sink { payload in
@@ -134,14 +153,23 @@ class DataStoreHubEventTests: HubEventsIntegrationTestBase {
         await startAmplify(withModels: TestModelRegistration())
         _ = try await Amplify.DataStore.save(post)
 
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(of: [outboxMutationEnqueuedReceived, outboxMutationProcessedReceived], timeout: networkTimeout)
         hubListener.cancel()
     }
 
+    /// - Given:
+    ///    - registered two models from `TestModelRegistration`
+    /// - When:
+    ///    - DataStore's remote sync engine runs its initial sync
+    /// - Then:
+    ///    - modelSynced received for `Post` and `Comment`, both full syncs
+    ///    - syncQueriesReady received
     func testModelSyncedAndSyncQueriesReady() async throws {
-        let modelSyncedReceived = expectation(description: "outboxMutationEnqueued received")
+        let modelSyncedReceived = expectation(description: "modelSynced received")
         modelSyncedReceived.assertForOverFulfill = false
-        let syncQueriesReadyReceived = expectation(description: "outboxMutationProcessed received")
+        let syncQueriesReadyReceived = expectation(description: "syncQueriesReady received")
+        // Every initial sync dispatches syncQueriesReady, including after a sync engine restart.
+        syncQueriesReadyReceived.assertForOverFulfill = false
 
         let expectedSyncedModelNames = ["Post", "Comment"]
         var modelSyncedEvents = [ModelSyncedEvent]()
@@ -159,7 +187,8 @@ class DataStoreHubEventTests: HubEventsIntegrationTestBase {
 
                 if modelSyncedEvents.count == 2 {
                     guard let postModelSyncedEvent = modelSyncedEvents.first(where: { $0.modelName == "Post" }),
-                            let commentModelSyncedEvent = modelSyncedEvents.first(where: { $0.modelName == "Comment" }) else {
+                            let commentModelSyncedEvent = modelSyncedEvents.first(where: { $0.modelName == "Comment" })
+                    else {
                         XCTFail("Could not get modelSyncedEvent for Post and Comment")
                         return
                     }
@@ -179,7 +208,7 @@ class DataStoreHubEventTests: HubEventsIntegrationTestBase {
 
         await startAmplify(withModels: TestModelRegistration())
 
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(of: [modelSyncedReceived, syncQueriesReadyReceived], timeout: networkTimeout)
         hubListener.cancel()
     }
 }

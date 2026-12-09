@@ -6,10 +6,12 @@
 //
 
 import Amplify
-@testable import AWSLocationGeoPlugin
 import XCTest
+@testable import AWSLocationGeoPlugin
 
-class AWSLocationGeoPluginConfigureTests: AWSLocationGeoPluginTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSLocationGeoPluginConfigureTests: AWSLocationGeoPluginTestBase, @unchecked Sendable {
     // MARK: - Plugin Key test
 
     func testPluginKey() {
@@ -19,11 +21,27 @@ class AWSLocationGeoPluginConfigureTests: AWSLocationGeoPluginTestBase {
 
     // MARK: - Configuration tests
 
-    func testConfigureSuccess() {
-        geoPlugin.reset()
+    func testConfigureSuccess() async {
+        let resettable = geoPlugin as Resettable
+        await resettable.reset()
 
         do {
             try geoPlugin.configure(using: GeoPluginTestConfig.geoPluginConfigJSON)
+
+            XCTAssertNotNil(geoPlugin.locationService)
+            XCTAssertNotNil(geoPlugin.authService)
+            XCTAssertNotNil(geoPlugin.pluginConfig)
+        } catch {
+            XCTFail("Failed to configure geo plugin with error: \(error)")
+        }
+    }
+
+    func testConfigureAmplifyOutputsSuccess() async {
+        let resettable = geoPlugin as Resettable
+        await resettable.reset()
+
+        do {
+            try geoPlugin.configure(using: GeoPluginTestConfig.geoPluginConfigAmplifyOutputs)
 
             XCTAssertNotNil(geoPlugin.locationService)
             XCTAssertNotNil(geoPlugin.authService)
@@ -40,7 +58,8 @@ class AWSLocationGeoPluginConfigureTests: AWSLocationGeoPluginTestBase {
             XCTFail("Geo configuration should not succeed.")
         } catch {
             guard let pluginError = error as? PluginError,
-                case .pluginConfigurationError = pluginError else {
+                case .pluginConfigurationError = pluginError
+            else {
                     XCTFail("Should throw invalidConfiguration exception. But received \(error) ")
                     return
             }

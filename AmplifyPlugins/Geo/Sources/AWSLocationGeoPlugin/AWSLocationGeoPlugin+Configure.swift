@@ -5,14 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Amplify
-import AWSPluginsCore
 import Foundation
-
-import AWSLocation
+import Amplify
 import AWSClientRuntime
+import AWSLocation
+import AWSPluginsCore
+@_spi(PluginHTTPClientEngine) import InternalAmplifyCredentials
 
-extension AWSLocationGeoPlugin {
+public extension AWSLocationGeoPlugin {
     /// Configures AWSLocationPlugin with the specified configuration.
     ///
     /// This method will be invoked as part of the Amplify configuration flow.
@@ -20,26 +20,41 @@ extension AWSLocationGeoPlugin {
     /// - Parameter configuration: The configuration specified for this plugin.
     /// - Throws:
     ///   - PluginError.pluginConfigurationError: If one of the configuration values is invalid or empty.
-    public func configure(using configuration: Any?) throws {
-        let pluginConfiguration = try AWSLocationGeoPluginConfiguration(config: configuration)
+    func configure(using configuration: Any?) throws {
+        let pluginConfiguration: AWSLocationGeoPluginConfiguration
+        if let configuration = configuration as? AmplifyOutputsData {
+            pluginConfiguration = try AWSLocationGeoPluginConfiguration(config: configuration)
+        } else if let configJSON = configuration as? JSONValue {
+            pluginConfiguration = try AWSLocationGeoPluginConfiguration(config: configJSON)
+        } else {
+            throw GeoPluginConfigError.configurationInvalid(section: .plugin)
+        }
+
         try configure(using: pluginConfiguration)
     }
 
     /// Configure AWSLocationPlugin programatically using AWSLocationPluginConfiguration
-    public func configure(using configuration: AWSLocationGeoPluginConfiguration) throws {
+    func configure(using configuration: AWSLocationGeoPluginConfiguration) throws {
         let authService = AWSAuthService()
-        let credentialsProvider = authService.getCredentialsProvider()
+        let credentialsProvider = authService.getCredentialIdentityResolver()
         let region = configuration.regionName
-        let serviceConfiguration = try LocationClient.LocationClientConfiguration(
-            credentialsProvider: credentialsProvider,
-            region: region)
+        // TODO: FrameworkMetadata Replacement
+        var serviceConfiguration = try LocationClient.LocationClientConfig(
+            awsCredentialIdentityResolver: credentialsProvider,
+            region: region,
+            signingRegion: region
+        )
+
+        serviceConfiguration.httpClientEngine = .userAgentEngine(for: serviceConfiguration)
 
         let location = LocationClient(config: serviceConfiguration)
         let locationService = AWSLocationAdapter(location: location)
 
-        configure(locationService: locationService,
-                  authService: authService,
-                  pluginConfig: configuration)
+        configure(
+            locationService: locationService,
+            authService: authService,
+            pluginConfig: configuration
+        )
     }
 
     // MARK: - Internal
@@ -52,9 +67,11 @@ extension AWSLocationGeoPlugin {
     ///   - locationService: The location service object.
     ///   - authService: The authentication service object.
     ///   - pluginConfig: The configuration for the plugin.
-    func configure(locationService: AWSLocationBehavior,
-                   authService: AWSAuthServiceBehavior,
-                   pluginConfig: AWSLocationGeoPluginConfiguration) {
+    internal func configure(
+        locationService: AWSLocationBehavior,
+        authService: AWSAuthServiceBehavior,
+        pluginConfig: AWSLocationGeoPluginConfiguration
+    ) {
         self.locationService = locationService
         self.authService = authService
         self.pluginConfig = pluginConfig

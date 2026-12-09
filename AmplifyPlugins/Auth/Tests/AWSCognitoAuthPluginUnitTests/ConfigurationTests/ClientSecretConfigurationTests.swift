@@ -7,27 +7,33 @@
 
 import Foundation
 
-import XCTest
 import AWSCognitoIdentity
+import AWSCognitoIdentityProvider
+import XCTest
 @testable import Amplify
 @testable import AWSCognitoAuthPlugin
 @testable import AWSPluginsTestCommon
-import AWSCognitoIdentityProvider
+@testable import InternalAWSCognitoAuth
 
-class ClientSecretConfigurationTests: XCTestCase {
+/// - Note: `@unchecked Sendable` so the test body can be captured by the `@Sendable` closures the
+///   production API now takes. `XCTestCase` is not `Sendable`, and each test runs alone.
+class ClientSecretConfigurationTests: XCTestCase, @unchecked Sendable {
 
     let networkTimeout = TimeInterval(2)
     var mockIdentityProvider: CognitoUserPoolBehavior!
     var plugin: AWSCognitoAuthPlugin!
-    
+
     var initialState: AuthState {
         AuthState.configured(
             AuthenticationState.signedIn(
                 SignedInData(
                     signedInDate: Date(),
                     signInMethod: .apiBased(.userSRP),
-                    cognitoUserPoolTokens: AWSCognitoUserPoolTokens.testData)),
-            AuthorizationState.sessionEstablished(AmplifyCredentials.testData))
+                    cognitoUserPoolTokens: EngineUserPoolTokens.testData
+                )),
+            AuthorizationState.sessionEstablished(AmplifyCredentials.testData),
+            .notStarted
+        )
     }
 
     override func setUp() {
@@ -38,25 +44,30 @@ class ClientSecretConfigurationTests: XCTestCase {
         }
 
         let getCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
-            let credentials = CognitoIdentityClientTypes.Credentials(accessKeyId: "accessKey",
-                                                                     expiration: Date(),
-                                                                     secretKey: "secret",
-                                                                     sessionToken: "session")
+            let credentials = CognitoIdentityClientTypes.Credentials(
+                accessKeyId: "accessKey",
+                expiration: Date(),
+                secretKey: "secret",
+                sessionToken: "session"
+            )
             return .init(credentials: credentials, identityId: "responseIdentityID")
         }
 
         let mockIdentity = MockIdentity(
             mockGetIdResponse: getId,
-            mockGetCredentialsResponse: getCredentials)
+            mockGetCredentialsResponse: getCredentials
+        )
 
         let environment = Defaults.makeDefaultAuthEnvironment(
             identityPoolFactory: { mockIdentity },
-            userPoolFactory: { self.mockIdentityProvider })
+            userPoolFactory: { self.mockIdentityProvider }
+        )
 
         let statemachine = Defaults.makeDefaultAuthStateMachine(
             initialState: initialState,
             identityPoolFactory: { mockIdentity },
-            userPoolFactory: { self.mockIdentityProvider })
+            userPoolFactory: { self.mockIdentityProvider }
+        )
 
         plugin?.configure(
             authConfiguration: Defaults.makeDefaultAuthConfigData(),
@@ -64,7 +75,9 @@ class ClientSecretConfigurationTests: XCTestCase {
             authStateMachine: statemachine,
             credentialStoreStateMachine: Defaults.makeDefaultCredentialStateMachine(),
             hubEventHandler: MockAuthHubEventBehavior(),
-            analyticsHandler: MockAnalyticsHandler())
+            analyticsHandler: MockAnalyticsHandler()
+        )
+        settleConfigureOperationOnTeardown(of: plugin)
     }
 
 
@@ -84,9 +97,9 @@ class ClientSecretConfigurationTests: XCTestCase {
             destination: "Amplify@amazon.com"
         )
         mockIdentityProvider = MockIdentityProvider(
-            mockForgotPasswordOutputResponse: { request in
+            mockForgotPasswordOutput: { request in
                 XCTAssertNotNil(request.secretHash)
-                return ForgotPasswordOutputResponse(codeDeliveryDetails: codeDeliveryDetails)
+                return ForgotPasswordOutput(codeDeliveryDetails: codeDeliveryDetails)
             }
         )
         _ = try await plugin.resetPassword(for: "user", options: nil)
@@ -102,9 +115,9 @@ class ClientSecretConfigurationTests: XCTestCase {
     ///
     func testClientSecretWithConfirmResetPassword() async throws {
         mockIdentityProvider = MockIdentityProvider(
-            mockConfirmForgotPasswordOutputResponse: { request in
+            mockConfirmForgotPasswordOutput: { request in
                 XCTAssertNotNil(request.secretHash)
-                return try ConfirmForgotPasswordOutputResponse(httpResponse: MockHttpResponse.ok)
+                return ConfirmForgotPasswordOutput()
             }
         )
         try await plugin.confirmResetPassword(
@@ -131,9 +144,9 @@ class ClientSecretConfigurationTests: XCTestCase {
             destination: nil
         )
         mockIdentityProvider = MockIdentityProvider(
-            mockResendConfirmationCodeOutputResponse: { request in
+            mockResendConfirmationCodeOutput: { request in
                 XCTAssertNotNil(request.secretHash)
-                return ResendConfirmationCodeOutputResponse(
+                return ResendConfirmationCodeOutput(
                     codeDeliveryDetails: codeDeliveryDetails
                 )
             }
@@ -156,23 +169,26 @@ class ClientSecretConfigurationTests: XCTestCase {
     ///
     func testClientSecretWithSignUp() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(
+        mockIdentityProvider = MockIdentityProvider(
             mockSignUpResponse: { request in
                 XCTAssertNotNil(request.secretHash)
                 return .init(
                     codeDeliveryDetails: .init(
                         attributeName: "some attribute",
                         deliveryMedium: .email,
-                        destination: "random@random.com"),
+                        destination: "random@random.com"
+                    ),
                     userConfirmed: false,
-                    userSub: "userId")
+                    userSub: "userId"
+                )
             }
         )
 
-        let result = try await self.plugin.signUp(
+        let result = try await plugin.signUp(
             username: "jeffb",
             password: "Valid&99",
-            options: nil)
+            options: nil
+        )
 
         guard case .confirmUser = result.nextStep else {
             XCTFail("Result should be .confirmUser for next step")
@@ -190,14 +206,14 @@ class ClientSecretConfigurationTests: XCTestCase {
     ///
     func testClientSecretWithConfirmSignUp() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(
+        mockIdentityProvider = MockIdentityProvider(
             mockConfirmSignUpResponse: { request in
                 XCTAssertNotNil(request.secretHash)
                 return .init()
             }
         )
 
-        _ = try await self.plugin.confirmSignUp(
+        _ = try await plugin.confirmSignUp(
             for: "someuser",
             confirmationCode: "code",
             options: nil
@@ -213,15 +229,17 @@ class ClientSecretConfigurationTests: XCTestCase {
     ///    - Plugin should pass the secret hash created with client secret
     ///
     func testClientSecretWithRevokeToken() async {
-        self.mockIdentityProvider = MockIdentityProvider(
+        mockIdentityProvider = MockIdentityProvider(
             mockRevokeTokenResponse: { request in
                 XCTAssertNotNil(request.clientSecret)
                 return .testData
             }, mockGlobalSignOutResponse: { _ in
                 return .testData
-            })
+            }
+        )
         guard let result = await plugin.signOut() as? AWSCognitoSignOutResult,
-              case .complete = result else {
+              case .complete = result
+        else {
             XCTFail("Did not return complete signOut")
             return
         }
@@ -237,47 +255,51 @@ class ClientSecretConfigurationTests: XCTestCase {
     ///
     func testClientSecretWithInitiateAuth() async {
 
-        self.mockIdentityProvider = MockIdentityProvider(
+        mockIdentityProvider = MockIdentityProvider(
             mockRevokeTokenResponse: { request in
                 XCTAssertNotNil(request.clientSecret)
                 return .testData
             }, mockInitiateAuthResponse: { request in
                 XCTAssertNotNil(request.authParameters?["SECRET_HASH"])
-                return InitiateAuthOutputResponse(
+                return InitiateAuthOutput(
                     authenticationResult: .none,
                     challengeName: .passwordVerifier,
-                    challengeParameters: InitiateAuthOutputResponse.validChalengeParams,
-                    session: "someSession")
+                    challengeParameters: InitiateAuthOutput.validChalengeParams,
+                    session: "someSession"
+                )
 
             }, mockGlobalSignOutResponse: { _ in
                 return .testData
 
             }, mockRespondToAuthChallengeResponse: { request in
                 XCTAssertNotNil(request.challengeResponses?["SECRET_HASH"])
-                return RespondToAuthChallengeOutputResponse(
+                return RespondToAuthChallengeOutput(
                     authenticationResult: .init(
                         accessToken: Defaults.validAccessToken,
                         expiresIn: 300,
                         idToken: "idToken",
                         newDeviceMetadata: nil,
                         refreshToken: "refreshToken",
-                        tokenType: ""),
+                        tokenType: ""
+                    ),
                     challengeName: .none,
                     challengeParameters: [:],
-                    session: "session")
-            })
+                    session: "session"
+                )
+            }
+        )
 
         _ = await plugin.signOut()
-        
-        let pluginOptions = AWSAuthSignInOptions(validationData: ["somekey": "somevalue"],
-                                                 metadata: ["somekey": "somevalue"])
+
+        let pluginOptions = AWSAuthSignInOptions(metadata: ["somekey": "somevalue"])
         let options = AuthSignInRequest.Options(pluginOptions: pluginOptions)
 
         do {
             let result = try await plugin.signIn(
                 username: "username",
                 password: "password",
-                options: options)
+                options: options
+            )
             guard case .done = result.nextStep else {
                 XCTFail("Result should be .done for next step")
                 return

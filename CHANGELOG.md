@@ -1,5 +1,1166 @@
 # Changelog
 
+## 2.64.0 (2026-11-20)
+
+### Features
+
+- **auth**: add AmplifyCognitoASF, an experimental public API for user context data (#4403)
+
+### Bug Fixes
+
+- **deps**: bump aws-sdk-swift from 1.7.60 to 1.8.28 (#4416)
+
+## 2.63.1 (2026-11-12)
+
+### Bug Fixes
+
+- **storage**: stop the progress stall timer from aborting a multipart upload with every part done (#4363)
+- **datastore**: close races that could leave saves unsent or stall sync (#4404)
+- **auth**: confirmSignIn identity pool errors, sign-in log redaction and the access-group signed-out record (#4405)
+- **auth**: AmplifyCognitoClient follow-ups from the beta review (#4401)
+
+## 2.63.0 (2026-10-24)
+
+### Features
+
+- **enrichment**: send session start and stop events (#4396)
+- **auth**: AmplifyCognitoClient beta, a standalone multi-session Cognito client (#4349)
+
+### Bug Fixes
+
+- **enrichment**: declare privacy manifest entries (#4397)
+- **core**: say why a session has no credentials at the credential resolution sites
+- **core**: release a replaced value after the Atomic lock is dropped
+- **logging**: synchronize CloudWatch logging session swaps and log stream setup (#4395)
+
+## 2.62.1 (2026-10-08)
+
+### Bug Fixes
+
+- **api**: detect dead AppSync WebSocket via client-side liveness ping (#4330)
+
+## 2.62.0 (2026-09-23)
+
+### Features
+
+- **core**: adopt the Swift 6 language mode
+- enable the Swift 6 language mode
+- **analytics**: Sendable across Pinpoint, Analytics, Geo and Push
+- **logging**: Sendable across the Logging plugin
+- **predictions**: Sendable across the Predictions plugin
+- **storage**: Sendable across the Storage plugin
+- **api**: Sendable across the API plugin
+- **datastore**: Sendable across the DataStore plugin
+- **auth**: Sendable across the rest of the Auth plugin
+- **auth**: Sendable across the Cognito state machine
+- **core**: Sendable across AWSPluginsCore
+- **core**: Sendable for remaining Amplify core files
+- **core**: Sendable for the built-in default plugins
+- **core**: Sendable for the remaining category models
+- **auth**: Sendable for Auth category models
+- **storage**: )!: tighten StoragePath.resolve to a Sendable closure
+- **storage**: )!: @Sendable progress listeners
+- **core**: )!: @Sendable Hub listeners and filters
+- **datastore**: )!: @Sendable DataStore callbacks
+- **datastore**: annotate the lazy-loading types
+- **datastore**: )!: require Sendable on Model
+- **core**: Sendable for core support and task types
+- **core**: )!: require Sendable on Plugin and Category
+
+### Bug Fixes
+
+- **core**: add @preconcurrency to @Sendable closure entry points for Swift 5 source compatibility (#4339)
+- resolve Swift 6 data-race errors in tests merged from main
+- **logging**: route the CloudWatch client's shared state through its lock
+- **core**: snapshot the user-agent platform mapping in one locked read
+- **api**: cancel NondeterminsticOperation under a single lock acquisition
+- **auth**: make the tvOS and watchOS presentation-anchor placeholder Sendable
+- **api**: serialize watchOS AmplifyReachability state
+- **core**: make DevMenu concurrency-safe
+- **api**: drop the needless actor hop when logging websocket termination
+- **api**: stop AppSyncRealTimeClient's sink from inheriting actor isolation
+- **analytics**: keep ActivityTracker registration synchronous
+- **core**: close the unconfigured-Auth crash window instead of documenting it
+- **core**: report an unconfigured Auth category instead of aborting
+- **core**: synchronize AmplifyAsyncSequence cancellation
+
+## 2.61.0 (2026-09-15)
+
+### Features
+
+- **cloudwatch**: add CloudWatch client (#4219)
+
+### Bug Fixes
+
+- **DataStore**: prevent crash in save() when the transaction fails to commit (#4335)
+- **cloudwatch**: enable client integration tests and fix log-flush data-loss race (#4337)
+- **storage**: serialize multipart upload state machine access to prevent thread-safety crashes (#4285)
+- **ci**: pass untrusted GitHub context via env to prevent workflow script injection (#4286)
+
+## 2.60.2 (2026-09-01)
+
+### Bug Fixes
+
+- **auth**: preserve user pool tokens when no identity pool is configured (#4280)
+- **api**: stop AppSync reconnect and re-subscribe loop on non-recoverable errors (#4277)
+- **auth**: Refresh rejected identity ID (#4281)
+- **api**: percent-encode semicolons in REST query parameter values (#4274)
+
+## 2.60.1 (2026-08-04)
+
+### Bug Fixes
+
+- **auth**: key device metadata by inputUsername so alias sign-in pools remember devices (#4254)
+
+## 2.60.0 (2026-08-03)
+
+### Features
+
+- add event enrichment client (#4243)
+
+## 2.59.0 (2026-07-30)
+
+### Features
+
+- add connect client (#4245)
+
+## 2.58.5 (2026-07-27)
+
+### Bug Fixes
+
+- **predictions**: fix Face Liveness with temporary credentials on iOS 26 (URL signing + Sendable credentials) (#4248)
+- **auth,push**: prevent command injection in WebAuthn/Push test LocalServers (#4252)
+- **auth**: fix visionOS build failure in WebAuthn credential registration (#4250)
+
+## 2.58.4 (2026-06-30)
+
+### Bug Fixes
+
+- **auth**: disable URL caching in FoundationClientEngine (#4238)
+- occured -> occurred in AmplifyBigInt+Operations fatalError messages (#4221)
+
+## 2.58.3 (2026-06-15)
+
+### Bug Fixes
+
+- **auth**: defer keychain-sharing reconfigure during in-flight sign-in (#4231)
+
+## 2.58.2 (2026-06-04)
+
+## 2.58.1 (2026-05-06)
+
+### Bug Fixes
+
+- **auth**: Use inputUsername for device metadata lookup in rememberDevice/forgetDevice and add e2e tests (#4209)
+
+## 2.58.0 (2026-05-05)
+
+### Features
+
+- **storage**: add progress stall timeout for S3 uploads (#4162)
+
+### Bug Fixes
+
+- **auth**: Use inputUsername for device metadata lookup during token refresh (#4208)
+- **api**: recycle WebSocket and resubscribe on same-online network path change (#4202)
+
+## 2.57.0 (2026-04-21)
+
+### Features
+
+- **core**: make AmplifyOutputsData and all nested types public
+
+### Bug Fixes
+
+- **auth**: Consistent device metadata keychain key across auth flows (#4196)
+- **api**: remove custom query parameter allowlist (#4194)
+- **API**: Support '+' in query parameters and improve validation logic (#4137)
+
+## 2.56.0 (2026-04-15)
+
+### Features
+
+- **storage**: add support for upload presigned url (#4146)
+
+### Bug Fixes
+
+- **ci**: include Xcode version in cache keys to prevent stale artifacts (#4192)
+
+## 2.55.0 (2026-04-08)
+
+### Features
+
+- **firehose**: Add Firehose client (#4182)
+
+### Bug Fixes
+
+- using Hub category to fire configured event (#3995)
+- **kinesis**: enable full flush for cache (#4169)
+
+## 2.54.1 (2026-03-11)
+
+### Bug Fixes
+
+- **api**: populate the auth mode when parsing the request response. So AppSyncListProvider.getNextPage() will have the auth mode. (#4156)
+
+## 2.54.0 (2026-03-04)
+
+### Features
+
+- **kinesis**: fix retry logic for request-level errors (#4167)
+- **kinesis**: add Kinesis Client (#4141)
+- **foundation**: Add Foundation libraries (#4150)
+
+## 2.53.3 (2026-01-15)
+
+### Bug Fixes
+
+- **auth**: remove is keychain configured check (#4129)
+
+## 2.53.2 (2025-12-15)
+
+## 2.53.1 (2025-12-11)
+
+### Bug Fixes
+
+- **auth**: add prewarming check keychain store (#4115)
+
+## 2.53.0 (2025-12-09)
+
+### Features
+
+- **core**: update the aws-sdk-swift version (#4107)
+
+### Bug Fixes
+
+- **auth**: don't remove items from keychain if it already has items (#4105)
+- **logging**: update protection level (#4106)
+
+## 2.52.1 (2025-11-25)
+
+### Bug Fixes
+
+- **auth**: fix HostedUIOptions decoding for optional fields (#4102)
+
+## 2.52.0 (2025-11-19)
+
+### Features
+
+- **auth**: add support for cognito oidc parameters in managed login (#4096)
+
+### Bug Fixes
+
+- **auth**: add checks against random logouts (#4099)
+- **auth**: resolve format string mismatch in ASF timestamp generation (#4095)
+- **auth**: caching session during error transitions while auto signin (#4094)
+
+## 2.51.5 (2025-11-10)
+
+### Bug Fixes
+
+- **predictions**: remove liveness event listeners on session completion (#4092)
+
+## 2.51.4 (2025-10-28)
+
+### Bug Fixes
+
+- **auth**: add missing state transitions during auto sign in (#4065)
+
+## 2.51.3 (2025-10-23)
+
+## 2.51.2 (2025-10-13)
+
+### Bug Fixes
+
+- **predictions**: close websocket with runtime error on service exception (#4072)
+
+## 2.51.1 (2025-10-02)
+
+## 2.51.0 (2025-09-16)
+
+### Features
+
+- **auth**: Refresh Token Rotation (#4050)
+
+## 2.50.0 (2025-08-06)
+
+### Features
+
+- bump swift sdk version to 1.5.x (#4028)
+- update minimum supported macOS version to match Swift SDK (#4025)
+
+## 2.49.1 (2025-07-17)
+
+### Bug Fixes
+
+- **auth**: allow removing and adding identity pool for an already deployed app (#4022)
+- accessing Availability.h macros in Swift (Xcode 26 support) (#4013)
+
+## 2.49.0 (2025-06-30)
+
+### Features
+
+- **predictions**: No-Light/FaceMovementOnly challenge support (#3622)
+
+## 2.48.2 (2025-06-30)
+
+### Bug Fixes
+
+- **api**: fixing mis-classified errors (#4012)
+- **logging**: crash on release builds in rotation logger (#4009)
+
+## 2.48.1 (2025-06-12)
+
+### Bug Fixes
+
+- **api**: fix subscription failures (#3998)
+- **storage**: avoid using self in failure messages (#3994)
+
+## 2.48.0 (2025-05-12)
+
+### Features
+
+- **auth**: ignore user cancel when session is expired on hostedui sign out (#3956)
+
+### Bug Fixes
+
+- **logging**: crash in release builds (#3971)
+
+## 2.47.0 (2025-04-24)
+
+### Features
+
+- bumping the sdk version to 1.2.59 (#3979)
+
+## 2.46.2 (2025-04-09)
+
+### Bug Fixes
+
+- **storage**: clean up cached files upon completion (#3967)
+
+## 2.46.1 (2025-03-18)
+
+### Bug Fixes
+
+- **predictions**: use UTC timezone in date formatter (#3965)
+
+## 2.46.0 (2025-02-27)
+
+### Features
+
+- **auth**: adding support for keychain sharing using app groups (#3947)
+
+## 2.45.4 (2025-01-13)
+
+### Bug Fixes
+
+- **predictions**: use serial queue for WebSocketSession delegate queue (#3935)
+
+## 2.45.3 (2025-01-02)
+
+### Bug Fixes
+
+- **API**: Fixing issue with CN endpoints (#3941)
+
+## 2.45.2 (2024-12-11)
+
+### Bug Fixes
+
+- **auth**: fix credential decoding
+- Fixing the WebAuthn integration tests (#3933)
+
+## 2.45.1 (2024-12-09)
+
+### Bug Fixes
+
+- **auth**: add localized description to AWSCognitoAuthError (#3929)
+- **auth**: use auth flow type correctly from amplifyconfiguraiton.json (#3928)
+- **amplify-xode**: updated to support Xcode 16 (#3925)
+
+## 2.45.0 (2024-11-25)
+
+### Features
+
+- Adding visionOS support to the WebAuthn APIs (#171)
+- **auth**: adding an initial passwordless integration test with resources defined (#163)
+- **auth**: adding passwordless sign in preferred flows (#162)
+- **auth**: add support for passwordless sign up and auto sign in (#160)
+- **WebAuthn**: Adding support for retrying a confirmSignIn with WebAuthn request, if the first one fails (#158)
+- **Auth**: Adding WebAuthn support to signIn and confirmSignIn APIs (#155)
+- **auth**: add passwordless sign with otp (#151)
+- **Auth**: Adding WebAuthn APIs (#153)
+- **auth**: adding support for email mfa (#3892)
+
+### Bug Fixes
+
+- **auth**: fix resolvers and tasks for auto sign in when state machine is in signing in state (#172)
+- Fixing service errors being reported as .unknown when sign in fails (#170)
+- Fixing build errors in watchOS/tvOS due to missing prechecks.
+- Fixing build issue when iOS 18/macOS 15 are not installed
+
+## 2.44.0 (2024-10-31)
+
+### Features
+
+- **auth**: adding support for email mfa (#3862)
+
+## 2.43.0 (2024-10-22)
+
+### Features
+
+- adding vision os preview  (#3898)
+
+## 2.42.2 (2024-10-18)
+
+### Bug Fixes
+
+- **Logging**: adding internal configure auth hub event listener to fix logging race condition (#3899)
+- **auth**: return configuration error upon invalid redirect URI in hosted ui (#3889)
+
+## 2.42.1 (2024-09-24)
+
+### Bug Fixes
+
+- **predictions**: region handling for creating correct streaming endpoint from region (#3880)
+
+## 2.42.0 (2024-09-23)
+
+### Features
+
+- **api**: add support for GraphQL filter attributeExists  (#3838)
+
+## 2.41.2 (2024-09-20)
+
+### Bug Fixes
+
+- **api**: append auth info as head fields for appSync realtime handshake request
+
+## 2.41.1 (2024-09-19)
+
+### Bug Fixes
+
+- **Storage**: Removing testable import on UploadPartInput extension (#3878)
+
+## 2.41.0 (2024-09-18)
+
+### Features
+
+- **Core**: Updating to AWS SDK for Swift 1.0.0 (#3858)
+
+## 2.40.0 (2024-09-17)
+
+### Features
+
+- **Storage**: Implementing support for multiple buckets (#3839)
+
+## 2.39.1 (2024-09-16)
+
+### Bug Fixes
+
+- **analytics**: iterate sqlite rows with failableNext (#3857)
+
+## 2.39.0 (2024-08-28)
+
+### Features
+
+- Add AppSync components  (#3825)
+
+### Bug Fixes
+
+- **auth**: clear credentials values only if namespacing has changed (#3827)
+- **api**: storing cancelablles with actor methods in AppSyncRTC (#3824)
+
+## 2.38.0 (2024-08-19)
+
+### Features
+
+- **predictions**: add web socket retry for clock skew (#3816)
+
+## 2.37.0 (2024-08-12)
+
+### Features
+
+- **api**: propagate connectionLost error from websocket client to sync engine (#3800)
+
+## 2.36.0 (2024-07-18)
+
+### Features
+
+- **Storage**: Adding subpath strategy to the List operation (#3775)
+
+## 2.35.7 (2024-07-16)
+
+### Bug Fixes
+
+- **core**: update privacy info (#3777)
+
+## 2.35.6 (2024-07-16)
+
+### Bug Fixes
+
+- **data**: Gen2 hasOne associatedFields compile issue (#3700)
+
+## 2.35.5 (2024-07-08)
+
+### Bug Fixes
+
+- **Auth**: Throw error if hosted UI is not presented during sign out (#3769)
+
+## 2.35.4 (2024-06-25)
+
+### Bug Fixes
+
+- **Auth**: Resolve AuthZ state correctly when in error state (#3762)
+- **core**: remove InternalAmplifyCredentials from products (#3750)
+
+## 2.35.3 (2024-06-13)
+
+### Bug Fixes
+
+- **Auth**: Adding credentialsProvider to Cognito clients (#3745)
+
+## 2.35.2 (2024-06-10)
+
+### Bug Fixes
+
+- resolve strict concurrency errors (#3731)
+
+## 2.35.1 (2024-06-04)
+
+### Bug Fixes
+
+- **datastore**: reconnect the AppSyncRealTimeClient once connection is stale (#3734)
+
+## 2.35.0 (2024-06-04)
+
+### Features
+
+- **datastore**: refactor datastore category to use APICategoryGraphQLBehavior (#3666)
+
+### Bug Fixes
+
+- **ci**: update unstable release file path in CI scripts (#3737)
+
+## 2.34.4 (2024-06-03)
+
+## 2.34.3 (2024-05-30)
+
+### Bug Fixes
+
+- **logging**: logLevel `.none` should not produce logs (#3728)
+
+## 2.34.2 (2024-05-28)
+
+### Bug Fixes
+
+- **datastore**: change OutgoingMutationQueue use TaskQueue for state transitions (#3720)
+
+## 2.34.1 (2024-05-22)
+
+### Bug Fixes
+
+- **Auth**: Fix Hosted UI continuation error (#3715)
+
+## 2.34.0 (2024-05-22)
+
+### Features
+
+- Updating SQLite.swift to 0.15.3 (#3655)
+
+### Bug Fixes
+
+- **API**: pass authMode used for lazy loading functionality (#3690)
+
+## 2.33.6 (2024-05-15)
+
+## 2.33.5 (2024-05-14)
+
+### Bug Fixes
+
+- **predictions**: update liveness websocket send event to be synchronous (#3693)
+
+## 2.33.4 (2024-05-08)
+
+### Bug Fixes
+
+- **auth**: configure with standardAttributes snake case values (#3686)
+- **datastore**: memory leak in ModelSyncedEventEmitter (#3675)
+
+## 2.33.3 (2024-05-03)
+
+### Bug Fixes
+
+- **auth**: Using a custom Foundation-based HTTPClient for HTTP Requests (#3582)
+
+## 2.33.2 (2024-05-02)
+
+### Bug Fixes
+
+- **Auth**: Add keychain logging for better debugging (#3669)
+- **core**: potential memory leak in WebSocketClient (#3624)
+
+## 2.33.1 (2024-05-01)
+
+### Bug Fixes
+
+- **auth**: gen2 config oauth domain (#3663)
+
+## 2.33.0 (2024-05-01)
+
+### Features
+
+- Updating to SQLite.swift 0.15.0 (#3659)
+
+## 2.32.1 (2024-04-30)
+
+### Bug Fixes
+
+- **Auth**: Refactoring state machine logic to fix memory leak (#3613)
+
+## 2.32.0 (2024-04-29)
+
+### Features
+
+- **storage**: update Storage APIs with StoragePath parameter
+- **Storage**: Adding integration tests for getURL, remove and list (#3584)
+- **Storage**: Refactor list objects API to include `path` (#3580)
+- **storage**: update storage upload APIs to use storage path (#3574)
+- **Storage**: Refactor GetURL API to include `path` (#3573)
+- **storage**: update storage download api (#3561)
+- **storage**: refactor storage remove api by including path (#3571)
+- **storage**: add new storage gen2 APIs (#3559)
+
+### Bug Fixes
+
+- **Auth**: Fixing the Gen2 json configuration used by the Authenticator (#3647)
+
+## 2.31.1 (2024-04-26)
+
+### Bug Fixes
+
+- **storage**: retrieve accesslevel before storage service (#3641)
+
+## 2.31.0 (2024-04-26)
+
+### Features
+
+- **api**: add authorizationMode to GraphQLRequest (#3630)
+
+## 2.30.0 (2024-04-26)
+
+### Features
+
+- **all**: Configure plugins with AmplifyOutputs (#3567)
+
+## 2.29.3 (2024-04-22)
+
+### Bug Fixes
+
+- **API**: make sure unsubscribe is invoked when subscription cancelled (#3619)
+
+## 2.29.2 (2024-04-17)
+
+### Bug Fixes
+
+- **api**: AWSGraphQLSubscriptionTaskRunner failing to cancel AppSyncRealTimeSubscription (#3615)
+- **Core**: TaskQueue async execution (#3611)
+
+## 2.29.1 (2024-04-10)
+
+### Bug Fixes
+
+- **api**: add collection type casting in swift 5.7 (#3602)
+- **Auth**: throw correct error for an unknown session error (#3591)
+- **DataStore**: Fixing a crash when attempting to create a model with a predicate. (#3600)
+
+## 2.29.0 (2024-04-03)
+
+### Features
+
+- **API**: implement AppSyncRealTimeClient and WebSocketClient with URLSession (#3575)
+
+### Bug Fixes
+
+- **api**: add user-agent header to appsync websocket handshake request (#3586)
+
+## 2.28.0 (2024-03-21)
+
+### Features
+
+- **Auth**: Adding forceAliasCreation option during confirmSignUp (#3382)
+
+## 2.27.3 (2024-03-18)
+
+### Bug Fixes
+
+- **Logging**: Updating the required reason API usage (#3570)
+
+## 2.27.2 (2024-03-11)
+
+### Bug Fixes
+
+- **DataStore**: created and deleted model on one device appears as created on the other (#3554)
+- **predictions**: Serialize the dispatch of web socket events (#3558)
+
+## 2.27.1 (2024-03-07)
+
+### Bug Fixes
+
+- add collected data types to privacy manifests (#3531)
+- **DataStore**: endless retry of mutation request when server responds with 401 error code (#3511) (#3512)
+- **amplify-xcode**: Fixing errors during amplify pull (#3536)
+
+## 2.27.0 (2024-02-22)
+
+### Features
+
+- Update aws-swift-sdk dependency to 0.36.1 (#3519)
+
+## 2.26.3 (2024-02-21)
+
+### Bug Fixes
+
+- **DataStore**: improve MutationEvent resiliency to interruptions (#3492)
+
+## 2.26.2 (2024-02-15)
+
+### Bug Fixes
+
+- **DataStore**: pass DataStore source for API decoding (#3515)
+- **DataStore**: serialize IncomingAsyncSubscriptionEventPublisher events (#3489)
+
+## 2.26.1 (2024-02-12)
+
+### Bug Fixes
+
+- **build**: update code to build for xcode 15.3 beta 2 (#3506)
+- **Auth**: Device name missing in FetchDevice API (#3508)
+
+## 2.26.0 (2024-02-08)
+
+### Features
+
+- **auth**: Removed dependency on oauth2 token for refreshToken and move to initiateAuth for hostedUI (#3497)
+
+## 2.25.7 (2024-02-07)
+
+### Bug Fixes
+
+- **build**: update code to fix build in xcode 15.3 beta 2 (#3500)
+- **DataStore**: auth plugin requirement for single auth rule (#3453)
+
+## 2.25.6 (2024-01-30)
+
+### Bug Fixes
+
+- **DataStore**: retry MutationEvents on signed-out and token expired errors (#3487)
+
+## 2.25.5 (2024-01-23)
+
+### Bug Fixes
+
+- **ci**: disable minimum build workflow on main branch (#3481)
+- **datastore**: fix syncQuery for partial success-error responses and update retry mechanism for error codes (#3479)
+
+## 2.25.4 (2024-01-15)
+
+### Bug Fixes
+
+- **Auth**: properly redacting session information (#3472)
+- **Auth**: Fix multiple continuation resumes in hostedUI (#3466)
+- **Analytics**: Updating session stop time for cached events. (#3405)
+- **Analytics**: Making PinpointEndpointProfile a struct. (#3457)
+
+## 2.25.3 (2024-01-08)
+
+### Bug Fixes
+
+- **datastore**: update pending mutation events version from mutation response (#3452)
+- **datastore**: sync pending mutation events with latest synced metadata (#3377)
+
+## 2.25.2 (2023-12-27)
+
+### Bug Fixes
+
+- **DataStore**: watchOS subscription disabled configuration value (#3432)
+- use non-failable UTF8View Data init when converting from String (#3430)
+- **DataStore**: Add 'weak self' to prevent retain cycles in OutgoingMutationQueue (#3429)
+
+## 2.25.1 (2023-12-14)
+
+### Bug Fixes
+
+- **datastore**: store time zone info in Temporal.DateTime (#3393)
+- **Auth**: add DefaultLogger conformance to remaining auth task (#3413)
+- **datastore**: observequery local only collect (#3214)
+- **Auth**: Add logging to Amplify Auth tasks (#3365)
+- **datastore**: full sync when sync predicate changes (#2757)
+
+## 2.25.0 (2023-12-08)
+
+### Features
+
+- **Auth**: Rename resendConfirmationCode API for User Attributes to sendVerificationCode (#3384)
+
+## 2.24.0 (2023-12-07)
+
+### Features
+
+- **Auth**: Adding network preferences (#3379)
+
+### Bug Fixes
+
+- **Analytics**: Fixing session duration being reported for non-stopped sessions. (#3403)
+
+## 2.23.0 (2023-12-05)
+
+### Features
+
+- **DataStore**: DisableSubscriptions flag for watchOS (#3368)
+
+## 2.22.1 (2023-12-05)
+
+### Bug Fixes
+
+- appsync-realtime-client 3.1.2 watchOS support (#3395)
+- **storage**: Fixing watchOS crash when dealing with big files (#3389)
+- **DataStore**: Store larger than 32-bit values in Int64 over Int (#3367)
+- **Auth**: Moving HostedUI continuations to one place (#3363)
+- **DataStore**: Reconcile mutation responses from conflict handler path (#3370)
+- **Auth**: Add underlying error details to session error (#3364)
+- refactor keychain errors (#3354)
+
+## 2.22.0 (2023-11-10)
+
+### Features
+
+- update swift sdk dependency to 0.31.0 (#3351)
+
+## 2.21.5 (2023-11-08)
+
+### Bug Fixes
+
+- **datastore**: multi auth rule for read subscription (#3316)
+
+## 2.21.4 (2023-11-02)
+
+### Bug Fixes
+
+- **Analytics**: Fixing crash when attempting to submit events while a previous submission is in progress (#3331)
+
+## 2.21.3 (2023-11-01)
+
+### Bug Fixes
+
+- bump swift sdk to 0.26.1 (#3333)
+
+## 2.21.2 (2023-10-31)
+
+### Bug Fixes
+
+- **Analytics**: Handling certain auth errors as retryable errors (#3322)
+
+## 2.21.1 (2023-10-23)
+
+### Bug Fixes
+
+- **storage**: include user-controlled metadata in upload requests (#3315)
+- **PushNotifications**: Fixing .network error not being correctly reported (#3314)
+
+## 2.21.0 (2023-10-21)
+
+### Features
+
+- **datastore**: Add `isLoaded` public property in List+Model (#3296)
+
+## 2.20.1 (2023-10-19)
+
+### Bug Fixes
+
+- **storage**: add metadata support to uploads (#3295)
+
+## 2.20.0 (2023-10-18)
+
+### Features
+
+- **core**: update swift sdk dependency version to 0.26.0 (#3248)
+
+## 2.19.0 (2023-09-28)
+
+### Features
+
+- **datastore**: filter authrules with invalid ownerfield (#3223)
+
+## 2.18.2 (2023-09-28)
+
+### Bug Fixes
+
+- **datastore**: Continue initial sync if atleast one model syncs successfully and other models fail due to Unauthorized API error (#3224)
+- **datastore**: call errorHandler in Sync operation when failure
+
+## 2.18.1 (2023-09-25)
+
+### Bug Fixes
+
+- **core**: add Foundation HTTP client for watchOS / tvOS (#3230)
+
+## 2.18.0 (2023-09-21)
+
+### Features
+
+- Setting mininum watchOS version to 9 (#3229)
+- change swift-tools-version to 5.7 (#3193)
+
+## 2.17.2 (2023-09-18)
+
+### Bug Fixes
+
+- **datastore**: use unwrapped storageEngine to perform datastore operations (#3204)
+- **datastore**: using URLProtocol monitor auth request headers (#3221)
+- **api**: change request interceptors applying logic (#3190)
+- **logging**: fix issue with logger namespace not being set (#3213)
+- **datastore**: wrap failures to result when applying remote update events (#3187)
+
+## 2.17.1 (2023-09-05)
+
+### Bug Fixes
+
+- **logging**: create log file if it doesn't exist (#3202)
+- **PushNotifications**: Adding missing escape hatch to the plugin (#3201)
+
+## 2.17.0 (2023-08-31)
+
+### Features
+
+- **auth**: add userID property to AuthSignUpResult (#3192)
+
+## 2.16.1 (2023-08-30)
+
+### Bug Fixes
+
+- **auth**: hostedui extract error_description query pararm (#3183)
+- **Auth**: Adding the ability to keep old preferred methods (#3189)
+
+## 2.16.0 (2023-08-28)
+
+### Features
+
+- **Auth**: Added TOTP support in Auth plugin (#3072)
+
+## 2.15.5 (2023-08-28)
+
+### Bug Fixes
+
+- update user agent values to be consistent across plugins (#3178)
+
+## 2.15.4 (2023-08-25)
+
+### Bug Fixes
+
+- **core**: update keychain setter for macOS (#3174)
+
+## 2.15.3 (2023-08-24)
+
+## 2.15.2 (2023-08-03)
+
+### Bug Fixes
+
+- **Auth**: Refactor the expires in logic of the authentication result (#3114)
+- **logging**: update flushlog to be blocking end to end (#3113)
+- **logging**: delete logs when user identifier changes (#3110)
+
+## 2.15.1 (2023-07-24)
+
+## 2.15.0 (2023-07-18)
+
+### Features
+
+- **logging**: add CloudWatch Logging plugin (#3095)
+
+## 2.14.1 (2023-07-13)
+
+### Bug Fixes
+
+- **predictions**: add method to send socket close frame (#3081)
+
+## 2.14.0 (2023-07-13)
+
+### Features
+
+- **auth**: Add OIDC support types & docs (#3064) (#3082)
+
+## 2.13.0 (2023-07-13)
+
+### Features
+
+- Add default reset implementation for Plugins (#3080)
+
+### Bug Fixes
+
+- encoded key ordering (#3057)
+
+## 2.12.0 (2023-06-26)
+
+### Features
+
+- Adding support for tvOS and watchOS (#3051)
+
+## 2.11.7 (2023-06-20)
+
+### Bug Fixes
+
+- **datastore**: support CPK sort key with AWS date types (#3020)
+- **datastore**: support CPK with sortKey for GraphQL scalar types (#3012)
+
+## 2.11.6 (2023-06-07)
+
+### Bug Fixes
+
+- predictions plugin public init (#3011)
+
+## 2.11.5 (2023-05-25)
+
+### Bug Fixes
+
+- **Auth**: Pass client metadata to password verifier during SRP sign in (#2986)
+- **datastore**: fix failed test cases for PR#2979 (#2988)
+- **datastore**: wrap URLSession with validation state for test cases (#2979)
+- **datastore**: fix sync with lazy references (#2907)
+
+## 2.11.4 (2023-05-24)
+
+### Bug Fixes
+
+- **Auth**: Fixing keychain migration issue (#2978)
+
+## 2.11.3 (2023-05-19)
+
+### Bug Fixes
+
+- **datastore**: extract mutation events handling out of periodic snapshot generate logic (#2971)
+
+## 2.11.2 (2023-05-18)
+
+### Bug Fixes
+
+- **Auth**:  Revert - fix(Auth): Use correct queries when getting and setting keychain items (#2975)
+
+## DEPRECATED - 2.11.1 (2023-05-17)
+
+### Bug Fixes
+
+- **Auth**: Use correct queries when getting and setting keychain items (#2965)
+
+## 2.11.0 (2023-05-16)
+
+### Features
+
+- **auth**: deprecate AWSAuthSignInOptions.validationData (#2955)
+- **storage**: Added support for AWSStorageGetURLOptions.validateObjectExistence
+
+### Bug Fixes
+
+- **datastore**: stop datastore plugin only stops syncEngine (#2942)
+- liveness service error reporting (#2937)
+
+## 2.10.0 (2023-05-04)
+
+### Features
+
+- upgrade to aws-sdk-swift version 0.13.0 (#2783)
+
+## 2.9.1 (2023-05-02)
+
+### Bug Fixes
+
+- **Auth**: Fixing throwing of AuthError when Authorization fails during signIn (#2905)
+- **storage**: foreground upload speed (#2925)
+
+## 2.9.0 (2023-04-28)
+
+### Features
+
+- **predictions**: add predictions v2 (#2902)
+
+## 2.8.1 (2023-04-17)
+
+### Bug Fixes
+
+- **Auth**: Fixing handling of service SdkError in Auth tasks (#2859)
+- **predictions**: make predictions plugin init internal (#2855)
+
+## 2.8.0 (2023-04-05)
+
+### Features
+
+- **liveness**: add session + websocket client (#134)
+- **liveness**: add spi models (#132)
+- **predictions**: add support for sigv4 signing (#130)
+- **predictions**: EventStream Encoding and Decoding Support (#129)
+
+### Bug Fixes
+
+- **liveness**: misc minor changes (#135)
+- **storage**: Ensure progress from Amplify.Storage.uploadFile completes
+
+## 2.7.1 (2023-03-28)
+
+## 2.7.0 (2023-03-28)
+
+### Features
+
+- **storage**: Add pagination support.
+
+### Bug Fixes
+
+- **datastore**: detect duplicate mutation event by both modelName and modelId (#2834)
+- **Auth**: Adding ASF DeviceId as an input for Cognito APIs (#2833)
+- **PushNotifications**: Checking if there is a Provisioning Profile with the APS Entitlement in order to determine the ChannelType (#2824)
+
+## 2.6.1 (2023-03-21)
+
+### Bug Fixes
+
+- **datastore**: swap `like` for `instr` in sql queries (#2818)
+- **storage**: update storage to support downloading if a file already exist locally (#2825)
+- **Auth**: Sign out when user does not exist during delete user task (#2812)
+
+## 2.6.0 (2023-03-13)
+
+### Features
+
+- **datastore**: add notContains query operator (#2789)
+
+### Bug Fixes
+
+- **Auth**: Adding missing Authorization header when a Client Secret is defined. (#2807)
+
+## 2.5.0 (2023-03-08)
+
+### Features
+
+**PushNotifications**: Add Amplify Push Notifications category and AWSPinpoint Push Notifications plugin. [(#2794)](https://github.com/aws-amplify/amplify-swift/pull/2794)
+
+The **Push Notifications** category allows you to integrate push notifications in your app with Amazon Pinpoint targeting, campaign, and journey management support. You can segment your users, trigger push notifications to your app, and record metrics in Pinpoint when users receive or open notifications.  We use Amazon Pinpoint since it helps you to create messaging campaigns and journeys targeted to specific user segments or demographics and collect interaction metrics with push notifications. 
+
+## 2.4.2 (2023-03-08)
+
+### Bug Fixes
+
+- **api**: Remove optional cleanUp() method from AWSAPIPlugin.reset() (#2585)
+
+## 2.4.1 (2023-03-06)
+
+### Bug Fixes
+
+- **datastore**: mutation event got ignored while executing parallel saving (#2781)
+- upgrade to aws-sdk-swift v0.6.1 (#2774)
+- **auth**: Build failure due to typo in device binding (#2719)
+- **auth**: Device binding add retry incase of device not found (#2699)
+- **auth**: Pass deviceMetadata in RespondToAuthChallenge for signIn challenges
+- **auth**: Remove static deviceMetaData in auth flow (#2694)
+- **api**: build selection set bottom up (#2763)
+
 ## 2.4.0 (2023-02-08)
 
 ### Features

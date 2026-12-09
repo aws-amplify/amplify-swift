@@ -4,12 +4,16 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
+
+import AWSAPIPlugin
 import XCTest
 @testable import Amplify
-@testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
+@testable import DataStoreHostApp
 
-class SyncEngineFlutterIntegrationTestBase: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class SyncEngineFlutterIntegrationTestBase: XCTestCase, @unchecked Sendable {
 
     static let amplifyConfigurationFile = "testconfiguration/AWSDataStoreCategoryPluginIntegrationTests-amplifyconfiguration"
 
@@ -29,15 +33,18 @@ class SyncEngineFlutterIntegrationTestBase: XCTestCase {
 
     // swiftlint:enable force_try
     // swiftlint:enable force_cast
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         continueAfterFailure = false
 
         await Amplify.reset()
         Amplify.Logging.logLevel = .verbose
 
         do {
-            try Amplify.add(plugin: AWSAPIPlugin(modelRegistration: TestFlutterModelRegistration()))
+            try Amplify.add(plugin: AWSAPIPlugin(
+                modelRegistration: TestFlutterModelRegistration(),
+                sessionFactory: AmplifyURLSessionFactory()
+            ))
             try Amplify.add(plugin: AWSDataStorePlugin(modelRegistration: TestFlutterModelRegistration()))
         } catch {
             XCTFail(String(describing: error))
@@ -58,18 +65,20 @@ class SyncEngineFlutterIntegrationTestBase: XCTestCase {
         }
     }
 
-    func startAmplifyAndWaitForSync() throws {
+    func startAmplifyAndWaitForSync() async throws {
         let syncStarted = expectation(description: "Sync started")
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
 
         var token: UnsubscribeToken!
-        token = Amplify.Hub.listen(to: .dataStore,
-                                   eventName: HubPayload.EventName.DataStore.syncStarted) { _ in
+        token = Amplify.Hub.listen(
+            to: .dataStore,
+            eventName: HubPayload.EventName.DataStore.syncStarted
+        ) { _ in
             syncStarted.fulfill()
             Amplify.Hub.removeListener(token)
         }
 
-        guard try HubListenerTestUtilities.waitForListener(with: token, timeout: 5.0) else {
+        guard try await HubListenerTestUtilities.waitForListener(with: token, timeout: 5.0) else {
             XCTFail("Hub Listener not registered")
             return
         }
@@ -82,7 +91,7 @@ class SyncEngineFlutterIntegrationTestBase: XCTestCase {
             }
         }
 
-        wait(for: [syncStarted], timeout: 100.0)
+        await fulfillment(of: [syncStarted], timeout: 100.0)
     }
 
 }

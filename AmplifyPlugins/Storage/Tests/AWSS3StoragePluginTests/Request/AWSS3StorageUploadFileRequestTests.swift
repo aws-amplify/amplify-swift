@@ -6,10 +6,12 @@
 //
 
 import XCTest
-import Amplify
+@testable import Amplify
 @testable import AWSS3StoragePlugin
 
-class AWSS3StorageUploadFileRequestTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSS3StorageUploadFileRequestTests: XCTestCase, @unchecked Sendable {
 
     let testTargetIdentityId = "TestTargetIdentityId"
     let testKey = "TestKey"
@@ -22,10 +24,12 @@ class AWSS3StorageUploadFileRequestTests: XCTestCase {
         let filePath = NSTemporaryDirectory() + UUID().uuidString + ".tmp"
         let fileURL = URL(fileURLWithPath: filePath)
         FileManager.default.createFile(atPath: filePath, contents: testData, attributes: nil)
-        let options = StorageUploadFileRequest.Options(accessLevel: .protected,
-                                                       metadata: testMetadata,
-                                                       contentType: testContentType,
-                                                       pluginOptions: testPluginOptions)
+        let options = StorageUploadFileRequest.Options(
+            accessLevel: .protected,
+            metadata: testMetadata,
+            contentType: testContentType,
+            pluginOptions: testPluginOptions
+        )
         let request = StorageUploadFileRequest(key: testKey, local: fileURL, options: options)
 
         let storageErrorOptional = request.validate()
@@ -37,10 +41,12 @@ class AWSS3StorageUploadFileRequestTests: XCTestCase {
         let filePath = NSTemporaryDirectory() + UUID().uuidString + ".tmp"
         let fileURL = URL(fileURLWithPath: filePath)
         FileManager.default.createFile(atPath: filePath, contents: testData, attributes: nil)
-        let options = StorageUploadFileRequest.Options(accessLevel: .protected,
-                                                       metadata: testMetadata,
-                                                       contentType: testContentType,
-                                                       pluginOptions: testPluginOptions)
+        let options = StorageUploadFileRequest.Options(
+            accessLevel: .protected,
+            metadata: testMetadata,
+            contentType: testContentType,
+            pluginOptions: testPluginOptions
+        )
         let request = StorageUploadFileRequest(key: "", local: fileURL, options: options)
 
         let storageErrorOptional = request.validate()
@@ -64,10 +70,12 @@ class AWSS3StorageUploadFileRequestTests: XCTestCase {
         let filePath = NSTemporaryDirectory() + UUID().uuidString + ".tmp"
         let fileURL = URL(fileURLWithPath: filePath)
         FileManager.default.createFile(atPath: filePath, contents: testData, attributes: nil)
-        let options = StorageUploadFileRequest.Options(accessLevel: .protected,
-                                                       metadata: testMetadata,
-                                                       contentType: "",
-                                                       pluginOptions: testPluginOptions)
+        let options = StorageUploadFileRequest.Options(
+            accessLevel: .protected,
+            metadata: testMetadata,
+            contentType: "",
+            pluginOptions: testPluginOptions
+        )
         let request = StorageUploadFileRequest(key: testKey, local: fileURL, options: options)
 
         let storageErrorOptional = request.validate()
@@ -92,10 +100,12 @@ class AWSS3StorageUploadFileRequestTests: XCTestCase {
         let fileURL = URL(fileURLWithPath: filePath)
         FileManager.default.createFile(atPath: filePath, contents: testData, attributes: nil)
         let metadata = ["InvalidKeyNotLowerCase": "someValue"]
-        let options = StorageUploadFileRequest.Options(accessLevel: .protected,
-                                                       metadata: metadata,
-                                                       contentType: testContentType,
-                                                       pluginOptions: testPluginOptions)
+        let options = StorageUploadFileRequest.Options(
+            accessLevel: .protected,
+            metadata: metadata,
+            contentType: testContentType,
+            pluginOptions: testPluginOptions
+        )
         let request = StorageUploadFileRequest(key: testKey, local: fileURL, options: options)
 
         let storageErrorOptional = request.validate()
@@ -113,6 +123,27 @@ class AWSS3StorageUploadFileRequestTests: XCTestCase {
         XCTAssertEqual(field, StorageErrorConstants.metadataKeysInvalid.field)
         XCTAssertEqual(description, StorageErrorConstants.metadataKeysInvalid.errorDescription)
         XCTAssertEqual(recovery, StorageErrorConstants.metadataKeysInvalid.recoverySuggestion)
+    }
+
+    /// Given: StorageUploadFileRequest with an invalid StringStoragePath
+    /// When: Request validation is executed
+    /// Then: There is no error returned even though the storage path is invalid
+    /// There is no error because the path validation is done at operation execution time and not part of the request
+    func testValidateWithStoragePath() {
+        let path = StringStoragePath(resolve: {_ in "my/path"})
+        let filePath = NSTemporaryDirectory() + UUID().uuidString + ".tmp"
+        let fileURL = URL(fileURLWithPath: filePath)
+        FileManager.default.createFile(atPath: filePath, contents: testData, attributes: nil)
+        let options = StorageUploadFileRequest.Options(
+            metadata: testMetadata,
+            contentType: testContentType,
+            pluginOptions: testPluginOptions
+        )
+        let request = StorageUploadFileRequest(path: path, local: fileURL, options: options)
+
+        let storageErrorOptional = request.validate()
+
+        XCTAssertNil(storageErrorOptional)
     }
 
     // TODO: testValidateMetadataValuesTooLarge

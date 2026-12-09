@@ -5,17 +5,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
+#if canImport(Speech) && canImport(Vision) && !os(tvOS)
 import Amplify
+import Foundation
 
-extension CoreMLPredictionsPlugin {
+public extension CoreMLPredictionsPlugin {
 
-    public func reset(onComplete: @escaping BasicClosure) {
-
+    func reset() async {
         queue = nil
         coreMLNaturalLanguage = nil
         coreMLSpeech = nil
         coreMLVision = nil
-        onComplete()
     }
 }
+#endif

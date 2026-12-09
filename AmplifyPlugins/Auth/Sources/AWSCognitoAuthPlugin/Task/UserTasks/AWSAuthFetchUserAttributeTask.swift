@@ -5,14 +5,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import AWSCognitoIdentityProvider
 import AWSPluginsCore
 import ClientRuntime
-import AWSCognitoIdentityProvider
+import Foundation
+import InternalAWSCognitoAuth
 
-class AWSAuthFetchUserAttributeTask: AuthFetchUserAttributeTask {
-    typealias CognitoUserPoolFactory = () throws -> CognitoUserPoolBehavior
+/// - Note: `final` and `@unchecked Sendable`: the task is constructed, run once, and discarded.
+final class AWSAuthFetchUserAttributeTask: AuthFetchUserAttributeTask, DefaultLogger, @unchecked Sendable {
+    typealias CognitoUserPoolFactory = @Sendable () throws -> CognitoUserPoolBehavior
 
     private let request: AuthFetchUserAttributesRequest
     private let authStateMachine: AuthStateMachine
@@ -35,11 +37,10 @@ class AWSAuthFetchUserAttributeTask: AuthFetchUserAttributeTask {
             await taskHelper.didStateMachineConfigured()
             let accessToken = try await taskHelper.getAccessToken()
             return try await getUserAttributes(with: accessToken)
-        } catch let error as GetUserOutputError {
-            throw error.authError
-        } catch let error as AuthError {
-            throw error
-        } catch let error {
+        } catch {
+            if let authError = AuthError(converting: error) {
+                throw authError
+            }
             throw AuthError.unknown("Unable to execute auth task", error)
         }
     }
@@ -56,11 +57,14 @@ class AWSAuthFetchUserAttributeTask: AuthFetchUserAttributeTask {
 
         let mappedAttributes: [AuthUserAttribute] = attributes.compactMap { oldAttribute in
             guard let attributeName = oldAttribute.name,
-                  let attributeValue = oldAttribute.value else {
+                  let attributeValue = oldAttribute.value
+            else {
                 return nil
             }
-            return AuthUserAttribute(AuthUserAttributeKey(rawValue: attributeName),
-                                     value: attributeValue)
+            return AuthUserAttribute(
+                AuthUserAttributeKey(rawValue: attributeName),
+                value: attributeValue
+            )
         }
         return mappedAttributes
     }

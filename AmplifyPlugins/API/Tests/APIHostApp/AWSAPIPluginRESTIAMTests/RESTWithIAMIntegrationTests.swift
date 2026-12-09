@@ -5,17 +5,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import AWSAPIPlugin
 import AWSCognitoAuthPlugin
+import XCTest
 
 @testable import Amplify
+#if os(watchOS)
+@testable import APIWatchApp
+#else
 @testable import APIHostApp
+#endif
 
-class RESTWithIAMIntegrationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class RESTWithIAMIntegrationTests: XCTestCase, @unchecked Sendable {
 
     static let amplifyConfiguration = "testconfiguration/RESTWithIAMIntegrationTests-amplifyconfiguration"
-    
+
     override func setUp() async throws {
 
         do {
@@ -54,7 +60,7 @@ class RESTWithIAMIntegrationTests: XCTestCase {
                 XCTFail("Error should be APIError")
                 return
             }
-            
+
             guard case let .httpStatusError(statusCode, response) = apiError else {
                 XCTFail("Error should be httpStatusError")
                 return
@@ -76,22 +82,26 @@ class RESTWithIAMIntegrationTests: XCTestCase {
 
     // TODO: Should not be HTTPStatusError
     func testGetAPIWithQueryParamsSuccess() async throws {
-        let request = RESTRequest(path: "/items",
-                                  queryParameters: [
-                                    "user": "hello@email.com",
-                                    "created": "2021-06-18T09:00:00Z"
-                                  ])
+        let request = RESTRequest(
+            path: "/items",
+            queryParameters: [
+                "user": "hello@email.com",
+                "created": "2021-06-18T09:00:00Z"
+            ]
+        )
         let data = try await Amplify.API.get(request: request)
         let result = String(decoding: data, as: UTF8.self)
         log.info(result)
     }
 
     func testGetAPIWithEncodedQueryParamsSuccess() async throws {
-        let request = RESTRequest(path: "/items",
-                                  queryParameters: [
-                                    "user": "hello%40email.com",
-                                    "created": "2021-06-18T09%3A00%3A00Z"
-                                  ])
+        let request = RESTRequest(
+            path: "/items",
+            queryParameters: [
+                "user": "hello%40email.com",
+                "created": "2021-06-18T09%3A00%3A00Z"
+            ]
+        )
         let data = try await Amplify.API.get(request: request)
         let result = String(decoding: data, as: UTF8.self)
         log.info(result)
@@ -132,7 +142,7 @@ class RESTWithIAMIntegrationTests: XCTestCase {
                 XCTFail("Error should be httpStatusError")
                 return
             }
-            
+
             XCTAssertEqual(statusCode, 403)
         }
     }
@@ -151,8 +161,26 @@ class RESTWithIAMIntegrationTests: XCTestCase {
                 XCTFail("Error should be httpStatusError")
                 return
             }
-            
+
             XCTAssertEqual(statusCode, 404)
+        }
+    }
+
+    func testRestRequest_withCustomizeHeaders_succefullyOverride() async throws {
+        let request = RESTRequest(path: "/items", headers: ["Content-Type": "text/plain"])
+        do {
+            _ = try await Amplify.API.get(request: request)
+        } catch {
+            guard let apiError = error as? APIError else {
+                XCTFail("Error should be APIError")
+                return
+            }
+            guard case let .httpStatusError(statusCode, _) = apiError else {
+                XCTFail("Error should be httpStatusError")
+                return
+            }
+
+            XCTAssertEqual(statusCode, 403)
         }
     }
 }

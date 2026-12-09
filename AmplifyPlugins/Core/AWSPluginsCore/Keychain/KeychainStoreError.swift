@@ -7,6 +7,7 @@
 
 import Amplify
 import Foundation
+import InternalAmplifyKeychain
 import Security
 
 public enum KeychainStoreError {
@@ -52,7 +53,8 @@ extension KeychainStoreError: AmplifyError {
         case .conversionError(let errorDescription, _), .codingError(let errorDescription, _):
             return errorDescription
         case .securityError(let status):
-            return "Keychain error occurred with status: \(status)"
+            let keychainStatus = KeychainStatus(status: status)
+            return keychainStatus.description
         case .unknown(let errorDescription, _):
             return "Unexpected error occurred with message: \(errorDescription)"
         case .itemNotFound:
@@ -65,7 +67,27 @@ extension KeychainStoreError: AmplifyError {
     /// Recovery Suggestion
     public var recoverySuggestion: RecoverySuggestion {
         switch self {
-        case .unknown, .conversionError, .securityError, .itemNotFound, .codingError, .configuration:
+        case .itemNotFound:
+            // If a keychain item is not found, there is no recovery suggestion to suggest
+            return ""
+        case .securityError(let status):
+            let keychainStatus = KeychainStatus(status: status)
+#if os(macOS)
+            // If its Missing entitlement error on macOS
+            guard case .missingEntitlement = keychainStatus else {
+                return AmplifyErrorMessages.shouldNotHappenReportBugToAWS()
+            }
+            return """
+            To use Auth in a macOS project, you'll need to enable the Keychain Sharing capability.
+            This capability is required because Auth uses the Data Protection Keychain on macOS as
+            a platform best practice. See TN3137: macOS keychain APIs and implementations for more
+            information on how Keychain works on macOS and the Keychain Sharing entitlement.
+            For more information on adding capabilities to your application, see Xcode Capabilities.
+            """
+#else
+            return AmplifyErrorMessages.shouldNotHappenReportBugToAWS()
+#endif
+        case .unknown, .conversionError, .codingError, .configuration:
             return AmplifyErrorMessages.shouldNotHappenReportBugToAWS()
         }
     }
@@ -99,6 +121,32 @@ extension KeychainStoreError: Equatable {
             return true
         default:
             return false
+        }
+    }
+}
+
+extension KeychainStoreError {
+
+    /// Maps a failure from the shared keychain implementation one-to-one onto the case this type has
+    /// always reported for it.
+    init(_ error: KeychainAccessError) {
+        switch error {
+        case .itemNotFound:
+            self = .itemNotFound
+        case .securityError(let status):
+            self = .securityError(status)
+        case .unknown(let errorDescription, let underlyingError):
+            self = .unknown(errorDescription, underlyingError)
+        }
+    }
+
+    /// Runs `body`, rethrowing a `KeychainAccessError` as the equivalent `KeychainStoreError`. Any other
+    /// error passes through unchanged.
+    static func mapping<Value>(_ body: () throws -> Value) throws -> Value {
+        do {
+            return try body()
+        } catch let error as KeychainAccessError {
+            throw KeychainStoreError(error)
         }
     }
 }

@@ -6,14 +6,15 @@
 //
 
 import SwiftUI
-#if canImport(UIKit)
+#if os(iOS) && !os(visionOS)
+
 import UIKit
 #elseif canImport(AppKit)
 import AppKit
 #endif
 
 /// Issue report screen in developer menu
-#if canImport(UIKit)
+#if os(iOS) && !os(visionOS)
 struct IssueReporter: View {
     @State var issueDescription: String = ""
     @State var includeLogs = true
@@ -65,9 +66,11 @@ struct IssueReporter: View {
                     .border(Color.blue)
                     .padding(.bottom)
                     .alert(isPresented: $showAlertIfInvalidURL) {
-                        Alert(title: Text(githubURLErrorTitle),
-                              message: Text(githubURLErrorMessage),
-                              dismissButton: .default(Text("OK")))
+                        Alert(
+                            title: Text(githubURLErrorTitle),
+                            message: Text(githubURLErrorMessage),
+                            dismissButton: .default(Text("OK"))
+                        )
                     }
                     .disabled(shouldDisableReporting())
 
@@ -95,36 +98,46 @@ struct IssueReporter: View {
 
     /// Open Amplify iOS issue logging screen on Github
     private func reportToGithub() {
-        let issueDescriptionMarkdown =
-            IssueInfoHelper.generateMarkdownForIssue(
-                issue: IssueInfo(issueDescription: issueDescription,
-                         includeEnvInfo: includeEnvInfo,
-                         includeDeviceInfo: includeDeviceInfo))
+        Task {
+            let issue = IssueInfo(
+                issueDescription: issueDescription,
+                includeEnvInfo: includeEnvInfo,
+                includeDeviceInfo: includeDeviceInfo
+            )
+            let issueDescriptionMarkdown =
+                IssueInfoHelper.generateMarkdownForIssue(
+                    issue: issue)
 
-        let urlString = amplifyIosNewIssueUrl + issueDescriptionMarkdown
-        guard let url = urlString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
-            showAlertIfInvalidURL = true
-            return
-        }
-        guard let urlToOpen = URL(string: url) else {
-            showAlertIfInvalidURL = true
-            return
+            let urlString = amplifyIosNewIssueUrl + issueDescriptionMarkdown
+            guard let url = urlString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+                showAlertIfInvalidURL = true
+                return
+            }
+            guard let urlToOpen = URL(string: url) else {
+                showAlertIfInvalidURL = true
+                return
+            }
+
+            await UIApplication.shared.open(urlToOpen)
         }
 
-        UIApplication.shared.open(urlToOpen)
     }
 
     /// Copy issue as a markdown string to clipboard
     private func copyToClipboard() {
-        let issue = IssueInfo(issueDescription: issueDescription,
-                              includeEnvInfo: includeEnvInfo,
-                              includeDeviceInfo: includeDeviceInfo)
-        let value = IssueInfoHelper.generateMarkdownForIssue(issue: issue)
-#if canImport(UIKit)
-        UIPasteboard.general.string = value
-#elseif canImport(AppKit)
-        NSPasteboard.general.setString(value, forType: .string)
-#endif
+        Task {
+            let issue = IssueInfo(
+                issueDescription: issueDescription,
+                includeEnvInfo: includeEnvInfo,
+                includeDeviceInfo: includeDeviceInfo
+            )
+            let value = IssueInfoHelper.generateMarkdownForIssue(issue: issue)
+            #if os(iOS)
+            UIPasteboard.general.string = value
+            #elseif canImport(AppKit)
+            NSPasteboard.general.setString(value, forType: .string)
+            #endif
+        }
     }
 }
 
@@ -157,8 +170,12 @@ final class MultilineTextField: UIViewRepresentable {
         /// add a dismiss button in UIToolbar for keyboard
         let toolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 35))
         let emptySpace = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-        let dismissButton = UIBarButtonItem(title: "Dismiss", style: .done,
-                                            target: self, action: #selector(dismissKeyboard))
+        let dismissButton = UIBarButtonItem(
+            title: "Dismiss",
+            style: .done,
+            target: self,
+            action: #selector(dismissKeyboard)
+        )
         toolbar.setItems([emptySpace, dismissButton], animated: false)
         toolbar.sizeToFit()
 
@@ -166,9 +183,14 @@ final class MultilineTextField: UIViewRepresentable {
         return view
     }
 
+    @MainActor
     @objc func dismissKeyboard() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
-                                        to: nil, from: nil, for: nil)
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
     }
 
     func updateUIView(_ uiView: UITextView, context: Context) {

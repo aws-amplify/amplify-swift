@@ -10,7 +10,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class StorageCategoryConfigurationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class StorageCategoryConfigurationTests: XCTestCase, @unchecked Sendable {
     override func setUp() async throws {
         await Amplify.reset()
     }
@@ -36,6 +38,18 @@ class StorageCategoryConfigurationTests: XCTestCase {
         XCTAssertNotNil(try Amplify.Storage.getPlugin(for: "MockStorageCategoryPlugin"))
     }
 
+    func testCanConfigureStoragePluginWithAmplifyOutputs() throws {
+        let plugin = MockStorageCategoryPlugin()
+        try Amplify.add(plugin: plugin)
+
+        let config = AmplifyOutputsData()
+
+        try Amplify.configure(config)
+
+        XCTAssertNotNil(Amplify.Storage)
+        XCTAssertNotNil(try Amplify.Storage.getPlugin(for: "MockStorageCategoryPlugin"))
+    }
+
     func testCanResetStoragePlugin() async throws {
         let plugin = MockStorageCategoryPlugin()
         let resetWasInvoked = expectation(description: "reset() was invoked")
@@ -54,7 +68,7 @@ class StorageCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         await Amplify.reset()
-        await waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [resetWasInvoked], timeout: 1.0)
     }
 
     func testResetRemovesAddedPlugin() async throws {
@@ -69,8 +83,10 @@ class StorageCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         await Amplify.reset()
-        XCTAssertThrowsError(try Amplify.Storage.getPlugin(for: "MockStorageCategoryPlugin"),
-                             "Getting a plugin after reset() should throw") { error in
+        XCTAssertThrowsError(
+            try Amplify.Storage.getPlugin(for: "MockStorageCategoryPlugin"),
+            "Getting a plugin after reset() should throw"
+        ) { error in
                                 guard case StorageError.configuration = error else {
                                     XCTFail("Expected PluginError.noSuchPlugin")
                                     return
@@ -102,12 +118,10 @@ class StorageCategoryConfigurationTests: XCTestCase {
 
     func testCanUseDefaultPluginIfOnlyOnePlugin() async throws {
         let plugin = MockStorageCategoryPlugin()
-        let methodInvokedOnDefaultPlugin = asyncExpectation(description: "test method invoked on default plugin")
+        let methodInvokedOnDefaultPlugin = expectation(description: "test method invoked on default plugin")
         plugin.listeners.append { message in
             if message == "downloadData" {
-                Task {
-                    await methodInvokedOnDefaultPlugin.fulfill()
-                }
+                methodInvokedOnDefaultPlugin.fulfill()
             }
         }
         try Amplify.add(plugin: plugin)
@@ -116,17 +130,19 @@ class StorageCategoryConfigurationTests: XCTestCase {
         let amplifyConfig = AmplifyConfiguration(storage: storageConfig)
 
         try Amplify.configure(amplifyConfig)
-        _ = Amplify.Storage.downloadData(key: "", options: nil)
+        _ = Amplify.Storage.downloadData(path: .fromString(""), options: nil)
+        await fulfillment(of: [methodInvokedOnDefaultPlugin], timeout: 1.0)
     }
 
     func testCanUseSpecifiedPlugin() async throws {
         let plugin1 = MockStorageCategoryPlugin()
         let methodShouldNotBeInvokedOnDefaultPlugin =
-            asyncExpectation(description: "test method should not be invoked on default plugin", isInverted: true)
+            expectation(description: "test method should not be invoked on default plugin")
+        methodShouldNotBeInvokedOnDefaultPlugin.isInverted = true
         plugin1.listeners.append { message in
             if message == "downloadData" {
                 Task {
-                    await methodShouldNotBeInvokedOnDefaultPlugin.fulfill()
+                    methodShouldNotBeInvokedOnDefaultPlugin.fulfill()
                 }
             }
         }
@@ -134,11 +150,11 @@ class StorageCategoryConfigurationTests: XCTestCase {
 
         let plugin2 = MockSecondStorageCategoryPlugin()
         let methodShouldBeInvokedOnSecondPlugin =
-            asyncExpectation(description: "test method should be invoked on second plugin")
+            expectation(description: "test method should be invoked on second plugin")
         plugin2.listeners.append { message in
             if message == "downloadData" {
                 Task {
-                    await methodShouldBeInvokedOnSecondPlugin.fulfill()
+                    methodShouldBeInvokedOnSecondPlugin.fulfill()
                 }
             }
         }
@@ -156,9 +172,9 @@ class StorageCategoryConfigurationTests: XCTestCase {
         try Amplify.configure(amplifyConfig)
 
         _ = try Amplify.Storage.getPlugin(for: "MockSecondStorageCategoryPlugin")
-            .downloadData(key: "", options: nil)
+            .downloadData(path: .fromString(""), options: nil)
 
-        await waitForExpectations([methodShouldNotBeInvokedOnDefaultPlugin, methodShouldBeInvokedOnSecondPlugin])
+        await fulfillment(of: [methodShouldNotBeInvokedOnDefaultPlugin, methodShouldBeInvokedOnSecondPlugin], timeout: 10)
     }
 
     func testPreconditionFailureInvokingWithMultiplePlugins() async throws {
@@ -184,7 +200,7 @@ class StorageCategoryConfigurationTests: XCTestCase {
         }
 
         // a precondition failure will happen since 2 plugins are added
-        _ = Amplify.Storage.downloadData(key: "", options: nil)
+        _ = Amplify.Storage.downloadData(path: .fromString(""), options: nil)
 
         XCTAssertGreaterThan(registry.messages.count, 0)
     }
@@ -192,17 +208,17 @@ class StorageCategoryConfigurationTests: XCTestCase {
     func testCanConfigurePluginDirectly() async throws {
         let plugin = MockStorageCategoryPlugin()
         let configureShouldBeInvokedFromCategory =
-            asyncExpectation(description: "Configure should be invoked by Amplify.configure()")
+            expectation(description: "Configure should be invoked by Amplify.configure()")
         let configureShouldBeInvokedDirectly =
-        asyncExpectation(description: "Configure should be invoked by getPlugin().configure()")
+        expectation(description: "Configure should be invoked by getPlugin().configure()")
 
         var invocationCount = 0
         plugin.listeners.append { message in
             if message == "configure(using:)" {
                 invocationCount += 1
                 switch invocationCount {
-                case 1: Task { await configureShouldBeInvokedFromCategory.fulfill() }
-                case 2: Task { await configureShouldBeInvokedDirectly.fulfill() }
+                case 1: configureShouldBeInvokedFromCategory.fulfill()
+                case 2: configureShouldBeInvokedDirectly.fulfill()
                 default: XCTFail("Expected configure() to be called only two times, but got \(invocationCount)")
                 }
             }
@@ -218,7 +234,7 @@ class StorageCategoryConfigurationTests: XCTestCase {
         try Amplify.configure(amplifyConfig)
         try Amplify.Storage.getPlugin(for: "MockStorageCategoryPlugin").configure(using: true)
 
-        await waitForExpectations([configureShouldBeInvokedFromCategory, configureShouldBeInvokedDirectly])
+        await fulfillment(of: [configureShouldBeInvokedFromCategory, configureShouldBeInvokedDirectly])
     }
 
     func testPreconditionFailureInvokingBeforeConfig() async throws {
@@ -229,7 +245,7 @@ class StorageCategoryConfigurationTests: XCTestCase {
 
         // Remember, this test must be invoked with a category that doesn't include an Amplify-supplied default plugin
 
-        _ = Amplify.Storage.downloadData(key: "foo", options: nil)
+        _ = Amplify.Storage.downloadData(path: .fromString("foo"), options: nil)
 
         XCTAssertEqual(registry.messages.count, 1)
     }
@@ -244,8 +260,10 @@ class StorageCategoryConfigurationTests: XCTestCase {
         )
 
         try Amplify.Storage.configure(using: categoryConfig)
-        XCTAssertThrowsError(try Amplify.Storage.configure(using: categoryConfig),
-                             "configure() an already configured plugin should throw") { error in
+        XCTAssertThrowsError(
+            try Amplify.Storage.configure(using: categoryConfig),
+            "configure() an already configured plugin should throw"
+        ) { error in
                                 guard case ConfigurationError.amplifyAlreadyConfigured = error else {
                                     XCTFail("Expected ConfigurationError.amplifyAlreadyConfigured")
                                     return
@@ -276,7 +294,7 @@ class StorageCategoryConfigurationTests: XCTestCase {
     /// - Then:
     ///    - I should see a log warning
     ///
-    func testWarnsOnMissingPlugin() throws {
+    func testWarnsOnMissingPlugin() async throws {
         let warningReceived = expectation(description: "Warning message received")
 
         let loggingPlugin = MockLoggingCategoryPlugin()
@@ -298,7 +316,7 @@ class StorageCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
 
-        waitForExpectations(timeout: 0.1)
+        await fulfillment(of: [warningReceived], timeout: 0.1)
     }
 
     /// Test if adding a plugin after configuration throws an error
@@ -321,8 +339,10 @@ class StorageCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
 
-        XCTAssertThrowsError(try Amplify.add(plugin: plugin),
-                             "configure() an already configured plugin should throw") { error in
+        XCTAssertThrowsError(
+            try Amplify.add(plugin: plugin),
+            "configure() an already configured plugin should throw"
+        ) { error in
                                 guard case ConfigurationError.amplifyAlreadyConfigured = error else {
                                     XCTFail("Expected ConfigurationError.amplifyAlreadyConfigured")
                                     return

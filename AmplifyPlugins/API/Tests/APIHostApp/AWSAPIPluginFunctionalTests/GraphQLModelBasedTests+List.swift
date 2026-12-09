@@ -6,9 +6,13 @@
 //
 
 import XCTest
-@testable import AWSAPIPlugin
 @testable import Amplify
+@testable import AWSAPIPlugin
+#if os(watchOS)
+@testable import APIWatchApp
+#else
 @testable import APIHostApp
+#endif
 
 extension GraphQLModelBasedTests {
 
@@ -35,8 +39,8 @@ extension GraphQLModelBasedTests {
         let post = Post.keys
         let predicate = post.id == uuid1 || post.id == uuid2
         var results: List<Post>?
-        let response = try await Amplify.API.query(request: .list(Post.self, where: predicate, limit: 1))
-        
+        let response = try await Amplify.API.query(request: .list(Post.self, where: predicate, limit: 3_000))
+
         guard case .success(let graphQLresponse) = response else {
             XCTFail("Missing successful response")
             return
@@ -92,7 +96,7 @@ extension GraphQLModelBasedTests {
             subsequentResults = listResult
         }
         XCTAssertFalse(subsequentResults.hasNextPage())
-        
+
         do {
             let listResult = try await subsequentResults.getNextPage()
             XCTFail("Unexpected \(listResult)")
@@ -122,7 +126,7 @@ extension GraphQLModelBasedTests {
         _ = try await Amplify.API.mutate(request: .create(comment))
         var results: Post?
         let response = try await Amplify.API.query(request: .get(Post.self, byId: post.id))
-        
+
         guard case .success(let graphQLResponse) = response else {
             XCTFail("Missing successful response")
             return
@@ -133,7 +137,7 @@ extension GraphQLModelBasedTests {
             XCTFail("Could not get post")
             return
         }
-        
+
         do {
             try await retrievedPost.comments?.fetch()
             XCTFail("Should have failed to fetch")
@@ -141,4 +145,56 @@ extension GraphQLModelBasedTests {
             XCTAssertNotNil(error)
         }
     }
+
+    /**
+     - Given: API with Post schema and optional field 'draft'
+     - When:
+        - create a new post with optional field 'draft' value .none
+     - Then:
+        - query Posts with filter {eq : null} shouldn't include the post
+     */
+    func test_listModelsWithNilOptionalField_failedWithEqFilter() async throws {
+        let post = Post(title: UUID().uuidString, content: UUID().uuidString, createdAt: .now())
+        _ = try await Amplify.API.mutate(request: .create(post))
+        let posts = try await list(.list(
+            Post.self,
+            where: Post.keys.draft == nil && Post.keys.createdAt >= post.createdAt
+        ))
+
+        XCTAssertFalse(posts.map(\.id).contains(post.id))
+    }
+
+    /**
+     - Given: DataStore with Post schema and optional field 'draft'
+     - When:
+        - create a new post with optional field 'draft' value .none
+     - Then:
+        - query Posts with filter {attributeExists : false} should include the post
+     */
+    func test_listModelsWithNilOptionalField_successWithAttributeExistsFilter() async throws {
+        let post = Post(title: UUID().uuidString, content: UUID().uuidString, createdAt: .now())
+        _ = try await Amplify.API.mutate(request: .create(post))
+        let listPosts = try await list(
+            .list(
+                Post.self,
+                where: Post.keys.draft.attributeExists(false)
+                    && Post.keys.createdAt >= post.createdAt
+            )
+        )
+
+        XCTAssertTrue(listPosts.map(\.id).contains(post.id))
+    }
+
+    func list<M: Model>(_ request: GraphQLRequest<List<M>>) async throws -> [M] {
+        func getAllPages(_ list: List<M>) async throws -> [M] {
+            if list.hasNextPage() {
+                return try await list.elements + getAllPages(list.getNextPage())
+            } else {
+                return list.elements
+            }
+        }
+
+        return try await getAllPages(Amplify.API.query(request: request).get())
+    }
+
 }

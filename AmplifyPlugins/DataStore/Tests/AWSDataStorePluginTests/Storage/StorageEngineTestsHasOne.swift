@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Amplify
 import Foundation
 import SQLite
 import XCTest
@@ -13,7 +14,7 @@ import XCTest
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
 
-class StorageEngineTestsHasOne: StorageEngineTestsBase {
+class StorageEngineTestsHasOne: StorageEngineTestsBase, @unchecked Sendable {
 
     override func setUp() {
         super.setUp()
@@ -27,11 +28,13 @@ class StorageEngineTestsHasOne: StorageEngineTestsBase {
             try storageAdapter.setUp(modelSchemas: StorageEngine.systemModelSchemas)
 
             syncEngine = MockRemoteSyncEngine()
-            storageEngine = StorageEngine(storageAdapter: storageAdapter,
-                                          dataStoreConfiguration: .default,
-                                          syncEngine: syncEngine,
-                                          validAPIPluginKey: validAPIPluginKey,
-                                          validAuthPluginKey: validAuthPluginKey)
+            storageEngine = StorageEngine(
+                storageAdapter: storageAdapter,
+                dataStoreConfiguration: .testDefault(),
+                syncEngine: syncEngine,
+                validAPIPluginKey: validAPIPluginKey,
+                validAuthPluginKey: validAuthPluginKey
+            )
             ModelRegistry.register(modelType: Team.self)
             ModelRegistry.register(modelType: Project.self)
 
@@ -51,14 +54,15 @@ class StorageEngineTestsHasOne: StorageEngineTestsBase {
     func testSaveModelWithPredicateAll() {
         let team = Team(name: "Team")
         let saveFinished = expectation(description: "Save finished")
-        var result: DataStoreResult<Team>?
+        // Assigned from a `@Sendable` completion, so it cannot be a captured `var`.
+        let result = AtomicValue<DataStoreResult<Team>?>(initialValue: nil)
         storageEngine.save(team, condition: QueryPredicateConstant.all) { sResult in
-            result = sResult
+            result.set(sResult)
             saveFinished.fulfill()
         }
         wait(for: [saveFinished], timeout: defaultTimeout)
 
-        guard result != nil else {
+        guard result.get() != nil else {
             XCTFail("Save operation timed out")
             return
         }
@@ -68,6 +72,28 @@ class StorageEngineTestsHasOne: StorageEngineTestsBase {
                 XCTFail("Failed to query Team")
                 return
         }
+    }
+
+    /// Given: A model that does not exist
+    /// When: save is called with a predicate
+    /// Then: A DataStoreError.invalidCondition error is returned
+    func testSaveModelWithPredicate_shouldFail() {
+        let team = Team(name: "Team")
+        let saveFinished = expectation(description: "Save finished")
+        storageEngine.save(team, condition: Team.keys.name.beginsWith("T")) { result in
+            defer {
+                saveFinished.fulfill()
+            }
+            guard case .failure(let error) = result,
+                  case .invalidCondition(let errorDescription, let recoverySuggestion, _) = error else {
+                XCTFail("Expected failure with .invalidCondition, got \(result)")
+                return
+            }
+
+            XCTAssertEqual(errorDescription, "Cannot apply a condition on model which does not exist.")
+            XCTAssertEqual(recoverySuggestion, "Save the model instance without a condition first.")
+        }
+        wait(for: [saveFinished], timeout: defaultTimeout)
     }
 
     func testBelongsToRelationshipWithoutOwner() {
@@ -105,8 +131,10 @@ class StorageEngineTestsHasOne: StorageEngineTestsBase {
             mutationEventOnProject.fulfill()
             completion(.success(submittedMutationEvent))
         }
-        guard case .success = deleteModelSynchronousOrFailOtherwise(modelType: Project.self,
-                                                                    withId: projectA.id) else {
+        guard case .success = deleteModelSynchronousOrFailOtherwise(
+            modelType: Project.self,
+            withId: projectA.id
+        ) else {
             XCTFail("Failed to delete projectA")
             return
         }

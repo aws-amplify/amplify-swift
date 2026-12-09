@@ -10,7 +10,7 @@
 /// between modules and components in your app. Hub enables different categories to
 /// communicate with one another when specific events occur, such as authentication
 /// events like a user sign-in or notification of a file download.
-final public class HubCategory: Category {
+public final class HubCategory: Category {
 
     enum ConfigurationState {
         /// Default configuration at initialization
@@ -87,8 +87,10 @@ final public class HubCategory: Category {
         let key = plugin.key
         guard !key.isEmpty else {
             let pluginDescription = String(describing: plugin)
-            let error = HubError.configuration("Plugin \(pluginDescription) has an empty `key`.",
-                "Set the `key` property for \(String(describing: plugin))")
+            let error = HubError.configuration(
+                "Plugin \(pluginDescription) has an empty `key`.",
+                "Set the `key` property for \(String(describing: plugin))"
+            )
             throw error
         }
 
@@ -102,8 +104,10 @@ final public class HubCategory: Category {
     public func getPlugin(for key: PluginKey) throws -> HubCategoryPlugin {
         guard let plugin = plugins[key] else {
             let keys = plugins.keys.joined(separator: ", ")
-            let error = HubError.configuration("No plugin has been added for '\(key)'.",
-                "Either add a plugin for '\(key)', or use one of the known keys: \(keys)")
+            let error = HubError.configuration(
+                "No plugin has been added for '\(key)'.",
+                "Either add a plugin for '\(key)', or use one of the known keys: \(keys)"
+            )
             throw error
         }
         return plugin
@@ -117,4 +121,13 @@ final public class HubCategory: Category {
         plugins.removeValue(forKey: key)
     }
 
+}
+
+extension HubCategory: DefaultLogger {
+    public static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.hub.displayName, forNamespace: String(describing: self))
+    }
+    public var log: Logger {
+        Self.log
+    }
 }

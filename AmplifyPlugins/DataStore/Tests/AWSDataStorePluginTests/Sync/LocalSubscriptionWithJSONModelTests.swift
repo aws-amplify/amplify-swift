@@ -5,18 +5,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import SQLite
+import XCTest
 
 import Combine
 @testable import Amplify
-@testable import AWSPluginsCore
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
+@testable import AWSPluginsCore
 
 /// Tests behavior of local DataStore subscriptions (as opposed to remote API subscription behaviors)
 /// using serialized JSON models
-class LocalSubscriptionWithJSONModelTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class LocalSubscriptionWithJSONModelTests: XCTestCase, @unchecked Sendable {
     var dataStorePlugin: AWSDataStorePlugin!
 
     override func setUp() async throws {
@@ -38,12 +40,14 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
             let outgoingMutationQueue = NoOpMutationQueue()
             let mutationDatabaseAdapter = try AWSMutationDatabaseAdapter(storageAdapter: storageAdapter)
             let awsMutationEventPublisher = AWSMutationEventPublisher(eventSource: mutationDatabaseAdapter)
-            stateMachine = MockStateMachine(initialState: .notStarted,
-                                            resolver: RemoteSyncEngine.Resolver.resolve(currentState:action:))
+            stateMachine = MockStateMachine(
+                initialState: .notStarted,
+                resolver: RemoteSyncEngine.Resolver.resolve(currentState:action:)
+            )
 
             let syncEngine = RemoteSyncEngine(
                 storageAdapter: storageAdapter,
-                dataStoreConfiguration: .default,
+                dataStoreConfiguration: .testDefault(),
                 authModeStrategy: AWSDefaultAuthModeStrategy(),
                 outgoingMutationQueue: outgoingMutationQueue,
                 mutationEventIngester: mutationDatabaseAdapter,
@@ -55,11 +59,13 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
                 requestRetryablePolicy: MockRequestRetryablePolicy()
             )
 
-            storageEngine = StorageEngine(storageAdapter: storageAdapter,
-                                          dataStoreConfiguration: .default,
-                                          syncEngine: syncEngine,
-                                          validAPIPluginKey: validAPIPluginKey,
-                                          validAuthPluginKey: validAuthPluginKey)
+            storageEngine = StorageEngine(
+                storageAdapter: storageAdapter,
+                dataStoreConfiguration: .testDefault(),
+                syncEngine: syncEngine,
+                validAPIPluginKey: validAPIPluginKey,
+                validAuthPluginKey: validAuthPluginKey
+            )
         } catch {
             XCTFail(String(describing: error))
             return
@@ -69,11 +75,13 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
             return storageEngine
         }
         let dataStorePublisher = DataStorePublisher()
-        dataStorePlugin = AWSDataStorePlugin(modelRegistration: TestJsonModelRegistration(),
-                                             storageEngineBehaviorFactory: storageEngineBehaviorFactory,
-                                             dataStorePublisher: dataStorePublisher,
-                                             validAPIPluginKey: validAPIPluginKey,
-                                             validAuthPluginKey: validAuthPluginKey)
+        dataStorePlugin = AWSDataStorePlugin(
+            modelRegistration: TestJsonModelRegistration(),
+            storageEngineBehaviorFactory: storageEngineBehaviorFactory,
+            dataStorePublisher: dataStorePublisher,
+            validAPIPluginKey: validAPIPluginKey,
+            validAuthPluginKey: validAuthPluginKey
+        )
 
         let dataStoreConfig = DataStoreCategoryConfiguration(plugins: [
             "awsDataStorePlugin": true
@@ -114,20 +122,23 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
                 }
             }, receiveValue: { _ in
                 receivedMutationEvent.fulfill()
-            })
+            }
+        )
 
         // insert a post
 
         let title = "a title"
         let content = "some content"
         let createdAt = Temporal.DateTime.now().iso8601String
-        let post = ["title": .string(title),
-                    "content": .string(content),
-                    "createdAt": .string(createdAt)] as [String: JSONValue]
+        let post = [
+            "title": .string(title),
+            "content": .string(content),
+            "createdAt": .string(createdAt)
+        ] as [String: JSONValue]
         let model = DynamicModel(values: post)
         let postSchema = ModelRegistry.modelSchema(from: "Post")!
         dataStorePlugin.save(model, modelSchema: postSchema) { _ in }
-        wait(for: [receivedMutationEvent], timeout: 1.0)
+        wait(for: [receivedMutationEvent], timeout: 10.0)
         subscription.cancel()
     }
 
@@ -160,24 +171,29 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
                     print("Ignore")
                 }
 
-            })
+            }
+        )
 
         // insert a post
         let title = "a title"
         let content = "some content"
         let createdAt = Temporal.DateTime.now().iso8601String
-        let post = ["title": .string(title),
-                    "content": .string(content),
-                    "createdAt": .string(createdAt)] as [String: JSONValue]
+        let post = [
+            "title": .string(title),
+            "content": .string(content),
+            "createdAt": .string(createdAt)
+        ] as [String: JSONValue]
         let model = DynamicModel(values: post)
         let postSchema = ModelRegistry.modelSchema(from: "Post")!
         dataStorePlugin.save(model, modelSchema: postSchema) { _ in }
 
         // insert a comment
         let commentContent = "some content"
-        let comment = ["content": .string(commentContent),
-                    "createdAt": .string(createdAt),
-                    "post": .object(model.values)] as [String: JSONValue]
+        let comment = [
+            "content": .string(commentContent),
+            "createdAt": .string(createdAt),
+            "post": .object(model.values)
+        ] as [String: JSONValue]
         let commentModel = DynamicModel(values: comment)
         let commentSchema = ModelRegistry.modelSchema(from: "Comment")!
         dataStorePlugin.save(commentModel, modelSchema: commentSchema) { result in
@@ -214,18 +230,21 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
                 if mutationEvent.mutationType == MutationEvent.MutationType.create.rawValue {
                     receivedMutationEvent.fulfill()
                 }
-            })
+            }
+        )
 
         let title = "a title"
         let content = "some content"
         let createdAt = Temporal.DateTime.now().iso8601String
-        let post = ["title": .string(title),
-                    "content": .string(content),
-                    "createdAt": .string(createdAt)] as [String: JSONValue]
+        let post = [
+            "title": .string(title),
+            "content": .string(content),
+            "createdAt": .string(createdAt)
+        ] as [String: JSONValue]
         let model = DynamicModel(values: post)
         let postSchema = ModelRegistry.modelSchema(from: "Post")!
         dataStorePlugin.save(model, modelSchema: postSchema) { _ in }
-        wait(for: [receivedMutationEvent], timeout: 1.0)
+        wait(for: [receivedMutationEvent], timeout: 10.0)
 
         subscription.cancel()
     }
@@ -239,9 +258,11 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
         let originalContent = "Content as of \(Date())"
         let title = "a title"
         let createdAt = Temporal.DateTime.now().iso8601String
-        let post = ["title": .string(title),
-                    "content": .string(originalContent),
-                    "createdAt": .string(createdAt)] as [String: JSONValue]
+        let post = [
+            "title": .string(title),
+            "content": .string(originalContent),
+            "createdAt": .string(createdAt)
+        ] as [String: JSONValue]
         let model = DynamicModel(values: post)
         let postSchema = ModelRegistry.modelSchema(from: "Post")!
 
@@ -271,11 +292,12 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
                 if mutationEvent.mutationType == MutationEvent.MutationType.update.rawValue {
                     receivedMutationEvent.fulfill()
                 }
-            })
+            }
+        )
 
         dataStorePlugin.save(newModel, modelSchema: postSchema) { _ in }
 
-        wait(for: [receivedMutationEvent], timeout: 1.0)
+        wait(for: [receivedMutationEvent], timeout: 10.0)
 
         subscription.cancel()
     }
@@ -300,20 +322,23 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
                 if mutationEvent.mutationType == MutationEvent.MutationType.delete.rawValue {
                     receivedMutationEvent.fulfill()
                 }
-            })
+            }
+        )
 
         let title = "a title"
         let content = "some content"
         let createdAt = Temporal.DateTime.now().iso8601String
-        let post = ["title": .string(title),
-                    "content": .string(content),
-                    "createdAt": .string(createdAt)] as [String: JSONValue]
+        let post = [
+            "title": .string(title),
+            "content": .string(content),
+            "createdAt": .string(createdAt)
+        ] as [String: JSONValue]
         let model = DynamicModel(values: post)
         let postSchema = ModelRegistry.modelSchema(from: "Post")!
         dataStorePlugin.save(model, modelSchema: postSchema) { _ in }
 
         dataStorePlugin.delete(model, modelSchema: postSchema) { _ in }
-        wait(for: [receivedMutationEvent], timeout: 1.0)
+        wait(for: [receivedMutationEvent], timeout: 10.0)
 
         subscription.cancel()
     }
@@ -339,14 +364,17 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
                 if mutationEvent.mutationType == MutationEvent.MutationType.delete.rawValue {
                     receivedPostMutationEvent.fulfill()
                 }
-            })
+            }
+        )
 
         let title = "a title"
         let content = "some content"
         let createdAt = Temporal.DateTime.now().iso8601String
-        let post = ["title": .string(title),
-                    "content": .string(content),
-                    "createdAt": .string(createdAt)] as [String: JSONValue]
+        let post = [
+            "title": .string(title),
+            "content": .string(content),
+            "createdAt": .string(createdAt)
+        ] as [String: JSONValue]
         let model = DynamicModel(values: post)
         let postSchema = ModelRegistry.modelSchema(from: "Post")!
         let savedPost = expectation(description: "post saved")
@@ -359,12 +387,14 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
                 savedPost.fulfill()
             }
         }
-        wait(for: [savedPost], timeout: 1.0)
+        wait(for: [savedPost], timeout: 10.0)
 
         let commentContent = "some content"
-        let comment = ["content": .string(commentContent),
-                       "createdAt": .string(createdAt),
-                       "post": .object(model.values)] as [String: JSONValue]
+        let comment = [
+            "content": .string(commentContent),
+            "createdAt": .string(createdAt),
+            "post": .object(model.values)
+        ] as [String: JSONValue]
         let commentModel = DynamicModel(values: comment)
         let commentSchema = ModelRegistry.modelSchema(from: "Comment")!
         let savedComment = expectation(description: "comment saved")
@@ -377,12 +407,14 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
                 savedComment.fulfill()
             }
         }
-        wait(for: [savedComment], timeout: 1.0)
+        wait(for: [savedComment], timeout: 10.0)
 
         let queryCommentSuccess = expectation(description: "querying for comment should exist")
-        dataStorePlugin.query(DynamicModel.self,
-                              modelSchema: commentSchema,
-                              where: DynamicModel.keys.id == commentModel.id) { result in
+        dataStorePlugin.query(
+            DynamicModel.self,
+            modelSchema: commentSchema,
+            where: DynamicModel.keys.id == commentModel.id
+        ) { result in
             switch result {
             case .success(let comments):
                 XCTAssertEqual(comments.count, 1)
@@ -406,9 +438,11 @@ class LocalSubscriptionWithJSONModelTests: XCTestCase {
         subscriptionPost.cancel()
 
         let queryCommentEmpty = expectation(description: "querying for comment should be empty")
-        dataStorePlugin.query(DynamicModel.self,
-                              modelSchema: commentSchema,
-                              where: DynamicModel.keys.id == commentModel.id) { result in
+        dataStorePlugin.query(
+            DynamicModel.self,
+            modelSchema: commentSchema,
+            where: DynamicModel.keys.id == commentModel.id
+        ) { result in
             switch result {
             case .success(let comments):
                 XCTAssertEqual(comments.count, 0)

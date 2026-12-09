@@ -6,8 +6,8 @@
 //
 
 import Amplify
-import Combine
 import AWSPluginsCore
+import Combine
 import Foundation
 
 enum DataStoreState {
@@ -16,25 +16,16 @@ enum DataStoreState {
     case clear
 }
 
-enum InitStorageEngineResult {
-    case successfullyInitialized
-    case alreadyInitialized
-    case failure(DataStoreError)
-}
+/// - Note: `@unchecked Sendable` to satisfy the `Sendable` requirement on `Plugin`.
+///   `dataStorePublisher` and the other properties are established during `configure(using:)`
+///   before any client call can reach them.
+public final class AWSDataStorePlugin: DataStoreCategoryPlugin, @unchecked Sendable {
 
-final public class AWSDataStorePlugin: DataStoreCategoryPlugin {
-
-    public var key: PluginKey = "awsDataStorePlugin"
-
-    /// `true` if any models are syncable. Resolved during configuration phase
-    var isSyncEnabled: Bool
-
-    /// The listener on hub events unsubscribe token
-    var hubListener: UnsubscribeToken?
+    public let key: PluginKey = "awsDataStorePlugin"
 
     /// The Publisher that sends mutation events to subscribers
     var dataStorePublisher: ModelSubcriptionBehavior?
-    
+
     var dataStoreStateSubject = PassthroughSubject<DataStoreState, DataStoreError>()
 
     var dispatchedModelSyncedEvents: [ModelName: AtomicValue<Bool>]
@@ -42,19 +33,16 @@ final public class AWSDataStorePlugin: DataStoreCategoryPlugin {
     let modelRegistration: AmplifyModelRegistration
 
     /// The DataStore configuration
-    let dataStoreConfiguration: DataStoreConfiguration
-
-    /// A queue that regulates the execution of operations. This will be instantiated during initalization phase,
-    /// and is clearable by `reset()`. This is implicitly unwrapped to be destroyed when resetting.
-    var operationQueue: OperationQueue!
-
-    let validAPIPluginKey: String
-
-    let validAuthPluginKey: String
+    var configuration: InternalDatastoreConfiguration
 
     var storageEngine: StorageEngineBehavior!
+
+    /// A queue to allow synchronize access to the storage engine for start/stop/clear operations.
     var storageEngineInitQueue = DispatchQueue(label: "AWSDataStorePlugin.storageEngineInitQueue")
+
+    /// A queue used for async callback out from`storageEngineInitQueue`
     var queue = DispatchQueue(label: "AWSDataStorePlugin.queue", target: DispatchQueue.global())
+
     var storageEngineBehaviorFactory: StorageEngineBehaviorFactory
 
     var iStorageEngineSink: Any?
@@ -69,44 +57,96 @@ final public class AWSDataStorePlugin: DataStoreCategoryPlugin {
             iStorageEngineSink = newValue
         }
     }
-    
-    /// Configuration of the query against the local storage, whether it should load the belongs-to/has-one associations
-    /// or not.
-    var isEagerLoad: Bool = true
 
-    /// No-argument init that uses defaults for all providers
-    public init(modelRegistration: AmplifyModelRegistration,
-                configuration dataStoreConfiguration: DataStoreConfiguration = .default) {
+    #if os(watchOS)
+    /// Initializer
+    /// - Parameters:
+    ///   - modelRegistration: Register DataStore models.
+    ///   - dataStoreConfiguration: Configuration object for DataStore
+    public init(
+        modelRegistration: AmplifyModelRegistration,
+        configuration dataStoreConfiguration: DataStoreConfiguration
+    ) {
         self.modelRegistration = modelRegistration
-        self.dataStoreConfiguration = dataStoreConfiguration
-        self.isSyncEnabled = false
-        self.operationQueue = OperationQueue()
-        self.validAPIPluginKey =  "awsAPIPlugin"
-        self.validAuthPluginKey = "awsCognitoAuthPlugin"
+        self.configuration = InternalDatastoreConfiguration(
+            isSyncEnabled: false,
+            validAPIPluginKey: "awsAPIPlugin",
+            validAuthPluginKey: "awsCognitoAuthPlugin",
+            pluginConfiguration: dataStoreConfiguration
+        )
+
         self.storageEngineBehaviorFactory =
-            StorageEngine.init(isSyncEnabled:dataStoreConfiguration:validAPIPluginKey:validAuthPluginKey:modelRegistryVersion:userDefault:)
+        StorageEngine.init(
+            isSyncEnabled:
+                dataStoreConfiguration:
+                validAPIPluginKey:
+                validAuthPluginKey:
+                modelRegistryVersion:
+                userDefault:
+        )
         self.dataStorePublisher = DataStorePublisher()
         self.dispatchedModelSyncedEvents = [:]
     }
+    #else
+    /// Initializer
+    /// - Parameters:
+    ///   - modelRegistration: Register DataStore models.
+    ///   - dataStoreConfiguration: Configuration object for DataStore
+    public init(
+        modelRegistration: AmplifyModelRegistration,
+        configuration dataStoreConfiguration: DataStoreConfiguration = .default
+    ) {
+        self.modelRegistration = modelRegistration
+        self.configuration = InternalDatastoreConfiguration(
+            isSyncEnabled: false,
+            validAPIPluginKey: "awsAPIPlugin",
+            validAuthPluginKey: "awsCognitoAuthPlugin",
+            pluginConfiguration: dataStoreConfiguration
+        )
+
+        self.storageEngineBehaviorFactory =
+        StorageEngine.init(
+            isSyncEnabled:
+                dataStoreConfiguration:
+                validAPIPluginKey:
+                validAuthPluginKey:
+                modelRegistryVersion:
+                userDefault:
+        )
+        self.dataStorePublisher = DataStorePublisher()
+        self.dispatchedModelSyncedEvents = [:]
+    }
+    #endif
 
     /// Internal initializer for testing
-    init(modelRegistration: AmplifyModelRegistration,
-         configuration dataStoreConfiguration: DataStoreConfiguration = .default,
-         storageEngineBehaviorFactory: StorageEngineBehaviorFactory? = nil,
-         dataStorePublisher: ModelSubcriptionBehavior,
-         operationQueue: OperationQueue = OperationQueue(),
-         validAPIPluginKey: String,
-         validAuthPluginKey: String) {
+    init(
+        modelRegistration: AmplifyModelRegistration,
+        configuration dataStoreConfiguration: DataStoreConfiguration = .testDefault(),
+        storageEngineBehaviorFactory: StorageEngineBehaviorFactory? = nil,
+        dataStorePublisher: ModelSubcriptionBehavior,
+        operationQueue: OperationQueue = OperationQueue(),
+        validAPIPluginKey: String,
+        validAuthPluginKey: String
+    ) {
         self.modelRegistration = modelRegistration
-        self.dataStoreConfiguration = dataStoreConfiguration
-        self.operationQueue = operationQueue
-        self.isSyncEnabled = false
+        self.configuration = InternalDatastoreConfiguration(
+            isSyncEnabled: false,
+            validAPIPluginKey: validAPIPluginKey,
+            validAuthPluginKey: validAuthPluginKey,
+            pluginConfiguration: dataStoreConfiguration
+        )
+
         self.storageEngineBehaviorFactory = storageEngineBehaviorFactory ??
-            StorageEngine.init(isSyncEnabled:dataStoreConfiguration:validAPIPluginKey:validAuthPluginKey:modelRegistryVersion:userDefault:)
+        StorageEngine.init(
+            isSyncEnabled:
+                dataStoreConfiguration:
+                validAPIPluginKey:
+                validAuthPluginKey:
+                modelRegistryVersion:
+                userDefault:
+        )
         self.dataStorePublisher = dataStorePublisher
         self.dispatchedModelSyncedEvents = [:]
-        self.validAPIPluginKey = validAPIPluginKey
-        self.validAuthPluginKey = validAuthPluginKey
     }
 
     /// By the time this method gets called, DataStore will already have invoked
@@ -114,60 +154,70 @@ final public class AWSDataStorePlugin: DataStoreCategoryPlugin {
     /// them to `StorageEngine.setUp(modelSchemas:)`
     public func configure(using amplifyConfiguration: Any?) throws {
         modelRegistration.registerModels(registry: ModelRegistry.self)
-        
+
         for modelSchema in ModelRegistry.modelSchemas {
             dispatchedModelSyncedEvents[modelSchema.name] = AtomicValue(initialValue: false)
-            // `isEagerLoad` is true by default, unless the models contain the rootPath
-            // which is indication of the codegen that supports for lazy loading.
-            if isEagerLoad && ModelRegistry.modelType(from: modelSchema.name)?.rootPath != nil {
-                isEagerLoad = false
-            }
+            configuration.updateIsEagerLoad(modelSchema: modelSchema)
         }
         resolveSyncEnabled()
         ModelListDecoderRegistry.registerDecoder(DataStoreListDecoder.self)
         ModelProviderRegistry.registerDecoder(DataStoreModelDecoder.self)
     }
-    
+
     /// Initializes the underlying storage engine
     /// - Returns: success if the engine is successfully initialized or
     ///            a failure with a DataStoreError
-    func initStorageEngine() -> InitStorageEngineResult {
-        storageEngineInitQueue.sync {
-            if storageEngine != nil {
-                return .alreadyInitialized
-            }
+    func initStorageEngine() -> Result<StorageEngineBehavior, DataStoreError> {
+        if storageEngine != nil {
+            return .success(storageEngine)
+        }
 
-            do {
-                if self.dataStorePublisher == nil {
-                    self.dataStorePublisher = DataStorePublisher()
-                }
-                try resolveStorageEngine(dataStoreConfiguration: dataStoreConfiguration)
-                try storageEngine.setUp(modelSchemas: ModelRegistry.modelSchemas)
-                try storageEngine.applyModelMigrations(modelSchemas: ModelRegistry.modelSchemas)
-
-                return .successfullyInitialized
-            } catch {
-                log.error(error: error)
-                return .failure(.invalidOperation(causedBy: error))
+        do {
+            if dataStorePublisher == nil {
+                dataStorePublisher = DataStorePublisher()
             }
+            try resolveStorageEngine(dataStoreConfiguration: configuration.pluginConfiguration)
+            try storageEngine.setUp(modelSchemas: ModelRegistry.modelSchemas)
+            try storageEngine.applyModelMigrations(modelSchemas: ModelRegistry.modelSchemas)
+
+            return .success(storageEngine)
+        } catch {
+            log.error(error: error)
+            return .failure(.invalidOperation(causedBy: error))
         }
     }
 
     /// Initializes the underlying storage engine and starts the syncing process
-    /// - Parameter completion: completion handler called with a success if the sync process started
-    ///                         or with a DataStoreError in case of failure
-    func initStorageEngineAndStartSync(completion: @escaping DataStoreCallback<Void> = { _ in }) {
-
-        switch initStorageEngine() {
-        case .alreadyInitialized:
-            completion(.successfulVoid)
-        case .successfullyInitialized:
-            storageEngine.startSync { result in
-                self.dataStoreStateSubject.send(.start(storageEngine: self.storageEngine))
-                completion(result)
+    /// - Returns: The StorageEngineBehavior instance just get initialized
+    func initStorageEngineAndStartSync() -> Result<StorageEngineBehavior, DataStoreError> {
+        storageEngineInitQueue.sync {
+            initStorageEngine().flatMap { storageEngine in
+                storageEngine.startSync().flatMap { result in
+                    switch result {
+                    case .alreadyInitialized:
+                        return .success(storageEngine)
+                    case .successfullyInitialized:
+                        self.dataStoreStateSubject.send(.start(storageEngine: storageEngine))
+                        return .success(storageEngine)
+                    case .failure(let error):
+                        return .failure(error)
+                    }
+                }
             }
-        case .failure(let error):
-            completion(.failure(causedBy: error))
+        }
+    }
+
+    /// Initializes the underlying storage engine and try starts the syncing process
+    /// If the start sync process failed due to missing other plugin configurations, we recover from failure for local only operations.
+    /// - Returns: The StorageEngineBehavior instance just get initialized
+    func initStorageEngineAndTryStartSync() -> Result<StorageEngineBehavior, DataStoreError> {
+        initStorageEngineAndStartSync().flatMapError { error in
+            switch error {
+            case .configuration:
+                return .success(storageEngine)
+            default:
+                return .failure(error)
+            }
         }
     }
 
@@ -176,12 +226,14 @@ final public class AWSDataStorePlugin: DataStoreCategoryPlugin {
             return
         }
 
-        storageEngine = try storageEngineBehaviorFactory(isSyncEnabled,
-                                                         dataStoreConfiguration,
-                                                         validAPIPluginKey,
-                                                         validAuthPluginKey,
-                                                         modelRegistration.version,
-                                                         UserDefaults.standard)
+        storageEngine = try storageEngineBehaviorFactory(
+            configuration.isSyncEnabled,
+            dataStoreConfiguration,
+            configuration.validAPIPluginKey,
+            configuration.validAuthPluginKey,
+            modelRegistration.version,
+            UserDefaults.standard
+        )
 
         setupStorageSink()
     }
@@ -189,7 +241,7 @@ final public class AWSDataStorePlugin: DataStoreCategoryPlugin {
     // MARK: Private
 
     private func resolveSyncEnabled() {
-        isSyncEnabled = ModelRegistry.hasSyncableModels
+        configuration.updateIsSyncEnabled(ModelRegistry.hasSyncableModels)
     }
 
     private func setupStorageSink() {
@@ -206,21 +258,12 @@ final public class AWSDataStorePlugin: DataStoreCategoryPlugin {
         case .failure(let dataStoreError):
             log.error("StorageEngine completed with error: \(dataStoreError)")
         case .finished:
-            break
-        }
-        stop { result in
-            switch result {
-            case .success:
-                self.log.info("Stopping DataStore successful.")
-                return
-            case .failure(let error):
-                self.log.error("Failed to stop StorageEngine with error: \(error)")
-            }
+            log.debug("StorageEngine completed without error")
         }
     }
 
     func onReceiveValue(receiveValue: StorageEngineEvent) {
-        guard let dataStorePublisher = self.dataStorePublisher else {
+        guard let dataStorePublisher else {
             log.error("Data store publisher not initalized")
             return
         }
@@ -233,8 +276,10 @@ final public class AWSDataStorePlugin: DataStoreCategoryPlugin {
         case .modelSyncedEvent(let modelSyncedEvent):
             log.verbose("Emitting DataStore event: modelSyncedEvent \(modelSyncedEvent)")
             dispatchedModelSyncedEvents[modelSyncedEvent.modelName]?.set(true)
-            let modelSyncedEventPayload = HubPayload(eventName: HubPayload.EventName.DataStore.modelSynced,
-                                                     data: modelSyncedEvent)
+            let modelSyncedEventPayload = HubPayload(
+                eventName: HubPayload.EventName.DataStore.modelSynced,
+                data: modelSyncedEvent
+            )
             Amplify.Hub.dispatch(to: .dataStore, payload: modelSyncedEventPayload)
         case .syncQueriesReadyEvent:
             log.verbose("[Lifecycle event 4]: syncQueriesReady")
@@ -248,18 +293,12 @@ final public class AWSDataStorePlugin: DataStoreCategoryPlugin {
     }
 
     public func reset() async {
-        if operationQueue != nil {
-            operationQueue = nil
-        }
         dispatchedModelSyncedEvents = [:]
-        if let listener = hubListener {
-            Amplify.Hub.removeListener(listener)
-            hubListener = nil
-        }
+        dataStorePublisher?.sendFinished()
         if let resettable = storageEngine as? Resettable {
             log.verbose("Resetting storageEngine")
             await resettable.reset()
-            self.log.verbose("Resetting storageEngine: finished")
+            log.verbose("Resetting storageEngine: finished")
         }
     }
 

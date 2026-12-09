@@ -10,7 +10,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class ConfigurationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class ConfigurationTests: XCTestCase, @unchecked Sendable {
     override func setUp() async throws {
         await Amplify.reset()
     }
@@ -68,8 +70,10 @@ class ConfigurationTests: XCTestCase {
     func testMultipleConfigureCallsThrowError() throws {
         let amplifyConfig = AmplifyConfiguration()
         try Amplify.configure(amplifyConfig)
-        XCTAssertThrowsError(try Amplify.configure(amplifyConfig),
-                             "Subsequent calls to configure should throw") { error in
+        XCTAssertThrowsError(
+            try Amplify.configure(amplifyConfig),
+            "Subsequent calls to configure should throw"
+        ) { error in
             guard case ConfigurationError.amplifyAlreadyConfigured = error else {
                 XCTFail("Expected ConfigurationError.amplifyAlreadyConfigured error")
                 return
@@ -90,8 +94,10 @@ class ConfigurationTests: XCTestCase {
         try Amplify.configure(amplifyConfig)
         XCTAssertNotNil(try Amplify.Logging.getPlugin(for: "MockLoggingCategoryPlugin"))
         await Amplify.reset()
-        XCTAssertThrowsError(try Amplify.Logging.getPlugin(for: "MockLoggingCategoryPlugin"),
-                             "Plugins should be reset") { error in
+        XCTAssertThrowsError(
+            try Amplify.Logging.getPlugin(for: "MockLoggingCategoryPlugin"),
+            "Plugins should be reset"
+        ) { error in
                                 guard case LoggingError.configuration = error else {
                                     XCTFail("Expected PluginError.noSuchPlugin error")
                                     return
@@ -119,7 +125,7 @@ class ConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         await Amplify.reset()
-        wait(for: [resetWasInvoked], timeout: 1.0)
+        await fulfillment(of: [resetWasInvoked], timeout: 1.0)
     }
 
     func testResetAllowsReconfiguration() async throws {
@@ -134,7 +140,7 @@ class ConfigurationTests: XCTestCase {
         {"UserAgent":"aws-amplify-cli/2.0","Version":"1.0","storage":{"plugins":{"MockStorageCategoryPlugin":{}}}}
         """
 
-        let jsonData = jsonString.data(using: .utf8)!
+        let jsonData = Data(jsonString.utf8)
         let decoder = JSONDecoder()
         let config = try decoder.decode(AmplifyConfiguration.self, from: jsonData)
         XCTAssertNotNil(config.storage)

@@ -6,59 +6,50 @@
 //
 
 import AWSClientRuntime
-import ClientRuntime
 import AWSLocation
+import ClientRuntime
 import Foundation
+import Smithy
+import SmithyHTTPAPI
 import XCTest
 
 @testable import AWSLocationGeoPlugin
 @testable import AWSPluginsTestCommon
 
-class MockAWSClientConfiguration: LocationClientConfigurationProtocol {
-    var useFIPS: Bool?
-
-    var useDualStack: Bool?
-
-    var endpoint: String?
-
-    var credentialsProvider: CredentialsProvider
-
-    var region: String?
-
-    var signingRegion: String?
-
-    var endpointResolver: EndpointResolver
-
-    var regionResolver: RegionResolver?
-
-    var frameworkMetadata: FrameworkMetadata?
-
-    var logger: LogAgent
-
-    var retryer: SDKRetryer
-
-    init(config: AWSLocationGeoPluginConfiguration) throws {
-        self.credentialsProvider = MockAWSAuthService().getCredentialsProvider()
-        self.region = config.regionName
-        self.signingRegion = ""
-        self.endpointResolver = MockEndPointResolver()
-        self.logger = MockLogAgent()
-        self.retryer = try SDKRetryer(options: RetryOptions(backOffRetryOptions: ExponentialBackOffRetryOptions()))
+extension LocationClient.LocationClientConfig {
+    static func mock(region: String) throws -> LocationClient.LocationClientConfig {
+        try .init(
+            awsCredentialIdentityResolver: MockAWSAuthService().getCredentialIdentityResolver(),
+            awsRetryMode: .standard,
+            region: region,
+            signingRegion: "",
+            endpointResolver: MockEndPointResolver()
+        )
     }
 }
 
-class MockEndPointResolver: EndpointResolver {
-    func resolve(params: AWSLocation.EndpointParams) throws -> ClientRuntime.Endpoint {
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
+// by a single test at a time.
+final class MockEndPointResolver: EndpointResolver, @unchecked Sendable {
+    func resolve(params: AWSLocation.EndpointParams) throws -> SmithyHTTPAPI.Endpoint {
         return Endpoint(host: "MockHost")
     }
 }
 
-class MockLogAgent: LogAgent {
+class MockLogAgent: LogAgent, @unchecked Sendable {
+    func log(
+        level: Smithy.LogAgentLevel,
+        message: @autoclosure () -> String,
+        metadata: @autoclosure () -> [String: String]?,
+        source: @autoclosure () -> String,
+        file: String,
+        function: String,
+        line: UInt
+    ) {
+        print("MockLogAgent")
+    }
+
     var name: String = ""
 
     var level: LogAgentLevel = .debug
-
-    func log(level: LogAgentLevel, message: String, metadata: [String: String]?, source: String, file: String, function: String, line: UInt) {
-        print("MockLogAgent")
-    }
 }

@@ -1,0 +1,26 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import AWSClientRuntime
+import AWSPinpoint
+import AWSPluginsCore
+@_spi(PluginHTTPClientEngine) import InternalAmplifyCredentials
+import SmithyIdentity
+
+extension PinpointClient {
+    convenience init(region: String, credentialIdentityResolver: some AWSCredentialIdentityResolver) throws {
+        // TODO: FrameworkMetadata Replacement
+        var configuration = try PinpointClientConfig(
+            awsCredentialIdentityResolver: credentialIdentityResolver,
+            region: region,
+            signingRegion: region
+        )
+
+        configuration.httpClientEngine = .userAgentEngine(for: configuration)
+        self.init(config: configuration)
+    }
+}

@@ -6,12 +6,12 @@
 //
 
 // swiftlint:disable all
-import Amplify
+@preconcurrency import Amplify
 import Foundation
 
-extension CustomerMultipleSecondaryIndexV2 {
+public extension CustomerMultipleSecondaryIndexV2 {
   // MARK: - CodingKeys
-   public enum CodingKeys: String, ModelKey {
+   enum CodingKeys: String, ModelKey {
     case id
     case name
     case phoneNumber
@@ -21,13 +21,14 @@ extension CustomerMultipleSecondaryIndexV2 {
     case updatedAt
   }
 
-  public static let keys = CodingKeys.self
+  static let keys = CodingKeys.self
   //  MARK: - ModelSchema
 
-  public static let schema = defineSchema { model in
+  static let schema = defineSchema { model in
     let customerMultipleSecondaryIndexV2 = CustomerMultipleSecondaryIndexV2.keys
 
-    model.pluralName = "CustomerMultipleSecondaryIndexV2s"
+    model.listPluralName = "CustomerMultipleSecondaryIndexV2s"
+    model.syncPluralName = "CustomerMultipleSecondaryIndexV2s"
 
     model.attributes(
       .index(fields: ["name", "phoneNumber"], name: "byNameAndPhoneNumber"),

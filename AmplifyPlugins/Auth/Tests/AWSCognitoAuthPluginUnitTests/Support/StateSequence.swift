@@ -7,8 +7,9 @@
 
 import XCTest
 
-@testable import AWSCognitoAuthPlugin
 import AWSCognitoIdentityProvider
+@testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
 struct StateSequence<MyState, MyEvent>: CustomStringConvertible where MyState: State, MyEvent: StateMachineEvent {
     let resolver: AnyResolver<MyState>
@@ -16,10 +17,11 @@ struct StateSequence<MyState, MyEvent>: CustomStringConvertible where MyState: S
     let event: MyEvent
     let expected: MyState
 
-    init(resolver: AnyResolver<MyState>,
-         oldState: MyState,
-         event: MyEvent,
-         expected: MyState
+    init(
+        resolver: AnyResolver<MyState>,
+        oldState: MyState,
+        event: MyEvent,
+        expected: MyState
     ) {
         self.resolver = resolver
         self.oldState = oldState
@@ -35,11 +37,11 @@ struct StateSequence<MyState, MyEvent>: CustomStringConvertible where MyState: S
         resolver.resolve(oldState: oldState, byApplying: event).newState
     }
 
-    func assertResolvesToExpected(file: StaticString = #file, line: UInt = #line) {
+    func assertResolvesToExpected(file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(resolve(), expected, "\(self)", file: file, line: line)
     }
 
-    func assertNotResolvesToExpected(file: StaticString = #file, line: UInt = #line) {
+    func assertNotResolvesToExpected(file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertNotEqual(resolve(), expected, "\(self)", file: file, line: line)
     }
 }

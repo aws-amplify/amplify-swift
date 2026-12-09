@@ -35,13 +35,18 @@ extension Amplify {
                 await reset(Storage)
             case .predictions:
                 await reset(Predictions)
+            case .pushNotifications:
+                await reset(Notifications.Push)
             case .hub, .logging:
                 // Hub and Logging should be reset after all other categories
                 break
             }
         }
 
-        await reset(Hub)
+        // A reset Hub traps on use, so swap in a stand-in first for work that outlives the reset.
+        let hub = Hub
+        Hub = HubCategory()
+        await reset(hub)
         await reset(Logging)
 
         log.verbose("Resetting ModelRegistry, ModelListDecoderRegistry, ModelProviderRegistry")
@@ -49,8 +54,8 @@ extension Amplify {
         ModelListDecoderRegistry.reset()
         ModelProviderRegistry.reset()
         log.verbose("Resetting ModelRegistry, ModelListDecoderRegistry, ModelProviderRegistry finished")
-        
-#if canImport(UIKit)
+
+#if os(iOS) && !os(visionOS)
         await MainActor.run {
             devMenu = nil
         }
@@ -79,6 +84,8 @@ extension Amplify {
                 Geo = GeoCategory()
             case .predictions:
                 Predictions = PredictionsCategory()
+            case .pushNotifications:
+                Notifications.Push = PushNotificationsCategory()
             case .storage:
                 Storage = StorageCategory()
             }

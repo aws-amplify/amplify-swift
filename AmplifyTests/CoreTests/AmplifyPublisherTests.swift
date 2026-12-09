@@ -6,25 +6,30 @@
 //
 
 #if canImport(Combine)
-import XCTest
 import Combine
+import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class AmplifyPublisherTests: XCTestCase {
+/// - Note: `@unchecked Sendable` so the test body can be captured by the `@Sendable` completion
+
+///   closures the production API now takes. `XCTestCase` is not `Sendable`, and each test runs alone.
+
+final class AmplifyPublisherTests: XCTestCase, @unchecked Sendable {
     enum Failure: Error {
         case unluckyNumber
     }
 
     func testCreateFromTaskSuccess() async throws {
-        let notDone = asyncExpectation(description: "notDone", isInverted: true)
-        let done = asyncExpectation(description: "done")
+        let notDone = expectation(description: "notDone")
+        notDone.isInverted = true
+        let done = expectation(description: "done")
         let input = 7
-        var output: Int = 0
+        var output = 0
         var success = false
         var thrown: Error? = nil
-        
+
         let sink = Amplify.Publisher.create {
             try await self.getOutput(input: input)
         }
@@ -34,35 +39,31 @@ class AmplifyPublisherTests: XCTestCase {
                     success = true
                 case .failure(let error):
                     thrown = error
-                    Task {
-                        await notDone.fulfill()
-                    }
+                    notDone.fulfill()
                 }
-                Task {
-                    await done.fulfill()
-                }
+                done.fulfill()
             } receiveValue: { value in
                 output = value
             }
-        
-        await waitForExpectations([notDone], timeout: 0.01)
-        await waitForExpectations([done])
-        
+
+        await fulfillment(of: [notDone], timeout: 0.01)
+        await fulfillment(of: [done])
+
         XCTAssertEqual(input, output)
         XCTAssertTrue(success)
         XCTAssertNil(thrown)
-        
+
         sink.cancel()
     }
 
     func testCreateFromTaskFail() async throws {
-        let failed = asyncExpectation(description: "failed")
-        let done = asyncExpectation(description: "done")
+        let failed = expectation(description: "failed")
+        let done = expectation(description: "done")
         let input = 13
-        var output: Int = 0
+        var output = 0
         var success = false
         var thrown: Error? = nil
-        
+
         let sink = Amplify.Publisher.create {
             try await self.getOutput(input: input)
         }
@@ -72,19 +73,15 @@ class AmplifyPublisherTests: XCTestCase {
                     success = true
                 case .failure(let error):
                     thrown = error
-                    Task {
-                        await failed.fulfill()
-                    }
+                    failed.fulfill()
                 }
-                Task {
-                    await done.fulfill()
-                }
+                done.fulfill()
             } receiveValue: { value in
                 output = value
             }
-        
-        await waitForExpectations([failed])
-        await waitForExpectations([done])
+
+        await fulfillment(of: [failed])
+        await fulfillment(of: [done])
 
         XCTAssertNotEqual(input, output)
         XCTAssertFalse(success)
@@ -94,13 +91,15 @@ class AmplifyPublisherTests: XCTestCase {
     }
 
     func testCreateFromTaskCancellation() async throws {
-        let noCompletion = asyncExpectation(description: "noCompletion", isInverted: true)
-        let noValueReceived = asyncExpectation(description: "noValueReceived", isInverted: true)
+        let noCompletion = expectation(description: "noCompletion")
+        noCompletion.isInverted = true
+        let noValueReceived = expectation(description: "noValueReceived")
+        noValueReceived.isInverted = true
         let input = 7
-        var output: Int = 0
+        var output = 0
         var success = false
         var thrown: Error? = nil
-        
+
         let sink = Amplify.Publisher.create {
             try await self.getOutput(input: input, seconds: 0.25)
         }
@@ -111,20 +110,16 @@ class AmplifyPublisherTests: XCTestCase {
                 case .failure(let error):
                     thrown = error
                 }
-                Task {
-                    await noCompletion.fulfill()
-                }
+                noCompletion.fulfill()
             } receiveValue: { value in
                 output = value
-                Task {
-                    await noValueReceived.fulfill()
-                }
+                noValueReceived.fulfill()
         }
 
         // cancel immediately
         sink.cancel()
 
-        await waitForExpectations([noCompletion, noValueReceived], timeout: 0.01)
+        await fulfillment(of: [noCompletion, noValueReceived], timeout: 0.01)
 
         // completion and value are not expected when sink is cancelled
         XCTAssertNotEqual(input, output)
@@ -133,44 +128,39 @@ class AmplifyPublisherTests: XCTestCase {
     }
 
     func testCreateFromAmplifyAsyncSequenceSuccess() async throws {
-        let input = Array(1...100)
+        let input = Array(1 ... 100)
         let sequence = AmplifyAsyncSequence<Int>()
         var output = [Int]()
-        let finished = asyncExpectation(description: "completion finished")
-        let received = asyncExpectation(description: "values received")
-        
+        let finished = expectation(description: "completion finished")
+        let received = expectation(description: "values received")
+
         let sink = Amplify.Publisher.create(sequence)
             .sink { completion in
                 switch completion {
-                case .finished:
-                    Task {
-                        await finished.fulfill()
-                    }
+                case .finished: finished.fulfill()
                 case .failure(let error):
                     XCTFail("Failed with error: \(error)")
                 }
             } receiveValue: { value in
                 output.append(value)
                 if output.count == input.count {
-                    Task {
-                        await received.fulfill()
-                    }
+                    received.fulfill()
                 }
             }
 
         send(input: input, sequence: sequence)
 
-        await waitForExpectations([received, finished])
+        await fulfillment(of: [received, finished])
         XCTAssertEqual(input, output)
         sink.cancel()
     }
 
     func testCreateFromAmplifyAsyncThrowingSequenceSuccess() async throws {
-        let input = Array(1...100)
+        let input = Array(1 ... 100)
         let sequence = AmplifyAsyncThrowingSequence<Int>()
         var output = [Int]()
         let finished = expectation(description: "completion finished")
-        
+
         let sink = Amplify.Publisher.create(sequence)
             .sink { completion in
                 switch completion {
@@ -185,7 +175,7 @@ class AmplifyPublisherTests: XCTestCase {
 
         send(input: input, throwingSequence: sequence)
 
-        await waitForExpectations(timeout: 1)
+        await fulfillment(of: [finished], timeout: 1)
         XCTAssertEqual(input, output)
         sink.cancel()
     }
@@ -195,7 +185,7 @@ class AmplifyPublisherTests: XCTestCase {
         let sequence = Doubles()
         var output = [Int]()
         let finished = expectation(description: "completion finished")
-        
+
         let sink = Amplify.Publisher.create(sequence)
             .sink { completion in
                 switch completion {
@@ -208,19 +198,19 @@ class AmplifyPublisherTests: XCTestCase {
                 output.append(value)
             }
 
-        await waitForExpectations(timeout: 3)
+        await fulfillment(of: [finished], timeout: 3)
         for element in output {
             XCTAssertTrue(expected.contains(element))
         }
         sink.cancel()
     }
-    
+
     func testCreateFromBasicAsyncSequenceFail() async throws {
         let expected = [1, 2, 4]
         let sequence = Doubles(fails: true)
         var output = [Int]()
         let failed = expectation(description: "completion failed")
-        
+
         let sink = Amplify.Publisher.create(sequence)
             .sink { completion in
                 switch completion {
@@ -234,7 +224,7 @@ class AmplifyPublisherTests: XCTestCase {
                 output.append(value)
             }
 
-        await waitForExpectations(timeout: 3)
+        await fulfillment(of: [failed], timeout: 3)
         for element in output {
             XCTAssertTrue(expected.contains(element))
         }
@@ -242,41 +232,38 @@ class AmplifyPublisherTests: XCTestCase {
     }
 
     func testCreateFromAmplifyAsyncSequenceCancelSink() async throws {
-        let input = Array(1...100)
+        let input = Array(1 ... 100)
         let expected = [Int]()
         let sequence = AmplifyAsyncSequence<Int>()
         var output = [Int]()
         let completed = expectation(description: "should not have completed")
         completed.isInverted = true
-        
+
         let sink = Amplify.Publisher.create(sequence)
             .sink { completion in
                 completed.fulfill()
             } receiveValue: { value in
                 output.append(value)
             }
-        
+
         sink.cancel()
 
         send(input: input, sequence: sequence)
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(of: [completed], timeout: 0.1)
         XCTAssertEqual(expected, output)
     }
-    
+
     func testCreateFromAmplifyAsyncSequenceCancelSequence() async throws {
         let expected = [Int]()
         let sequence = AmplifyAsyncSequence<Int>()
         var output = [Int]()
-        let finished = asyncExpectation(description: "completion finished")
+        let finished = expectation(description: "completion finished")
 
         let sink = Amplify.Publisher.create(sequence)
             .sink { completion in
                 switch completion {
-                case .finished:
-                    Task {
-                        await finished.fulfill()
-                    }
+                case .finished: finished.fulfill()
                 case .failure(let error):
                     XCTFail("Failed with error: \(error)")
                 }
@@ -286,14 +273,16 @@ class AmplifyPublisherTests: XCTestCase {
 
         sequence.cancel()
 
-        await waitForExpectations([finished])
+        await fulfillment(of: [finished])
         XCTAssertEqual(expected, output)
         sink.cancel()
     }
 
-    private func send<Element>(input: [Element],
-                               sequence: AmplifyAsyncSequence<Element>,
-                               finish: Bool = true)  {
+    private func send<Element>(
+        input: [Element],
+        sequence: AmplifyAsyncSequence<Element>,
+        finish: Bool = true
+    ) {
         for value in input {
             sequence.send(value)
         }
@@ -302,9 +291,11 @@ class AmplifyPublisherTests: XCTestCase {
         }
     }
 
-    private func send<Element>(input: [Element],
-                               throwingSequence: AmplifyAsyncThrowingSequence<Element>,
-                               finish: Bool = true)  {
+    private func send<Element>(
+        input: [Element],
+        throwingSequence: AmplifyAsyncThrowingSequence<Element>,
+        finish: Bool = true
+    ) {
         for value in input {
             throwingSequence.send(value)
         }
@@ -315,24 +306,24 @@ class AmplifyPublisherTests: XCTestCase {
 
     private struct Doubles: AsyncSequence {
         let fails: Bool
-        
+
         init(fails: Bool = false) {
             self.fails = fails
         }
 
         typealias Element = Int
-        
+
         func makeAsyncIterator() -> AsyncIterator {
             AsyncIterator(fails: fails)
         }
-        
+
         struct AsyncIterator: AsyncIteratorProtocol {
             let fails: Bool
-            
+
             init(fails: Bool = false) {
                 self.fails = fails
             }
-            
+
             var current = 1
 
             mutating func next() async throws -> Element? {
@@ -342,7 +333,7 @@ class AmplifyPublisherTests: XCTestCase {
                     return nil
                 } else {
                     if fails && current > 4 {
-                        throw Failure.unluckyNumber
+                        throw AmplifyPublisherTests.Failure.unluckyNumber
                     } else {
                         return current
                     }

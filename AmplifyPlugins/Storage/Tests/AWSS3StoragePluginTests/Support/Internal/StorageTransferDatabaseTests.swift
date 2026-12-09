@@ -7,17 +7,16 @@
 
 import XCTest
 
-@testable import AWSS3StoragePlugin
-@testable import Amplify
 import AmplifyTestCommon
-@_implementationOnly import AmplifyAsyncTesting
+@testable import Amplify
+@testable import AWSS3StoragePlugin
 
 // swiftlint:disable line_length
 
 struct MockStorageURLSession: StorageURLSession {
     let sessionTasks: StorageSessionTasks
 
-    func getActiveTasks(resultHandler: @escaping (StorageSessionTasks) -> Void) {
+    func getActiveTasks(resultHandler: @escaping @Sendable (StorageSessionTasks) -> Void) {
         resultHandler(sessionTasks)
     }
 }
@@ -32,7 +31,9 @@ struct MockStorageSessionTask: StorageSessionTask {
     }
 }
 
-class StorageTransferDatabaseTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class StorageTransferDatabaseTests: XCTestCase, @unchecked Sendable {
     var fileSystem: FileSystem!
     var queue: DispatchQueue!
     var temporaryDirectoryURL: URL!
@@ -67,7 +68,7 @@ class StorageTransferDatabaseTests: XCTestCase {
 
         // set the session task and taskIdentifier
         var taskIdentifier = 0
-        [downloadTask, uploadTask, multipartUploadTask].forEach { task in
+        for task in [downloadTask, uploadTask, multipartUploadTask] {
             taskIdentifier += 1
             task.sessionTask = MockStorageSessionTask(taskIdentifier: taskIdentifier)
         }
@@ -85,9 +86,11 @@ class StorageTransferDatabaseTests: XCTestCase {
             return
         }
 
-        let loadedTask = StorageTransferTask(persistableTransferTask: persistableTransferTask,
-                                             transferType: transferType,
-                                             sessionTask: sessionTask)
+        let loadedTask = StorageTransferTask(
+            persistableTransferTask: persistableTransferTask,
+            transferType: transferType,
+            sessionTask: sessionTask
+        )
 
         XCTAssertEqual(sessionTask.taskIdentifier, originalTask.taskIdentifier)
         XCTAssertEqual(sessionTask.taskIdentifier, persistableTransferTask.taskIdentifier)
@@ -109,9 +112,11 @@ class StorageTransferDatabaseTests: XCTestCase {
             return
         }
 
-        let loadedTask = StorageTransferTask(persistableTransferTask: persistableTransferTask,
-                                             transferType: transferType,
-                                             sessionTask: sessionTask)
+        let loadedTask = StorageTransferTask(
+            persistableTransferTask: persistableTransferTask,
+            transferType: transferType,
+            sessionTask: sessionTask
+        )
 
         XCTAssertEqual(sessionTask.taskIdentifier, originalTask.taskIdentifier)
         XCTAssertEqual(sessionTask.taskIdentifier, persistableTransferTask.taskIdentifier)
@@ -127,16 +132,18 @@ class StorageTransferDatabaseTests: XCTestCase {
         let originalTask = createTask(transferType: .multiPartUpload(onEvent: mockMultiPartUploadEvent))
         originalTask.uploadId = uploadId
 
-        let fileSize: UInt64 = UInt64(Bytes.megabytes(12).bytes)
+        let fileSize = UInt64(Bytes.megabytes(12).bytes)
         let uploadFile = UploadFile(fileURL: fileSystem.createTemporaryFileURL(), temporaryFileCreated: true, size: fileSize)
         let partSize = try StorageUploadPartSize(fileSize: uploadFile.size)
         let parts = try StorageUploadParts(fileSize: uploadFile.size, partSize: partSize, logger: logger)
         XCTAssertGreaterThanOrEqual(3, parts.count)
 
-        let multipartUpload = StorageMultipartUpload.parts(uploadId: uploadId,
-                                                           uploadFile: uploadFile,
-                                                           partSize: partSize,
-                                                           parts: parts)
+        let multipartUpload = StorageMultipartUpload.parts(
+            uploadId: uploadId,
+            uploadFile: uploadFile,
+            partSize: partSize,
+            parts: parts
+        )
         originalTask.multipartUpload = multipartUpload
 
         XCTAssertNotNil(originalTask.multipartUpload)
@@ -149,8 +156,10 @@ class StorageTransferDatabaseTests: XCTestCase {
             return
         }
 
-        let loadedTask = StorageTransferTask(persistableTransferTask: persistableTransferTask,
-                                             transferType: transferType)
+        let loadedTask = StorageTransferTask(
+            persistableTransferTask: persistableTransferTask,
+            transferType: transferType
+        )
 
         XCTAssertNil(originalTask.taskIdentifier)
         XCTAssertNil(loadedTask.taskIdentifier)
@@ -172,7 +181,7 @@ class StorageTransferDatabaseTests: XCTestCase {
         let originalTask = createTask(transferType: .multiPartUpload(onEvent: mockMultiPartUploadEvent))
         originalTask.uploadId = uploadId
 
-        let fileSize: UInt64 = UInt64(Bytes.megabytes(12).bytes)
+        let fileSize = UInt64(Bytes.megabytes(12).bytes)
         let uploadFile = UploadFile(fileURL: fileSystem.createTemporaryFileURL(), temporaryFileCreated: true, size: fileSize)
         let partSize = try StorageUploadPartSize(fileSize: uploadFile.size)
         var parts = try StorageUploadParts(fileSize: uploadFile.size, partSize: partSize, logger: logger)
@@ -187,21 +196,27 @@ class StorageTransferDatabaseTests: XCTestCase {
 
             if index <= 1 {
                 let partNumber = index + 1
-                let subTask = createSubTask(createMultipartUploadTask: originalTask,
-                                            uploadId: uploadId,
-                                            partNumber: partNumber)
+                let subTask = createSubTask(
+                    createMultipartUploadTask: originalTask,
+                    uploadId: uploadId,
+                    partNumber: partNumber
+                )
                 let sessionTask = MockStorageSessionTask(taskIdentifier: taskIdentifier + index)
                 sessionTasks.append(sessionTask)
                 subTask.sessionTask = sessionTask
                 subTask.uploadPart = .pending(bytes: Bytes.megabytes(5).bytes)
                 if index == 0 {
-                    parts[index] = .inProgress(bytes: part.bytes,
-                                               bytesTransferred: Int(Double(part.bytes) * 0.75),
-                                               taskIdentifier: sessionTask.taskIdentifier)
+                    parts[index] = .inProgress(
+                        bytes: part.bytes,
+                        bytesTransferred: UInt64(Double(part.bytes) * 0.75),
+                        taskIdentifier: sessionTask.taskIdentifier
+                    )
                 } else if index == 1 {
-                    parts[index] = .inProgress(bytes: part.bytes,
-                                               bytesTransferred: Int(Double(part.bytes) * 0.25),
-                                               taskIdentifier: sessionTask.taskIdentifier)
+                    parts[index] = .inProgress(
+                        bytes: part.bytes,
+                        bytesTransferred: UInt64(Double(part.bytes) * 0.25),
+                        taskIdentifier: sessionTask.taskIdentifier
+                    )
                 }
             } else {
                 parts[index] = .queued(bytes: part.bytes)
@@ -210,18 +225,21 @@ class StorageTransferDatabaseTests: XCTestCase {
 
         XCTAssertEqual(sessionTasks.count, 2)
 
-        let multipartUpload = StorageMultipartUpload.parts(uploadId: uploadId,
-                                                           uploadFile: uploadFile,
-                                                           partSize: partSize,
-                                                           parts: parts)
+        let multipartUpload = StorageMultipartUpload.parts(
+            uploadId: uploadId,
+            uploadFile: uploadFile,
+            partSize: partSize,
+            parts: parts
+        )
         originalTask.multipartUpload = multipartUpload
 
         XCTAssertEqual(database.tasksCount, 3)
         XCTAssertNotNil(originalTask.multipartUpload)
 
-        let exp = asyncExpectation(description: #function)
+        let exp = expectation(description: #function)
 
-        var transferTaskPairs: StorageTransferTaskPairs?
+        // Assigned from the `@Sendable` recovery completion, so it cannot be a captured `var`.
+        let transferTaskPairs = AtomicValue<StorageTransferTaskPairs?>(initialValue: nil)
         let urlSession = MockStorageURLSession(sessionTasks: sessionTasks)
 
         // trigger storing and then load to link tasks with sessions
@@ -230,35 +248,33 @@ class StorageTransferDatabaseTests: XCTestCase {
                 do {
                     let pairs = try result.get()
                     XCTAssertTrue(!pairs.isEmpty)
-                    transferTaskPairs = pairs
+                    transferTaskPairs.set(pairs)
                 } catch {
                     XCTFail("Error: \(error)")
                 }
-                Task {
-                    await exp.fulfill()
-                }
+                exp.fulfill()
             }
         }
 
-        await waitForExpectations([exp], timeout: 10.0)
+        await fulfillment(of: [exp], timeout: 10.0)
 
-        XCTAssertNotNil(transferTaskPairs)
-        XCTAssertEqual(transferTaskPairs?.count, 3)
+        XCTAssertNotNil(transferTaskPairs.get())
+        XCTAssertEqual(transferTaskPairs.get()?.count, 3)
 
         // the initial task will not have a taskIdentifier
-        guard let multipartUpload = transferTaskPairs?.first(where: { $0.transferTask.uploadId == uploadId && $0.transferTask.partNumber == nil }) else {
+        guard let multipartUpload = transferTaskPairs.get()?.first(where: { $0.transferTask.uploadId == uploadId && $0.transferTask.partNumber == nil }) else {
             XCTFail("Failed to get multipart upload")
             return
         }
 
         // upload part 1 will have a taskIdentifier
-        guard let part1 = transferTaskPairs?.first(where: { $0.transferTask.partNumber == 1 }) else {
+        guard let part1 = transferTaskPairs.get()?.first(where: { $0.transferTask.partNumber == 1 }) else {
             XCTFail("Failed to get part 1")
             return
         }
 
         // upload part 1 will have a taskIdentifier
-        guard let part2 = transferTaskPairs?.first(where: { $0.transferTask.partNumber == 2 }) else {
+        guard let part2 = transferTaskPairs.get()?.first(where: { $0.transferTask.partNumber == 2 }) else {
             XCTFail("Failed to get part 2")
             return
         }
@@ -273,22 +289,28 @@ class StorageTransferDatabaseTests: XCTestCase {
     // MARK: - Private -
 
     private func createTask(transferType: StorageTransferType) -> StorageTransferTask {
-        StorageTransferTask(transferType: transferType,
-                            bucket: bucket,
-                            key: generatedKey(),
-                            storageTransferDatabase: database,
-                            logger: logger)
+        StorageTransferTask(
+            transferType: transferType,
+            bucket: bucket,
+            key: generatedKey(),
+            storageTransferDatabase: database,
+            logger: logger
+        )
     }
 
-    private func createSubTask(createMultipartUploadTask: StorageTransferTask,
-                               uploadId: UploadID,
-                               partNumber: PartNumber) -> StorageTransferTask {
+    private func createSubTask(
+        createMultipartUploadTask: StorageTransferTask,
+        uploadId: UploadID,
+        partNumber: PartNumber
+    ) -> StorageTransferTask {
         let transferType: StorageTransferType = .multiPartUploadPart(uploadId: uploadId, partNumber: partNumber)
-        let subTask = StorageTransferTask(transferType: transferType,
-                                          bucket: createMultipartUploadTask.bucket,
-                                          key: createMultipartUploadTask.key,
-                                          storageTransferDatabase: database,
-                                          logger: logger)
+        let subTask = StorageTransferTask(
+            transferType: transferType,
+            bucket: createMultipartUploadTask.bucket,
+            key: createMultipartUploadTask.key,
+            storageTransferDatabase: database,
+            logger: logger
+        )
         subTask.uploadId = uploadId
         return subTask
     }
@@ -297,8 +319,8 @@ class StorageTransferDatabaseTests: XCTestCase {
         UUID().uuidString + ".key"
     }
 
-    private var mockDownloadEvent: AWSS3StorageServiceBehaviour.StorageServiceDownloadEventHandler = { _ in  }
-    private var mockUploadEvent: AWSS3StorageServiceBehaviour.StorageServiceUploadEventHandler = { _ in }
-    private var mockMultiPartUploadEvent: AWSS3StorageServiceBehaviour.StorageServiceMultiPartUploadEventHandler = { _ in }
+    private var mockDownloadEvent: AWSS3StorageServiceBehavior.StorageServiceDownloadEventHandler = { _ in  }
+    private var mockUploadEvent: AWSS3StorageServiceBehavior.StorageServiceUploadEventHandler = { _ in }
+    private var mockMultiPartUploadEvent: AWSS3StorageServiceBehavior.StorageServiceMultiPartUploadEventHandler = { _ in }
 
 }

@@ -5,13 +5,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import Foundation
 
 extension StorageUploadDataRequest {
     /// Performs client side validation and returns a `StorageError` for any validation failures.
     func validate() -> StorageError? {
-        if let error = StorageRequestUtils.validateKey(key) {
+        guard path == nil else {
+            // return nil here StoragePath are validated
+            // at during execution of request operation where the path is resolved
+            return nil
+        }
+
+        if let error = StorageRequestUtils.validateKey(legacyKey) {
             return error
         }
 

@@ -8,6 +8,7 @@
 import Amplify
 import AWSPluginsCore
 import Foundation
+import InternalAmplifyCredentials
 
 class AuthTokenProviderWrapper: AuthTokenProvider {
 
@@ -16,7 +17,7 @@ class AuthTokenProviderWrapper: AuthTokenProvider {
     init(tokenAuthProvider: AmplifyAuthTokenProvider) {
         self.wrappedAuthTokenProvider = tokenAuthProvider
     }
-    
+
     func getUserPoolAccessToken() async throws -> String {
         try await wrappedAuthTokenProvider.getLatestAuthToken()
     }

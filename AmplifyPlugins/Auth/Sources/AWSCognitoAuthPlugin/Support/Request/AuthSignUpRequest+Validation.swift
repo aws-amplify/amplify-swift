@@ -6,6 +6,7 @@
 //
 
 import Amplify
+import InternalAWSCognitoAuth
 
 extension AuthSignUpRequest {
 
@@ -14,16 +15,8 @@ extension AuthSignUpRequest {
             let error = AuthError.validation(
                 AuthPluginErrorConstants.signUpUsernameError.field,
                 AuthPluginErrorConstants.signUpUsernameError.errorDescription,
-                AuthPluginErrorConstants.signUpUsernameError.recoverySuggestion, nil)
-            throw error
-        }
-
-        guard let password = password,
-              SignUpPasswordValidator.validate(password: password) == nil else {
-            let error = AuthError.validation(
-                AuthPluginErrorConstants.signUpPasswordError.field,
-                AuthPluginErrorConstants.signUpPasswordError.errorDescription,
-                AuthPluginErrorConstants.signUpPasswordError.recoverySuggestion, nil)
+                AuthPluginErrorConstants.signUpUsernameError.recoverySuggestion, nil
+            )
             throw error
         }
     }

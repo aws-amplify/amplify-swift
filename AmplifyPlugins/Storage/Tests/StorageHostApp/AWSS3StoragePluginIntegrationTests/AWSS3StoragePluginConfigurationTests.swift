@@ -5,11 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AWSS3
+import AWSS3StoragePlugin
 import XCTest
 @testable import Amplify
-import AWSS3StoragePlugin
-import AWSS3
-class AWSS3StoragePluginConfigurationTests: XCTestCase {
+
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSS3StoragePluginConfigurationTests: XCTestCase, @unchecked Sendable {
 
     /// Given: awss3StoragePlugin configuration with incorrect DefaultAccessLevel value
     /// When: Configure Amplify

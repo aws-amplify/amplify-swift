@@ -5,18 +5,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AWSClientRuntime
 import AWSCognitoIdentity
 import AWSCognitoIdentityProvider
 import AWSPluginsCore
 import ClientRuntime
+@_spi(UnknownAWSHTTPServiceError) import AWSClientRuntime
 
+import Foundation
 @testable import Amplify
 @testable import AWSCognitoAuthPlugin
-import Foundation
 
-struct CognitoAPIDecodingHelper {
+enum CognitoAPIDecodingHelper {
 
-    static func decode(with specification: FeatureSpecification) -> [API.APIName: CognitoAPI] {
+    static func decode(with specification: FeatureSpecification) async -> [API.APIName: CognitoAPI] {
 
         var decodedAPIs: [API.APIName: CognitoAPI] = [:]
 
@@ -24,7 +26,8 @@ struct CognitoAPIDecodingHelper {
 
             // Response
             guard mockedResponse["type"] == .string("cognitoIdentityProvider") ||
-                    mockedResponse["type"] == .string("cognitoIdentity") else {
+                    mockedResponse["type"] == .string("cognitoIdentity")
+            else {
                 continue
             }
 
@@ -42,11 +45,12 @@ struct CognitoAPIDecodingHelper {
 
             let requestData = requestData(
                 for: specification,
-                with: apiName)
+                with: apiName
+            )
 
             switch apiName {
             case "forgotPassword":
-                decodedAPIs[.forgotPassword] = .forgotPassword(
+                decodedAPIs[.forgotPassword] = await .forgotPassword(
                     getApiInputAndOutput(
                         request: requestData,
                         response: response,
@@ -54,7 +58,7 @@ struct CognitoAPIDecodingHelper {
                     )
                 )
             case "signUp":
-                decodedAPIs[.signUp] = .signUp(
+                decodedAPIs[.signUp] = await .signUp(
                     getApiInputAndOutput(
                         request: requestData,
                         response: response,
@@ -62,7 +66,7 @@ struct CognitoAPIDecodingHelper {
                     )
                 )
             case "deleteUser":
-                decodedAPIs[.deleteUser] = .deleteUser(
+                decodedAPIs[.deleteUser] = await .deleteUser(
                     getApiInputAndOutput(
                         request: requestData,
                         response: response,
@@ -70,7 +74,7 @@ struct CognitoAPIDecodingHelper {
                     )
                 )
             case "respondToAuthChallenge":
-                decodedAPIs[.confirmSignIn] = .respondToAuthChallenge(
+                decodedAPIs[.confirmSignIn] = await .respondToAuthChallenge(
                     getApiInputAndOutput(
                         request: requestData,
                         response: response,
@@ -78,7 +82,7 @@ struct CognitoAPIDecodingHelper {
                     )
                 )
             case "confirmDevice":
-                decodedAPIs[.confirmDevice] = .confirmDevice(
+                decodedAPIs[.confirmDevice] = await .confirmDevice(
                     getApiInputAndOutput(
                         request: requestData,
                         response: response,
@@ -86,7 +90,7 @@ struct CognitoAPIDecodingHelper {
                     )
                 )
             case "initiateAuth":
-                decodedAPIs[.initiateAuth] = .initiateAuth(
+                decodedAPIs[.initiateAuth] = await .initiateAuth(
                     getApiInputAndOutput(
                         request: requestData,
                         response: response,
@@ -94,7 +98,7 @@ struct CognitoAPIDecodingHelper {
                     )
                 )
             case "revokeToken":
-                decodedAPIs[.revokeToken] = .revokeToken(
+                decodedAPIs[.revokeToken] = await .revokeToken(
                     getApiInputAndOutput(
                         request: requestData,
                         response: response,
@@ -102,7 +106,7 @@ struct CognitoAPIDecodingHelper {
                     )
                 )
             case "getId":
-                decodedAPIs[.getId] = .getId(
+                decodedAPIs[.getId] = await .getId(
                     getApiInputAndOutput(
                         request: requestData,
                         response: response,
@@ -110,7 +114,7 @@ struct CognitoAPIDecodingHelper {
                     )
                 )
             case "getCredentialsForIdentity":
-                decodedAPIs[.getCredentialsForIdentity] = .getCredentialsForIdentity(
+                decodedAPIs[.getCredentialsForIdentity] = await .getCredentialsForIdentity(
                     getApiInputAndOutput(
                         request: requestData,
                         response: response,
@@ -118,7 +122,7 @@ struct CognitoAPIDecodingHelper {
                     )
                 )
             case "globalSignOut":
-                decodedAPIs[.globalSignOut] = .globalSignOut(
+                decodedAPIs[.globalSignOut] = await .globalSignOut(
                     getApiInputAndOutput(
                         request: requestData,
                         response: response,
@@ -133,9 +137,11 @@ struct CognitoAPIDecodingHelper {
         return decodedAPIs
     }
 
-    private static func requestData(for specification: FeatureSpecification,
-                                    with apiName: String) -> Data? {
-        var requestData: Data? = nil
+    private static func requestData(
+        for specification: FeatureSpecification,
+        with apiName: String
+    ) -> Data? {
+        var requestData: Data?
         // Request
         if let cognitoResponseValidation = specification.validations.first(where: { validation in
             validation.value(at: "type") == .string("cognitoIdentityProvider") &&
@@ -153,46 +159,81 @@ struct CognitoAPIDecodingHelper {
 
     private static func getApiInputAndOutput<
         Input: Decodable,
-        Output: Decodable,
-        Error: Swift.Error & ClientRuntime.HttpResponseBinding>(
-            request: Data?,
-            response: [String: JSONValue],
-            responseType: String
-        ) -> CognitoAPIData<Input, Output, Error> {
+        Output: Decodable
+    >(
+        request: Data?,
+        response: [String: JSONValue],
+        responseType: String
+    ) async -> CognitoAPIData<Input, Output> {
         var input: Input? = nil
 
-        if let request = request {
+        if let request {
             input = try! JSONDecoder().decode(Input.self, from: request)
         }
 
 
-        let result: Result<Output, Error>
+        let result: Result<Output, Swift.Error>
 
         switch responseType {
         case "failure":
             guard case .string(let errorType) = response["errorType"],
-                  case .string(let errorMessage) = response["errorType"] else {
+                  case .string(_) = response["errorType"] else {
                 fatalError()
             }
 
-            let error = try! Error(
-                httpResponse: .init(
-                    headers: Headers(
-                        [
-                            "x-amzn-error-message": errorMessage,
-                            "X-Amzn-Errortype": "#\(errorType):"]),
-                    body: .empty,
-                    statusCode: .ok),
-                decoder: nil)
+            let error = makeError(type: errorType)
             result = .failure(error)
         case "success":
             let responseData = try! JSONEncoder().encode(response)
             let output = try! JSONDecoder().decode(
-                Output.self, from: responseData)
+                Output.self, from: responseData
+            )
             result = .success(output)
         default:
             fatalError("invalid response type")
         }
-        return CognitoAPIData(expectedInput: input, output: result)
+        return CognitoAPIData(
+            expectedInput: input,
+            output: result
+        )
+    }
+
+    private static func makeError(type: String) -> Error {
+        switch type {
+        case "CodeDeliveryFailureException":
+            return CodeDeliveryFailureException()
+        case "ForbiddenException":
+            return ForbiddenException()
+        case "InternalErrorException":
+            return AWSCognitoIdentityProvider.InternalErrorException()
+        case "InvalidEmailRoleAccessPolicyException":
+            return InvalidEmailRoleAccessPolicyException()
+        case "InvalidLambdaResponseException":
+            return InvalidLambdaResponseException()
+        case "InvalidParameterException":
+            return AWSCognitoIdentityProvider.InvalidParameterException()
+        case "InvalidSmsRoleAccessPolicyException":
+            return InvalidSmsRoleAccessPolicyException()
+        case "InvalidSmsRoleTrustRelationshipException":
+            return InvalidSmsRoleTrustRelationshipException()
+        case "LimitExceededException":
+            return AWSCognitoIdentityProvider.LimitExceededException()
+        case "NotAuthorizedException":
+            return AWSCognitoIdentityProvider.NotAuthorizedException()
+        case "ResourceNotFoundException":
+            return AWSCognitoIdentityProvider.ResourceNotFoundException()
+        case "TooManyRequestsException":
+            return AWSCognitoIdentityProvider.TooManyRequestsException()
+        case "UnexpectedLambdaException":
+            return UnexpectedLambdaException()
+        case "UserLambdaValidationException":
+            return UserLambdaValidationException()
+        case "UserNotFoundException":
+            return UserNotFoundException()
+        default:
+            return AWSClientRuntime.UnknownAWSHTTPServiceError(
+                httpResponse: .init(), message: nil, requestID: nil, requestID2: nil, typeName: nil
+            )
+        }
     }
 }

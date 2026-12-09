@@ -7,16 +7,19 @@
 
 import XCTest
 
-@testable import Amplify
-@testable import AWSAPIPlugin
+@testable @preconcurrency import Amplify
 @testable import AmplifyTestCommon
+@testable import AWSAPIPlugin
+@testable import AWSAPIPlugin
 
-class GraphQLQueryCombineTests: OperationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLQueryCombineTests: OperationTestBase, @unchecked Sendable {
     let testDocument = "query { getTodo { id name description }}"
 
-    func testQuerySucceeds() throws {
+    func testQuerySucceeds() async throws {
         let testJSONData: JSONValue = ["foo": true]
-        let sentData = #"{"data": {"foo": true}}"# .data(using: .utf8)!
+        let sentData = Data(#"{"data": {"foo": true}}"#.utf8)
         try setUpPluginForSingleResponse(sending: sentData, for: .graphQL)
 
         let request = GraphQLRequest(document: testDocument, variables: nil, responseType: JSONValue.self)
@@ -46,13 +49,21 @@ class GraphQLQueryCombineTests: OperationTestBase {
                 receivedResponseError.fulfill()
             }
         })
-        
-        waitForExpectations(timeout: 0.05)
+
+        await fulfillment(
+            of: [
+                receivedValue,
+                receivedFinish,
+                receivedFailure,
+                receivedResponseError
+            ],
+            timeout: 0.05
+        )
         sink.cancel()
     }
 
-    func testQueryHandlesResponseError() throws {
-        let sentData = #"{"data": {"foo": true}, "errors": []}"# .data(using: .utf8)!
+    func testQueryHandlesResponseError() async throws {
+        let sentData = Data(#"{"data": {"foo": true}, "errors": []}"#.utf8)
         try setUpPluginForSingleResponse(sending: sentData, for: .graphQL)
 
         let request = GraphQLRequest(document: testDocument, variables: nil, responseType: JSONValue.self)
@@ -81,13 +92,21 @@ class GraphQLQueryCombineTests: OperationTestBase {
                 receivedResponseError.fulfill()
             }
         })
-        
-        waitForExpectations(timeout: 0.05)
+
+        await fulfillment(
+            of: [
+                receivedValue,
+                receivedFinish,
+                receivedFailure,
+                receivedResponseError
+            ],
+            timeout: 0.05
+        )
         sink.cancel()
 
     }
 
-    func testQueryFails() throws {
+    func testQueryFails() async throws {
         try setUpPluginForSingleError(for: .graphQL)
 
         let request = GraphQLRequest(document: testDocument, variables: nil, responseType: JSONValue.self)
@@ -99,7 +118,7 @@ class GraphQLQueryCombineTests: OperationTestBase {
         let receivedFinish = expectation(description: "Received finished")
         receivedFinish.isInverted = true
         let receivedFailure = expectation(description: "Received failed")
-        
+
         let sink = Amplify.Publisher.create {
             try await self.apiPlugin.query(request: request)
         }.sink(receiveCompletion: { completion in
@@ -118,7 +137,15 @@ class GraphQLQueryCombineTests: OperationTestBase {
             }
         })
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(
+            of: [
+                receivedValue,
+                receivedFinish,
+                receivedFailure,
+                receivedResponseError
+            ],
+            timeout: 0.05
+        )
         sink.cancel()
     }
 }

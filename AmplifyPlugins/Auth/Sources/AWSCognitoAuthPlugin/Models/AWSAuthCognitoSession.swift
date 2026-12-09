@@ -6,8 +6,9 @@
 //
 
 import Amplify
-import AWSPluginsCore
+@preconcurrency import AWSPluginsCore
 import Foundation
+import InternalAWSCognitoAuth
 
 public struct AWSAuthCognitoSession: AuthSession,
                                      AuthAWSCredentialsProvider,
@@ -27,10 +28,12 @@ public struct AWSAuthCognitoSession: AuthSession,
 
     public let userPoolTokensResult: Result<AuthCognitoTokens, AuthError>
 
-    init(isSignedIn: Bool,
-         identityIdResult: Result<String, AuthError>,
-         awsCredentialsResult: Result<AWSCredentials, AuthError>,
-         cognitoTokensResult: Result<AuthCognitoTokens, AuthError>) {
+    init(
+        isSignedIn: Bool,
+        identityIdResult: Result<String, AuthError>,
+        awsCredentialsResult: Result<AWSCredentials, AuthError>,
+        cognitoTokensResult: Result<AuthCognitoTokens, AuthError>
+    ) {
         self.isSignedIn = isSignedIn
         self.identityIdResult = identityIdResult
         self.awsCredentialsResult = awsCredentialsResult
@@ -62,36 +65,14 @@ public struct AWSAuthCognitoSession: AuthSession,
             return .success(userSub)
         } catch AuthError.signedOut {
             return .failure(AuthError.signedOut(
-                            AuthPluginErrorConstants.userSubSignOutError.errorDescription,
-                            AuthPluginErrorConstants.userSubSignOutError.recoverySuggestion))
-        } catch let error as AuthError {
-            return .failure(error)
+                AuthPluginErrorConstants.userSubSignOutError.errorDescription,
+                AuthPluginErrorConstants.userSubSignOutError.recoverySuggestion
+            ))
         } catch {
-            let error = AuthError.unknown("""
-                            Could not retreive user sub from the fetched Cognito tokens.
-                            """)
             return .failure(error)
         }
     }
 
-}
-
-/// Internal Helpers for managing session tokens
-internal extension AWSAuthCognitoSession {
-    func areTokensExpiring(in seconds: TimeInterval? = nil) -> Bool {
-
-        guard let tokens = try? userPoolTokensResult.get(),
-              let idTokenClaims = try? AWSAuthService().getTokenClaims(tokenString: tokens.idToken).get(),
-              let accessTokenClaims = try? AWSAuthService().getTokenClaims(tokenString: tokens.idToken).get(),
-              let idTokenExpiration = idTokenClaims["exp"]?.doubleValue,
-              let accessTokenExpiration = accessTokenClaims["exp"]?.doubleValue else {
-            return true
-        }
-
-        // If the session expires < X minutes return it
-        return (Date(timeIntervalSince1970: idTokenExpiration).compare(Date(timeIntervalSinceNow: seconds ?? 0)) == .orderedDescending &&
-                Date(timeIntervalSince1970: accessTokenExpiration).compare(Date(timeIntervalSinceNow: seconds ?? 0)) == .orderedDescending)
-    }
 }
 
 extension AWSAuthCognitoSession: Equatable {
@@ -143,7 +124,7 @@ extension AWSAuthCognitoSession: Equatable {
 }
 
 extension AWSAuthCognitoSession: CustomDebugDictionaryConvertible {
-    var debugDictionary: [String: Any] {
+    package var debugDictionary: [String: Any] {
         var dict = [
             "isSignedIn": isSignedIn.description
         ]
@@ -188,3 +169,5 @@ extension AWSAuthCognitoSession: CustomDebugStringConvertible {
         (debugDictionary as AnyObject).description
     }
 }
+
+extension AWSAuthCognitoSession: Sendable { }

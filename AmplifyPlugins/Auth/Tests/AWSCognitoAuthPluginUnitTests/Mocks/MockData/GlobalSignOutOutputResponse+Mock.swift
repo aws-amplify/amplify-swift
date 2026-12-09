@@ -5,12 +5,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import AWSCognitoIdentityProvider
+import Foundation
 
-extension GlobalSignOutOutputResponse {
+extension GlobalSignOutOutput {
 
-    static var testData: GlobalSignOutOutputResponse {
+    static var testData: GlobalSignOutOutput {
         return .init()
     }
 }

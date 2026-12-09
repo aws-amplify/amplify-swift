@@ -1,0 +1,44 @@
+name: Uploads the coverage report file to Codecov
+on:
+  workflow_call:
+    inputs:      
+      scheme:
+        description: 'The name of the scheme whose coverage needs to be uploaded.'
+        required: true
+        type: string
+      flags:
+        description: 'What flags to include in the coverage report, separated by commas'
+        required: false
+        type: string
+        default: 'tests'
+
+permissions:
+    contents: read
+    # The Codecov upload authenticates with OIDC instead of a token.
+    id-token: write
+
+jobs:
+  upload-coverage:
+    name: Upload Coverage | ${{ inputs.scheme }}
+    # Dependabot runs never had the Codecov token, so they skip the upload.
+    if: ${{ github.actor != 'dependabot[bot]' }}
+    timeout-minutes: 2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 #v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: Retrieve Coverage report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.scheme }}-Coverage-${{ github.sha }}
+          path: ${{ github.workspace }}
+
+      - name: Upload report to Codecov
+        # Coverage is observability only: a failed upload must not fail the run.
+        continue-on-error: true
+        uses: codecov/codecov-action@84508663e988701840491b86de86b666e8a86bed # v4.3.0
+        with:
+          use_oidc: true
+          flags: ${{ inputs.flags }}

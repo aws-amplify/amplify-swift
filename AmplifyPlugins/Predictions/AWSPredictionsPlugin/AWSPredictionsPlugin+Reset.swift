@@ -5,25 +5,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import Foundation
 
-extension AWSPredictionsPlugin {
-
-    public func reset(onComplete: @escaping BasicClosure) {
+public extension AWSPredictionsPlugin {
+    func reset() async {
         if predictionsService != nil {
-            predictionsService.reset()
+            let resettable = predictionsService as Resettable
+            await resettable.reset()
             predictionsService = nil
         }
 
         if authService != nil {
+            if let resettable = authService as? Resettable {
+                await resettable.reset()
+            }
             authService = nil
         }
-
-        if queue != nil {
-            queue = nil
-        }
-
-        onComplete()
     }
 }

@@ -5,11 +5,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AWSCognitoAuthPlugin
 import XCTest
 @testable import Amplify
-import AWSCognitoAuthPlugin
 
-class AuthEventIntegrationTests: AWSAuthBaseTest {
+class AuthEventIntegrationTests: AWSAuthBaseTest, @unchecked Sendable {
 
     var unsubscribeToken: UnsubscribeToken!
 
@@ -33,18 +33,14 @@ class AuthEventIntegrationTests: AWSAuthBaseTest {
     ///    - I should get a completed signIn flow event.
     ///
     func testSuccessfulSignInEvent() async throws {
-
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
-
-        let signInExpectation = asyncExpectation(description: "SignIn event should be fired")
+        let signInExpectation = expectation(description: "SignIn event should be fired")
 
         unsubscribeToken = Amplify.Hub.listen(to: .auth) { payload in
             switch payload.eventName {
             case HubPayload.EventName.Auth.signedIn:
-                Task {
-                    await signInExpectation.fulfill()
-                }
+                signInExpectation.fulfill()
             default:
                 break
             }
@@ -53,9 +49,10 @@ class AuthEventIntegrationTests: AWSAuthBaseTest {
         _ = try await AuthSignInHelper.registerAndSignInUser(
             username: username,
             password: password,
-            email: defaultTestEmail)
+            email: defaultTestEmail
+        )
 
-        await waitForExpectations([signInExpectation], timeout: networkTimeout)
+        await fulfillment(of: [signInExpectation], timeout: networkTimeout)
     }
 
     /// Test hub event for successful signOut of a valid user
@@ -67,18 +64,14 @@ class AuthEventIntegrationTests: AWSAuthBaseTest {
     ///    - I should get a completed signOut flow event.
     ///
     func testSuccessfulSignOutEvent() async throws {
-
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
-
-        let signOutExpectation = asyncExpectation(description: "SignOut event should be fired")
+        let signOutExpectation = expectation(description: "SignOut event should be fired")
 
         unsubscribeToken = Amplify.Hub.listen(to: .auth) { payload in
             switch payload.eventName {
             case HubPayload.EventName.Auth.signedOut:
-                Task {
-                    await signOutExpectation.fulfill()
-                }
+                signOutExpectation.fulfill()
             default:
                 break
             }
@@ -87,9 +80,10 @@ class AuthEventIntegrationTests: AWSAuthBaseTest {
         _ = try await AuthSignInHelper.registerAndSignInUser(
             username: username,
             password: password,
-            email: defaultTestEmail)
+            email: defaultTestEmail
+        )
         _ = await Amplify.Auth.signOut()
-        await waitForExpectations([signOutExpectation], timeout: networkTimeout)
+        await fulfillment(of: [signOutExpectation], timeout: networkTimeout)
     }
 
     /// Test hub event for session expired of a valid user
@@ -101,40 +95,36 @@ class AuthEventIntegrationTests: AWSAuthBaseTest {
     ///    - I should get a session expired flow event.
     ///
     func testSessionExpiredEvent() async throws {
-        throw XCTSkip("TODO: fix this test. We need to find a way to mock credential store")
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
 
-        let signInExpectation = asyncExpectation(description: "SignIn event should be fired")
-        let sessionExpiredExpectation = asyncExpectation(description: "Session expired event should be fired")
-
+        let signInExpectation = expectation(description: "SignIn event should be fired")
         unsubscribeToken = Amplify.Hub.listen(to: .auth) { payload in
-            switch payload.eventName {
-            case HubPayload.EventName.Auth.signedIn:
-                Task {
-                    await signInExpectation.fulfill()
-                }
-            case HubPayload.EventName.Auth.sessionExpired:
-                Task {
-                    await sessionExpiredExpectation.fulfill()
-                }
-
-            default:
-                break
+            if payload.eventName == HubPayload.EventName.Auth.signedIn {
+                signInExpectation.fulfill()
             }
         }
+        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
+        XCTAssertTrue(didSucceed, "SignIn operation failed")
+        await fulfillment(of: [signInExpectation], timeout: networkTimeout)
+        _ = try await Amplify.Auth.fetchAuthSession()
 
-        do {
-            _ = try await AuthSignInHelper.registerAndSignInUser(
-                username: username,
-                password: password,
-                email: defaultTestEmail)
-        } catch {
-            _ = try await Amplify.Auth.fetchAuthSession()
-            AuthSessionHelper.invalidateSession(with: self.amplifyConfiguration)
-            _ = try await Amplify.Auth.fetchAuthSession()
+        // Expire the stored session (past expiry, a refresh token Cognito rejects) and have the plugin load
+        // it from the keychain. The reset removes Hub listeners, so listen again afterwards.
+        try invalidateStoredSession()
+        await reconfigureFromKeychain()
+        let sessionExpiredExpectation = expectation(description: "Session expired event should be fired")
+        unsubscribeToken = Amplify.Hub.listen(to: .auth) { payload in
+            if payload.eventName == HubPayload.EventName.Auth.sessionExpired {
+                sessionExpiredExpectation.fulfill()
+            }
         }
-        await waitForExpectations( [signInExpectation, sessionExpiredExpectation], timeout: networkTimeout)
+        _ = try await Amplify.Auth.fetchAuthSession()
+        await fulfillment(of: [sessionExpiredExpectation], timeout: networkTimeout)
     }
 
     /// Test hub event for successful deletion of a valid user
@@ -150,19 +140,15 @@ class AuthEventIntegrationTests: AWSAuthBaseTest {
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
 
-        let signInExpectation = asyncExpectation(description: "SignIn operation should complete")
-        let deletedUserExpectation = asyncExpectation(description: "UserDeleted event should be fired")
+        let signInExpectation = expectation(description: "SignIn operation should complete")
+        let deletedUserExpectation = expectation(description: "UserDeleted event should be fired")
 
         unsubscribeToken = Amplify.Hub.listen(to: .auth) { payload in
             switch payload.eventName {
             case HubPayload.EventName.Auth.signedIn:
-                Task {
-                    await signInExpectation.fulfill()
-                }
+                signInExpectation.fulfill()
             case HubPayload.EventName.Auth.userDeleted:
-                Task {
-                    await deletedUserExpectation.fulfill()
-                }
+                deletedUserExpectation.fulfill()
             default:
                 break
             }
@@ -171,8 +157,9 @@ class AuthEventIntegrationTests: AWSAuthBaseTest {
         _ = try await AuthSignInHelper.registerAndSignInUser(
             username: username,
             password: password,
-            email: defaultTestEmail)
-        await waitForExpectations( [signInExpectation], timeout: networkTimeout)
+            email: defaultTestEmail
+        )
+        await fulfillment(of: [signInExpectation], timeout: networkTimeout)
 
         do {
             try await Amplify.Auth.deleteUser()
@@ -180,6 +167,6 @@ class AuthEventIntegrationTests: AWSAuthBaseTest {
         } catch {
             XCTFail("deleteUser should not fail - \(error)")
         }
-        await waitForExpectations( [deletedUserExpectation], timeout: networkTimeout)
+        await fulfillment(of: [deletedUserExpectation], timeout: networkTimeout)
     }
 }

@@ -6,14 +6,16 @@
 //
 
 import Foundation
-#if canImport(AuthenticationServices)
+#if os(iOS) || os(macOS) || os(visionOS)
 import AuthenticationServices
 
 public typealias AuthUIPresentationAnchor = ASPresentationAnchor
 #endif
 
 /// Behavior of the Auth category that clients will use
-public protocol AuthCategoryBehavior: AuthCategoryUserBehavior, AuthCategoryDeviceBehavior {
+/// - Note: `Sendable` for the same reason as `APICategoryGraphQLBehavior`: the implementing plugin
+///   is `Sendable` and this behavior is captured by concurrent sync work.
+public protocol AuthCategoryBehavior: AuthCategoryUserBehavior, AuthCategoryDeviceBehavior, AuthCategoryWebAuthnBehaviour, Sendable {
 
     /// SignUp a user with the authentication provider.
     ///
@@ -25,7 +27,11 @@ public protocol AuthCategoryBehavior: AuthCategoryUserBehavior, AuthCategoryDevi
     ///   - username: username to signUp
     ///   - password: password as per the password policy of the provider
     ///   - options: Parameters specific to plugin behavior
-    func signUp(username: String, password: String?, options: AuthSignUpRequest.Options?) async throws -> AuthSignUpResult
+    func signUp(
+        username: String,
+        password: String?,
+        options: AuthSignUpRequest.Options?
+    ) async throws -> AuthSignUpResult
 
     /// Confirms the `signUp` operation.
     ///
@@ -36,31 +42,38 @@ public protocol AuthCategoryBehavior: AuthCategoryUserBehavior, AuthCategoryDevi
     ///   - username: Username used that was used to signUp.
     ///   - confirmationCode: Confirmation code received to the user.
     ///   - options: Parameters specific to plugin behavior
-    func confirmSignUp(for username: String,
-                       confirmationCode: String,
-                       options: AuthConfirmSignUpRequest.Options?) async throws -> AuthSignUpResult
+    func confirmSignUp(
+        for username: String,
+        confirmationCode: String,
+        options: AuthConfirmSignUpRequest.Options?
+    ) async throws -> AuthSignUpResult
 
     /// Resends the confirmation code to confirm the signUp process
     ///
     /// - Parameters:
     ///   - username: Username of the user to be confirmed.
     ///   - options: Parameters specific to plugin behavior.
-    func resendSignUpCode(for username: String, options: AuthResendSignUpCodeRequest.Options?) async throws -> AuthCodeDeliveryDetails
+    func resendSignUpCode(
+        for username: String,
+        options: AuthResendSignUpCodeRequest.Options?
+    ) async throws -> AuthCodeDeliveryDetails
 
     /// SignIn to the authentication provider
     ///
     /// Username and password are optional values, check the plugin documentation to decide on what all values need to
-    /// passed. For example in a passwordless flow you just need to pass the username and the passwordcould be nil.
+    /// passed. For example in a passwordless flow you just need to pass the username and the password could be nil.
     ///
     /// - Parameters:
     ///   - username: Username to signIn the user
     ///   - password: Password to signIn the user
     ///   - options: Parameters specific to plugin behavior
-    func signIn(username: String?,
-                password: String?,
-                options: AuthSignInRequest.Options?) async throws -> AuthSignInResult
+    func signIn(
+        username: String?,
+        password: String?,
+        options: AuthSignInRequest.Options?
+    ) async throws -> AuthSignInResult
 
-#if canImport(AuthenticationServices)
+#if os(iOS) || os(macOS) || os(visionOS)
     /// SignIn using pre configured web UI.
     ///
     /// Calling this method will always launch the Auth plugin's default web user interface
@@ -68,8 +81,10 @@ public protocol AuthCategoryBehavior: AuthCategoryUserBehavior, AuthCategoryDevi
     /// - Parameters:
     ///   - presentationAnchor: Anchor on which the UI is presented.
     ///   - options: Parameters specific to plugin behavior.
-    func signInWithWebUI(presentationAnchor: AuthUIPresentationAnchor?,
-                         options: AuthWebUISignInRequest.Options?) async throws -> AuthSignInResult
+    func signInWithWebUI(
+        presentationAnchor: AuthUIPresentationAnchor?,
+        options: AuthWebUISignInRequest.Options?
+    ) async throws -> AuthSignInResult
 
     /// SignIn using an auth provider on a web UI
     ///
@@ -81,9 +96,11 @@ public protocol AuthCategoryBehavior: AuthCategoryUserBehavior, AuthCategoryDevi
     ///   - authProvider: Auth provider used to signIn.
     ///   - presentationAnchor: Anchor on which the UI is presented.
     ///   - options: Parameters specific to plugin behavior.
-    func signInWithWebUI(for authProvider: AuthProvider,
-                         presentationAnchor: AuthUIPresentationAnchor?,
-                         options: AuthWebUISignInRequest.Options?) async throws -> AuthSignInResult
+    func signInWithWebUI(
+        for authProvider: AuthProvider,
+        presentationAnchor: AuthUIPresentationAnchor?,
+        options: AuthWebUISignInRequest.Options?
+    ) async throws -> AuthSignInResult
 #endif
 
     /// Confirms a next step in signIn flow.
@@ -91,7 +108,14 @@ public protocol AuthCategoryBehavior: AuthCategoryUserBehavior, AuthCategoryDevi
     /// - Parameters:
     ///   - challengeResponse: Challenge response required to confirm the next step in signIn flow
     ///   - options: Parameters specific to plugin behavior.
-    func confirmSignIn(challengeResponse: String, options: AuthConfirmSignInRequest.Options?) async throws -> AuthSignInResult
+    func confirmSignIn(
+        challengeResponse: String,
+        options: AuthConfirmSignInRequest.Options?
+    ) async throws -> AuthSignInResult
+
+
+    /// Auto signs in the user for passwordless sign up
+    func autoSignIn() async throws -> AuthSignInResult
 
     /// Sign out the currently logged-in user.
     ///
@@ -113,8 +137,10 @@ public protocol AuthCategoryBehavior: AuthCategoryUserBehavior, AuthCategoryDevi
     /// - Parameters:
     ///   - username: username whose password need to reset
     ///   - options: Parameters specific to plugin behavior
-    func resetPassword(for username: String,
-                       options: AuthResetPasswordRequest.Options?) async throws -> AuthResetPasswordResult
+    func resetPassword(
+        for username: String,
+        options: AuthResetPasswordRequest.Options?
+    ) async throws -> AuthResetPasswordResult
 
     /// Confirms a reset password flow
     ///
@@ -123,6 +149,34 @@ public protocol AuthCategoryBehavior: AuthCategoryUserBehavior, AuthCategoryDevi
     ///   - newPassword: new password for the user
     ///   - confirmationCode: Received confirmation code
     ///   - options: Parameters specific to plugin behavior
-    func confirmResetPassword(for username: String, with newPassword: String, confirmationCode: String, options: AuthConfirmResetPasswordRequest.Options?) async throws
+    func confirmResetPassword(
+        for username: String,
+        with newPassword: String,
+        confirmationCode: String,
+        options: AuthConfirmResetPasswordRequest.Options?
+    ) async throws
+
+    /// Initiates TOTP Setup
+    ///
+    /// Invoke this operation to setup TOTP for the user while signed in.
+    /// Calling this method will initiate TOTP setup process and
+    /// returns a shared secret that can be used to generate QR code.
+    /// The setup details also contains a URI generator helper that can be used to retireve a TOTP Setup URI.
+    ///
+    func setUpTOTP() async throws -> TOTPSetupDetails
+
+    /// Verifies TOTP Setup
+    ///
+    /// Invoke this operation to verify TOTP setup for the user while signed in.
+    /// Calling this method with the verification code from the associated Authenticator app
+    /// will complete the TOTP setup process.
+    ///
+    /// - Parameters:
+    ///   - code: verification code from the associated Authenticator app
+    ///   - options: Parameters specific to plugin behavior
+    func verifyTOTPSetup(
+        code: String,
+        options: VerifyTOTPSetupRequest.Options?
+    ) async throws
 
 }

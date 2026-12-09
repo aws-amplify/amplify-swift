@@ -6,7 +6,8 @@
 //
 
 /// GraphQL Operation Request
-public struct GraphQLOperationRequest<R: Decodable>: AmplifyOperationRequest {
+/// - Note: `@unchecked Sendable`: `variables` is `[String: Any]?`, which the compiler cannot verify.
+public struct GraphQLOperationRequest<R: Decodable>: AmplifyOperationRequest, @unchecked Sendable {
     /// The name of the API to perform the request against
     public let apiName: String?
 
@@ -17,6 +18,7 @@ public struct GraphQLOperationRequest<R: Decodable>: AmplifyOperationRequest {
     public let document: String
 
     /// The GraphQL variables used for the operation
+    // `[String: Any]?` cannot be `Sendable`-checked; the enclosing type is `@unchecked Sendable`.
     public let variables: [String: Any]?
 
     /// The type to decode to
@@ -25,30 +27,38 @@ public struct GraphQLOperationRequest<R: Decodable>: AmplifyOperationRequest {
     /// The path to traverse before decoding to `responseType`.
     public let decodePath: String?
 
+    /// The authorization mode
+    public let authMode: AuthorizationMode?
+
     /// Options to adjust the behavior of this request, including plugin-options
     public let options: Options
 
     /// Initializer for GraphQLOperationRequest
-    public init(apiName: String?,
-                operationType: GraphQLOperationType,
-                document: String,
-                variables: [String: Any]? = nil,
-                responseType: R.Type,
-                decodePath: String? = nil,
-                options: Options) {
+    public init(
+        apiName: String?,
+        operationType: GraphQLOperationType,
+        document: String,
+        variables: [String: Any]? = nil,
+        responseType: R.Type,
+        decodePath: String? = nil,
+        authMode: AuthorizationMode? = nil,
+        options: Options
+    ) {
         self.apiName = apiName
         self.operationType = operationType
         self.document = document
         self.variables = variables
         self.responseType = responseType
         self.decodePath = decodePath
+        self.authMode = authMode
         self.options = options
     }
 }
 
 // MARK: GraphQLOperationRequest + Options
 public extension GraphQLOperationRequest {
-    struct Options {
+    struct Options: @unchecked Sendable {
+        // See `GraphQLRequest.Options` for why this is unchecked.
         public let pluginOptions: Any?
 
         public init(pluginOptions: Any?) {

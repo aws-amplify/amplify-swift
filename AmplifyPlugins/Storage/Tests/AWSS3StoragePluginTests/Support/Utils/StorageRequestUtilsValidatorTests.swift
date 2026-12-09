@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Amplify
 import XCTest
 @testable import AWSS3StoragePlugin
-import Amplify
 
-class StorageRequestUtilsValidatorTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class StorageRequestUtilsValidatorTests: XCTestCase, @unchecked Sendable {
 
     let testIdentityId = "TestIdentityId"
     let testTargetIdentityId = "TestTargetIdentityId"
@@ -111,7 +113,7 @@ class StorageRequestUtilsValidatorTests: XCTestCase {
         let key = "testValidateFileExistsForUrlSuccess"
         let filePath = NSTemporaryDirectory() + key + ".tmp"
         let fileURL = URL(fileURLWithPath: filePath)
-        FileManager.default.createFile(atPath: filePath, contents: key.data(using: .utf8), attributes: nil)
+        FileManager.default.createFile(atPath: filePath, contents: Data(key.utf8), attributes: nil)
 
         let result = StorageRequestUtils.validateFileExists(fileURL)
         XCTAssertNil(result)

@@ -6,7 +6,7 @@
 //
 
 import Amplify
-import AWSPluginsCore
+@preconcurrency import AWSPluginsCore
 import Combine
 import Foundation
 
@@ -14,7 +14,7 @@ import Foundation
 typealias ModelReconciliationQueueFactory = (
     ModelSchema,
     StorageEngineAdapter,
-    APICategoryGraphQLBehaviorExtended,
+    APICategoryGraphQLBehavior,
     ReconcileAndSaveOperationQueue,
     QueryPredicate?,
     AuthCategoryBehavior?,
@@ -51,7 +51,8 @@ typealias ModelReconciliationQueueFactory = (
 ///   `incomingSubscriptionEventQueue`.
 /// - `incomingRemoteEventQueue` processes its operations, which are simply to call `enqueue` for each received remote
 ///   event.
-final class AWSModelReconciliationQueue: ModelReconciliationQueue {
+/// - Note: `@unchecked Sendable`: the queue's mutable state is confined to its own serial queue.
+final class AWSModelReconciliationQueue: ModelReconciliationQueue, @unchecked Sendable {
     /// Exposes a publisher for incoming subscription events
     private let incomingSubscriptionEvents: IncomingSubscriptionEventPublisher
 
@@ -76,14 +77,16 @@ final class AWSModelReconciliationQueue: ModelReconciliationQueue {
         return modelReconciliationQueueSubject.eraseToAnyPublisher()
     }
 
-    init(modelSchema: ModelSchema,
-         storageAdapter: StorageEngineAdapter?,
-         api: APICategoryGraphQLBehaviorExtended,
-         reconcileAndSaveQueue: ReconcileAndSaveOperationQueue,
-         modelPredicate: QueryPredicate?,
-         auth: AuthCategoryBehavior?,
-         authModeStrategy: AuthModeStrategy,
-         incomingSubscriptionEvents: IncomingSubscriptionEventPublisher? = nil) async {
+    init(
+        modelSchema: ModelSchema,
+        storageAdapter: StorageEngineAdapter?,
+        api: APICategoryGraphQLBehavior,
+        reconcileAndSaveQueue: ReconcileAndSaveOperationQueue,
+        modelPredicate: QueryPredicate?,
+        auth: AuthCategoryBehavior?,
+        authModeStrategy: AuthModeStrategy,
+        incomingSubscriptionEvents: IncomingSubscriptionEventPublisher? = nil
+    ) async {
 
         self.modelSchema = modelSchema
         self.storageAdapter = storageAdapter
@@ -100,7 +103,7 @@ final class AWSModelReconciliationQueue: ModelReconciliationQueue {
         incomingSubscriptionEventQueue.isSuspended = true
 
         let resolvedIncomingSubscriptionEvents: IncomingSubscriptionEventPublisher
-        if let incomingSubscriptionEvents = incomingSubscriptionEvents {
+        if let incomingSubscriptionEvents {
             resolvedIncomingSubscriptionEvents = incomingSubscriptionEvents
         } else {
             resolvedIncomingSubscriptionEvents = await AWSIncomingSubscriptionEventPublisher(
@@ -111,7 +114,7 @@ final class AWSModelReconciliationQueue: ModelReconciliationQueue {
                 authModeStrategy: authModeStrategy
             )
         }
-        
+
         self.incomingSubscriptionEvents = resolvedIncomingSubscriptionEvents
         self.reconcileAndLocalSaveOperationSinks = AtomicValue(initialValue: Set<AnyCancellable?>())
         self.incomingEventsSink = resolvedIncomingSubscriptionEvents
@@ -122,7 +125,7 @@ final class AWSModelReconciliationQueue: ModelReconciliationQueue {
                 self?.receive(receiveValue)
             })
     }
-    
+
     /// (Re)starts the incoming subscription event queue.
     func start() {
         incomingSubscriptionEventQueue.isSuspended = false
@@ -150,29 +153,31 @@ final class AWSModelReconciliationQueue: ModelReconciliationQueue {
             return
         }
 
-        let reconcileOp = ReconcileAndLocalSaveOperation(modelSchema: modelSchema,
-                                                         remoteModels: remoteModels,
-                                                         storageAdapter: storageAdapter)
+        let reconcileOp = ReconcileAndLocalSaveOperation(
+            modelSchema: modelSchema,
+            remoteModels: remoteModels,
+            storageAdapter: storageAdapter
+        )
         var reconcileAndLocalSaveOperationSink: AnyCancellable?
         reconcileAndLocalSaveOperationSink = reconcileOp
             .publisher
             .sink(receiveCompletion: { [weak self] completion in
-                guard let self = self else {
+                guard let self else {
                     return
                 }
-                self.reconcileAndLocalSaveOperationSinks.with { $0.remove(reconcileAndLocalSaveOperationSink) }
+                reconcileAndLocalSaveOperationSinks.with { $0.remove(reconcileAndLocalSaveOperationSink) }
                 if case .failure = completion {
-                    self.modelReconciliationQueueSubject.send(completion: completion)
+                    modelReconciliationQueueSubject.send(completion: completion)
                 }
             }, receiveValue: { [weak self] value in
-                guard let self = self else {
+                guard let self else {
                     return
                 }
                 switch value {
                 case .mutationEventDropped(let modelName, let error):
-                    self.modelReconciliationQueueSubject.send(.mutationEventDropped(modelName: modelName, error: error))
+                    modelReconciliationQueueSubject.send(.mutationEventDropped(modelName: modelName, error: error))
                 case .mutationEvent(let event):
-                    self.modelReconciliationQueueSubject.send(.mutationEvent(event))
+                    modelReconciliationQueueSubject.send(.mutationEvent(event))
                 }
             })
         reconcileAndLocalSaveOperationSinks.with { $0.insert(reconcileAndLocalSaveOperationSink) }
@@ -209,8 +214,8 @@ final class AWSModelReconciliationQueue: ModelReconciliationQueue {
                 return
             }
             if case let .api(error, _) = dataStoreError,
-               case let APIError.operationError(_, _, underlyingError) = error,
-               isOperationDisabledError(underlyingError) {
+               case let APIError.operationError(errorMessage, _, underlyingError) = error,
+               isOperationDisabledError(errorMessage, underlyingError) {
                 log.verbose("[InitializeSubscription.3] AWSModelReconciliationQueue determined isOperationDisabledError \(modelSchema.name)")
                 modelReconciliationQueueSubject.send(.disconnected(modelName: modelSchema.name, reason: .operationDisabled))
                 return
@@ -221,7 +226,14 @@ final class AWSModelReconciliationQueue: ModelReconciliationQueue {
     }
 }
 
-extension AWSModelReconciliationQueue: DefaultLogger { }
+extension AWSModelReconciliationQueue: DefaultLogger {
+    static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.dataStore.displayName, forNamespace: String(describing: self))
+    }
+    var log: Logger {
+        Self.log
+    }
+}
 
 // MARK: Resettable
 extension AWSModelReconciliationQueue: Resettable {
@@ -234,7 +246,7 @@ extension AWSModelReconciliationQueue: Resettable {
         if let resettable = incomingSubscriptionEvents as? Resettable {
             log.verbose("Resetting incomingSubscriptionEvents")
             await resettable.reset()
-            self.log.verbose("Resetting incomingSubscriptionEvents: finished")
+            log.verbose("Resetting incomingSubscriptionEvents: finished")
         }
 
         log.verbose("Resetting incomingSubscriptionEventQueue")
@@ -277,7 +289,12 @@ extension AWSModelReconciliationQueue {
         return false
     }
 
-    private func isOperationDisabledError(_ error: Error?) -> Bool {
+    private func isOperationDisabledError(_ errorMessage: String?, _ error: Error?) -> Bool {
+        if let errorMessage,
+            case .operationDisabled = AppSyncErrorType(errorMessage) {
+            return true
+        }
+
         if let responseError = error as? GraphQLResponseError<ResponseType>,
            let graphQLError = graphqlErrors(from: responseError)?.first,
            let errorTypeValue = errorTypeValueFrom(graphQLError: graphQLError),

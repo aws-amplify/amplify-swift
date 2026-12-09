@@ -5,17 +5,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
-import SQLite
 import Combine
+import SQLite
+import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
-@testable import AWSPluginsCore
+@testable @preconcurrency import AWSPluginsCore
 
-class InitialSyncOperationSyncExpressionTests: XCTestCase {
-    typealias APIPluginQueryResponder = QueryRequestListenerResponder<PaginatedList<AnyModel>>
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class InitialSyncOperationSyncExpressionTests: XCTestCase, @unchecked Sendable {
+    typealias APIPluginQueryResponder = QueryRequestResponder<PaginatedList<AnyModel>>
 
     var storageAdapter: StorageEngineAdapter!
     var apiPlugin = MockAPICategoryPlugin()
@@ -34,21 +36,35 @@ class InitialSyncOperationSyncExpressionTests: XCTestCase {
         apiWasQueried = expectation(description: "API was queried with sync expression")
     }
 
-    func initialSyncOperation(withSyncExpression syncExpression: DataStoreSyncExpression,
-                              responder: APIPluginQueryResponder) -> InitialSyncOperation {
-        apiPlugin.responders[.queryRequestListener] = responder
-        let configuration  = DataStoreConfiguration.custom(syncPageSize: 10, syncExpressions: [syncExpression])
+    func initialSyncOperation(
+        withSyncExpression syncExpression: DataStoreSyncExpression,
+        responder: APIPluginQueryResponder
+    ) -> InitialSyncOperation {
+        apiPlugin.responders[.queryRequestResponse] = responder
+        #if os(watchOS)
+        let configuration  = DataStoreConfiguration.custom(
+            syncPageSize: 10,
+            syncExpressions: [syncExpression],
+            disableSubscriptions: { false }
+        )
+        #else
+        let configuration  = DataStoreConfiguration.custom(
+            syncPageSize: 10,
+            syncExpressions: [syncExpression]
+        )
+        #endif
         return InitialSyncOperation(
             modelSchema: MockSynced.schema,
             api: apiPlugin,
             reconciliationQueue: reconciliationQueue,
             storageAdapter: storageAdapter,
             dataStoreConfiguration: configuration,
-            authModeStrategy: AWSDefaultAuthModeStrategy())
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
     }
 
-    func testBaseQueryWithBasicSyncExpression() throws {
-        let responder = APIPluginQueryResponder { request, listener in
+    func testBaseQueryWithBasicSyncExpression() async throws {
+        let responder = APIPluginQueryResponder { request in
             XCTAssertEqual(request.document, """
             query SyncMockSynceds($filter: ModelMockSyncedFilterInput, $limit: Int) {
               syncMockSynceds(filter: $filter, limit: $limit) {
@@ -66,28 +82,26 @@ class InitialSyncOperationSyncExpressionTests: XCTestCase {
             """)
             guard let filter = request.variables?["filter"] as? [String: Any?] else {
                 XCTFail("Unable to get filter")
-                return nil
+                return .failure(.unknown("Unable to get filter", "", nil))
             }
             guard let group = filter["and"] as? [[String: Any?]] else {
                 XCTFail("Unable to find 'and' group")
-                return nil
+                return .failure(.unknown("Unable to find 'and' group", "", nil))
             }
 
             guard let key = group[0]["id"] as? [String: Any?] else {
                 XCTFail("Unable to get id from filter")
-                return nil
+                return .failure(.unknown("Unable to get id from filter", "", nil))
             }
             guard let value = key["eq"] as? String else {
                 XCTFail("Unable to get eq from key")
-                return nil
+                return .failure(.unknown("Unable to get eq from key", "", nil))
             }
             XCTAssertEqual(value, "id-123")
 
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: nil)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
             self.apiWasQueried.fulfill()
-            return nil
+            return .success(list)
         }
 
         let syncExpression = DataStoreSyncExpression.syncExpression(MockSynced.schema, where: {
@@ -115,12 +129,12 @@ class InitialSyncOperationSyncExpressionTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, syncCompletionReceived, finishedReceived, apiWasQueried], timeout: 1)
         sink.cancel()
     }
 
-    func testBaseQueryWithFilterSyncExpression() throws {
-        let responder = APIPluginQueryResponder { request, listener in
+    func testBaseQueryWithFilterSyncExpression() async throws {
+        let responder = APIPluginQueryResponder { request in
             XCTAssertEqual(request.document, """
             query SyncMockSynceds($filter: ModelMockSyncedFilterInput, $limit: Int) {
               syncMockSynceds(filter: $filter, limit: $limit) {
@@ -138,28 +152,26 @@ class InitialSyncOperationSyncExpressionTests: XCTestCase {
             """)
             guard let filter = request.variables?["filter"] as? [String: Any?] else {
                 XCTFail("Unable to get filter")
-                return nil
+                return .failure(.unknown("Unable to get filter", "", nil))
             }
             guard let group = filter["or"] as? [[String: Any?]] else {
                 XCTFail("Unable to find 'or' group")
-                return nil
+                return .failure(.unknown("Unable to find 'or' group", "", nil))
             }
 
             guard let key = group[0]["id"] as? [String: Any?] else {
                 XCTFail("Unable to get id from filter")
-                return nil
+                return .failure(.unknown("Unable to get id from filter", "", nil))
             }
             guard let value = key["eq"] as? String else {
                 XCTFail("Unable to get eq from key")
-                return nil
+                return .failure(.unknown("Unable to get eq from key", "", nil))
             }
             XCTAssertEqual(value, "id-123")
 
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: nil)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
             self.apiWasQueried.fulfill()
-            return nil
+            return .success(list)
         }
 
         let syncExpression = DataStoreSyncExpression.syncExpression(MockSynced.schema, where: {
@@ -187,12 +199,12 @@ class InitialSyncOperationSyncExpressionTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, finishedReceived, apiWasQueried, syncCompletionReceived], timeout: 1)
         sink.cancel()
     }
 
-    func testBaseQueryWithSyncExpressionConstantAll() throws {
-        let responder = APIPluginQueryResponder { request, listener in
+    func testBaseQueryWithSyncExpressionConstantAll() async throws {
+        let responder = APIPluginQueryResponder { request in
             XCTAssertEqual(request.document, """
             query SyncMockSynceds($limit: Int) {
               syncMockSynceds(limit: $limit) {
@@ -211,10 +223,8 @@ class InitialSyncOperationSyncExpressionTests: XCTestCase {
             XCTAssertNil(request.variables?["filter"])
 
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: nil)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
             self.apiWasQueried.fulfill()
-            return nil
+            return .success(list)
         }
 
         let syncExpression = DataStoreSyncExpression.syncExpression(MockSynced.schema, where: {
@@ -242,7 +252,7 @@ class InitialSyncOperationSyncExpressionTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, syncCompletionReceived, finishedReceived, apiWasQueried], timeout: 1)
         sink.cancel()
     }
 }

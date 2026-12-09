@@ -4,10 +4,13 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-import Foundation
-import Amplify
 
-protocol AmplifyAuthTask {
+import Amplify
+import Foundation
+
+/// - Note: `Sendable` because tasks are executed from detached tasks by the plugin's client
+///   behavior layer.
+protocol AmplifyAuthTask: Sendable {
 
     associatedtype Success
     associatedtype Request
@@ -25,14 +28,17 @@ protocol AmplifyAuthTask {
 
 }
 
-extension AmplifyAuthTask {
+extension AmplifyAuthTask where Self: DefaultLogger {
     var value: Success {
         get async throws {
             do {
+                log.info("Starting execution for \(eventName)")
                 let valueReturned = try await execute()
+                log.info("Successfully completed execution for \(eventName) with result:\n\(valueReturned)")
                 dispatch(result: .success(valueReturned))
                 return valueReturned
             } catch let error as Failure {
+                log.error("Failed execution for \(eventName) with error:\n\(error)")
                 dispatch(result: .failure(error))
                 throw error
             }

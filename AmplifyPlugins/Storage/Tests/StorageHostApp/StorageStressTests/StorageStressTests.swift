@@ -5,20 +5,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AWSCognitoAuthPlugin
 import XCTest
 @testable import Amplify
 @testable import AWSS3StoragePlugin
-import AWSCognitoAuthPlugin
 
-final class StorageStressTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+final class StorageStressTests: XCTestCase, @unchecked Sendable {
 
     static let logger = Amplify.Logging.logger(forCategory: "Storage", logLevel: .verbose)
-    static let amplifyConfiguration = "testconfiguration/AWSAmplifyStressTests-amplifyconfiguration"
-    
+
     let smallDataObjectForStressTest = Data(repeating: 0xff, count: 1_024 * 1_024) // 1MB
     let largeDataObjectForStressTest = Data(repeating: 0xff, count: 1_024 * 1_024 * 100) // 100MB
     let concurrencyLimit = 10
-    
+
     static var user1: String = "integTest\(UUID().uuidString)"
     static var user2: String = "integTest\(UUID().uuidString)"
     static var password: String = "P123@\(UUID().uuidString)"
@@ -34,9 +35,8 @@ final class StorageStressTests: XCTestCase {
             await Amplify.reset()
             try Amplify.add(plugin: AWSCognitoAuthPlugin())
             try Amplify.add(plugin: AWSS3StoragePlugin())
-            let amplifyConfig = try TestConfigHelper.retrieveAmplifyConfiguration(forResource: Self.amplifyConfiguration)
-            try Amplify.configure(amplifyConfig)
-            if (try? await Amplify.Auth.getCurrentUser()) != nil {
+            try Amplify.configure()
+            if await (try? Amplify.Auth.getCurrentUser()) != nil {
                 await signOut()
             }
             await signUp()
@@ -56,158 +56,174 @@ final class StorageStressTests: XCTestCase {
         try await Task.sleep(seconds: 1)
     }
     // MARK: - Stress tests
-    
+
     /// Given: A small data object
     /// When: Upload the data simultaneously from 10 tasks
     /// Then: The operation completes successfully
     func testUploadMultipleSmallDataObjects() async {
-        let uploadExpectation = asyncExpectation(description: "Small data object uploaded successfully",
-                                    expectedFulfillmentCount: concurrencyLimit)
-        let removeExpectation = asyncExpectation(description: "Data object removed successfully",
-                                          expectedFulfillmentCount: concurrencyLimit)
-        for _ in 1...concurrencyLimit {
+        let uploadExpectation = expectation(description: "Small data object uploaded successfully")
+        uploadExpectation.expectedFulfillmentCount = concurrencyLimit
+
+        let removeExpectation = expectation(description: "Data object removed successfully")
+        removeExpectation.expectedFulfillmentCount = concurrencyLimit
+
+        for _ in 1 ... concurrencyLimit {
             Task {
                 do {
                     let key = UUID().uuidString
-                    let uploadKey = try await Amplify.Storage.uploadData(key: key,
-                                                                         data: smallDataObjectForStressTest,
-                                                                         options: nil).value
+                    let uploadKey = try await Amplify.Storage.uploadData(
+                        key: key,
+                        data: smallDataObjectForStressTest,
+                        options: nil
+                    ).value
+
                     XCTAssertEqual(uploadKey, key)
-                    await uploadExpectation.fulfill()
-                    
+                    uploadExpectation.fulfill()
+
                     try await Amplify.Storage.remove(key: key)
-                    await removeExpectation.fulfill()
+                    removeExpectation.fulfill()
                 } catch {
                     XCTFail("Error: \(error)")
                 }
             }
         }
-        
-        await waitForExpectations([uploadExpectation, removeExpectation], timeout: 60)
+
+        await fulfillment(of: [uploadExpectation, removeExpectation], timeout: 60)
     }
-    
+
     /// Given: A very large data object(100MB)
     /// When: Upload the data
     /// Then: The operation completes successfully
     func testUploadLargeDataObject() async {
-        let uploadExpectation = asyncExpectation(description: "Large data object uploaded successfully")
-        let removeExpectation = asyncExpectation(description: "Data object removed successfully")
+        let uploadExpectation = expectation(description: "Large data object uploaded successfully")
+        let removeExpectation = expectation(description: "Data object removed successfully")
         do {
             let key = UUID().uuidString
-            let uploadKey = try await Amplify.Storage.uploadData(key: key,
-                                                                 data: largeDataObjectForStressTest,
-                                                                 options: nil).value
+            let uploadKey = try await Amplify.Storage.uploadData(
+                key: key,
+                data: largeDataObjectForStressTest,
+                options: nil
+            ).value
+
             XCTAssertEqual(uploadKey, key)
-            await uploadExpectation.fulfill()
-            
+            uploadExpectation.fulfill()
+
             try await Amplify.Storage.remove(key: key)
-            await removeExpectation.fulfill()
+            removeExpectation.fulfill()
         } catch {
             XCTFail("Error: \(error)")
         }
-        await waitForExpectations([uploadExpectation, removeExpectation], timeout: 180)
+        await fulfillment(of: [uploadExpectation, removeExpectation], timeout: 180)
     }
-    
+
     /// Given: An object in storage
     /// When: Object is downloaded simultaneously from 10 tasks
     /// Then: The operation completes successfully with the data retrieved
     func testDownloadMultipleSmallDataObjects() async {
-        let downloadExpectation = asyncExpectation(description: "Data object downloaded successfully",
-                                    expectedFulfillmentCount: concurrencyLimit)
-        let uploadExpectation = asyncExpectation(description: "Data object uploaded successfully",
-                                    expectedFulfillmentCount: concurrencyLimit)
-        let removeExpectation = asyncExpectation(description: "Data object removed successfully",
-                                          expectedFulfillmentCount: concurrencyLimit)
-        for _ in 1...concurrencyLimit {
+        let downloadExpectation = expectation(description: "Data object downloaded successfully")
+        downloadExpectation.expectedFulfillmentCount = concurrencyLimit
+
+        let uploadExpectation = expectation(description: "Data object uploaded successfully")
+        uploadExpectation.expectedFulfillmentCount = concurrencyLimit
+
+        let removeExpectation = expectation(description: "Data object removed successfully")
+        removeExpectation.expectedFulfillmentCount = concurrencyLimit
+
+        for _ in 1 ... concurrencyLimit {
             Task {
                 let key = UUID().uuidString
-                let uploadKey = try await Amplify.Storage.uploadData(key: key,
-                                                                     data: smallDataObjectForStressTest,
-                                                                     options: nil).value
+                let uploadKey = try await Amplify.Storage.uploadData(
+                    key: key,
+                    data: smallDataObjectForStressTest,
+                    options: nil
+                ).value
                 XCTAssertEqual(uploadKey, key)
-                await uploadExpectation.fulfill()
-                
-                let _ = try await Amplify.Storage.downloadData(key: key, options: .init()).value
-                await downloadExpectation.fulfill()
-                
+                uploadExpectation.fulfill()
+
+                _ = try await Amplify.Storage.downloadData(key: key, options: .init()).value
+                downloadExpectation.fulfill()
+
                 try await Amplify.Storage.remove(key: key)
-                await removeExpectation.fulfill()
+                removeExpectation.fulfill()
             }
         }
-        
-        await waitForExpectations([downloadExpectation, uploadExpectation, removeExpectation], timeout: 60)
+
+        await fulfillment(of: [downloadExpectation, uploadExpectation, removeExpectation], timeout: 60)
     }
-    
+
     /// Given: A very large data object(100MB) in storage
     /// When: Download the data
     /// Then: The operation completes successfully
     func testDownloadLargeDataObject() async {
-        let downloadExpectation = asyncExpectation(description: "Data object downloaded successfully")
-        let uploadExpectation = asyncExpectation(description: "Data object uploaded successfully")
-        let removeExpectation = asyncExpectation(description: "Data object removed successfully")
+        let downloadExpectation = expectation(description: "Data object downloaded successfully")
+        let uploadExpectation = expectation(description: "Data object uploaded successfully")
+        let removeExpectation = expectation(description: "Data object removed successfully")
         do {
             let key = UUID().uuidString
-            let uploadKey = try await Amplify.Storage.uploadData(key: key,
-                                                                 data: largeDataObjectForStressTest,
-                                                                 options: nil).value
+            let uploadKey = try await Amplify.Storage.uploadData(
+                key: key,
+                data: largeDataObjectForStressTest,
+                options: nil
+            ).value
+
             XCTAssertEqual(uploadKey, key)
-            await uploadExpectation.fulfill()
-            
-            let _ = try await Amplify.Storage.downloadData(key: key, options: .init()).value
-            await downloadExpectation.fulfill()
-            
+            uploadExpectation.fulfill()
+
+            _ = try await Amplify.Storage.downloadData(key: key, options: .init()).value
+            downloadExpectation.fulfill()
+
             try await Amplify.Storage.remove(key: key)
-            await removeExpectation.fulfill()
+            removeExpectation.fulfill()
         } catch {
             XCTFail("Error: \(error)")
         }
-        await waitForExpectations([uploadExpectation, removeExpectation], timeout: 180)
+        await fulfillment(of: [downloadExpectation, uploadExpectation, removeExpectation], timeout: 180)
     }
 
-    
+
     // MARK: - Helper Functions
-    
+
     func signUp() async {
         guard !Self.isFirstUserSignedUp, !Self.isSecondUserSignedUp else {
             return
         }
 
-        let registerFirstUserComplete = asyncExpectation(description: "register firt user completed")
+        let registerFirstUserComplete = expectation(description: "register firt user completed")
         Task {
             do {
-                try await AuthSignInHelper.signUpUser(username: AWSS3StoragePluginTestBase.user1,
-                                                      password: AWSS3StoragePluginTestBase.password,
-                                                      email: AWSS3StoragePluginTestBase.email1)
+                try await AuthSignInHelper.signUpUser(
+                    username: AWSS3StoragePluginTestBase.user1,
+                    password: AWSS3StoragePluginTestBase.password,
+                    email: AWSS3StoragePluginTestBase.email1
+                )
                 Self.isFirstUserSignedUp = true
-                await registerFirstUserComplete.fulfill()
+                registerFirstUserComplete.fulfill()
             } catch {
                 XCTFail("Failed to Sign up user: \(error)")
-                await registerFirstUserComplete.fulfill()
+                registerFirstUserComplete.fulfill()
             }
         }
 
-        let registerSecondUserComplete = asyncExpectation(description: "register second user completed")
+        let registerSecondUserComplete = expectation(description: "register second user completed")
         Task {
             do {
-                try await AuthSignInHelper.signUpUser(username: AWSS3StoragePluginTestBase.user2,
-                                                      password: AWSS3StoragePluginTestBase.password,
-                                                      email: AWSS3StoragePluginTestBase.email2)
+                try await AuthSignInHelper.signUpUser(
+                    username: AWSS3StoragePluginTestBase.user2,
+                    password: AWSS3StoragePluginTestBase.password,
+                    email: AWSS3StoragePluginTestBase.email2
+                )
                 Self.isSecondUserSignedUp = true
-                await registerSecondUserComplete.fulfill()
+                registerSecondUserComplete.fulfill()
             } catch {
                 XCTFail("Failed to Sign up user: \(error)")
-                await registerSecondUserComplete.fulfill()
+                registerSecondUserComplete.fulfill()
             }
         }
 
-        await waitForExpectations([registerFirstUserComplete, registerSecondUserComplete],
-                                  timeout: TestCommonConstants.networkTimeout)
-    }
-
-    func getURL(key: String, options: StorageGetURLRequest.Options? = nil) async -> URL? {
-        return await wait(name: "Get URL completed", timeout: TestCommonConstants.networkTimeout) {
-            return try await Amplify.Storage.getURL(key: key, options: options)
-        }
+        await fulfillment(
+            of: [registerFirstUserComplete, registerSecondUserComplete],
+            timeout: TestCommonConstants.networkTimeout
+        )
     }
 
     func signOut() async {
@@ -218,15 +234,19 @@ final class StorageStressTests: XCTestCase {
 
     private func invalidateCurrentSession() {
         Self.logger.debug("Invalidating URLSession")
-        guard let plugin = try? Amplify.Storage.getPlugin(for: "awsS3StoragePlugin") as? AWSS3StoragePlugin,
-              let service = plugin.storageService as? AWSS3StorageService else {
-            print("Unable to to cast to AWSS3StorageService")
+        guard let plugin = try? Amplify.Storage.getPlugin(for: "awsS3StoragePlugin") as? AWSS3StoragePlugin else {
+            print("Unable to to cast to AWSS3StoragePlugin")
             return
         }
 
-        if let delegate = service.urlSession.delegate as? StorageServiceSessionDelegate {
-            delegate.storageService = nil
+        for serviceBehaviour in plugin.storageServicesByBucket.values {
+            guard let service = serviceBehaviour as? AWSS3StorageService else {
+                continue
+            }
+            if let delegate = service.urlSession.delegate as? StorageServiceSessionDelegate {
+                delegate.storageService = nil
+            }
+            service.urlSession.invalidateAndCancel()
         }
-        service.urlSession.invalidateAndCancel()
     }
 }

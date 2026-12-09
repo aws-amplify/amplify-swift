@@ -4,11 +4,15 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-import Foundation
+
+#if os(iOS) || os(macOS) || os(visionOS)
 import Amplify
 import AWSPluginsCore
+import Foundation
+import InternalAWSCognitoAuth
 
-class AWSAuthWebUISignInTask: AuthWebUISignInTask, DefaultLogger {
+/// - Note: `final` and `@unchecked Sendable`: the task is constructed, run once, and discarded.
+final class AWSAuthWebUISignInTask: AuthWebUISignInTask, DefaultLogger, @unchecked Sendable {
 
     private let helper: HostedUISignInHelper
     private let request: AuthWebUISignInRequest
@@ -16,34 +20,37 @@ class AWSAuthWebUISignInTask: AuthWebUISignInTask, DefaultLogger {
     private let taskHelper: AWSAuthTaskHelper
     let eventName: HubPayloadEventName
 
-    init(_ request: AuthWebUISignInRequest,
-         authConfiguration: AuthConfiguration,
-         authStateMachine: AuthStateMachine,
-         eventName: String
+    init(
+        _ request: AuthWebUISignInRequest,
+        authConfiguration: AuthConfiguration,
+        authStateMachine: AuthStateMachine,
+        eventName: String
     ) {
         self.request = request
         self.authStateMachine = authStateMachine
-        self.helper = HostedUISignInHelper(request: request,
-                                           authstateMachine: authStateMachine,
-                                           configuration: authConfiguration)
+        self.helper = HostedUISignInHelper(
+            request: request,
+            authstateMachine: authStateMachine,
+            configuration: authConfiguration
+        )
         self.eventName = eventName
         self.taskHelper = AWSAuthTaskHelper(authStateMachine: authStateMachine)
     }
 
     func execute() async throws -> AuthSignInResult {
-        log.verbose("Starting execution")
         do {
             await taskHelper.didStateMachineConfigured()
             let result = try await helper.initiateSignIn()
             log.verbose("Received result")
             return result
-        } catch let autherror as AuthErrorConvertible {
-            throw autherror.authError
-        } catch let autherror as AuthError {
-            throw autherror
-        } catch let error {
-            let error = AuthError.unknown("Not able to signIn to the webUI", error)
-            throw error
+        } catch {
+            if let authError = AuthError(converting: error) {
+                throw authError
+            }
+            throw AuthError.unknown("Not able to signIn to the webUI", error)
+
         }
     }
+
 }
+#endif

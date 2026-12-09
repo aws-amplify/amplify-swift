@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Amplify
 import Foundation
 
 // swiftlint:disable line_length
@@ -13,7 +14,7 @@ import Foundation
 /// GraphQL backend, or an Amazon API Gateway endpoint.
 ///
 /// - SeeAlso: [https://docs.aws.amazon.com/appsync/latest/devguide/security.html](AppSync Security)
-public enum AWSAuthorizationType: String {
+public enum AWSAuthorizationType: String, AuthorizationMode, Sendable {
 
     /// For public APIs
     case none = "NONE"
@@ -45,9 +46,11 @@ public enum AWSAuthorizationType: String {
 
 extension AWSAuthorizationType: CaseIterable { }
 
+extension AWSAuthorizationType: Codable { }
+
 /// Indicates whether the authotization type requires the auth plugin to operate.
-extension AWSAuthorizationType {
-    public var requiresAuthPlugin: Bool {
+public extension AWSAuthorizationType {
+    var requiresAuthPlugin: Bool {
         switch self {
         case .none, .apiKey, .openIDConnect, .function:
             return false

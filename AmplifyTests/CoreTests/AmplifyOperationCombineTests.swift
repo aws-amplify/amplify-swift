@@ -6,15 +6,17 @@
 //
 
 #if canImport(Combine)
-import XCTest
 import Combine
+import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class AmplifyOperationCombineTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AmplifyOperationCombineTests: XCTestCase, @unchecked Sendable {
 
-    func testResultPublisherSucceeds() {
+    func testResultPublisherSucceeds() async {
         let responder: MockPublisherOperation.Responder = { operation in
             operation.dispatch(result: .success(1))
             operation.finish()
@@ -41,11 +43,11 @@ class AmplifyOperationCombineTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(of: [receivedValue, receivedFailure, receivedFinished], timeout: 0.05)
         sink.cancel()
     }
 
-    func testResultPublisherFails() {
+    func testResultPublisherFails() async {
         let responder: MockPublisherOperation.Responder = { operation in
             operation.dispatch(result: .failure(.unknown("Test", "Test")))
             operation.finish()
@@ -73,11 +75,11 @@ class AmplifyOperationCombineTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(of: [receivedValue, receivedFailure, receivedFinished], timeout: 0.05)
         sink.cancel()
     }
 
-    func testResultPublisherCancels() {
+    func testResultPublisherCancels() async {
         let responder: MockPublisherOperation.Responder = { operation in
             operation.dispatch(result: .success(1))
             operation.finish()
@@ -105,11 +107,11 @@ class AmplifyOperationCombineTests: XCTestCase {
 
         operation.cancel()
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(of: [receivedValue, receivedFailure, receivedFinished], timeout: 0.05)
         sink.cancel()
     }
 
-    func testChainedResultPublishersSucceed() {
+    func testChainedResultPublishersSucceed() async {
         let makeSuccessResponder: (Int) -> MockPublisherOperation.Responder = { value in
             let successResponder: MockPublisherOperation.Responder = { operation in
                 operation.dispatch(result: .success(value))
@@ -151,11 +153,11 @@ class AmplifyOperationCombineTests: XCTestCase {
         mockOp1.main()
         mockOp2.main()
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(of: [receivedValue, receivedFailure, receivedFinished], timeout: 0.05)
         sink.cancel()
     }
 
-    func testChainedResultPublishersFail() {
+    func testChainedResultPublishersFail() async {
         let makeSuccessResponder: (Int) -> MockPublisherOperation.Responder = { value in
             let successResponder: MockPublisherOperation.Responder = { operation in
                 operation.dispatch(result: .success(value))
@@ -181,7 +183,7 @@ class AmplifyOperationCombineTests: XCTestCase {
         let sink = Publishers.Zip(
             mockOp1.internalResultPublisher,
             mockOp2.internalResultPublisher
-        ).flatMap { (_, _) -> AnyPublisher<Int, APIError> in
+        ).flatMap { _, _ -> AnyPublisher<Int, APIError> in
             let mockOp = MockPublisherOperation(responder: failureResponder)
             mockOp.main()
             return mockOp.internalResultPublisher
@@ -203,11 +205,11 @@ class AmplifyOperationCombineTests: XCTestCase {
         mockOp1.main()
         mockOp2.main()
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(of: [receivedValue, receivedFailure, receivedFinished], timeout: 0.05)
         sink.cancel()
     }
 
-    func testChainedResultPublishersCancel() {
+    func testChainedResultPublishersCancel() async {
         let makeSuccessResponder: (Int) -> MockPublisherOperation.Responder = { value in
             let successResponder: MockPublisherOperation.Responder = { operation in
                 operation.dispatch(result: .success(value))
@@ -250,7 +252,7 @@ class AmplifyOperationCombineTests: XCTestCase {
         mockOp1.main()
         mockOp2.main()
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(of: [receivedValue, receivedFailure, receivedFinished], timeout: 0.05)
         sink.cancel()
     }
 
@@ -262,10 +264,10 @@ struct MockPublisherRequest: AmplifyOperationRequest {
 }
 
 extension HubPayloadEventName {
-    static var mockPublisherOperation = "MockPublisherOperation"
+    static let mockPublisherOperation = "MockPublisherOperation"
 }
 
-class MockPublisherOperation: AmplifyOperation<MockPublisherRequest, Int, APIError> {
+class MockPublisherOperation: AmplifyOperation<MockPublisherRequest, Int, APIError>, @unchecked Sendable {
     typealias Responder = (MockPublisherOperation) -> Void
     let responder: Responder
 
@@ -280,7 +282,7 @@ class MockPublisherOperation: AmplifyOperation<MockPublisherRequest, Int, APIErr
     }
 
     override func main() {
-        self.responder(self)
+        responder(self)
     }
 
 }

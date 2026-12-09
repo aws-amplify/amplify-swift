@@ -9,7 +9,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-final class AmplifyAsyncSequenceTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+final class AmplifyAsyncSequenceTests: XCTestCase, @unchecked Sendable {
     enum Failure: Error {
         case unluckyNumber
     }
@@ -114,86 +116,85 @@ final class AmplifyAsyncSequenceTests: XCTestCase {
         }
 
         XCTAssertNotNil(thrown)
-        let expected = Array(input[0..<2])
+        let expected = Array(input[0 ..< 2])
         XCTAssertEqual(expected, output)
     }
 
     func testChannelCancelled() async throws {
         // parent task is canceled while reducing values from sequence
         // before a value is sent which should result in a sum of zero
-        let input = 2006
-        let reduced = asyncExpectation(description: "reduced")
-        let done = asyncExpectation(description: "done")
+        let input = 2_006
+        let reduced = expectation(description: "reduced")
+        let done = expectation(description: "done")
         let channel = AmplifyAsyncSequence<Int>()
 
         let task = Task<Int, Never> {
             let sum = await channel.reduce(0, +)
-            await reduced.fulfill()
+            reduced.fulfill()
             return sum
         }
 
         // cancel before value is sent
         task.cancel()
 
-        await waitForExpectations([reduced])
+        await fulfillment(of: [reduced])
         channel.send(input)
 
         Task {
             let output = await task.value
             XCTAssertNotEqual(input, output)
             XCTAssertEqual(0, output)
-            await done.fulfill()
+            done.fulfill()
         }
 
-        await waitForExpectations([done])
+        await fulfillment(of: [done])
     }
 
     func testThrowingChannelCancelled() async throws {
         // parent task is canceled while reducing values from sequence
         // before a value is sent which should result in a sum of zero
-        let input = 2006
-        let reduced = asyncExpectation(description: "reduced")
-        let done = asyncExpectation(description: "done")
+        let input = 2_006
+        let reduced = expectation(description: "reduced")
+        let done = expectation(description: "done")
         let channel = AmplifyAsyncThrowingSequence<Int>()
 
         let task = Task<Int, Error> {
             let sum = try await channel.reduce(0, +)
-            await reduced.fulfill()
+            reduced.fulfill()
             return sum
         }
 
         // cancel before any value is sent
         task.cancel()
-        await waitForExpectations([reduced])
+        await fulfillment(of: [reduced])
         channel.send(input)
 
         Task {
             let output = try await task.value
             XCTAssertNotEqual(input, output)
             XCTAssertEqual(0, output)
-            await done.fulfill()
+            done.fulfill()
         }
 
-        await waitForExpectations([done])
+        await fulfillment(of: [done])
     }
 
     func testValueProducingParentOperation() async throws {
-        let sent = asyncExpectation(description: "sent")
-        let received = asyncExpectation(description: "received")
+        let sent = expectation(description: "sent")
+        let received = expectation(description: "received")
         let steps = 10
         let delay = 0.01
         let request = LongOperationRequest(steps: steps, delay: delay)
-        var count = 0
+        // Counted from a `@Sendable` closure, so it cannot be a captured `var`.
+        let count = AtomicValue(initialValue: 0)
         let operation = LongOperation(request: request)
         let channel = AmplifyAsyncSequence<LongOperation.InProcess>(parent: operation)
         let token = operation.subscribe { (value: LongOperation.InProcess) in
-            count += 1
+            _ = count.increment()
             channel.send(value)
             if value.totalUnitCount == value.completedUnitCount {
                 channel.finish()
-                Task {
-                    await sent.fulfill()
-                }
+                sent.fulfill()
             }
         }
         queue.addOperation(operation)
@@ -204,34 +205,33 @@ final class AmplifyAsyncSequenceTests: XCTestCase {
             }
             let count = await values.elements.count
             XCTAssertGreaterThanOrEqual(count, steps)
-            await received.fulfill()
+            received.fulfill()
         }
 
-        await waitForExpectations([sent, received])
+        await fulfillment(of: [sent, received])
 
         XCTAssertFalse(operation.isCancelled)
-        XCTAssertGreaterThanOrEqual(count, steps)
+        XCTAssertGreaterThanOrEqual(count.get(), steps)
 
         Amplify.Hub.removeListener(token)
     }
 
     func testCancellingWithParentOperation() async throws {
-        let sent = asyncExpectation(description: "sent")
-        let received = asyncExpectation(description: "received")
+        let sent = expectation(description: "sent")
+        let received = expectation(description: "received")
         let steps = 10
         let delay = 0.01
         let request = LongOperationRequest(steps: steps, delay: delay)
-        var count = 0
+        // Counted from a `@Sendable` closure, so it cannot be a captured `var`.
+        let count = AtomicValue(initialValue: 0)
         let operation = LongOperation(request: request)
         let channel = AmplifyAsyncSequence<LongOperation.InProcess>(parent: operation)
         let token = operation.subscribe { (value: LongOperation.InProcess) in
-            count += 1
+            _ = count.increment()
             channel.send(value)
-            if value.completedUnitCount >= steps/2 {
+            if value.completedUnitCount >= steps / 2 {
                 channel.cancel()
-                Task {
-                    await sent.fulfill()
-                }
+                sent.fulfill()
             }
         }
         queue.addOperation(operation)
@@ -242,34 +242,33 @@ final class AmplifyAsyncSequenceTests: XCTestCase {
             }
             let count = await values.elements.count
             XCTAssertLessThan(count, steps)
-            await received.fulfill()
+            received.fulfill()
         }
 
-        await waitForExpectations([sent, received])
+        await fulfillment(of: [sent, received])
 
         XCTAssertTrue(operation.isCancelled)
-        XCTAssertLessThan(count, steps)
+        XCTAssertLessThan(count.get(), steps)
 
         Amplify.Hub.removeListener(token)
     }
 
     func testThrowingValueProducingParentOperation() async throws {
-        let sent = asyncExpectation(description: "sent")
-        let received = asyncExpectation(description: "received")
+        let sent = expectation(description: "sent")
+        let received = expectation(description: "received")
         let steps = 10
         let delay = 0.01
         let request = LongOperationRequest(steps: steps, delay: delay)
-        var count = 0
+        // Counted from a `@Sendable` closure, so it cannot be a captured `var`.
+        let count = AtomicValue(initialValue: 0)
         let operation = LongOperation(request: request)
         let channel = AmplifyAsyncThrowingSequence<LongOperation.InProcess>(parent: operation)
         let token = operation.subscribe { (value: LongOperation.InProcess) in
-            count += 1
+            _ = count.increment()
             channel.send(value)
             if value.totalUnitCount == value.completedUnitCount {
                 channel.finish()
-                Task {
-                    await sent.fulfill()
-                }
+                sent.fulfill()
             }
         }
         queue.addOperation(operation)
@@ -280,34 +279,33 @@ final class AmplifyAsyncSequenceTests: XCTestCase {
             }
             let count = await values.elements.count
             XCTAssertGreaterThanOrEqual(count, steps)
-            await received.fulfill()
+            received.fulfill()
         }
 
-        await waitForExpectations([sent, received])
+        await fulfillment(of: [sent, received])
 
         XCTAssertFalse(operation.isCancelled)
-        XCTAssertGreaterThanOrEqual(count, steps)
+        XCTAssertGreaterThanOrEqual(count.get(), steps)
 
         Amplify.Hub.removeListener(token)
     }
 
     func testThrowingCancellingWithParentOperation() async throws {
-        let sent = asyncExpectation(description: "sent")
-        let received = asyncExpectation(description: "received")
+        let sent = expectation(description: "sent")
+        let received = expectation(description: "received")
         let steps = 10
         let delay = 0.01
         let request = LongOperationRequest(steps: steps, delay: delay)
-        var count = 0
+        // Counted from a `@Sendable` closure, so it cannot be a captured `var`.
+        let count = AtomicValue(initialValue: 0)
         let operation = LongOperation(request: request)
         let channel = AmplifyAsyncThrowingSequence<LongOperation.InProcess>(parent: operation)
         let token = operation.subscribe { (value: LongOperation.InProcess) in
-            count += 1
+            _ = count.increment()
             channel.send(value)
-            if value.completedUnitCount >= steps/2 {
+            if value.completedUnitCount >= steps / 2 {
                 channel.cancel()
-                Task {
-                    await sent.fulfill()
-                }
+                sent.fulfill()
             }
         }
         queue.addOperation(operation)
@@ -318,13 +316,13 @@ final class AmplifyAsyncSequenceTests: XCTestCase {
             }
             let count = await values.elements.count
             XCTAssertLessThan(count, steps)
-            await received.fulfill()
+            received.fulfill()
         }
 
-        await waitForExpectations([sent, received])
+        await fulfillment(of: [sent, received])
 
         XCTAssertTrue(operation.isCancelled)
-        XCTAssertLessThan(count, steps)
+        XCTAssertLessThan(count.get(), steps)
 
         Amplify.Hub.removeListener(token)
     }
@@ -346,7 +344,7 @@ final class AmplifyAsyncSequenceTests: XCTestCase {
         while index < elements.count {
             try await Task.sleep(seconds: sleepSeconds)
             let element = elements[index]
-            if let processor = processor {
+            if let processor {
                 do {
                     let processed = try processor(element)
                     channel.send(processed)

@@ -5,8 +5,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import Foundation
+import InternalAWSCognitoAuth
 
 protocol AuthFederateToIdentityPoolTask: AmplifyAuthTask where Request == AuthFederateToIdentityPoolRequest,
                                                                Success == FederateToIdentityPoolResult,
@@ -17,7 +18,8 @@ public extension HubPayload.EventName.Auth {
     static let federateToIdentityPoolAPI = "Auth.federatedToIdentityPool"
 }
 
-public class AWSAuthFederateToIdentityPoolTask: AuthFederateToIdentityPoolTask, DefaultLogger {
+/// - Note: `final` and `@unchecked Sendable`: the task is constructed, run once, and discarded.
+public final class AWSAuthFederateToIdentityPoolTask: AuthFederateToIdentityPoolTask, DefaultLogger, @unchecked Sendable {
 
     private let request: AuthFederateToIdentityPoolRequest
     private let authStateMachine: AuthStateMachine
@@ -34,13 +36,13 @@ public class AWSAuthFederateToIdentityPoolTask: AuthFederateToIdentityPoolTask, 
     }
 
     public func execute() async throws -> FederateToIdentityPoolResult {
-        log.verbose("Starting execution")
         await taskHelper.didStateMachineConfigured()
         let state = await authStateMachine.currentState
-        guard case .configured(let authNState, let authZState) = state  else {
+        guard case .configured(let authNState, let authZState, _) = state  else {
             throw AuthError.invalidState(
                 "Federation could not be completed.",
-                AuthPluginErrorConstants.invalidStateError, nil)
+                AuthPluginErrorConstants.invalidStateError, nil
+            )
         }
 
         if isValidAuthNStateToStart(authNState) && isValidAuthZStateToStart(authZState) {
@@ -48,7 +50,8 @@ public class AWSAuthFederateToIdentityPoolTask: AuthFederateToIdentityPoolTask, 
         } else {
             throw AuthError.invalidState(
                 "Federation could not be completed.",
-                AuthPluginErrorConstants.invalidStateError, nil)
+                AuthPluginErrorConstants.invalidStateError, nil
+            )
         }
     }
 
@@ -58,7 +61,7 @@ public class AWSAuthFederateToIdentityPoolTask: AuthFederateToIdentityPoolTask, 
         let stateSequences = await authStateMachine.listen()
         log.verbose("Waiting for federation to complete")
         for await state in stateSequences {
-            guard  case .configured(let authNState, let authZState) = state else {
+            guard  case .configured(let authNState, let authZState, _) = state else {
                 continue
             }
 
@@ -75,7 +78,7 @@ public class AWSAuthFederateToIdentityPoolTask: AuthFederateToIdentityPoolTask, 
     }
 
     func sendStartFederatingToIdentityPoolEvent() async {
-        let federatedToken = FederatedToken(token: request.token, provider: request.provider)
+        let federatedToken = FederatedToken(token: request.token, provider: EngineAuthProvider(request.provider))
         let identityId = request.options.developerProvidedIdentityID
         let event = AuthorizationEvent.init( eventType: .startFederationToIdentityPool(federatedToken, identityId))
         await authStateMachine.send(event)
@@ -105,8 +108,9 @@ public class AWSAuthFederateToIdentityPoolTask: AuthFederateToIdentityPoolTask, 
         switch result {
         case .identityPoolWithFederation(_, let identityId, let awsCredentials):
             let federatedResult = FederateToIdentityPoolResult(
-                credentials: awsCredentials,
-                identityId: identityId)
+                credentials: AuthAWSCognitoCredentials(awsCredentials),
+                identityId: identityId
+            )
             return federatedResult
         default:
             throw AuthError.unknown("Unable to parse credentials to expected output", nil)

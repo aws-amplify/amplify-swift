@@ -8,7 +8,8 @@
 /// HubChannel represents the channels on which Amplify category messages will be dispatched. Apps can define their own
 /// channels for intra-app communication. Internally, Amplify uses the Hub for dispatching notifications about events
 /// associated with different categories.
-public enum HubChannel {
+// Explicit `Sendable`: Swift does not infer it for public types.
+public enum HubChannel: Sendable {
 
     case analytics
 
@@ -26,12 +27,14 @@ public enum HubChannel {
 
     case predictions
 
+    case pushNotifications
+
     case storage
 
     case custom(String)
 
     /// Convenience property to return an array of all non-`custom` channels
-    static var amplifyChannels: [HubChannel] = {
+    nonisolated(unsafe) static var amplifyChannels: [HubChannel] = {
         let categoryChannels = CategoryType
             .allCases
             .sorted { $0.displayName < $1.displayName }
@@ -61,6 +64,8 @@ extension HubChannel: Equatable {
             return true
         case (.predictions, .predictions):
             return true
+        case (.pushNotifications, .pushNotifications):
+            return true
         case (.storage, .storage):
             return true
         case (.custom(let lhsValue), .custom(let rhsValue)):
@@ -71,8 +76,8 @@ extension HubChannel: Equatable {
     }
 }
 
-extension HubChannel {
-    public init(from categoryType: CategoryType) {
+public extension HubChannel {
+    init(from categoryType: CategoryType) {
         switch categoryType {
         case .analytics:
             self = .analytics
@@ -90,6 +95,8 @@ extension HubChannel {
             self = .logging
         case .predictions:
             self = .predictions
+        case .pushNotifications:
+            self = .pushNotifications
         case .storage:
             self = .storage
         }

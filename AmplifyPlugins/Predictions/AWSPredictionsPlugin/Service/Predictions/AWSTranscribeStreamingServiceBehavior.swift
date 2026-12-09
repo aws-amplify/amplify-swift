@@ -6,12 +6,11 @@
 //
 
 import Amplify
-import AWSTranscribeStreaming
+import Foundation
 
 protocol AWSTranscribeStreamingServiceBehavior {
-
-    typealias TranscribeServiceEventHandler = (TranscribeServiceEvent) -> Void
-    typealias TranscribeServiceEvent = PredictionsEvent<SpeechToTextResult, PredictionsError>
-
-    func transcribe(speechToText: URL, language: LanguageType?, onEvent: @escaping TranscribeServiceEventHandler)
+    func transcribe(
+        speechToText: URL,
+        language: Predictions.Language?
+    ) async throws -> AsyncThrowingStream<Predictions.Convert.SpeechToText.Result, Error>
 }

@@ -9,20 +9,24 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSPluginsCore
-@testable import AWSS3StoragePlugin
 @testable import AWSPluginsTestCommon
+@testable import AWSS3StoragePlugin
 
-class AWSS3StorageRemoveOperationTests: AWSS3StorageOperationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSS3StorageRemoveOperationTests: AWSS3StorageOperationTestBase, @unchecked Sendable {
 
-    func testRemoveOperationValidationError() {
+    func testRemoveOperationValidationError() async {
         let options = StorageRemoveRequest.Options()
         let request = StorageRemoveRequest(key: "", options: options)
 
         let failedInvoked = expectation(description: "failed was invoked on operation")
-        let operation = AWSS3StorageRemoveOperation(request,
-                                                    storageConfiguration: testStorageConfiguration,
-                                                    storageService: mockStorageService,
-                                                    authService: mockAuthService) { result in
+        let operation = AWSS3StorageRemoveOperation(
+            request,
+            storageConfiguration: testStorageConfiguration,
+            storageService: mockStorageService,
+            authService: mockAuthService
+        ) { result in
             switch result {
             case .failure(let error):
                 guard case .validation = error else {
@@ -37,8 +41,8 @@ class AWSS3StorageRemoveOperationTests: AWSS3StorageOperationTestBase {
 
         operation.start()
 
-        waitForOperationToFinish(operation)
-        waitForExpectations(timeout: 1)
+        XCTAssertTrue(operation.isFinished)
+        await fulfillment(of: [failedInvoked], timeout: 1)
     }
 
     func testRemoveOperationGetIdentityIdError() async throws {
@@ -47,10 +51,12 @@ class AWSS3StorageRemoveOperationTests: AWSS3StorageOperationTestBase {
         let options = StorageRemoveRequest.Options()
         let request = StorageRemoveRequest(key: testKey, options: options)
         let failedInvoked = expectation(description: "failed was invoked on operation")
-        let operation = AWSS3StorageRemoveOperation(request,
-                                                    storageConfiguration: testStorageConfiguration,
-                                                    storageService: mockStorageService,
-                                                    authService: mockAuthService) { result in
+        let operation = AWSS3StorageRemoveOperation(
+            request,
+            storageConfiguration: testStorageConfiguration,
+            storageService: mockStorageService,
+            authService: mockAuthService
+        ) { result in
             switch result {
             case .failure(let error):
                 guard case .authError = error else {
@@ -64,8 +70,8 @@ class AWSS3StorageRemoveOperationTests: AWSS3StorageOperationTestBase {
         }
 
         operation.start()
-        await waitForExpectations(timeout: 1)
-        waitForOperationToFinish(operation)
+        await fulfillment(of: [failedInvoked], timeout: 1)
+        XCTAssertTrue(operation.isFinished)
     }
 
     func testRemoveOperationDeleteSuccess() async throws {
@@ -75,10 +81,12 @@ class AWSS3StorageRemoveOperationTests: AWSS3StorageOperationTestBase {
 
         let expectedServiceKey = StorageAccessLevel.guest.serviceAccessPrefix + "/" + testKey
         let completeInvoked = expectation(description: "complete was invoked on operation")
-        let operation = AWSS3StorageRemoveOperation(request,
-                                                    storageConfiguration: testStorageConfiguration,
-                                                    storageService: mockStorageService,
-                                                    authService: mockAuthService) { result in
+        let operation = AWSS3StorageRemoveOperation(
+            request,
+            storageConfiguration: testStorageConfiguration,
+            storageService: mockStorageService,
+            authService: mockAuthService
+        ) { result in
             switch result {
             case .success:
                 completeInvoked.fulfill()
@@ -89,8 +97,8 @@ class AWSS3StorageRemoveOperationTests: AWSS3StorageOperationTestBase {
 
         operation.start()
 
-        await waitForExpectations(timeout: 1)
-        waitForOperationToFinish(operation)
+        await fulfillment(of: [completeInvoked], timeout: 1)
+        XCTAssertTrue(operation.isFinished)
         mockStorageService.verifyDelete(serviceKey: expectedServiceKey)
     }
 
@@ -101,10 +109,12 @@ class AWSS3StorageRemoveOperationTests: AWSS3StorageOperationTestBase {
 
         let expectedServiceKey = StorageAccessLevel.guest.serviceAccessPrefix + "/" + testKey
         let failedInvoked = expectation(description: "failed was invoked on operation")
-        let operation = AWSS3StorageRemoveOperation(request,
-                                                    storageConfiguration: testStorageConfiguration,
-                                                    storageService: mockStorageService,
-                                                    authService: mockAuthService) { result in
+        let operation = AWSS3StorageRemoveOperation(
+            request,
+            storageConfiguration: testStorageConfiguration,
+            storageService: mockStorageService,
+            authService: mockAuthService
+        ) { result in
             switch result {
             case .failure:
                 failedInvoked.fulfill()
@@ -115,8 +125,8 @@ class AWSS3StorageRemoveOperationTests: AWSS3StorageOperationTestBase {
 
         operation.start()
 
-        await waitForExpectations(timeout: 1)
-        waitForOperationToFinish(operation)
+        await fulfillment(of: [failedInvoked], timeout: 1)
+        XCTAssertTrue(operation.isFinished)
         mockStorageService.verifyDelete(serviceKey: expectedServiceKey)
     }
 
@@ -128,10 +138,12 @@ class AWSS3StorageRemoveOperationTests: AWSS3StorageOperationTestBase {
 
         let expectedServiceKey = StorageAccessLevel.private.rawValue + "/" + testIdentityId + "/" + testKey
         let completeInvoked = expectation(description: "complete was invoked on operation")
-        let operation = AWSS3StorageRemoveOperation(request,
-                                                    storageConfiguration: testStorageConfiguration,
-                                                    storageService: mockStorageService,
-                                                    authService: mockAuthService) { result in
+        let operation = AWSS3StorageRemoveOperation(
+            request,
+            storageConfiguration: testStorageConfiguration,
+            storageService: mockStorageService,
+            authService: mockAuthService
+        ) { result in
             switch result {
             case .success:
                 completeInvoked.fulfill()
@@ -142,8 +154,8 @@ class AWSS3StorageRemoveOperationTests: AWSS3StorageOperationTestBase {
 
         operation.start()
 
-        waitForExpectations(timeout: 1)
-        waitForOperationToFinish(operation)
+        wait(for: [completeInvoked], timeout: 1)
+        XCTAssertTrue(operation.isFinished)
         mockStorageService.verifyDelete(serviceKey: expectedServiceKey)
     }
 }

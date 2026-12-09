@@ -8,6 +8,7 @@
 import Foundation
 import Amplify
 import AWSPluginsCore
+import InternalAmplifyCredentials
 
 extension AWSS3StoragePlugin {
 
@@ -18,31 +19,46 @@ extension AWSS3StoragePlugin {
     ///
     /// - Parameter configuration: The configuration specified for this plugin
     /// - Throws:
-    ///   - PluginError.pluginConfigurationError: If one of the configuration values is invalid or empty
+    ///   - `PluginError` is thrown if the AmplifyConfiguration is an invalid JSON, or AmplifyOutputsData's `storage` category is missing.
+    ///   - `PluginError` is wrapped as the underlying error of a `StorageError` for other validation logic related to retrieving
+    ///   configuration fields such as `region` and `bucket`.
+    ///
+    /// - Tag: AWSS3StoragePlugin.configure
     public func configure(using configuration: Any?) throws {
-        guard let config = configuration as? JSONValue else {
-            throw PluginError.pluginConfigurationError(PluginErrorConstants.decodeConfigurationError.errorDescription,
-                                                       PluginErrorConstants.decodeConfigurationError.recoverySuggestion)
-        }
-
-        guard case let .object(configObject) = config else {
-            throw StorageError.configuration(
-                PluginErrorConstants.configurationObjectExpected.errorDescription,
-                PluginErrorConstants.configurationObjectExpected.recoverySuggestion)
+        let configClosures: ConfigurationClosures
+        if let config = configuration as? AmplifyOutputsData {
+            configClosures = try retrieveConfiguration(config)
+            additionalBucketsByName = retrieveAdditionalBucketsByName(from: config.storage)
+        } else if let config = configuration as? JSONValue {
+            configClosures = try retrieveConfiguration(config)
+        } else {
+            throw PluginError.pluginConfigurationError(
+                PluginErrorConstants.decodeConfigurationError.errorDescription,
+                PluginErrorConstants.decodeConfigurationError.recoverySuggestion
+            )
         }
 
         do {
             let authService = AWSAuthService()
+            let defaultAccessLevel = try configClosures.retrieveDefaultAccessLevel()
+            let defaultBucket: ResolvedStorageBucket = try .fromBucketInfo(
+                .init(
+                    bucketName: configClosures.retrieveBucket(),
+                    region: configClosures.retrieveRegion()
+                )
+            )
 
-            let region = try AWSS3StoragePlugin.getRegion(configObject)
-            let bucket = try AWSS3StoragePlugin.getBucket(configObject)
-            let defaultAccessLevel = try AWSS3StoragePlugin.getDefaultAccessLevel(configObject)
+            let storageService = try createStorageService(
+                authService: authService,
+                bucketInfo: defaultBucket.bucketInfo
+            )
 
-            let storageService = try AWSS3StorageService(authService: authService,
-                                                         region: region,
-                                                         bucket: bucket)
-
-            configure(storageService: storageService, authService: authService, defaultAccessLevel: defaultAccessLevel)
+            configure(
+                defaultBucket: defaultBucket,
+                storageService: storageService,
+                authService: authService,
+                defaultAccessLevel: defaultAccessLevel
+            )
         } catch let storageError as StorageError {
             throw storageError
         } catch {
@@ -51,7 +67,8 @@ extension AWSS3StoragePlugin {
                 """
                 There was an error configuring the plugin. See the underlying error for more details.
                 """,
-                error)
+                error
+            )
             throw amplifyError
         }
     }
@@ -63,78 +80,189 @@ extension AWSS3StoragePlugin {
     /// Called from the configure method which implements the Plugin protocol. Useful for testing by passing in mocks.
     ///
     /// - Parameters:
-    ///   - storageService: The S3 storage service object.
+    ///   - defaultBucket: The bucket to be used for all API calls by default.
+    ///   - storageService: The S3 storage service object associated with the default bucket
     ///   - authService: The authentication service object.
     ///   - defaultAccessLevel: The access level to be used for all API calls by default.
     ///   - queue: The queue which operations are stored and dispatched for asychronous processing.
-    func configure(storageService: AWSS3StorageServiceBehaviour,
-                   authService: AWSAuthServiceBehavior,
-                   defaultAccessLevel: StorageAccessLevel,
-                   queue: OperationQueue = OperationQueue()) {
-        self.storageService = storageService
+    func configure(
+        defaultBucket: ResolvedStorageBucket,
+        storageService: AWSS3StorageServiceBehavior,
+        authService: AWSAuthCredentialsProviderBehavior,
+        defaultAccessLevel: LegacyStorageAccessLevel,
+        queue: OperationQueue = OperationQueue()
+    ) {
+        self.defaultBucket = defaultBucket
         self.authService = authService
         self.queue = queue
-        self.defaultAccessLevel = defaultAccessLevel
+        legacyDefaultAccessLevel = defaultAccessLevel
+        storageServicesByBucket[defaultBucket.bucketInfo.bucketName] = storageService
+    }
 
+    /// Creates a new AWSS3StorageServiceBehavior for the given BucketInfo
+    func createStorageService(
+        authService: AWSAuthCredentialsProviderBehavior,
+        bucketInfo: BucketInfo
+    ) throws -> AWSS3StorageServiceBehavior {
+        let storageConfig = StorageConfiguration(
+            forBucket: bucketInfo.bucketName,
+            progressStallTimeout: storageConfiguration.progressStallTimeout
+        )
+        let storageService = try AWSS3StorageService(
+            authService: authService,
+            region: bucketInfo.region,
+            bucket: bucketInfo.bucketName,
+            httpClientEngineProxy: httpClientEngineProxy,
+            storageConfiguration: storageConfig
+        )
+        storageService.urlRequestDelegate = urlRequestDelegate
+        return storageService
     }
 
     // MARK: Private helper methods
 
+    private struct ConfigurationClosures {
+        let retrieveRegion: () throws -> String
+        let retrieveBucket: () throws -> String
+        let retrieveDefaultAccessLevel: () throws -> LegacyStorageAccessLevel
+    }
+
+    private func retrieveConfiguration(_ configuration: AmplifyOutputsData) throws -> ConfigurationClosures {
+        guard let storage = configuration.storage else {
+            throw PluginError.pluginConfigurationError(
+                PluginErrorConstants.missingStorageCategoryConfiguration.errorDescription,
+                PluginErrorConstants.missingStorageCategoryConfiguration.recoverySuggestion
+            )
+        }
+
+        let regionClosure = {
+            try AWSS3StoragePlugin.validateRegionNonEmpty(storage.awsRegion)
+            return storage.awsRegion
+        }
+
+        let bucketClosure = {
+            try AWSS3StoragePlugin.validateBucketNonEmpty(storage.bucketName)
+            return storage.bucketName
+        }
+
+        return ConfigurationClosures(
+            retrieveRegion: regionClosure,
+            retrieveBucket: bucketClosure,
+            retrieveDefaultAccessLevel: { .guest }
+        )
+    }
+
+    private func retrieveConfiguration(_ configuration: JSONValue) throws -> ConfigurationClosures {
+        guard case let .object(configObject) = configuration else {
+            throw StorageError.configuration(
+                PluginErrorConstants.configurationObjectExpected.errorDescription,
+                PluginErrorConstants.configurationObjectExpected.recoverySuggestion
+            )
+        }
+
+        let regionClosure = { try AWSS3StoragePlugin.getRegion(configObject) }
+        let bucketClosure = { try AWSS3StoragePlugin.getBucket(configObject) }
+        let defaultAccessLevelClosure = { try AWSS3StoragePlugin.getDefaultAccessLevel(configObject) }
+
+        return ConfigurationClosures(
+            retrieveRegion: regionClosure,
+            retrieveBucket: bucketClosure,
+            retrieveDefaultAccessLevel: defaultAccessLevelClosure
+        )
+    }
+
+    /// Retrieves the configured buckets from the configuration grouped by their names.
+    /// If no buckets are provided in the configuration, an empty dictionary is returned instead.
+    private func retrieveAdditionalBucketsByName(
+        from configuration: AmplifyOutputsData.Storage?
+    ) -> [String: AmplifyOutputsData.Storage.Bucket] {
+        guard let configuration,
+              let buckets = configuration.buckets else {
+            return [:]
+        }
+
+        return buckets.reduce(into: [:]) { dictionary, bucket in
+            dictionary[bucket.name] = bucket
+        }
+    }
+
     /// Retrieves the region from configuration, validates, and returns it.
     private static func getRegion(_ configuration: [String: JSONValue]) throws -> String {
         guard let region = configuration[PluginConstants.region] else {
-            throw PluginError.pluginConfigurationError(PluginErrorConstants.missingRegion.errorDescription,
-                                                       PluginErrorConstants.missingRegion.recoverySuggestion)
+            throw PluginError.pluginConfigurationError(
+                PluginErrorConstants.missingRegion.errorDescription,
+                PluginErrorConstants.missingRegion.recoverySuggestion
+            )
         }
 
         guard case let .string(regionValue) = region else {
-            throw PluginError.pluginConfigurationError(PluginErrorConstants.invalidRegion.errorDescription,
-                                                       PluginErrorConstants.invalidRegion.recoverySuggestion)
+            throw PluginError.pluginConfigurationError(
+                PluginErrorConstants.invalidRegion.errorDescription,
+                PluginErrorConstants.invalidRegion.recoverySuggestion
+            )
         }
 
-        if regionValue.isEmpty {
-            throw PluginError.pluginConfigurationError(PluginErrorConstants.emptyRegion.errorDescription,
-                                                       PluginErrorConstants.emptyRegion.recoverySuggestion)
-        }
+        try validateRegionNonEmpty(regionValue)
 
         return regionValue
+    }
+
+    private static func validateRegionNonEmpty(_ region: String) throws {
+        if region.isEmpty {
+            throw PluginError.pluginConfigurationError(
+                PluginErrorConstants.emptyRegion.errorDescription,
+                PluginErrorConstants.emptyRegion.recoverySuggestion
+            )
+        }
     }
 
     /// Retrieves the bucket from configuration, validates, and returns it.
     private static func getBucket(_ configuration: [String: JSONValue]) throws -> String {
         guard let bucket = configuration[PluginConstants.bucket] else {
-            throw PluginError.pluginConfigurationError(PluginErrorConstants.missingBucket.errorDescription,
-                                                       PluginErrorConstants.missingBucket.recoverySuggestion)
+            throw PluginError.pluginConfigurationError(
+                PluginErrorConstants.missingBucket.errorDescription,
+                PluginErrorConstants.missingBucket.recoverySuggestion
+            )
         }
 
         guard case let .string(bucketValue) = bucket else {
-            throw PluginError.pluginConfigurationError(PluginErrorConstants.invalidBucket.errorDescription,
-                                                       PluginErrorConstants.invalidBucket.recoverySuggestion)
+            throw PluginError.pluginConfigurationError(
+                PluginErrorConstants.invalidBucket.errorDescription,
+                PluginErrorConstants.invalidBucket.recoverySuggestion
+            )
         }
 
-        if bucketValue.isEmpty {
-            throw PluginError.pluginConfigurationError(PluginErrorConstants.emptyBucket.errorDescription,
-                                                       PluginErrorConstants.emptyBucket.recoverySuggestion)
-        }
+        try validateBucketNonEmpty(bucketValue)
 
         return bucketValue
     }
 
+    private static func validateBucketNonEmpty(_ bucket: String) throws {
+        if bucket.isEmpty {
+            throw PluginError.pluginConfigurationError(
+                PluginErrorConstants.emptyBucket.errorDescription,
+                PluginErrorConstants.emptyBucket.recoverySuggestion
+            )
+        }
+    }
+
     /// Checks if the access level is specified in the configurationand and retrieves it. Returns the default
     /// public access level if none is found in the configuration.
-    private static func getDefaultAccessLevel(_ configuration: [String: JSONValue]) throws -> StorageAccessLevel {
+    private static func getDefaultAccessLevel(_ configuration: [String: JSONValue]) throws -> LegacyStorageAccessLevel {
         if let defaultAccessLevelConfig = configuration[PluginConstants.defaultAccessLevel] {
             guard case let .string(defaultAccessLevelString) = defaultAccessLevelConfig else {
                 throw PluginError.pluginConfigurationError(
                     PluginErrorConstants.invalidDefaultAccessLevel.errorDescription,
-                    PluginErrorConstants.invalidDefaultAccessLevel.recoverySuggestion)
+                    PluginErrorConstants.invalidDefaultAccessLevel.recoverySuggestion
+                )
             }
 
-            let defaultAccessLevelOptional = StorageAccessLevel.init(rawValue: defaultAccessLevelString)
+            let defaultAccessLevelOptional = LegacyStorageAccessLevel(rawValue: defaultAccessLevelString)
             guard let defaultAccessLevel = defaultAccessLevelOptional else {
                 throw PluginError.pluginConfigurationError(
                     PluginErrorConstants.invalidDefaultAccessLevel.errorDescription,
-                    PluginErrorConstants.invalidDefaultAccessLevel.recoverySuggestion)
+                    PluginErrorConstants.invalidDefaultAccessLevel.recoverySuggestion
+                )
             }
 
             return defaultAccessLevel

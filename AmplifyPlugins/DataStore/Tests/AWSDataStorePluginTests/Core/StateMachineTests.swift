@@ -5,27 +5,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
+import Amplify
 import Combine
+import XCTest
 
 // Testable import b/c StateMachine is an internal type
-@testable import AWSDataStorePlugin
+@testable @preconcurrency import AWSDataStorePlugin
 
-class StateMachineTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class StateMachineTests: XCTestCase, @unchecked Sendable {
 
     /// - Given: A simple state machine
     /// - When:
     ///    - I `notify` the state machine
     /// - Then:
     ///    - My reducer is executed
-    func testExecutesResolver() {
+    func testExecutesResolver() async {
         let resolverInvoked = expectation(description: "Resolver was invoked")
         let resolver = makeResolver { resolverInvoked.fulfill() }
         let stateMachine = StateMachine<State, Action>(initialState: .one, resolver: resolver)
 
         stateMachine.notify(action: .increment)
 
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [resolverInvoked], timeout: 1)
     }
 
     /// - Given: A state machine
@@ -33,7 +36,7 @@ class StateMachineTests: XCTestCase {
     ///    - A caller connects a subscriber to the $state publisher
     /// - Then:
     ///    - The caller receives the current state
-    func testNotifiesListenerOnSubscribe() {
+    func testNotifiesListenerOnSubscribe() async {
         let listenerInvoked = expectation(description: "Listener invoked")
         let resolver = makeResolver()
         let stateMachine = StateMachine<State, Action>(initialState: .one, resolver: resolver)
@@ -43,7 +46,7 @@ class StateMachineTests: XCTestCase {
             XCTAssertEqual(currentState, .two)
         }
 
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [listenerInvoked], timeout: 1)
         listener.cancel()
     }
 
@@ -52,7 +55,7 @@ class StateMachineTests: XCTestCase {
     ///    - A caller invokes `notify` on the state machine
     /// - Then:
     ///    - The subscriber receives the new state
-    func testNotifiesListenerOnChange() {
+    func testNotifiesListenerOnChange() async {
         let listenerInvoked = expectation(description: "Listener invoked")
         listenerInvoked.expectedFulfillmentCount = 2
         let resolver = makeResolver()
@@ -63,7 +66,7 @@ class StateMachineTests: XCTestCase {
 
         stateMachine.notify(action: .increment)
 
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [listenerInvoked], timeout: 1)
         listener.cancel()
     }
 
@@ -72,7 +75,7 @@ class StateMachineTests: XCTestCase {
     ///    - A caller notifies the state machine multiple times
     /// - Then:
     ///    - The subscribe receives the new state in order
-    func testNotifiesListenerInOrder() {
+    func testNotifiesListenerInOrder() async {
         let receivedOneOnSubscribe = expectation(description: "Received .one on subscribe")
         let receivedTwoAfterSubscribe = expectation(description: "Received .two after subscribe")
         let receivedThreeAfterSubscribe = expectation(description: "Received .three after subscribe")
@@ -100,20 +103,24 @@ class StateMachineTests: XCTestCase {
         }
 
         let testQueue = DispatchQueue(label: "testQueue")
+        // `StateMachine` isn't `Sendable`, but `notify` serializes on its own queue.
+        let sendableStateMachine = UncheckedSendable(stateMachine)
         testQueue.async {
             for _ in 1 ... 3 {
-                stateMachine.notify(action: .increment)
+                sendableStateMachine.value.notify(action: .increment)
             }
         }
 
-        wait(for: [
-            receivedOneOnSubscribe,
-            receivedTwoAfterSubscribe,
-            receivedThreeAfterSubscribe,
-            receivedOneAfterSubscribe
+        await fulfillment(
+            of: [
+                receivedOneOnSubscribe,
+                receivedTwoAfterSubscribe,
+                receivedThreeAfterSubscribe,
+                receivedOneAfterSubscribe
             ],
-             timeout: 1.0,
-             enforceOrder: true)
+            timeout: 1,
+            enforceOrder: true
+        )
 
         listener.cancel()
     }
@@ -123,7 +130,7 @@ class StateMachineTests: XCTestCase {
     ///    - I `notify` the state machine
     /// - Then:
     ///    - The reducer is invoked on a queue other than the main thread
-    func testResolverNotInvokedOnMainThread() {
+    func testResolverNotInvokedOnMainThread() async {
         let resolverInvoked = expectation(description: "Resolver was invoked")
         let testQueue = DispatchQueue(label: "testQueue")
 
@@ -133,12 +140,14 @@ class StateMachineTests: XCTestCase {
         }
 
         let stateMachine = StateMachine<State, Action>(initialState: .one, resolver: resolver)
+        // `StateMachine` isn't `Sendable`, but `notify` serializes on its own queue.
+        let sendableStateMachine = UncheckedSendable(stateMachine)
 
         testQueue.async {
-            stateMachine.notify(action: .increment)
+            sendableStateMachine.value.notify(action: .increment)
         }
 
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [resolverInvoked], timeout: 1)
     }
 
     /// - Given: A state machine
@@ -146,7 +155,7 @@ class StateMachineTests: XCTestCase {
     ///    - I `notify` the state machine
     /// - Then:
     ///    - The reducer is invoked on a queue other than the one I am running on
-    func testResolverInvokedOnDifferentQueue() {
+    func testResolverInvokedOnDifferentQueue() async {
         let resolverInvoked = expectation(description: "Resolver was invoked")
         let key = DispatchSpecificKey<Bool>()
         let testQueue = DispatchQueue(label: "testQueue")
@@ -158,12 +167,14 @@ class StateMachineTests: XCTestCase {
         }
 
         let stateMachine = StateMachine<State, Action>(initialState: .one, resolver: resolver)
+        // `StateMachine` isn't `Sendable`, but `notify` serializes on its own queue.
+        let sendableStateMachine = UncheckedSendable(stateMachine)
 
         testQueue.async {
-            stateMachine.notify(action: .increment)
+            sendableStateMachine.value.notify(action: .increment)
         }
 
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [resolverInvoked], timeout: 1)
     }
 
     /// Returns a state reducer that executes `block` before resolving the state
@@ -175,12 +186,10 @@ class StateMachineTests: XCTestCase {
                 return .two
             case (.one, .decrement):
                 return .three
-
             case (.two, .increment):
                 return .three
             case (.two, .decrement):
                 return .one
-
             case (.three, .increment):
                 return .one
             case (.three, .decrement):
@@ -201,5 +210,60 @@ extension StateMachineTests {
     enum Action {
         case increment
         case decrement
+    }
+}
+
+extension StateMachineTests {
+    /// `currentState` waits for a notify that is still publishing, then returns the new state.
+    ///
+    /// - Given: A state machine whose `$state` subscriber is still running for a new state
+    /// - When:
+    ///    - Another thread reads `currentState` meanwhile
+    /// - Then:
+    ///    - It gets the new state. `@Published` publishes before it stores, so `state` itself is still the old one then
+    ///
+    func testCurrentState_readWhileANotifyIsPublishing_returnsTheNewState() {
+        let stateMachine = StateMachine<Int, Int>(initialState: 0) { state, action in state + action }
+        let readValue = AtomicValue<Int?>(initialValue: nil)
+        let read = expectation(description: "currentState was read")
+        let sink = stateMachine.$state.dropFirst().sink { _ in
+            DispatchQueue.global().async {
+                readValue.set(stateMachine.currentState)
+                read.fulfill()
+            }
+            // Keeps the notify in progress, so the read above happens before the new state is stored
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+
+        stateMachine.notify(action: 1)
+
+        wait(for: [read], timeout: 1)
+        XCTAssertEqual(readValue.get(), 1)
+        sink.cancel()
+    }
+
+    /// `notify(action:if:)` does nothing when its condition fails.
+    ///
+    /// - Given: A state machine
+    /// - When:
+    ///    - An action is notified with a condition that fails for the current state
+    /// - Then:
+    ///    - The state neither changes nor is republished
+    ///
+    func testNotifyIf_whenTheConditionFails_neitherResolvesNorPublishes() {
+        let stateMachine = StateMachine<Int, Int>(initialState: 0) { state, action in state + action }
+        let publications = AtomicValue(initialValue: 0)
+        let sink = stateMachine.$state.dropFirst().sink { _ in _ = publications.increment() }
+
+        stateMachine.notify(action: 1, if: { $0 > 0 })
+
+        XCTAssertEqual(stateMachine.currentState, 0)
+        XCTAssertEqual(publications.get(), 0)
+
+        stateMachine.notify(action: 1, if: { $0 == 0 })
+
+        XCTAssertEqual(stateMachine.currentState, 1)
+        XCTAssertEqual(publications.get(), 1)
+        sink.cancel()
     }
 }

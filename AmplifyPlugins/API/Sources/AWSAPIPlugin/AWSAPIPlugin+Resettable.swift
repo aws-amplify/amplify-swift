@@ -7,11 +7,15 @@
 
 import Amplify
 import Foundation
-// import AwsCommonRuntimeKit
 
 extension AWSAPIPlugin: Resettable {
 
     public func reset() async {
+        if let resettableAppSyncRealClientFactory = appSyncRealTimeClientFactory as? Resettable {
+            await resettableAppSyncRealClientFactory.reset()
+        }
+        appSyncRealTimeClientFactory = nil
+
         mapper.reset()
 
         await session.cancelAndReset()
@@ -23,13 +27,8 @@ extension AWSAPIPlugin: Resettable {
         authService = nil
 
         reachabilityMapLock.execute {
-                reachabilityMap.removeAll()
+            reachabilityMap.removeAll()
         }
-
-        subscriptionConnectionFactory = nil
-
-        // Issue: https://github.com/aws-amplify/amplify-ios/issues/2120
-        // AwsCommonRuntimeKit.cleanUp()        
     }
 
 }

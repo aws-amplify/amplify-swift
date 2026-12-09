@@ -5,20 +5,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
+import AWSPluginsCore
+import XCTest
 @testable import AWSAPIPlugin
 
-class AWSAPICategoryPluginGraphQLBehaviorTests: AWSAPICategoryPluginTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSAPICategoryPluginGraphQLBehaviorTests: AWSAPICategoryPluginTestBase, @unchecked Sendable {
 
     // MARK: Query API Tests
 
-    func testQuery() {
+    func testQuery() async {
         let operationFinished = expectation(description: "Operation should finish")
-        let request = GraphQLRequest(apiName: apiName,
-                                     document: testDocument,
-                                     variables: nil,
-                                     responseType: JSONValue.self)
+        let request = GraphQLRequest<JSONValue>(
+            apiName: apiName,
+            document: testDocument,
+            variables: nil,
+            responseType: JSONValue.self,
+            authMode: AWSAuthorizationType.apiKey
+        )
         let operation = apiPlugin.query(request: request) { _ in
             operationFinished.fulfill()
         }
@@ -37,17 +43,19 @@ class AWSAPICategoryPluginGraphQLBehaviorTests: AWSAPICategoryPluginTestBase {
         XCTAssertEqual(operationRequest.operationType, GraphQLOperationType.query)
         XCTAssertNotNil(operationRequest.options)
         XCTAssertNil(operationRequest.variables)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [operationFinished], timeout: 10)
     }
 
     // MARK: Mutate API Tests
 
-    func testMutate() {
+    func testMutate() async {
         let operationFinished = expectation(description: "Operation should finish")
-        let request = GraphQLRequest(apiName: apiName,
-                                     document: testDocument,
-                                     variables: nil,
-                                     responseType: JSONValue.self)
+        let request = GraphQLRequest(
+            apiName: apiName,
+            document: testDocument,
+            variables: nil,
+            responseType: JSONValue.self
+        )
         let operation = apiPlugin.mutate(request: request) { _ in
             operationFinished.fulfill()
         }
@@ -66,17 +74,19 @@ class AWSAPICategoryPluginGraphQLBehaviorTests: AWSAPICategoryPluginTestBase {
         XCTAssertEqual(operationRequest.operationType, GraphQLOperationType.mutation)
         XCTAssertNotNil(operationRequest.options)
         XCTAssertNil(operationRequest.variables)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [operationFinished], timeout: 10)
     }
 
     // MARK: Subscribe API Tests
 
-    func testSubscribe() {
+    func testSubscribe() async {
         let operationFinished = expectation(description: "Operation should finish")
-        let request = GraphQLRequest(apiName: apiName,
-                                     document: testDocument,
-                                     variables: nil,
-                                     responseType: JSONValue.self)
+        let request = GraphQLRequest(
+            apiName: apiName,
+            document: testDocument,
+            variables: nil,
+            responseType: JSONValue.self
+        )
         let operation = apiPlugin.subscribe(request: request, valueListener: nil) { _ in
             operationFinished.fulfill()
         }
@@ -95,6 +105,6 @@ class AWSAPICategoryPluginGraphQLBehaviorTests: AWSAPICategoryPluginTestBase {
         XCTAssertEqual(operationRequest.operationType, GraphQLOperationType.subscription)
         XCTAssertNotNil(operationRequest.options)
         XCTAssertNil(operationRequest.variables)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [operationFinished], timeout: 10)
     }
 }

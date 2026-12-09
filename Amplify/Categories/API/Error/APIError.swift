@@ -8,7 +8,8 @@
 import Foundation
 
 /// Errors specific to the API Category
-public enum APIError {
+public enum APIError: @unchecked Sendable {
+    // `@unchecked`: `networkError` carries `UserInfo`, which is `[String: Any]`.
 
     /// Dictionary used to store additional information
     public typealias UserInfo = [String: Any]
@@ -106,6 +107,7 @@ extension APIError: AmplifyError {
             For more information on HTTP status codes, take a look at
             https://en.wikipedia.org/wiki/List_of_HTTP_status_codes
             """
+
         case .pluginError(let error):
             return error.recoverySuggestion
         }

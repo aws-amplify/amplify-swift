@@ -5,22 +5,34 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
+import AWSClientRuntime
 import AWSCognitoIdentityProvider
-@testable import AWSPluginsTestCommon
+@testable import InternalAWSCognitoAuth
+import XCTest
+@_spi(UnknownAWSHTTPServiceError) import AWSClientRuntime
 @testable import AWSCognitoAuthPlugin
+@testable import AWSPluginsTestCommon
 
-class VerifySignInChallengeTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class VerifySignInChallengeTests: XCTestCase, @unchecked Sendable {
 
     typealias CognitoFactory = BasicSRPAuthEnvironment.CognitoUserPoolFactory
 
-    let mockRespondAuthChallenge = RespondToAuthChallenge(challenge: .smsMfa,
-                                                          username: "usernameMock",
-                                                          session: "mockSession",
-                                                          parameters: [:])
-    let mockConfirmEvent = ConfirmSignInEventData(answer: "1233",
-                                              attributes: [:],
-                                              metadata: [:])
+    let mockRespondAuthChallenge = RespondToAuthChallenge(
+        challenge: .smsMfa,
+        availableChallenges: [],
+        username: "usernameMock",
+        session: "mockSession",
+        parameters: [:]
+    )
+    let mockConfirmEvent = ConfirmSignInEventData(
+        answer: "1233",
+        attributes: [:],
+        metadata: [:],
+        friendlyDeviceName: nil,
+        presentationAnchor: nil
+    )
 
     /// Test if valid input are given the service call is made
     ///
@@ -38,22 +50,28 @@ class VerifySignInChallengeTests: XCTestCase {
             MockIdentityProvider(
                 mockRespondToAuthChallengeResponse: { _ in
                     verifyPasswordInvoked.fulfill()
-                    return RespondToAuthChallengeOutputResponse()
+                    return RespondToAuthChallengeOutput()
                 })
         }
 
         let environment = Defaults.makeDefaultAuthEnvironment(
             userPoolFactory: identityProviderFactory)
-        let action = VerifySignInChallenge(challenge: mockRespondAuthChallenge,
-                                           confirmSignEventData: mockConfirmEvent,
-                                           signInMethod: .apiBased(.userSRP))
+        let action = VerifySignInChallenge(
+            challenge: mockRespondAuthChallenge,
+            confirmSignEventData: mockConfirmEvent,
+            signInMethod: .apiBased(.userSRP),
+            currentSignInStep: .confirmSignInWithTOTPCode
+        )
 
         await action.execute(
             withDispatcher: MockDispatcher { _ in },
             environment: environment
         )
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [verifyPasswordInvoked],
+            timeout: 0.1
+        )
     }
 
     /// Test empty response is returned by Cognito proper error is thrown
@@ -69,16 +87,19 @@ class VerifySignInChallengeTests: XCTestCase {
         let identityProviderFactory: CognitoFactory = {
             MockIdentityProvider(
                 mockRespondToAuthChallengeResponse: { _ in
-                    return RespondToAuthChallengeOutputResponse()
+                    return RespondToAuthChallengeOutput()
                 })
         }
 
         let environment = Defaults.makeDefaultAuthEnvironment(
             userPoolFactory: identityProviderFactory)
 
-        let action = VerifySignInChallenge(challenge: mockRespondAuthChallenge,
-                                           confirmSignEventData: mockConfirmEvent,
-                                           signInMethod: .apiBased(.userSRP))
+        let action = VerifySignInChallenge(
+            challenge: mockRespondAuthChallenge,
+            confirmSignEventData: mockConfirmEvent,
+            signInMethod: .apiBased(.userSRP),
+            currentSignInStep: .confirmSignInWithTOTPCode
+        )
 
         let passwordVerifierError = expectation(description: "passwordVerifierError")
 
@@ -100,7 +121,10 @@ class VerifySignInChallengeTests: XCTestCase {
         }
 
         await action.execute(withDispatcher: dispatcher, environment: environment)
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [passwordVerifierError],
+            timeout: 0.1
+        )
     }
 
     /// Test  successful response from the VerifySignInChallenge
@@ -115,16 +139,19 @@ class VerifySignInChallengeTests: XCTestCase {
         let identityProviderFactory: CognitoFactory = {
             MockIdentityProvider(
                 mockRespondToAuthChallengeResponse: { _ in
-                    return RespondToAuthChallengeOutputResponse.testData()
+                    return RespondToAuthChallengeOutput.testData()
                 })
         }
 
         let environment = Defaults.makeDefaultAuthEnvironment(
             userPoolFactory: identityProviderFactory)
 
-        let action = VerifySignInChallenge(challenge: mockRespondAuthChallenge,
-                                           confirmSignEventData: mockConfirmEvent,
-                                           signInMethod: .apiBased(.userSRP))
+        let action = VerifySignInChallenge(
+            challenge: mockRespondAuthChallenge,
+            confirmSignEventData: mockConfirmEvent,
+            signInMethod: .apiBased(.userSRP),
+            currentSignInStep: .confirmSignInWithTOTPCode
+        )
 
         let verifyChallengeComplete = expectation(description: "verifyChallengeComplete")
 
@@ -141,7 +168,10 @@ class VerifySignInChallengeTests: XCTestCase {
         }
 
         await action.execute(withDispatcher: dispatcher, environment: environment)
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [verifyChallengeComplete],
+            timeout: 0.1
+        )
     }
 
     /// Test  successful response from the VerifySignInChallenge
@@ -156,16 +186,25 @@ class VerifySignInChallengeTests: XCTestCase {
         let identityProviderFactory: CognitoFactory = {
             MockIdentityProvider(
                 mockRespondToAuthChallengeResponse: { _ in
-                    throw try RespondToAuthChallengeOutputError(httpResponse: MockHttpResponse.ok)
+                    throw AWSClientRuntime.UnknownAWSHTTPServiceError(
+                        httpResponse: MockHttpResponse.ok,
+                        message: nil,
+                        requestID: nil,
+                        requestID2: nil,
+                        typeName: nil
+                    )
                 })
         }
 
         let environment = Defaults.makeDefaultAuthEnvironment(
             userPoolFactory: identityProviderFactory)
 
-        let action = VerifySignInChallenge(challenge: mockRespondAuthChallenge,
-                                           confirmSignEventData: mockConfirmEvent,
-                                           signInMethod: .apiBased(.userSRP))
+        let action = VerifySignInChallenge(
+            challenge: mockRespondAuthChallenge,
+            confirmSignEventData: mockConfirmEvent,
+            signInMethod: .apiBased(.userSRP),
+            currentSignInStep: .confirmSignInWithTOTPCode
+        )
 
         let passwordVerifierError = expectation(
             description: "passwordVerifierError")
@@ -187,7 +226,10 @@ class VerifySignInChallengeTests: XCTestCase {
         }
 
         await action.execute(withDispatcher: dispatcher, environment: environment)
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [passwordVerifierError],
+            timeout: 0.1
+        )
     }
 
     /// Test verify password retry on device not found
@@ -203,18 +245,19 @@ class VerifySignInChallengeTests: XCTestCase {
         let identityProviderFactory: CognitoFactory = {
             MockIdentityProvider(
                 mockRespondToAuthChallengeResponse: { _ in
-                    throw RespondToAuthChallengeOutputError.resourceNotFoundException(
-                        ResourceNotFoundException()
-                    )
+                    throw AWSCognitoIdentityProvider.ResourceNotFoundException()
                 })
         }
 
         let environment = Defaults.makeDefaultAuthEnvironment(
             userPoolFactory: identityProviderFactory)
 
-        let action = VerifySignInChallenge(challenge: mockRespondAuthChallenge,
-                                           confirmSignEventData: mockConfirmEvent,
-                                           signInMethod: .apiBased(.userSRP))
+        let action = VerifySignInChallenge(
+            challenge: mockRespondAuthChallenge,
+            confirmSignEventData: mockConfirmEvent,
+            signInMethod: .apiBased(.userSRP),
+            currentSignInStep: .confirmSignInWithTOTPCode
+        )
         let passwordVerifierError = expectation(description: "passwordVerifierError")
 
         let dispatcher = MockDispatcher { event in
@@ -233,7 +276,10 @@ class VerifySignInChallengeTests: XCTestCase {
         }
 
         await action.execute(withDispatcher: dispatcher, environment: environment)
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [passwordVerifierError],
+            timeout: 0.1
+        )
     }
 
     /// Test  successful response from the VerifySignInChallenge for confirmDevice
@@ -248,16 +294,19 @@ class VerifySignInChallengeTests: XCTestCase {
         let identityProviderFactory: CognitoFactory = {
             MockIdentityProvider(
                 mockRespondToAuthChallengeResponse: { _ in
-                    return RespondToAuthChallengeOutputResponse.testDataWithNewDevice()
+                    return RespondToAuthChallengeOutput.testDataWithNewDevice()
                 })
         }
 
         let environment = Defaults.makeDefaultAuthEnvironment(
             userPoolFactory: identityProviderFactory)
 
-        let action = VerifySignInChallenge(challenge: mockRespondAuthChallenge,
-                                           confirmSignEventData: mockConfirmEvent,
-                                           signInMethod: .apiBased(.userSRP))
+        let action = VerifySignInChallenge(
+            challenge: mockRespondAuthChallenge,
+            confirmSignEventData: mockConfirmEvent,
+            signInMethod: .apiBased(.userSRP),
+            currentSignInStep: .confirmSignInWithTOTPCode
+        )
 
         let verifyChallengeComplete = expectation(description: "verifyChallengeComplete")
 
@@ -274,7 +323,10 @@ class VerifySignInChallengeTests: XCTestCase {
         }
 
         await action.execute(withDispatcher: dispatcher, environment: environment)
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [verifyChallengeComplete],
+            timeout: 0.1
+        )
     }
 
     /// Test  successful response from the VerifySignInChallenge for verify device
@@ -289,16 +341,19 @@ class VerifySignInChallengeTests: XCTestCase {
         let identityProviderFactory: CognitoFactory = {
             MockIdentityProvider(
                 mockRespondToAuthChallengeResponse: { _ in
-                    return RespondToAuthChallengeOutputResponse.testDataWithVerifyDevice()
+                    return RespondToAuthChallengeOutput.testDataWithVerifyDevice()
                 })
         }
 
         let environment = Defaults.makeDefaultAuthEnvironment(
             userPoolFactory: identityProviderFactory)
 
-        let action = VerifySignInChallenge(challenge: mockRespondAuthChallenge,
-                                           confirmSignEventData: mockConfirmEvent,
-                                           signInMethod: .apiBased(.userSRP))
+        let action = VerifySignInChallenge(
+            challenge: mockRespondAuthChallenge,
+            confirmSignEventData: mockConfirmEvent,
+            signInMethod: .apiBased(.userSRP),
+            currentSignInStep: .confirmSignInWithTOTPCode
+        )
 
         let verifyChallengeComplete = expectation(description: "verifyChallengeComplete")
 
@@ -315,6 +370,9 @@ class VerifySignInChallengeTests: XCTestCase {
         }
 
         await action.execute(withDispatcher: dispatcher, environment: environment)
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [verifyChallengeComplete],
+            timeout: 0.1
+        )
     }
 }

@@ -5,18 +5,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Combine
 import Foundation
 import XCTest
-import Combine
 
 @testable import Amplify
 @testable import AmplifyTestCommon
-@testable import AWSPluginsCore
 @testable import AWSDataStorePlugin
+@testable import AWSPluginsCore
 
 // swiftlint:disable type_body_length
 // swiftlint:disable file_length
-class ReconcileAndLocalSaveOperationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class ReconcileAndLocalSaveOperationTests: XCTestCase, @unchecked Sendable {
     var storageAdapter: MockSQLiteStorageEngineAdapter!
     var anyPostMetadata: MutationSyncMetadata!
     var anyPostMutationSync: MutationSync<AnyModel>!
@@ -36,36 +38,46 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
 
         let testPost = Post(id: "1", title: "post1", content: "content", createdAt: .now())
         let anyPost = AnyModel(testPost)
-        anyPostMetadata = MutationSyncMetadata(modelId: "1",
-                                               modelName: testPost.modelName,
-                                               deleted: false,
-                                               lastChangedAt: Int(Date().timeIntervalSince1970),
-                                               version: 1)
+        anyPostMetadata = MutationSyncMetadata(
+            modelId: "1",
+            modelName: testPost.modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
         anyPostMutationSync = MutationSync<AnyModel>(model: anyPost, syncMetadata: anyPostMetadata)
 
         let testDelete = Post(id: "2", title: "post2", content: "content2", createdAt: .now())
         let anyPostDelete = AnyModel(testDelete)
-        let anyPostDeleteMetadata = MutationSyncMetadata(modelId: "2",
-                                                         modelName: testPost.modelName,
-                                                         deleted: true,
-                                                         lastChangedAt: Int(Date().timeIntervalSince1970),
-                                                         version: 2)
+        let anyPostDeleteMetadata = MutationSyncMetadata(
+            modelId: "2",
+            modelName: testPost.modelName,
+            deleted: true,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 2
+        )
         anyPostDeletedMutationSync = MutationSync<AnyModel>(model: anyPostDelete, syncMetadata: anyPostDeleteMetadata)
-        anyPostMutationEvent = MutationEvent(id: "1",
-                                             modelId: "3",
-                                             modelName: testPost.modelName,
-                                             json: "",
-                                             mutationType: .create)
+        anyPostMutationEvent = MutationEvent(
+            id: "1",
+            modelId: "3",
+            modelName: testPost.modelName,
+            json: "",
+            mutationType: .create
+        )
         storageAdapter = MockSQLiteStorageEngineAdapter()
         storageAdapter.returnOnQuery(dataStoreResult: .none)
         storageAdapter.returnOnSave(dataStoreResult: .none)
-        stateMachine = MockStateMachine(initialState: .waiting,
-                                        resolver: ReconcileAndLocalSaveOperation.Resolver.resolve(currentState:action:))
+        stateMachine = MockStateMachine(
+            initialState: .waiting,
+            resolver: ReconcileAndLocalSaveOperation.Resolver.resolve(currentState:action:)
+        )
 
-        operation = ReconcileAndLocalSaveOperation(modelSchema: anyPostMutationSync.model.schema,
-                                                   remoteModels: [anyPostMutationSync],
-                                                   storageAdapter: storageAdapter,
-                                                   stateMachine: stateMachine)
+        operation = ReconcileAndLocalSaveOperation(
+            modelSchema: anyPostMutationSync.model.schema,
+            remoteModels: [anyPostMutationSync],
+            storageAdapter: storageAdapter,
+            stateMachine: stateMachine
+        )
         cancellables = Set<AnyCancellable>()
     }
 
@@ -75,7 +87,7 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
 
     // MARK: - State tests
 
-    func testReconcile() {
+    func testReconcile() async {
         let expect = expectation(description: "action .reconciled")
 
         storageAdapter.returnOnSave(dataStoreResult: .success(anyPostMutationSync.model))
@@ -86,10 +98,10 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
 
         stateMachine.state = .reconciling([anyPostMutationSync])
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
-    func testReconcile_nilStorageAdapter() {
+    func testReconcile_nilStorageAdapter() async {
         let expect = expectation(description: "action .errored")
         let expectedDropped = expectation(description: "mutationEventDropped received")
         storageAdapter = nil
@@ -103,17 +115,19 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
         }.store(in: &cancellables)
 
         stateMachine.pushExpectActionCriteria { action in
-            XCTAssertEqual(action,
-                           ReconcileAndLocalSaveOperation.Action.errored(DataStoreError.nilStorageAdapter()))
+            XCTAssertEqual(
+                action,
+                ReconcileAndLocalSaveOperation.Action.errored(DataStoreError.nilStorageAdapter())
+            )
             expect.fulfill()
         }
 
         stateMachine.state = .reconciling([anyPostMutationSync])
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect, expectedDropped], timeout: 1)
     }
 
-    func testReconcile_emptyRemoteModels() {
+    func testReconcile_emptyRemoteModels() async {
         let expect = expectation(description: "action .reconciled")
 
         stateMachine.pushExpectActionCriteria { action in
@@ -123,10 +137,10 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
 
         stateMachine.state = .reconciling([])
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
-    func testReconcile_failedQueryPendingMutations() {
+    func testReconcile_failedQueryPendingMutations() async {
         let expect = expectation(description: "action .reconciled")
         let expectedDropped = expectation(description: "mutationEventDropped received")
 
@@ -151,10 +165,10 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
 
         stateMachine.state = .reconciling([anyPostMutationSync])
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect, expectedDropped], timeout: 1)
     }
 
-    func testReconcile_transactionDataStoreError() {
+    func testReconcile_transactionDataStoreError() async {
         let expect = expectation(description: "action .errored")
 
         let error = DataStoreError.internalOperation("Transaction failed", "")
@@ -166,10 +180,10 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
 
         stateMachine.state = .reconciling([anyPostMutationSync])
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
-    func testReconcile_transactionError() {
+    func testReconcile_transactionError() async {
         let expect = expectation(description: "action .errored")
 
         enum UnknownError: Error {
@@ -184,10 +198,10 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
 
         stateMachine.state = .reconciling([anyPostMutationSync])
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
-    func testInError() {
+    func testInError() async {
         let expect = expectation(description: "publisher should finish")
         operation.publisher.sink { completion in
             switch completion {
@@ -198,10 +212,10 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             }
         } receiveValue: { _ in }.store(in: &cancellables)
         stateMachine.state = .inError(DataStoreError.unknown("InError State", ""))
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
-    func testFinished() {
+    func testFinished() async {
         let expect = expectation(description: "publisher should finish")
         operation.publisher.sink { completion in
             switch completion {
@@ -213,16 +227,16 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
         } receiveValue: { _ in }.store(in: &cancellables)
 
         stateMachine.state = .finished
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
     // MARK: - queryPendingMutations
 
-    func testQueryPendingMutations_nilStorageAdapter() {
+    func testQueryPendingMutations_nilStorageAdapter() async {
         let expect = expectation(description: "storage adapter error")
 
         storageAdapter = nil
-        operation.queryPendingMutations(forModelIds: [anyPostMutationSync.model.id])
+        operation.queryPendingMutations(withModels: [anyPostMutationSync.model])
             .sink(receiveCompletion: { completion in
                 switch completion {
                 case .failure(let error):
@@ -235,14 +249,14 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
                 XCTFail("Unexpected \(mutationEvents)")
             }).store(in: &cancellables)
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
-    func testQueryPendingMutations_emptyModels() {
+    func testQueryPendingMutations_emptyModels() async {
         let expect = expectation(description: "should complete successfully for empty input")
         expect.expectedFulfillmentCount = 2
 
-        operation.queryPendingMutations(forModelIds: [])
+        operation.queryPendingMutations(withModels: [])
             .sink(receiveCompletion: { completion in
                 switch completion {
                 case .failure(let error):
@@ -255,10 +269,10 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
                 expect.fulfill()
             }).store(in: &cancellables)
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
-    func testQueryPendingMutations_querySuccess() {
+    func testQueryPendingMutations_querySuccess() async {
         let expect = expectation(description: "queried pending mutations success")
         expect.expectedFulfillmentCount = 2
 
@@ -266,7 +280,7 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             return .success([self.anyPostMutationEvent])
         }
         storageAdapter.responders[.queryModelTypePredicate] = queryResponder
-        operation.queryPendingMutations(forModelIds: [anyPostMutationSync.model.id])
+        operation.queryPendingMutations(withModels: [anyPostMutationSync.model])
             .sink(receiveCompletion: { completion in
                 switch completion {
                 case .failure(let error):
@@ -279,10 +293,10 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
                 expect.fulfill()
             }).store(in: &cancellables)
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
-    func testQueryPendingMutations_queryFailure() {
+    func testQueryPendingMutations_queryFailure() async {
         let expect = expectation(description: "queried pending mutations failed")
         let expectedDropped = expectation(description: "mutationEventDropped received")
         let queryResponder = QueryModelTypePredicateResponder<MutationEvent> { _, _ in
@@ -297,7 +311,7 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             }
         }.store(in: &cancellables)
         storageAdapter.responders[.queryModelTypePredicate] = queryResponder
-        operation.queryPendingMutations(forModelIds: [anyPostMutationSync.model.id])
+        operation.queryPendingMutations(withModels: [anyPostMutationSync.model])
             .sink(receiveCompletion: { completion in
                 switch completion {
                 case .failure:
@@ -309,55 +323,65 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
                 XCTFail("Should not return a value")
             }).store(in: &cancellables)
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect, expectedDropped], timeout: 1)
     }
 
     // MARK: - reconcile(remoteModels:pendingMutations)
 
-    func testReconcilePendingMutations_emptyModels() {
-        let result = operation.reconcile([], pendingMutations: [anyPostMutationEvent])
-
-        XCTAssertTrue(result.isEmpty)
+    func testSeparateDispositions_emptyModels() {
+        let result = operation.separateDispositions(pendingMutations: [], dispositions: [])
+        XCTAssertTrue(result.0.isEmpty)
+        XCTAssertTrue(result.1.isEmpty)
     }
 
     func testReconcilePendingMutations_emptyPendingMutations() {
-        let result = operation.reconcile([anyPostMutationSync], pendingMutations: [])
+        let result = operation.separateDispositions(pendingMutations: [], dispositions: [.update(anyPostMutationSync)])
 
-        guard let remoteModelToApply = result.first else {
+        guard let remoteModelToApply = result.0.first else {
             XCTFail("Missing models to apply")
             return
         }
-        XCTAssertEqual(remoteModelToApply.model.id, anyPostMutationSync.model.id)
+
+        XCTAssertTrue(result.1.isEmpty)
+        XCTAssertEqual(remoteModelToApply.remoteModel.model.id, anyPostMutationSync.model.id)
     }
 
-    func testReconcilePendingMutations_notifyDropped() {
+    func testSeparateDispositions_notifyDropped() async {
         let expect = expectation(description: "notify dropped twice")
         expect.expectedFulfillmentCount = 2
         let model1 = AnyModel(Post(title: "post1", content: "content", createdAt: .now()))
         let model2 = AnyModel(Post(title: "post2", content: "content", createdAt: .now()))
-        let metadata1 = MutationSyncMetadata(modelId: model1.id,
-                                             modelName: model1.modelName,
-                                             deleted: false,
-                                             lastChangedAt: Int(Date().timeIntervalSince1970),
-                                             version: 1)
-        let metadata2 = MutationSyncMetadata(modelId: model2.id,
-                                             modelName: model2.modelName,
-                                             deleted: false,
-                                             lastChangedAt: Int(Date().timeIntervalSince1970),
-                                             version: 1)
+        let metadata1 = MutationSyncMetadata(
+            modelId: model1.id,
+            modelName: model1.modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
+        let metadata2 = MutationSyncMetadata(
+            modelId: model2.id,
+            modelName: model2.modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
         let remoteModel1 = MutationSync<AnyModel>(model: model1, syncMetadata: metadata1)
         let remoteModel2 = MutationSync<AnyModel>(model: model2, syncMetadata: metadata2)
 
-        let mutationEvent1 = MutationEvent(id: "1",
-                                           modelId: remoteModel1.model.id,
-                                           modelName: remoteModel1.model.modelName,
-                                           json: "",
-                                           mutationType: .create)
-        let mutationEvent2 = MutationEvent(id: "2",
-                                           modelId: remoteModel2.model.id,
-                                           modelName: remoteModel2.model.modelName,
-                                           json: "",
-                                           mutationType: .create)
+        let mutationEvent1 = MutationEvent(
+            id: "1",
+            modelId: remoteModel1.model.id,
+            modelName: remoteModel1.model.modelName,
+            json: "",
+            mutationType: .create
+        )
+        let mutationEvent2 = MutationEvent(
+            id: "2",
+            modelId: remoteModel2.model.id,
+            modelName: remoteModel2.model.modelName,
+            json: "",
+            mutationType: .create
+        )
         operation.publisher
             .sink { completion in
                 switch completion {
@@ -377,16 +401,20 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
                 }
             }.store(in: &cancellables)
 
-        let result = operation.reconcile([remoteModel1, remoteModel2],
-                                         pendingMutations: [mutationEvent1, mutationEvent2])
+        let result = operation.separateDispositions(
+            pendingMutations: [mutationEvent1, mutationEvent2],
+            dispositions: [.update(remoteModel1), .update(remoteModel2)]
+        )
 
-        XCTAssertTrue(result.isEmpty)
-        waitForExpectations(timeout: 1)
+        XCTAssertTrue(result.0.isEmpty)
+        XCTAssertEqual(result.1, [.update(remoteModel1), .update(remoteModel2)])
+
+        await fulfillment(of: [expect], timeout: 1)
     }
 
     // MARK: - queryLocalMetadata
 
-    func testQueryLocalMetadata_nilStorageAdapter() {
+    func testQueryLocalMetadata_nilStorageAdapter() async {
         let expect = expectation(description: "storage adapter error")
         let expectedDropped = expectation(description: "mutationEventDropped received")
         storageAdapter = nil
@@ -411,10 +439,10 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
                 XCTFail("Unexpected \(result)")
             }).store(in: &cancellables)
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect, expectedDropped], timeout: 1)
     }
 
-    func testQueryLocalMetadata_emptyModels() {
+    func testQueryLocalMetadata_emptyModels() async {
         let expect = expectation(description: "should complete successfully for empty input")
         expect.expectedFulfillmentCount = 2
 
@@ -432,10 +460,10 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
                 expect.fulfill()
             }).store(in: &cancellables)
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
-    func testQueryLocalMetadata_querySuccess() {
+    func testQueryLocalMetadata_querySuccess() async {
         let expect = expectation(description: "queried local metadata success")
         expect.expectedFulfillmentCount = 2
 
@@ -462,7 +490,7 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
                 expect.fulfill()
             }).store(in: &cancellables)
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
     // MARK: - reconcile(remoteModels:localMetadata)
@@ -473,7 +501,7 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
         XCTAssertTrue(result.isEmpty)
     }
 
-    func testReconcileLocalMetadata_emptyLocalMetadatas() {
+    func testReconcileLocalMetadata_emptyLocalMetadatas() async {
         let result = operation.getDispositions(for: [anyPostMutationSync], localMetadatas: [])
 
         guard let remoteModelDisposition = result.first else {
@@ -483,34 +511,42 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
         XCTAssertEqual(remoteModelDisposition, .create(anyPostMutationSync))
     }
 
-    func testReconcileLocalMetadata_success() {
+    func testReconcileLocalMetadata_success() async {
         let expect = expectation(description: "notify dropped twice")
         expect.expectedFulfillmentCount = 2
         let model1 = AnyModel(Post(title: "post1", content: "content", createdAt: .now()))
         let model2 = AnyModel(Post(title: "post2", content: "content", createdAt: .now()))
-        let metadata1 = MutationSyncMetadata(modelId: model1.id,
-                                             modelName: model1.modelName,
-                                             deleted: false,
-                                             lastChangedAt: Int(Date().timeIntervalSince1970),
-                                             version: 1)
-        let metadata2 = MutationSyncMetadata(modelId: model2.id,
-                                             modelName: model2.modelName,
-                                             deleted: false,
-                                             lastChangedAt: Int(Date().timeIntervalSince1970),
-                                             version: 1)
+        let metadata1 = MutationSyncMetadata(
+            modelId: model1.id,
+            modelName: model1.modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
+        let metadata2 = MutationSyncMetadata(
+            modelId: model2.id,
+            modelName: model2.modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
         let remoteModel1 = MutationSync<AnyModel>(model: model1, syncMetadata: metadata1)
         let remoteModel2 = MutationSync<AnyModel>(model: model2, syncMetadata: metadata2)
 
-        let localMetadata1 = MutationSyncMetadata(modelId: model1.id,
-                                                  modelName: model1.modelName,
-                                                  deleted: false,
-                                                  lastChangedAt: Int(Date().timeIntervalSince1970),
-                                                  version: 3)
-        let localMetadata2 = MutationSyncMetadata(modelId: model2.id,
-                                                  modelName: model2.modelName,
-                                                  deleted: false,
-                                                  lastChangedAt: Int(Date().timeIntervalSince1970),
-                                                  version: 4)
+        let localMetadata1 = MutationSyncMetadata(
+            modelId: model1.id,
+            modelName: model1.modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 3
+        )
+        let localMetadata2 = MutationSyncMetadata(
+            modelId: model2.id,
+            modelName: model2.modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 4
+        )
         operation.publisher
             .sink { completion in
                 switch completion {
@@ -530,16 +566,18 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
                 }
             }.store(in: &cancellables)
 
-        let result = operation.getDispositions(for: [remoteModel1, remoteModel2],
-                                                  localMetadatas: [localMetadata1, localMetadata2])
+        let result = operation.getDispositions(
+            for: [remoteModel1, remoteModel2],
+            localMetadatas: [localMetadata1, localMetadata2]
+        )
 
         XCTAssertTrue(result.isEmpty)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
     // MARK: - applyRemoteModels
 
-    func testApplyRemoteModels_nilStorageAdapter() {
+    func testApplyRemoteModels_nilStorageAdapter() async {
         let expect = expectation(description: "storage adapter error")
         let expectedDropped = expectation(description: "mutationEventDropped received")
         operation.publisher.sink { _ in } receiveValue: { event in
@@ -565,10 +603,10 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
                 XCTFail("Unexpected \(result)")
             }).store(in: &cancellables)
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect, expectedDropped], timeout: 1)
     }
 
-    func testApplyRemoteModels_emptyDisposition() {
+    func testApplyRemoteModels_emptyDisposition() async {
         let expect = expectation(description: "should complete successfully")
         expect.expectedFulfillmentCount = 2
 
@@ -583,18 +621,18 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             }, receiveValue: { _ in
                 expect.fulfill()
             }).store(in: &cancellables)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect], timeout: 1)
     }
 
-    func testApplyRemoteModels_createDisposition() {
+    func testApplyRemoteModels_createDisposition() async {
         let expect = expectation(description: "operation should send value and complete successfully")
         expect.expectedFulfillmentCount = 2
-        let stoargeExpect = expectation(description: "storage save should be called")
+        let storageExpect = expectation(description: "storage save should be called")
         let storageMetadataExpect = expectation(description: "storage save metadata should be called")
         let notifyExpect = expectation(description: "mutation event should be emitted")
         let hubExpect = expectation(description: "Hub is notified")
         let saveResponder = SaveUntypedModelResponder { model, completion in
-            stoargeExpect.fulfill()
+            storageExpect.fulfill()
             completion(.success(model))
         }
 
@@ -640,19 +678,19 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             }, receiveValue: { _ in
                 expect.fulfill()
             }).store(in: &cancellables)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect, storageExpect, storageMetadataExpect, notifyExpect, hubExpect], timeout: 1)
         Amplify.Hub.removeListener(hubListener)
     }
 
-    func testApplyRemoteModels_updateDisposition() {
+    func testApplyRemoteModels_updateDisposition() async {
         let expect = expectation(description: "operation should send value and complete successfully")
         expect.expectedFulfillmentCount = 2
-        let stoargeExpect = expectation(description: "storage save should be called")
+        let storageExpect = expectation(description: "storage save should be called")
         let storageMetadataExpect = expectation(description: "storage save metadata should be called")
         let notifyExpect = expectation(description: "mutation event should be emitted")
         let hubExpect = expectation(description: "Hub is notified")
         let saveResponder = SaveUntypedModelResponder { _, completion in
-            stoargeExpect.fulfill()
+            storageExpect.fulfill()
             completion(.success(self.anyPostMutationSync.model))
         }
         storageAdapter.responders[.saveUntypedModel] = saveResponder
@@ -696,19 +734,19 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             }, receiveValue: { _ in
                 expect.fulfill()
             }).store(in: &cancellables)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect, storageExpect, storageMetadataExpect, notifyExpect, hubExpect], timeout: 1)
     }
 
-    func testApplyRemoteModels_deleteDisposition() {
+    func testApplyRemoteModels_deleteDisposition() async {
         let expect = expectation(description: "operation should send value and complete successfully")
         expect.expectedFulfillmentCount = 2
-        let stoargeExpect = expectation(description: "storage delete should be called")
+        let storageExpect = expectation(description: "storage delete should be called")
         let storageMetadataExpect = expectation(description: "storage save metadata should be called")
         let notifyExpect = expectation(description: "mutation event should be emitted")
         let hubExpect = expectation(description: "Hub is notified")
         let deleteResponder = DeleteUntypedModelCompletionResponder { _, id in
             XCTAssertEqual(id, self.anyPostMutationSync.model.id)
-            stoargeExpect.fulfill()
+            storageExpect.fulfill()
             return .emptyResult
         }
         storageAdapter.responders[.deleteUntypedModel] = deleteResponder
@@ -752,24 +790,33 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             }, receiveValue: { _ in
                 expect.fulfill()
             }).store(in: &cancellables)
-        waitForExpectations(timeout: 1)
-        
+
+        await fulfillment(of: [
+            expect,
+            storageExpect,
+            storageMetadataExpect,
+            notifyExpect,
+            hubExpect
+        ], timeout: 1)
     }
 
-    func testApplyRemoteModels_multipleDispositions() {
-        let dispositions: [RemoteSyncReconciler.Disposition] = [.create(anyPostMutationSync),
-                                                                .create(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync),
-                                                                .create(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync)]
+    func testApplyRemoteModels_multipleDispositions() async {
+        let dispositions: [RemoteSyncReconciler.Disposition] = [
+            .create(anyPostMutationSync),
+            .create(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .delete(anyPostMutationSync),
+            .delete(anyPostMutationSync),
+            .create(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .delete(anyPostMutationSync)
+        ]
+
         let expect = expectation(description: "should complete successfully")
         expect.expectedFulfillmentCount = 2
-        let stoargeExpect = expectation(description: "storage save/delete should be called")
-        stoargeExpect.expectedFulfillmentCount = dispositions.count
+        let storageExpect = expectation(description: "storage save/delete should be called")
+        storageExpect.expectedFulfillmentCount = dispositions.count
         let storageMetadataExpect = expectation(description: "storage save metadata should be called")
         storageMetadataExpect.expectedFulfillmentCount = dispositions.count
         let notifyExpect = expectation(description: "mutation event should be emitted")
@@ -778,14 +825,14 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
         hubExpect.expectedFulfillmentCount = dispositions.count
 
         let saveResponder = SaveUntypedModelResponder { _, completion in
-            stoargeExpect.fulfill()
+            storageExpect.fulfill()
             completion(.success(self.anyPostMutationSync.model))
         }
         storageAdapter.responders[.saveUntypedModel] = saveResponder
 
         let deleteResponder = DeleteUntypedModelCompletionResponder { _, id in
             XCTAssertEqual(id, self.anyPostMutationSync.model.id)
-            stoargeExpect.fulfill()
+            storageExpect.fulfill()
             return .emptyResult
         }
         storageAdapter.responders[.deleteUntypedModel] = deleteResponder
@@ -829,24 +876,28 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             }, receiveValue: { _ in
                 expect.fulfill()
             }).store(in: &cancellables)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [
+            expect,
+            storageExpect,
+            storageMetadataExpect,
+            notifyExpect,
+            hubExpect
+        ], timeout: 1)
     }
 
-    func testApplyRemoteModels_saveFail() throws {
-        if skipBrokenTests {
-            throw XCTSkip("TODO: fix this test")
-        }
-        
-        let dispositions: [RemoteSyncReconciler.Disposition] = [.create(anyPostMutationSync),
-                                                                .create(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync),
-                                                                .create(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync)]
-        let expect = expectation(description: "should fail")
+    func testApplyRemoteModels_skipFailedOperations() async throws {
+        let dispositions: [RemoteSyncReconciler.Disposition] = [
+            .create(anyPostMutationSync),
+            .create(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .delete(anyPostMutationSync),
+            .delete(anyPostMutationSync),
+            .create(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .delete(anyPostMutationSync)
+        ]
+        let expect = expectation(description: "should complete")
         let expectedDeleteSuccess = expectation(description: "delete should be successful")
         expectedDeleteSuccess.expectedFulfillmentCount = 3 // 3 delete depositions
         let expectedDropped = expectation(description: "mutationEventDropped received")
@@ -881,28 +932,35 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             .sink(receiveCompletion: { completion in
                 switch completion {
                 case .failure:
-                    expect.fulfill()
+                    XCTFail("Unexpected failure completion")
                 case .finished:
-                    XCTFail("Unexpected successfully completion")
+                    expect.fulfill()
                 }
             }, receiveValue: { _ in
-                XCTFail("Unexpected value received")
+
             }).store(in: &cancellables)
-        waitForExpectations(timeout: 1)
+
+        await fulfillment(of: [
+            expect,
+            expectedDropped,
+            expectedDeleteSuccess
+        ], timeout: 1)
     }
 
-    func testApplyRemoteModels_failWithConstraintViolationShouldBeSuccessful() {
+    func testApplyRemoteModels_failWithConstraintViolationShouldBeSuccessful() async {
         let expect = expectation(description: "should complete successfully")
         expect.expectedFulfillmentCount = 2
-        let dispositions: [RemoteSyncReconciler.Disposition] = [.create(anyPostMutationSync),
-                                                                .create(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync),
-                                                                .create(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync)]
+        let dispositions: [RemoteSyncReconciler.Disposition] = [
+            .create(anyPostMutationSync),
+            .create(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .delete(anyPostMutationSync),
+            .delete(anyPostMutationSync),
+            .create(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .delete(anyPostMutationSync)
+        ]
         let expectDropped = expectation(description: "should notify dropped")
         expectDropped.expectedFulfillmentCount = dispositions.count
         let dataStoreError = DataStoreError.internalOperation("Failed to save", "")
@@ -945,24 +1003,22 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             }, receiveValue: { _ in
                 expect.fulfill()
             }).store(in: &cancellables)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect, expectDropped], timeout: 1)
     }
 
-    func testApplyRemoteModels_deleteFail() throws {
-        if skipBrokenTests {
-            throw XCTSkip("TODO: fix this test")
-        }
-        
-        let dispositions: [RemoteSyncReconciler.Disposition] = [.create(anyPostMutationSync),
-                                                                .create(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync),
-                                                                .create(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync)]
-        let expect = expectation(description: "should fail")
+    func testApplyRemoteModels_deleteFail() async throws {
+        let dispositions: [RemoteSyncReconciler.Disposition] = [
+            .create(anyPostMutationSync),
+            .create(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .delete(anyPostMutationSync),
+            .delete(anyPostMutationSync),
+            .create(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .delete(anyPostMutationSync)
+        ]
+        let expect = expectation(description: "should success")
         let expectedCreateAndUpdateSuccess = expectation(description: "create and updates should be successful")
         expectedCreateAndUpdateSuccess.expectedFulfillmentCount = 6 // 3 creates and 3 updates
         let expectedDropped = expectation(description: "mutationEventDropped received")
@@ -997,31 +1053,29 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             .sink(receiveCompletion: { completion in
                 switch completion {
                 case .failure:
-                    expect.fulfill()
+                    XCTFail("Unexpected failure completion")
                 case .finished:
-                    XCTFail("Unexpected successfully completion")
+                    expect.fulfill()
                 }
             }, receiveValue: { _ in
-                XCTFail("Unexpected value received")
+
             }).store(in: &cancellables)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect, expectedDropped, expectedCreateAndUpdateSuccess], timeout: 1)
     }
 
-    func testApplyRemoteModels_saveMetadataFail() throws {
-        if skipBrokenTests {
-            throw XCTSkip("TODO: fix this test")
-        }
-        
-        let dispositions: [RemoteSyncReconciler.Disposition] = [.create(anyPostMutationSync),
-                                                                .create(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync),
-                                                                .create(anyPostMutationSync),
-                                                                .update(anyPostMutationSync),
-                                                                .delete(anyPostMutationSync)]
-        let expect = expectation(description: "should fail")
+    func testApplyRemoteModels_saveMetadataFail() async throws {
+        let dispositions: [RemoteSyncReconciler.Disposition] = [
+            .create(anyPostMutationSync),
+            .create(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .delete(anyPostMutationSync),
+            .delete(anyPostMutationSync),
+            .create(anyPostMutationSync),
+            .update(anyPostMutationSync),
+            .delete(anyPostMutationSync)
+        ]
+        let expect = expectation(description: "should success")
         let expectedDropped = expectation(description: "mutationEventDropped received")
         expectedDropped.expectedFulfillmentCount = 9 // 1 for each of the 9 dispositions
         let saveResponder = SaveUntypedModelResponder { _, completion in
@@ -1053,14 +1107,14 @@ class ReconcileAndLocalSaveOperationTests: XCTestCase {
             .sink(receiveCompletion: { completion in
                 switch completion {
                 case .failure:
-                    expect.fulfill()
+                    XCTFail("Unexpected failure completion")
                 case .finished:
-                    XCTFail("Unexpected successfully completion")
+                    expect.fulfill()
                 }
             }, receiveValue: { _ in
-                XCTFail("Unexpected value received")
+
             }).store(in: &cancellables)
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [expect, expectedDropped], timeout: 1)
     }
 }
 
@@ -1069,11 +1123,13 @@ extension ReconcileAndLocalSaveOperationTests {
         await Amplify.reset()
 
         let dataStorePublisher = DataStorePublisher()
-        let dataStorePlugin = AWSDataStorePlugin(modelRegistration: TestModelRegistration(),
-                                                 storageEngineBehaviorFactory: MockStorageEngineBehavior.mockStorageEngineBehaviorFactory,
-                                                 dataStorePublisher: dataStorePublisher,
-                                                 validAPIPluginKey: "MockAPICategoryPlugin",
-                                                 validAuthPluginKey: "MockAuthCategoryPlugin")
+        let dataStorePlugin = AWSDataStorePlugin(
+            modelRegistration: TestModelRegistration(),
+            storageEngineBehaviorFactory: MockStorageEngineBehavior.mockStorageEngineBehaviorFactory,
+            dataStorePublisher: dataStorePublisher,
+            validAPIPluginKey: "MockAPICategoryPlugin",
+            validAuthPluginKey: "MockAuthCategoryPlugin"
+        )
         try Amplify.add(plugin: dataStorePlugin)
         let dataStoreConfig = DataStoreCategoryConfiguration(plugins: [
             "awsDataStorePlugin": true

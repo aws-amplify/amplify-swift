@@ -12,21 +12,24 @@ import AWSPluginsCore
 @testable import Amplify
 @testable import AWSDataStorePlugin
 
-class DataStoreConfigurationTests: XCTestCase {
-
-    override func setUp() async throws {
-        await Amplify.reset()
-    }
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreConfigurationTests: XCTestCase, @unchecked Sendable {
 
     override func tearDown() async throws {
         try await Amplify.DataStore.clear()
         await Amplify.reset()
+        try await Task.sleep(seconds: 1)
     }
 
     func testConfigureWithSameSchemaDoesNotDeleteDatabase() async throws {
         let previousVersion = "previousVersion"
         do {
+            #if os(watchOS)
+            let dataStorePlugin = AWSDataStorePlugin(modelRegistration: AmplifyModels(version: previousVersion), configuration: .subscriptionsDisabled)
+            #else
             let dataStorePlugin = AWSDataStorePlugin(modelRegistration: AmplifyModels(version: previousVersion))
+            #endif
             try Amplify.add(plugin: dataStorePlugin)
             try Amplify.configure(AmplifyConfiguration(dataStore: nil))
         } catch {
@@ -40,7 +43,11 @@ class DataStoreConfigurationTests: XCTestCase {
         await Amplify.reset()
 
         do {
+            #if os(watchOS)
+            let dataStorePlugin = AWSDataStorePlugin(modelRegistration: AmplifyModels(version: previousVersion), configuration: .subscriptionsDisabled)
+            #else
             let dataStorePlugin = AWSDataStorePlugin(modelRegistration: AmplifyModels(version: previousVersion))
+            #endif
             try Amplify.add(plugin: dataStorePlugin)
             try Amplify.configure(AmplifyConfiguration(dataStore: nil))
         } catch {
@@ -63,7 +70,11 @@ class DataStoreConfigurationTests: XCTestCase {
         let prevoisVersion = "previousVersion"
 
         do {
+            #if os(watchOS)
+            let dataStorePlugin = AWSDataStorePlugin(modelRegistration: AmplifyModels(version: prevoisVersion), configuration: .subscriptionsDisabled)
+            #else
             let dataStorePlugin = AWSDataStorePlugin(modelRegistration: AmplifyModels(version: prevoisVersion))
+            #endif
             try Amplify.add(plugin: dataStorePlugin)
             try Amplify.configure(AmplifyConfiguration(dataStore: nil))
         } catch {
@@ -76,7 +87,11 @@ class DataStoreConfigurationTests: XCTestCase {
         await Amplify.reset()
 
         do {
+            #if os(watchOS)
+            let dataStorePlugin = AWSDataStorePlugin(modelRegistration: AmplifyModels(version: "1234"), configuration: .subscriptionsDisabled)
+            #else
             let dataStorePlugin = AWSDataStorePlugin(modelRegistration: AmplifyModels(version: "1234"))
+            #endif
             try Amplify.add(plugin: dataStorePlugin)
             try Amplify.configure(AmplifyConfiguration(dataStore: nil))
         } catch {

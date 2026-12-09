@@ -10,10 +10,12 @@ import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
-@testable import AWSPluginsCore
 @testable import AWSDataStorePlugin
+@testable import AWSPluginsCore
 
-class AWSIncomingEventReconciliationQueueTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSIncomingEventReconciliationQueueTests: XCTestCase, @unchecked Sendable {
     var storageAdapter: MockSQLiteStorageEngineAdapter!
     var apiPlugin: MockAPICategoryPlugin!
 
@@ -42,7 +44,8 @@ class AWSIncomingEventReconciliationQueueTests: XCTestCase {
             storageAdapter: storageAdapter,
             syncExpressions: [],
             authModeStrategy: AWSDefaultAuthModeStrategy(),
-            modelReconciliationQueueFactory: modelReconciliationQueueFactory)
+            modelReconciliationQueueFactory: modelReconciliationQueueFactory
+        )
     }
 
     // This test case attempts to hit a race condition, and may be required to execute multiple times
@@ -78,8 +81,8 @@ class AWSIncomingEventReconciliationQueueTests: XCTestCase {
             operationQueue.addOperation(cancellableOperation)
         }
         operationQueue.isSuspended = false
-        await waitForExpectations(timeout: 2)
 
+        await fulfillment(of: [expectStarted, expectInitialized], timeout: 2)
         // Take action on the sink to prevent compiler warnings about unused variables.
         sink.cancel()
     }
@@ -113,8 +116,8 @@ class AWSIncomingEventReconciliationQueueTests: XCTestCase {
             operationQueue.addOperation(cancellableOperation)
         }
         operationQueue.isSuspended = false
-        await waitForExpectations(timeout: 2)
 
+        await fulfillment(of: [expectStarted, expectInitialized], timeout: 2)
         sink.cancel()
     }
 
@@ -152,8 +155,8 @@ class AWSIncomingEventReconciliationQueueTests: XCTestCase {
             operationQueue.addOperation(cancellableOperation)
         }
         operationQueue.isSuspended = false
-        await waitForExpectations(timeout: 2)
 
+        await fulfillment(of: [expectStarted, expectInitialized], timeout: 2)
         sink.cancel()
     }
 
@@ -187,8 +190,8 @@ class AWSIncomingEventReconciliationQueueTests: XCTestCase {
             operationQueue.addOperation(cancellableOperation)
         }
         operationQueue.isSuspended = false
-        await waitForExpectations(timeout: 2)
 
+        await fulfillment(of: [expectStarted, expectInitialized], timeout: 2)
         sink.cancel()
     }
 
@@ -216,7 +219,7 @@ class AWSIncomingEventReconciliationQueueTests: XCTestCase {
                 XCTFail("Should not expect any other state, received: \(event)")
             }
         })
-        
+
         let reconciliationQueues = MockModelReconciliationQueue.mockModelReconciliationQueues
         for (queueName, queue) in reconciliationQueues {
             let cancellableOperation = CancelAwareBlockOperation {
@@ -228,8 +231,8 @@ class AWSIncomingEventReconciliationQueueTests: XCTestCase {
             operationQueue.addOperation(cancellableOperation)
         }
         operationQueue.isSuspended = false
-        await waitForExpectations(timeout: 2)
 
+        await fulfillment(of: [expectStarted, expectInitialized], timeout: 2)
         sink.cancel()
 
     }

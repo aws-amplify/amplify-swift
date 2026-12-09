@@ -5,14 +5,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import AWSCognitoIdentityProvider
 import AWSPluginsCore
 import ClientRuntime
-import AWSCognitoIdentityProvider
+import Foundation
+import InternalAWSCognitoAuth
 
-class AWSAuthConfirmUserAttributeTask: AuthConfirmUserAttributeTask {
-    typealias CognitoUserPoolFactory = () throws -> CognitoUserPoolBehavior
+/// - Note: `final` and `@unchecked Sendable`: the task is constructed, run once, and discarded.
+final class AWSAuthConfirmUserAttributeTask: AuthConfirmUserAttributeTask, DefaultLogger, @unchecked Sendable {
+    typealias CognitoUserPoolFactory = @Sendable () throws -> CognitoUserPoolBehavior
 
     private let request: AuthConfirmUserAttributeRequest
     private let authStateMachine: AuthStateMachine
@@ -35,11 +37,10 @@ class AWSAuthConfirmUserAttributeTask: AuthConfirmUserAttributeTask {
             await taskHelper.didStateMachineConfigured()
             let accessToken = try await taskHelper.getAccessToken()
             try await confirmUserAttribute(with: accessToken)
-        } catch let error as VerifyUserAttributeOutputError {
-            throw error.authError
-        } catch let error as AuthError {
-            throw error
-        } catch let error {
+        } catch {
+            if let authError = AuthError(converting: error) {
+                throw authError
+            }
             throw AuthError.unknown("Unable to execute auth task", error)
         }
     }
@@ -50,7 +51,8 @@ class AWSAuthConfirmUserAttributeTask: AuthConfirmUserAttributeTask {
         let input = VerifyUserAttributeInput(
             accessToken: accessToken,
             attributeName: request.attributeKey.rawValue,
-            code: request.confirmationCode)
+            code: request.confirmationCode
+        )
 
         _ = try await userPoolService.verifyUserAttribute(input: input)
     }

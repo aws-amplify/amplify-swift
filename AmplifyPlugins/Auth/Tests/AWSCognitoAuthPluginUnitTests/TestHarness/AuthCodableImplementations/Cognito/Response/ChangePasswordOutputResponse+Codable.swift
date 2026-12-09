@@ -6,20 +6,20 @@
 //
 
 import AWSCognitoIdentityProvider
-import ClientRuntime
+import SmithyHTTPAPI
 
-extension ChangePasswordOutputResponse: Codable {
+extension ChangePasswordOutput: @retroactive Decodable, @retroactive Encodable {
 
     enum CodingKeys: String, CodingKey {
-        case httpResponse = "httpResponse"
+        case httpResponse
     }
 
     public init(from decoder: Decoder) throws {
         let containerValues = try decoder.container(keyedBy: CodingKeys.self)
-        guard let httpResponse = try containerValues.decodeIfPresent(HttpResponse.self, forKey: .httpResponse) else {
+        guard try (containerValues.decodeIfPresent(HTTPResponse.self, forKey: .httpResponse)) != nil else {
             fatalError("Unable to decode http response")
         }
-        try self.init(httpResponse: httpResponse)
+        self.init()
     }
 
     public func encode(to encoder: Encoder) throws {

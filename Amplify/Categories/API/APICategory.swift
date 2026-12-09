@@ -6,12 +6,20 @@
 //
 
 /// The API category provides a solution for making HTTP requests to REST and GraphQL endpoints.
-final public class APICategory: Category {
+/// - Note: `@unchecked Sendable` to satisfy the `Sendable` requirement that the category behavior
+///   protocol now carries.
+///
+///   Unchecked in the literal sense: `plugins` and `isConfigured` are plain mutable state with no lock,
+///   and `isConfigured` is `public`, so callers can flip it. `add(plugin:)` cannot race a configured
+///   category — it throws once `isConfigured` is set — but `removePlugin(for:)` has no such guard, so it
+///   can race a concurrent read. The exposure predates this annotation, which only stops the compiler
+///   from asking about it.
+public final class APICategory: Category, @unchecked Sendable {
     /// The category type for API
     public var categoryType: CategoryType {
         .api
     }
-    
+
     var plugins = [PluginKey: APICategoryPlugin]()
 
     /// Returns the plugin added to the category, if only one plugin is added. Accessing this property if no plugins
@@ -49,7 +57,7 @@ final public class APICategory: Category {
     public var isConfigured = false
 
     // MARK: - Plugin handling
-    
+
     /// Adds `plugin` to the list of Plugins that implement functionality for this category.
     ///
     /// - Parameter plugin: The Plugin to add
@@ -57,8 +65,10 @@ final public class APICategory: Category {
         let key = plugin.key
         guard !key.isEmpty else {
             let pluginDescription = String(describing: plugin)
-            let error = APIError.invalidConfiguration("Plugin \(pluginDescription) has an empty `key`.",
-                "Set the `key` property for \(String(describing: plugin))")
+            let error = APIError.invalidConfiguration(
+                "Plugin \(pluginDescription) has an empty `key`.",
+                "Set the `key` property for \(String(describing: plugin))"
+            )
             throw error
         }
 
@@ -81,8 +91,10 @@ final public class APICategory: Category {
     public func getPlugin(for key: PluginKey) throws -> APICategoryPlugin {
         guard let plugin = plugins[key] else {
             let keys = plugins.keys.joined(separator: ", ")
-            let error = APIError.invalidConfiguration("No plugin has been added for '\(key)'.",
-                "Either add a plugin for '\(key)', or use one of the known keys: \(keys)")
+            let error = APIError.invalidConfiguration(
+                "No plugin has been added for '\(key)'.",
+                "Either add a plugin for '\(key)', or use one of the known keys: \(keys)"
+            )
             throw error
         }
         return plugin
@@ -94,5 +106,14 @@ final public class APICategory: Category {
     /// - Parameter key: The key used to `add` the plugin
     public func removePlugin(for key: PluginKey) {
         plugins.removeValue(forKey: key)
+    }
+}
+
+extension APICategory: DefaultLogger {
+    public static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.api.displayName, forNamespace: String(describing: self))
+    }
+    public var log: Logger {
+        Self.log
     }
 }

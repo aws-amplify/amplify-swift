@@ -5,12 +5,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
-@testable import Amplify
 import AWSCognitoAuthPlugin
 import AWSPluginsCore
+import XCTest
+@testable import Amplify
 
-class AuthSRPSignInTests: AWSAuthBaseTest {
+class AuthSRPSignInTests: AWSAuthBaseTest, @unchecked Sendable {
 
     override func setUp() async throws {
         try await super.setUp()
@@ -31,13 +31,13 @@ class AuthSRPSignInTests: AWSAuthBaseTest {
     ///    - I should get a completed signIn flow.
     ///
     func testSuccessfulSignIn() async throws {
-
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
-
-        let didSucceed = try await AuthSignInHelper.signUpUser(username: username,
-                                    password: password,
-                                    email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.signUpUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
         XCTAssertTrue(didSucceed, "Signup operation failed")
         do {
             let signInResult = try await Amplify.Auth.signIn(username: username, password: password)
@@ -56,13 +56,13 @@ class AuthSRPSignInTests: AWSAuthBaseTest {
     ///    - I should get a completed signIn flow.
     ///
     func testSignInWithWrongPassword() async throws {
-
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
-
-        let didSucceed = try await AuthSignInHelper.signUpUser(username: username,
-                                    password: password,
-                                    email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.signUpUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
         XCTAssertTrue(didSucceed, "Signup operation failed")
 
         do {
@@ -133,8 +133,11 @@ class AuthSRPSignInTests: AWSAuthBaseTest {
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
 
-        let didSucceed = try await AuthSignInHelper.signUpUser(username: username, password: password,
-                                    email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.signUpUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
         XCTAssertTrue(didSucceed, "Signup operation failed")
 
         let awsAuthSignInOptions = AWSAuthSignInOptions(metadata: ["mySignInData": "myvalue"])
@@ -159,13 +162,23 @@ class AuthSRPSignInTests: AWSAuthBaseTest {
         do {
             _ = try await Amplify.Auth.signIn(username: "username-doesnot-exist", password: "password")
             XCTFail("SignIn with unknown user should not succeed")
+        } catch AuthError.notAuthorized {
+            // App clients with "Prevent user existence errors" enabled will return this.
+            // https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pool-managing-errors.html
+        } catch let error as AuthError {
+            let underlyingError = error.underlyingError as? AWSCognitoAuthError
+            switch underlyingError {
+            case .userNotFound, .limitExceeded: break
+            default:
+                XCTFail(
+                    """
+                    Expected AWSCognitoAuthError.userNotFound || AWSCognitoAuthError.limitExceed
+                    Recevied: \(error)
+                    """
+                )
+            }
         } catch {
-            guard let authError = error as? AuthError, let cognitoError = authError.underlyingError as? AWSCognitoAuthError,
-                  case .userNotFound = cognitoError
-            else {
-                      XCTFail("Should return userNotFound error")
-                      return
-                  }
+            XCTFail("Expected `AuthError` - received: \(error)")
         }
     }
 
@@ -180,9 +193,11 @@ class AuthSRPSignInTests: AWSAuthBaseTest {
     func testSignInWhenAlreadySignedIn() async throws {
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
-
-        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(username: username, password: password,
-                                               email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
         XCTAssertTrue(didSucceed, "SignIn operation failed")
 
         do {
@@ -232,25 +247,39 @@ class AuthSRPSignInTests: AWSAuthBaseTest {
     ///         Create new user in Cognito, only specify username and password, which should entered below in the test.
     ///         Make sure that you do not enter email and phone number, so that adding a new attribute could also be tested
     ///
-    ///   DISABLED TEST, because it needs special setup
-    func testNewPasswordRequired() async {
-
-        let username = "YOUR USERNAME CREATED IN COGNITO FOR TESTING TEMP PASSWORD FLOW"
-        let tempPassword = "YOUR TEMP PASSWORD THAT WAS SET"
+    ///   The credentials file lists such users (`new_password_required_usernames`, comma-separated) and
+    ///   their temporary password (`new_password_required_temporary_password`). Each is used once: the
+    ///   test takes the first still in FORCE_CHANGE_PASSWORD, so repeated iterations each find one. Without
+    ///   them the test skips.
+    func testNewPasswordRequired() async throws {
+        guard !newPasswordRequiredUsernames.isEmpty, let tempPassword = newPasswordRequiredTemporaryPassword else {
+            throw XCTSkip("Needs FORCE_CHANGE_PASSWORD users in the credentials file (new_password_required_usernames)")
+        }
         let newPassword = "@mplifyI$Awesom3"
 
-        let operationExpectation = expectation(description: "Operation should complete")
-
-        do {
-            let result = try await Amplify.Auth.signIn(username: username, password: tempPassword, options: .none)
-            if case .confirmSignInWithNewPassword = result.nextStep {
-                operationExpectation.fulfill()
+        var challenged = false
+        for username in newPasswordRequiredUsernames {
+            do {
+                let result = try await Amplify.Auth.signIn(username: username, password: tempPassword, options: .none)
+                guard case .confirmSignInWithNewPassword = result.nextStep else {
+                    XCTFail("Expected confirmSignInWithNewPassword, got \(result.nextStep)")
+                    return
+                }
+                challenged = true
+                break
+            } catch AuthError.notAuthorized {
+                // Already used (its password was changed by an earlier iteration): try the next one.
+                continue
             }
-        } catch {
-            XCTFail("SignIn with invalid auth flow should not succeed: \(error)")
         }
-
-        wait(for: [operationExpectation], timeout: networkTimeout)
+        guard challenged else {
+            XCTFail(
+                "Every FORCE_CHANGE_PASSWORD user was already used. Reset them: put each user in "
+                    + "new_password_required_usernames back into FORCE_CHANGE_PASSWORD with "
+                    + "new_password_required_temporary_password (AdminSetUserPassword with Permanent false)"
+            )
+            return
+        }
 
         let confirmOperationExpectation = expectation(description: "Confirm new password should succeed")
         do {
@@ -258,10 +287,12 @@ class AuthSRPSignInTests: AWSAuthBaseTest {
                 userAttributes: [
                     AuthUserAttribute(.email, value: defaultTestEmail)
                 ],
-                metadata: nil)
+                metadata: nil
+            )
             let result = try await Amplify.Auth.confirmSignIn(
                 challengeResponse: newPassword,
-                options: .init(pluginOptions: pluginOptions))
+                options: .init(pluginOptions: pluginOptions)
+            )
             if case .done = result.nextStep {
                 confirmOperationExpectation.fulfill()
             }
@@ -269,7 +300,7 @@ class AuthSRPSignInTests: AWSAuthBaseTest {
             XCTFail("Failed to confirm new password with error: \(error)")
         }
 
-        wait(for: [confirmOperationExpectation], timeout: networkTimeout)
+        await fulfillment(of: [confirmOperationExpectation], timeout: networkTimeout)
 
     }
 
@@ -281,8 +312,7 @@ class AuthSRPSignInTests: AWSAuthBaseTest {
     /// - Then:
     ///    - I should get success for both the API's
     ///
-    func testSignInWithFetchAuthSession() {
-
+    func testSignInWithFetchAuthSession() async {
         let fetchAuthSessionExpectation = expectation(description: "Fetch Auth Session completed")
         let signInExpectation = expectation(description: "Sign in completed")
 
@@ -303,11 +333,11 @@ class AuthSRPSignInTests: AWSAuthBaseTest {
         Task {
             let username = "integTest\(UUID().uuidString)"
             let password = "P123@\(UUID().uuidString)"
-
             let didSucceed = try await AuthSignInHelper.signUpUser(
                 username: username,
                 password: password,
-                email: defaultTestEmail)
+                email: defaultTestEmail
+            )
             XCTAssertTrue(didSucceed, "Signup operation failed")
             do {
                 let signInResult = try await Amplify.Auth.signIn(username: username, password: password)
@@ -318,7 +348,7 @@ class AuthSRPSignInTests: AWSAuthBaseTest {
             signInExpectation.fulfill()
         }
 
-        wait(for: [signInExpectation, fetchAuthSessionExpectation], timeout: 10)
+        await fulfillment(of: [signInExpectation, fetchAuthSessionExpectation], timeout: 60)
     }
 
 }

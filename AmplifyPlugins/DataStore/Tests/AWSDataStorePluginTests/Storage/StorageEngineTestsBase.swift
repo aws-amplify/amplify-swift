@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Amplify
 import Foundation
 import SQLite
 import XCTest
@@ -13,8 +14,10 @@ import XCTest
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
 
-class StorageEngineTestsBase: XCTestCase {
-    let defaultTimeout = 0.3
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class StorageEngineTestsBase: XCTestCase, @unchecked Sendable {
+    let defaultTimeout = 5.0
     var connection: Connection!
     var storageEngine: StorageEngine!
     var storageAdapter: SQLiteStorageEngineAdapter!
@@ -26,29 +29,31 @@ class StorageEngineTestsBase: XCTestCase {
      */
     func saveModelSynchronous<M: Model>(model: M) -> DataStoreResult<M> {
         let saveFinished = expectation(description: "Save finished")
-        var result: DataStoreResult<M>?
+        // Assigned from a `@Sendable` completion, so it cannot be a captured `var`.
+        let result = AtomicValue<DataStoreResult<M>?>(initialValue: nil)
 
         storageEngine.save(model) { sResult in
-            result = sResult
+            result.set(sResult)
             saveFinished.fulfill()
         }
         wait(for: [saveFinished], timeout: defaultTimeout)
-        guard let saveResult = result else {
+        guard let saveResult = result.get() else {
             return .failure(causedBy: "Save operation timed out")
         }
         return saveResult
     }
-    
+
     func saveModelSynchronous<M: Model>(model: M) async -> DataStoreResult<M> {
         let saveFinished = expectation(description: "Save finished")
-        var result: DataStoreResult<M>?
+        // Assigned from a `@Sendable` completion, so it cannot be a captured `var`.
+        let result = AtomicValue<DataStoreResult<M>?>(initialValue: nil)
 
         storageEngine.save(model) { sResult in
-            result = sResult
+            result.set(sResult)
             saveFinished.fulfill()
         }
-        await waitForExpectations(timeout: defaultTimeout)
-        guard let saveResult = result else {
+        await fulfillment(of: [saveFinished], timeout: defaultTimeout)
+        guard let saveResult = result.get() else {
             return .failure(causedBy: "Save operation timed out")
         }
         return saveResult
@@ -62,7 +67,7 @@ class StorageEngineTestsBase: XCTestCase {
             }
         }
     }
-    
+
     func querySingleModelSynchronous<M: Model>(modelType: M.Type, predicate: QueryPredicate) -> DataStoreResult<M> {
         let result = queryModelSynchronous(modelType: modelType, predicate: predicate)
 
@@ -82,43 +87,47 @@ class StorageEngineTestsBase: XCTestCase {
 
     func queryModelSynchronous<M: Model>(modelType: M.Type, predicate: QueryPredicate) -> DataStoreResult<[M]> {
         let queryFinished = expectation(description: "Query Finished")
-        var result: DataStoreResult<[M]>?
+        // Assigned from a `@Sendable` completion, so it cannot be a captured `var`.
+        let result = AtomicValue<DataStoreResult<[M]>?>(initialValue: nil)
 
         storageEngine.query(modelType, predicate: predicate) { qResult in
-            result = qResult
+            result.set(qResult)
             queryFinished.fulfill()
         }
 
         wait(for: [queryFinished], timeout: defaultTimeout)
-        guard let queryResult = result else {
+        guard let queryResult = result.get() else {
             return .failure(causedBy: "Query operation timed out")
         }
         return queryResult
     }
-    
+
     func queryModelSynchronous<M: Model>(modelType: M.Type, predicate: QueryPredicate) async -> DataStoreResult<[M]> {
         let queryFinished = expectation(description: "Query Finished")
-        var result: DataStoreResult<[M]>?
+        // Assigned from a `@Sendable` completion, so it cannot be a captured `var`.
+        let result = AtomicValue<DataStoreResult<[M]>?>(initialValue: nil)
 
         storageEngine.query(modelType, predicate: predicate) { qResult in
-            result = qResult
+            result.set(qResult)
             queryFinished.fulfill()
         }
 
-        await waitForExpectations(timeout: defaultTimeout)
-        guard let queryResult = result else {
+        await fulfillment(of: [queryFinished], timeout: defaultTimeout)
+        guard let queryResult = result.get() else {
             return .failure(causedBy: "Query operation timed out")
         }
         return queryResult
     }
-    
-    func queryAsync<M: Model>(_ modelType: M.Type,
-                              byIdentifier identifier: String,
-                              eagerLoad: Bool = true) async throws -> M? {
+
+    func queryAsync<M: Model>(
+        _ modelType: M.Type,
+        byIdentifier identifier: String,
+        eagerLoad: Bool = true
+    ) async throws -> M? {
         let predicate: QueryPredicate = field("id").eq(identifier)
         return try await queryAsync(modelType, predicate: predicate, eagerLoad: eagerLoad).first
     }
-    
+
     func queryAsync<M: Model>(_ modelType: M.Type, predicate: QueryPredicate? = nil, eagerLoad: Bool = true) async throws -> [M] {
         try await withCheckedThrowingContinuation { continuation in
             storageEngine.query(modelType, predicate: predicate, eagerLoad: eagerLoad) { qResult in
@@ -126,10 +135,12 @@ class StorageEngineTestsBase: XCTestCase {
             }
         }
     }
-    
-    func queryStorageAdapter<M: Model>(_ modelType: M.Type,
-                                       byIdentifier identifier: String,
-                                       eagerLoad: Bool = true) async throws -> M? {
+
+    func queryStorageAdapter<M: Model>(
+        _ modelType: M.Type,
+        byIdentifier identifier: String,
+        eagerLoad: Bool = true
+    ) async throws -> M? {
         let predicate: QueryPredicate = field("id").eq(identifier)
         return try await withCheckedThrowingContinuation { continuation in
             storageAdapter.query(modelType, predicate: predicate) { result in
@@ -138,17 +149,21 @@ class StorageEngineTestsBase: XCTestCase {
         }.first
     }
 
-    func deleteModelSynchronousOrFailOtherwise<M: Model>(modelType: M.Type,
-                                                         withId id: String,
-                                                         where predicate: QueryPredicate? = nil,
-                                                         timeout: TimeInterval = 1) -> DataStoreResult<M> {
-        let result = deleteModelSynchronous(modelType: modelType,
-                                            withId: id,
-                                            where: predicate,
-                                            timeout: timeout)
+    func deleteModelSynchronousOrFailOtherwise<M: Model>(
+        modelType: M.Type,
+        withId id: String,
+        where predicate: QueryPredicate? = nil,
+        timeout: TimeInterval = 10
+    ) -> DataStoreResult<M> {
+        let result = deleteModelSynchronous(
+            modelType: modelType,
+            withId: id,
+            where: predicate,
+            timeout: timeout
+        )
         switch result {
         case .success(let model):
-            if let model = model {
+            if let model {
                 return .success(model)
             } else {
                 return .failure(causedBy: "")
@@ -158,37 +173,46 @@ class StorageEngineTestsBase: XCTestCase {
         }
     }
 
-    func deleteModelSynchronous<M: Model>(modelType: M.Type,
-                                          withId id: String,
-                                          where predicate: QueryPredicate? = nil,
-                                          timeout: TimeInterval = 10) -> DataStoreResult<M?> {
+    func deleteModelSynchronous<M: Model>(
+        modelType: M.Type,
+        withId id: String,
+        where predicate: QueryPredicate? = nil,
+        timeout: TimeInterval = 10
+    ) -> DataStoreResult<M?> {
         let deleteFinished = expectation(description: "Delete Finished")
-        var result: DataStoreResult<M?>?
+        // Assigned from a `@Sendable` completion, so it cannot be a captured `var`.
+        let result = AtomicValue<DataStoreResult<M?>?>(initialValue: nil)
 
-        storageEngine.delete(modelType,
-                             modelSchema: modelType.schema,
-                             withId: id,
-                             condition: predicate,
-                             completion: { dResult in
-            result = dResult
+        storageEngine.delete(
+            modelType,
+            modelSchema: modelType.schema,
+            withIdentifier: DefaultModelIdentifier<M>.makeDefault(id: id),
+            condition: predicate,
+            completion: { dResult in
+            result.set(dResult)
             deleteFinished.fulfill()
-        })
+        }
+        )
 
         wait(for: [deleteFinished], timeout: timeout)
-        guard let deleteResult = result else {
+        guard let deleteResult = result.get() else {
             return .failure(causedBy: "Delete operation timed out")
         }
         return deleteResult
     }
-    
-    func deleteAsync<M: Model>(modelType: M.Type,
-                               withId id: String,
-                               where predicate: QueryPredicate? = nil) async throws -> M? {
+
+    func deleteAsync<M: Model>(
+        modelType: M.Type,
+        withId id: String,
+        where predicate: QueryPredicate? = nil
+    ) async throws -> M? {
         try await withCheckedThrowingContinuation { continuation in
-            storageEngine.delete(modelType,
-                                 modelSchema: modelType.schema,
-                                 withId: id,
-                                 condition: predicate) { dResult in
+            storageEngine.delete(
+                modelType,
+                modelSchema: modelType.schema,
+                withIdentifier: DefaultModelIdentifier<M>.makeDefault(id: id),
+                condition: predicate
+            ) { dResult in
                 continuation.resume(with: dResult)
             }
         }

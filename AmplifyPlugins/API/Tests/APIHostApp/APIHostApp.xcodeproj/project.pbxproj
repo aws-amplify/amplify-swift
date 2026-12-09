@@ -56,10 +56,92 @@
 		2126275E289ABFEB003788E3 /* NestedTypeTestModel+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126272F289ABFEB003788E3 /* NestedTypeTestModel+Schema.swift */; };
 		2126275F289ABFEB003788E3 /* Post3.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262730289ABFEB003788E3 /* Post3.swift */; };
 		2136C8B32926A509002CC005 /* GraphQLLazyLoadBlogPostComment8V2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2136C8B22926A509002CC005 /* GraphQLLazyLoadBlogPostComment8V2Tests.swift */; };
+		213B969E2BF3B65800DE74AB /* Post2+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96992BF3B65800DE74AB /* Post2+Schema.swift */; };
+		213B969F2BF3B65800DE74AB /* Video2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B969A2BF3B65800DE74AB /* Video2.swift */; };
+		213B96A02BF3B65800DE74AB /* PrivacySetting2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B969B2BF3B65800DE74AB /* PrivacySetting2.swift */; };
+		213B96A12BF3B65800DE74AB /* Post2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B969C2BF3B65800DE74AB /* Post2.swift */; };
+		213B96A22BF3B65800DE74AB /* Video2+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B969D2BF3B65800DE74AB /* Video2+Schema.swift */; };
+		213B96A92BF3B67500DE74AB /* Location1.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96A32BF3B67500DE74AB /* Location1.swift */; };
+		213B96AA2BF3B67500DE74AB /* User1.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96A42BF3B67500DE74AB /* User1.swift */; };
+		213B96AB2BF3B67500DE74AB /* Post1.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96A52BF3B67500DE74AB /* Post1.swift */; };
+		213B96AC2BF3B67500DE74AB /* User1+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96A62BF3B67500DE74AB /* User1+Schema.swift */; };
+		213B96AD2BF3B67500DE74AB /* Location1+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96A72BF3B67500DE74AB /* Location1+Schema.swift */; };
+		213B96AE2BF3B67500DE74AB /* Post1+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96A82BF3B67500DE74AB /* Post1+Schema.swift */; };
+		213B96B32BF3B6C100DE74AB /* Team3+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96AF2BF3B6C100DE74AB /* Team3+Schema.swift */; };
+		213B96B42BF3B6C100DE74AB /* Member3.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96B02BF3B6C100DE74AB /* Member3.swift */; };
+		213B96B52BF3B6C100DE74AB /* Member3+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96B12BF3B6C100DE74AB /* Member3+Schema.swift */; };
+		213B96B62BF3B6C100DE74AB /* Team3.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96B22BF3B6C100DE74AB /* Team3.swift */; };
+		213B96BB2BF3B6D400DE74AB /* Customer4.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96B72BF3B6D400DE74AB /* Customer4.swift */; };
+		213B96BC2BF3B6D400DE74AB /* Cart4.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96B82BF3B6D400DE74AB /* Cart4.swift */; };
+		213B96BD2BF3B6D400DE74AB /* Cart4+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96B92BF3B6D400DE74AB /* Cart4+Schema.swift */; };
+		213B96BE2BF3B6D400DE74AB /* Customer4+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96BA2BF3B6D400DE74AB /* Customer4+Schema.swift */; };
+		213B96CC2BF3BA2300DE74AB /* GraphQLLocationPostUser1Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96CB2BF3BA2300DE74AB /* GraphQLLocationPostUser1Tests.swift */; };
+		213B96CE2BF3E3D000DE74AB /* GraphQLPostVideoPrivacySetting2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96CD2BF3E3D000DE74AB /* GraphQLPostVideoPrivacySetting2Tests.swift */; };
+		213B96D02BF3E64C00DE74AB /* GraphQLTeamMember3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96CF2BF3E64C00DE74AB /* GraphQLTeamMember3Tests.swift */; };
+		213B96D22BF3EFD000DE74AB /* GraphQLCartCustomer4Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96D12BF3EFD000DE74AB /* GraphQLCartCustomer4Tests.swift */; };
+		213B96D52BF4480900DE74AB /* Todo5.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96D32BF4480900DE74AB /* Todo5.swift */; };
+		213B96D62BF4480900DE74AB /* Todo5+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96D42BF4480900DE74AB /* Todo5+Schema.swift */; };
+		213B96DA2BF4481F00DE74AB /* Todo6+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96D82BF4481F00DE74AB /* Todo6+Schema.swift */; };
+		213B96DB2BF4481F00DE74AB /* Todo6.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96D92BF4481F00DE74AB /* Todo6.swift */; };
+		213B96DF2BF4484700DE74AB /* StoreBranch7.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96DD2BF4484700DE74AB /* StoreBranch7.swift */; };
+		213B96E02BF4484700DE74AB /* StoreBranch7+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96DE2BF4484700DE74AB /* StoreBranch7+Schema.swift */; };
+		213B96E22BF4486900DE74AB /* GraphQLTodo5Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96E12BF4486900DE74AB /* GraphQLTodo5Tests.swift */; };
+		213B96E42BF4492400DE74AB /* GraphQLTodo6Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96E32BF4492400DE74AB /* GraphQLTodo6Tests.swift */; };
+		213B96E62BF4493300DE74AB /* GraphQLStoreBranch7Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96E52BF4493300DE74AB /* GraphQLStoreBranch7Tests.swift */; };
+		213B96E92BF44DE600DE74AB /* GraphQLCustomer8Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96E82BF44DE600DE74AB /* GraphQLCustomer8Tests.swift */; };
+		213B96ED2BF44F4D00DE74AB /* GraphQLCustomer9Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96EC2BF44F4D00DE74AB /* GraphQLCustomer9Tests.swift */; };
+		213B96EF2BF44F6D00DE74AB /* GraphQLCustomer10Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96EE2BF44F6D00DE74AB /* GraphQLCustomer10Tests.swift */; };
+		213B96F22BF4500200DE74AB /* Customer8.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96F02BF4500200DE74AB /* Customer8.swift */; };
+		213B96F32BF4500200DE74AB /* Customer8+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96F12BF4500200DE74AB /* Customer8+Schema.swift */; };
+		213B96F62BF4500D00DE74AB /* Customer9.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96F42BF4500D00DE74AB /* Customer9.swift */; };
+		213B96F72BF4500D00DE74AB /* Customer9+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96F52BF4500D00DE74AB /* Customer9+Schema.swift */; };
+		213B96FA2BF4501B00DE74AB /* Customer10.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96F82BF4501B00DE74AB /* Customer10.swift */; };
+		213B96FB2BF4501B00DE74AB /* Customer10+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96F92BF4501B00DE74AB /* Customer10+Schema.swift */; };
+		213B96FE2BF4533500DE74AB /* GraphQLPostPerson41Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B96FD2BF4533500DE74AB /* GraphQLPostPerson41Tests.swift */; };
+		213B970F2BF4F1E800DE74AB /* Post41+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B970B2BF4F1E800DE74AB /* Post41+Schema.swift */; };
+		213B97102BF4F1E800DE74AB /* Person41.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B970C2BF4F1E800DE74AB /* Person41.swift */; };
+		213B97112BF4F1E800DE74AB /* Person41+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B970D2BF4F1E800DE74AB /* Person41+Schema.swift */; };
+		213B97122BF4F1E800DE74AB /* Post41.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B970E2BF4F1E800DE74AB /* Post41.swift */; };
+		213B971E2BF544D500DE74AB /* Post11.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B971C2BF544D500DE74AB /* Post11.swift */; };
+		213B971F2BF544D500DE74AB /* Post11+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B971D2BF544D500DE74AB /* Post11+Schema.swift */; };
+		213B97222BF544E800DE74AB /* Todo12+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97202BF544E800DE74AB /* Todo12+Schema.swift */; };
+		213B97232BF544E800DE74AB /* Todo12.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97212BF544E800DE74AB /* Todo12.swift */; };
+		213B97262BF544F700DE74AB /* Todo13+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97242BF544F700DE74AB /* Todo13+Schema.swift */; };
+		213B97272BF544F700DE74AB /* Todo13.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97252BF544F700DE74AB /* Todo13.swift */; };
+		213B972A2BF5450D00DE74AB /* Todo14+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97282BF5450D00DE74AB /* Todo14+Schema.swift */; };
+		213B972B2BF5450D00DE74AB /* Todo14.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97292BF5450D00DE74AB /* Todo14.swift */; };
+		213B972E2BF5451800DE74AB /* Todo15+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B972C2BF5451800DE74AB /* Todo15+Schema.swift */; };
+		213B972F2BF5451800DE74AB /* Todo15.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B972D2BF5451800DE74AB /* Todo15.swift */; };
+		213B97322BF5452300DE74AB /* Todo16.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97302BF5452300DE74AB /* Todo16.swift */; };
+		213B97332BF5452300DE74AB /* Todo16+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97312BF5452300DE74AB /* Todo16+Schema.swift */; };
+		213B97362BF5453300DE74AB /* Todo17.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97342BF5453300DE74AB /* Todo17.swift */; };
+		213B97372BF5453300DE74AB /* Todo17+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97352BF5453300DE74AB /* Todo17+Schema.swift */; };
+		213B973A2BF5455000DE74AB /* Salary18.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97382BF5455000DE74AB /* Salary18.swift */; };
+		213B973B2BF5455000DE74AB /* Salary18+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97392BF5455000DE74AB /* Salary18+Schema.swift */; };
+		213B97412BF54B7100DE74AB /* GraphQLPost11Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97402BF54B7100DE74AB /* GraphQLPost11Tests.swift */; };
+		213B97432BF54B7B00DE74AB /* GraphQLTodo12Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97422BF54B7B00DE74AB /* GraphQLTodo12Tests.swift */; };
+		213B97452BF54B8500DE74AB /* GraphQLTodo13Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97442BF54B8500DE74AB /* GraphQLTodo13Tests.swift */; };
+		213B97472BF54B9100DE74AB /* GraphQLTodo14Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97462BF54B9100DE74AB /* GraphQLTodo14Tests.swift */; };
+		213B97492BF54B9D00DE74AB /* GraphQLTodo15Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B97482BF54B9D00DE74AB /* GraphQLTodo15Tests.swift */; };
+		213B974B2BF54BA700DE74AB /* GraphQLTodo16Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B974A2BF54BA700DE74AB /* GraphQLTodo16Tests.swift */; };
+		213B974D2BF54BB300DE74AB /* GraphQLTodo17Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B974C2BF54BB300DE74AB /* GraphQLTodo17Tests.swift */; };
+		213B974F2BF54BBC00DE74AB /* GraphQLSalary18Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B974E2BF54BBC00DE74AB /* GraphQLSalary18Tests.swift */; };
 		213DBC8128A6C4FB00B30280 /* TestConfigHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213DBC8028A6C4FB00B30280 /* TestConfigHelper.swift */; };
 		213DBC8528A6CE9800B30280 /* GraphQLWithLambdaAuthIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698BA328899B3F004BD994 /* GraphQLWithLambdaAuthIntegrationTests.swift */; };
 		213DBC8728A6CEDD00B30280 /* Todo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213DBC8628A6CEDD00B30280 /* Todo.swift */; };
 		213DBC8928A700E000B30280 /* SubscriptionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213DBC8828A700E000B30280 /* SubscriptionView.swift */; };
+		2163D60F2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLBaseTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D60E2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLBaseTest.swift */; };
+		2163D6172BE96E3D009689B1 /* TestConfigHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D6162BE96E3D009689B1 /* TestConfigHelper.swift */; };
+		2163D61B2BE97494009689B1 /* GraphQLLazyLoadPostComment4V2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D61A2BE97494009689B1 /* GraphQLLazyLoadPostComment4V2Tests.swift */; };
+		2163D61D2BE974B0009689B1 /* GraphQLLazyLoadPostCommentWithCompositeKeyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D61C2BE974B0009689B1 /* GraphQLLazyLoadPostCommentWithCompositeKeyTests.swift */; };
+		2163D6222BE974D8009689B1 /* Comment4V2+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D61E2BE974D7009689B1 /* Comment4V2+Schema.swift */; };
+		2163D6232BE974D8009689B1 /* Post4V2+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D61F2BE974D7009689B1 /* Post4V2+Schema.swift */; };
+		2163D6242BE974D8009689B1 /* Post4V2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D6202BE974D8009689B1 /* Post4V2.swift */; };
+		2163D6252BE974D8009689B1 /* Comment4V2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D6212BE974D8009689B1 /* Comment4V2.swift */; };
+		2163D62A2BE974E6009689B1 /* PostWithCompositeKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D6262BE974E6009689B1 /* PostWithCompositeKey.swift */; };
+		2163D62B2BE974E6009689B1 /* CommentWithCompositeKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D6272BE974E6009689B1 /* CommentWithCompositeKey.swift */; };
+		2163D62C2BE974E6009689B1 /* CommentWithCompositeKey+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D6282BE974E6009689B1 /* CommentWithCompositeKey+Schema.swift */; };
+		2163D62D2BE974E6009689B1 /* PostWithCompositeKey+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2163D6292BE974E6009689B1 /* PostWithCompositeKey+Schema.swift */; };
 		21698AA328899921004BD994 /* Todo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698A9F28899921004BD994 /* Todo.swift */; };
 		21698AB72889996A004BD994 /* GraphQLConnectionScenario1Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AA82889996A004BD994 /* GraphQLConnectionScenario1Tests.swift */; };
 		21698AB92889996A004BD994 /* GraphQLConnectionScenario3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AAA2889996A004BD994 /* GraphQLConnectionScenario3Tests.swift */; };
@@ -86,6 +168,11 @@
 		2170971529915C9F00FD7EB2 /* GraphQLLazyLoadCompositePKImplicitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2170971429915C9F00FD7EB2 /* GraphQLLazyLoadCompositePKImplicitTests.swift */; };
 		2170971729915CCC00FD7EB2 /* GraphQLLazyLoadCompositePKStrangeExplicitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2170971629915CCC00FD7EB2 /* GraphQLLazyLoadCompositePKStrangeExplicitTests.swift */; };
 		2170971929915CEC00FD7EB2 /* GraphQLLazyLoadCompositePKChildSansTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2170971829915CEC00FD7EB2 /* GraphQLLazyLoadCompositePKChildSansTests.swift */; };
+		21809B792A69BA6A00F70E38 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21809B782A69BA6A00F70E38 /* API.swift */; };
+		21809B7B2A69BC0800F70E38 /* GraphQLWithIAMIntegrationAPISwiftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21809B7A2A69BC0800F70E38 /* GraphQLWithIAMIntegrationAPISwiftTests.swift */; };
+		21809B7D2A69CF6D00F70E38 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21809B7C2A69CF6D00F70E38 /* API.swift */; };
+		21809B7F2A69CF8800F70E38 /* GraphQLWithUserPoolIntegrationAPISwiftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21809B7E2A69CF8800F70E38 /* GraphQLWithUserPoolIntegrationAPISwiftTests.swift */; };
+		21809B812A69D09B00F70E38 /* GraphQLScalarAPISwiftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21809B802A69D09B00F70E38 /* GraphQLScalarAPISwiftTests.swift */; };
 		218D0193291AE3750068D133 /* Post4V2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 218D018F291AE3750068D133 /* Post4V2.swift */; };
 		218D0194291AE3750068D133 /* Comment4V2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 218D0190291AE3750068D133 /* Comment4V2.swift */; };
 		218D0195291AE3750068D133 /* Comment4V2+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 218D0191291AE3750068D133 /* Comment4V2+Schema.swift */; };
@@ -197,6 +284,9 @@
 		21DFAEB2295F9F8C00B4A883 /* PhoneCall+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21DFAEAC295F9F8C00B4A883 /* PhoneCall+Schema.swift */; };
 		21DFAEB3295F9F8C00B4A883 /* Transcript+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21DFAEAD295F9F8C00B4A883 /* Transcript+Schema.swift */; };
 		21DFAEB5295F9FA600B4A883 /* GraphQLLazyLoadPhoneCallTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21DFAEB4295F9FA600B4A883 /* GraphQLLazyLoadPhoneCallTests.swift */; };
+		21E581E22A6707900027D13A /* GraphQLConnectionScenario1APISwiftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E581E12A6707900027D13A /* GraphQLConnectionScenario1APISwiftTests.swift */; };
+		21E581E42A6835920027D13A /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E581E32A6835910027D13A /* API.swift */; };
+		21E581E62A698C4D0027D13A /* GraphQLConnectionScenario3APISwiftTests+Subscribe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E581E52A698C4D0027D13A /* GraphQLConnectionScenario3APISwiftTests+Subscribe.swift */; };
 		21E73E6F28898D7900D7DB7E /* APIHostAppApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E73E6E28898D7900D7DB7E /* APIHostAppApp.swift */; };
 		21E73E7128898D7900D7DB7E /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E73E7028898D7900D7DB7E /* ContentView.swift */; };
 		21E73E7328898D7A00D7DB7E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 21E73E7228898D7A00D7DB7E /* Assets.xcassets */; };
@@ -206,6 +296,7 @@
 		21EA887F28F9BCC30000BA75 /* AsyncExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7028E7451D0000C36A /* AsyncExpectation.swift */; };
 		21EA888028F9BCC50000BA75 /* XCTestCase+AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7128E7451D0000C36A /* XCTestCase+AsyncTesting.swift */; };
 		21EA888228F9BCD90000BA75 /* TestConfigHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21EA888128F9BCD90000BA75 /* TestConfigHelper.swift */; };
+		21FA745C2BF6713900F2C9AA /* AuthSignInHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21FA745B2BF6713900F2C9AA /* AuthSignInHelper.swift */; };
 		21FA8EF7295C9609009F6A07 /* GraphQLLazyLoadHasOneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21FA8EF6295C9609009F6A07 /* GraphQLLazyLoadHasOneTests.swift */; };
 		21FA8EF9295C962E009F6A07 /* GraphQLLazyLoadDefaultPKTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21FA8EF8295C962E009F6A07 /* GraphQLLazyLoadDefaultPKTests.swift */; };
 		21FA8EFB295C9647009F6A07 /* GraphQLLazyLoadCompositePKTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21FA8EFA295C9647009F6A07 /* GraphQLLazyLoadCompositePKTests.swift */; };
@@ -219,6 +310,91 @@
 		39E0F2AA28A440A700939D9F /* GraphQLWithUserPoolIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698BBD28899B6D004BD994 /* GraphQLWithUserPoolIntegrationTests.swift */; };
 		39E0F2AD28A441B100939D9F /* TestConfigHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E0F2AC28A441B100939D9F /* TestConfigHelper.swift */; };
 		39E0F2AF28A4425C00939D9F /* Todo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E0F2AE28A4425C00939D9F /* Todo.swift */; };
+		606C8B792B895E5A00716094 /* AppSyncRealTimeClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 606C8B782B895E5A00716094 /* AppSyncRealTimeClientTests.swift */; };
+		681B35422A43962D0074F369 /* Team2+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126271F289ABFE9003788E3 /* Team2+Schema.swift */; };
+		681B35432A43962D0074F369 /* EnumTestModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262707289ABFE6003788E3 /* EnumTestModel.swift */; };
+		681B35442A43962D0074F369 /* ScalarContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262720289ABFE9003788E3 /* ScalarContainer.swift */; };
+		681B35452A43962D0074F369 /* Project2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262719289ABFE8003788E3 /* Project2.swift */; };
+		681B35462A43962D0074F369 /* EnumTestModel+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126271E289ABFE9003788E3 /* EnumTestModel+Schema.swift */; };
+		681B35472A43962D0074F369 /* ListStringContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262715289ABFE8003788E3 /* ListStringContainer.swift */; };
+		681B35482A43962D0074F369 /* GraphQLConnectionScenario3Tests+List.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AAD2889996A004BD994 /* GraphQLConnectionScenario3Tests+List.swift */; };
+		681B35492A43962D0074F369 /* GraphQLConnectionScenario3Tests+Helpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AB02889996A004BD994 /* GraphQLConnectionScenario3Tests+Helpers.swift */; };
+		681B354A2A43962D0074F369 /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE6F28E7451D0000C36A /* AsyncTesting.swift */; };
+		681B354B2A43962D0074F369 /* ListIntContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126270C289ABFE6003788E3 /* ListIntContainer.swift */; };
+		681B354C2A43962D0074F369 /* Team2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262712289ABFE7003788E3 /* Team2.swift */; };
+		681B354D2A43962D0074F369 /* Todo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698A9F28899921004BD994 /* Todo.swift */; };
+		681B354E2A43962D0074F369 /* ListStringContainer+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262724289ABFE9003788E3 /* ListStringContainer+Schema.swift */; };
+		681B354F2A43962D0074F369 /* Project2+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262710289ABFE7003788E3 /* Project2+Schema.swift */; };
+		681B35502A43962D0074F369 /* NestedTypeTestModel+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126272F289ABFEB003788E3 /* NestedTypeTestModel+Schema.swift */; };
+		681B35512A43962D0074F369 /* NestedTypeTestModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126272D289ABFEB003788E3 /* NestedTypeTestModel.swift */; };
+		681B35522A43962D0074F369 /* Post5+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262714289ABFE7003788E3 /* Post5+Schema.swift */; };
+		681B35532A43962D0074F369 /* TestEnum.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126272C289ABFEB003788E3 /* TestEnum.swift */; };
+		681B35542A43962D0074F369 /* GraphQLConnectionScenario3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AAA2889996A004BD994 /* GraphQLConnectionScenario3Tests.swift */; };
+		681B35552A43962D0074F369 /* XCTestCase+AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7128E7451D0000C36A /* XCTestCase+AsyncTesting.swift */; };
+		681B35562A43962D0074F369 /* GraphQLTestBase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AAF2889996A004BD994 /* GraphQLTestBase.swift */; };
+		681B35572A43962D0074F369 /* GraphQLConnectionScenario4Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AB32889996A004BD994 /* GraphQLConnectionScenario4Tests.swift */; };
+		681B35582A43962D0074F369 /* PostEditor5+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262721289ABFE9003788E3 /* PostEditor5+Schema.swift */; };
+		681B35592A43962D0074F369 /* Nested.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262711289ABFE7003788E3 /* Nested.swift */; };
+		681B355A2A43962D0074F369 /* Comment3.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126272A289ABFEA003788E3 /* Comment3.swift */; };
+		681B355B2A43962D0074F369 /* Comment6+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126271B289ABFE8003788E3 /* Comment6+Schema.swift */; };
+		681B355C2A43962D0074F369 /* TestConfigHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262523289ABB0C003788E3 /* TestConfigHelper.swift */; };
+		681B355D2A43962D0074F369 /* Team1.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126270D289ABFE6003788E3 /* Team1.swift */; };
+		681B355E2A43962D0074F369 /* Comment+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126272B289ABFEA003788E3 /* Comment+Schema.swift */; };
+		681B355F2A43962D0074F369 /* GraphQLConnectionScenario2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AB62889996A004BD994 /* GraphQLConnectionScenario2Tests.swift */; };
+		681B35602A43962D0074F369 /* Post5.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262703289ABFE5003788E3 /* Post5.swift */; };
+		681B35612A43962D0074F369 /* Nested+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262718289ABFE8003788E3 /* Nested+Schema.swift */; };
+		681B35622A43962D0074F369 /* Post3+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126270A289ABFE6003788E3 /* Post3+Schema.swift */; };
+		681B35632A43962D0074F369 /* GraphQLConnectionScenario6Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AAE2889996A004BD994 /* GraphQLConnectionScenario6Tests.swift */; };
+		681B35642A43962D0074F369 /* Comment4.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262717289ABFE8003788E3 /* Comment4.swift */; };
+		681B35652A43962D0074F369 /* GraphQLModelBasedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AB42889996A004BD994 /* GraphQLModelBasedTests.swift */; };
+		681B35662A43962D0074F369 /* ListIntContainer+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262716289ABFE8003788E3 /* ListIntContainer+Schema.swift */; };
+		681B35672A43962D0074F369 /* AsyncExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7028E7451D0000C36A /* AsyncExpectation.swift */; };
+		681B35682A43962D0074F369 /* Post4+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262727289ABFEA003788E3 /* Post4+Schema.swift */; };
+		681B35692A43962D0074F369 /* GraphQLConnectionScenario3Tests+Subscribe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AB22889996A004BD994 /* GraphQLConnectionScenario3Tests+Subscribe.swift */; };
+		681B356A2A43962D0074F369 /* Post+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126272E289ABFEB003788E3 /* Post+Schema.swift */; };
+		681B356B2A43962D0074F369 /* Blog6.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126270E289ABFE7003788E3 /* Blog6.swift */; };
+		681B356C2A43962D0074F369 /* Comment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126271C289ABFE8003788E3 /* Comment.swift */; };
+		681B356D2A43962D0074F369 /* Post6.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126270F289ABFE7003788E3 /* Post6.swift */; };
+		681B356E2A43962D0074F369 /* Post3.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262730289ABFEB003788E3 /* Post3.swift */; };
+		681B356F2A43962D0074F369 /* User5+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262728289ABFEA003788E3 /* User5+Schema.swift */; };
+		681B35702A43962D0074F369 /* Blog6+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262725289ABFEA003788E3 /* Blog6+Schema.swift */; };
+		681B35712A43962D0074F369 /* Comment6.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126271D289ABFE9003788E3 /* Comment6.swift */; };
+		681B35722A43962D0074F369 /* GraphQLScalarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AAB2889996A004BD994 /* GraphQLScalarTests.swift */; };
+		681B35732A43962D0074F369 /* Post4.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262726289ABFEA003788E3 /* Post4.swift */; };
+		681B35742A43962D0074F369 /* ScalarContainer+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262702289ABFE4003788E3 /* ScalarContainer+Schema.swift */; };
+		681B35752A43962D0074F369 /* Project1.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262723289ABFE9003788E3 /* Project1.swift */; };
+		681B35762A43962D0074F369 /* Team1+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126270B289ABFE6003788E3 /* Team1+Schema.swift */; };
+		681B35772A43962D0074F369 /* AmplifyModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2126271A289ABFE8003788E3 /* AmplifyModels.swift */; };
+		681B35782A43962D0074F369 /* User5.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262706289ABFE5003788E3 /* User5.swift */; };
+		681B35792A43962D0074F369 /* GraphQLConnectionScenario1Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AA82889996A004BD994 /* GraphQLConnectionScenario1Tests.swift */; };
+		681B357A2A43962D0074F369 /* PostStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262722289ABFE9003788E3 /* PostStatus.swift */; };
+		681B357B2A43962D0074F369 /* Post.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262704289ABFE5003788E3 /* Post.swift */; };
+		681B357C2A43962D0074F369 /* Project1+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262713289ABFE7003788E3 /* Project1+Schema.swift */; };
+		681B357D2A43962D0074F369 /* Comment3+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262729289ABFEA003788E3 /* Comment3+Schema.swift */; };
+		681B357E2A43962D0074F369 /* GraphQLModelBasedTests+List.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AAC2889996A004BD994 /* GraphQLModelBasedTests+List.swift */; };
+		681B357F2A43962D0074F369 /* Comment4+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262708289ABFE6003788E3 /* Comment4+Schema.swift */; };
+		681B35802A43962D0074F369 /* Post6+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262709289ABFE6003788E3 /* Post6+Schema.swift */; };
+		681B35812A43962D0074F369 /* PostEditor5.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262705289ABFE5003788E3 /* PostEditor5.swift */; };
+		681B35822A43962D0074F369 /* GraphQLConnectionScenario5Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698AB52889996A004BD994 /* GraphQLConnectionScenario5Tests.swift */; };
+		681B358A2A43965A0074F369 /* TestCommonConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698C072889B173004BD994 /* TestCommonConstants.swift */; };
+		681B358B2A43965E0074F369 /* TestExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698C062889B173004BD994 /* TestExtensions.swift */; };
+		681B358C2A43965E0074F369 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E73E7028898D7900D7DB7E /* ContentView.swift */; };
+		681B358D2A43965E0074F369 /* APIHostAppApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E73E6E28898D7900D7DB7E /* APIHostAppApp.swift */; };
+		681B358E2A4396720074F369 /* SubscriptionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213DBC8828A700E000B30280 /* SubscriptionView.swift */; };
+		681B35952A4396CF0074F369 /* TestConfigHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213DBC8028A6C4FB00B30280 /* TestConfigHelper.swift */; };
+		681B35962A4396CF0074F369 /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE6F28E7451D0000C36A /* AsyncTesting.swift */; };
+		681B35972A4396CF0074F369 /* XCTestCase+AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7128E7451D0000C36A /* XCTestCase+AsyncTesting.swift */; };
+		681B35982A4396CF0074F369 /* AsyncExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7028E7451D0000C36A /* AsyncExpectation.swift */; };
+		681B35992A4396CF0074F369 /* Todo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213DBC8628A6CEDD00B30280 /* Todo.swift */; };
+		681B359A2A4396CF0074F369 /* GraphQLWithLambdaAuthIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698BA328899B3F004BD994 /* GraphQLWithLambdaAuthIntegrationTests.swift */; };
+		681B35A52A4396F00074F369 /* Amplify in Frameworks */ = {isa = PBXBuildFile; productRef = 681B35A42A4396F00074F369 /* Amplify */; };
+		681B35A72A4396F00074F369 /* AWSAPIPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = 681B35A62A4396F00074F369 /* AWSAPIPlugin */; };
+		681B35A92A4396F00074F369 /* AWSCognitoAuthPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = 681B35A82A4396F00074F369 /* AWSCognitoAuthPlugin */; };
+		681B35BA2A43970A0074F369 /* RESTWithIAMIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698BC728899BC8004BD994 /* RESTWithIAMIntegrationTests.swift */; };
+		681B35BB2A43970A0074F369 /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE6F28E7451D0000C36A /* AsyncTesting.swift */; };
+		681B35BC2A43970A0074F369 /* TestConfigHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 395906B828AC4C3A004B96B1 /* TestConfigHelper.swift */; };
+		681B35BD2A43970A0074F369 /* XCTestCase+AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7128E7451D0000C36A /* XCTestCase+AsyncTesting.swift */; };
+		681B35BE2A43970A0074F369 /* AsyncExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7028E7451D0000C36A /* AsyncExpectation.swift */; };
 		681DFE7228E7451E0000C36A /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE6F28E7451D0000C36A /* AsyncTesting.swift */; };
 		681DFE7328E7451E0000C36A /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE6F28E7451D0000C36A /* AsyncTesting.swift */; };
 		681DFE7428E7451E0000C36A /* AsyncExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7028E7451D0000C36A /* AsyncExpectation.swift */; };
@@ -244,6 +420,26 @@
 		970333EC295CD6F60019981E /* PostStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 970333E8295CD6F60019981E /* PostStatus.swift */; };
 		970333ED295CD6F60019981E /* AmplifyModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 970333E9295CD6F60019981E /* AmplifyModels.swift */; };
 		970333EE295CD6F60019981E /* Post+Schema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 970333EA295CD6F60019981E /* Post+Schema.swift */; };
+		976836CE2E7BBED3009CE583 /* RESTWithUserPoolIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698BCE28899BCF004BD994 /* RESTWithUserPoolIntegrationTests.swift */; };
+		976836CF2E7BBED3009CE583 /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE6F28E7451D0000C36A /* AsyncTesting.swift */; };
+		976836D02E7BBED3009CE583 /* TestConfigHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 395906CC28AC65AA004B96B1 /* TestConfigHelper.swift */; };
+		976836D12E7BBED3009CE583 /* XCTestCase+AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7128E7451D0000C36A /* XCTestCase+AsyncTesting.swift */; };
+		976836D22E7BBED3009CE583 /* AsyncExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7028E7451D0000C36A /* AsyncExpectation.swift */; };
+		976836E02E7BC015009CE583 /* TestConfigHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E0F14A289DD84E00939D9F /* TestConfigHelper.swift */; };
+		976836E12E7BC015009CE583 /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE6F28E7451D0000C36A /* AsyncTesting.swift */; };
+		976836E22E7BC015009CE583 /* XCTestCase+AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7128E7451D0000C36A /* XCTestCase+AsyncTesting.swift */; };
+		976836E32E7BC015009CE583 /* AsyncExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7028E7451D0000C36A /* AsyncExpectation.swift */; };
+		976836E42E7BC015009CE583 /* GraphQLWithIAMIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698BAF28899B61004BD994 /* GraphQLWithIAMIntegrationTests.swift */; };
+		976836E52E7BC015009CE583 /* Todo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698BB228899B61004BD994 /* Todo.swift */; };
+		976836E62E7BC015009CE583 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21809B782A69BA6A00F70E38 /* API.swift */; };
+		976836E72E7BC015009CE583 /* GraphQLWithIAMIntegrationAPISwiftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21809B7A2A69BC0800F70E38 /* GraphQLWithIAMIntegrationAPISwiftTests.swift */; };
+		9768377D2E7BC117009CE583 /* GraphQLAuthDirectiveIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698CC62889D75F004BD994 /* GraphQLAuthDirectiveIntegrationTests.swift */; };
+		9768377E2E7BC117009CE583 /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE6F28E7451D0000C36A /* AsyncTesting.swift */; };
+		9768377F2E7BC117009CE583 /* XCTestCase+AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7128E7451D0000C36A /* XCTestCase+AsyncTesting.swift */; };
+		976837802E7BC117009CE583 /* AsyncExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7028E7451D0000C36A /* AsyncExpectation.swift */; };
+		976837812E7BC117009CE583 /* TestConfigHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97D4946C2981AF9900397C75 /* TestConfigHelper.swift */; };
+		976837822E7BC117009CE583 /* SocialNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21698CC42889D75F004BD994 /* SocialNote.swift */; };
+		976837832E7BC117009CE583 /* AuthSignInHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97D4946B2981AF9900397C75 /* AuthSignInHelper.swift */; };
 		97914BD92955872A002000EA /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE6F28E7451D0000C36A /* AsyncTesting.swift */; };
 		97914BE42955872A002000EA /* XCTestCase+AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFE7128E7451D0000C36A /* XCTestCase+AsyncTesting.swift */; };
 		97914BEB2955872A002000EA /* TestConfigHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21262523289ABB0C003788E3 /* TestConfigHelper.swift */; };
@@ -256,6 +452,13 @@
 
 /* Begin PBXContainerItemProxy section */
 		213DBC7928A6C47000B30280 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 21E73E6328898D7800D7DB7E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 21E73E6A28898D7800D7DB7E;
+			remoteInfo = APIHostApp;
+		};
+		2163D6102BE96C90009689B1 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 21E73E6328898D7800D7DB7E /* Project object */;
 			proxyType = 1;
@@ -311,6 +514,48 @@
 			remoteGlobalIDString = 21E73E6A28898D7800D7DB7E;
 			remoteInfo = APIHostApp;
 		};
+		681B358F2A43969C0074F369 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 21E73E6328898D7800D7DB7E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 681B35282A4395730074F369;
+			remoteInfo = APIWatchApp;
+		};
+		681B35A22A4396DB0074F369 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 21E73E6328898D7800D7DB7E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 681B35282A4395730074F369;
+			remoteInfo = APIWatchApp;
+		};
+		681B35C62A4397120074F369 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 21E73E6328898D7800D7DB7E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 681B35282A4395730074F369;
+			remoteInfo = APIWatchApp;
+		};
+		976836DA2E7BBEFD009CE583 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 21E73E6328898D7800D7DB7E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 681B35282A4395730074F369;
+			remoteInfo = APIWatchApp;
+		};
+		976836EF2E7BC02E009CE583 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 21E73E6328898D7800D7DB7E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 681B35282A4395730074F369;
+			remoteInfo = APIWatchApp;
+		};
+		9768378B2E7BC13D009CE583 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 21E73E6328898D7800D7DB7E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 681B35282A4395730074F369;
+			remoteInfo = APIWatchApp;
+		};
 		97914BCE2955872A002000EA /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 21E73E6328898D7800D7DB7E /* Project object */;
@@ -319,6 +564,19 @@
 			remoteInfo = APIHostApp;
 		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		212371362BBB0279003B1B44 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		21262523289ABB0C003788E3 /* TestConfigHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestConfigHelper.swift; sourceTree = "<group>"; };
@@ -370,11 +628,95 @@
 		2126272F289ABFEB003788E3 /* NestedTypeTestModel+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "NestedTypeTestModel+Schema.swift"; sourceTree = "<group>"; };
 		21262730289ABFEB003788E3 /* Post3.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Post3.swift; sourceTree = "<group>"; };
 		2136C8B22926A509002CC005 /* GraphQLLazyLoadBlogPostComment8V2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLLazyLoadBlogPostComment8V2Tests.swift; sourceTree = "<group>"; };
+		213B96992BF3B65800DE74AB /* Post2+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Post2+Schema.swift"; sourceTree = "<group>"; };
+		213B969A2BF3B65800DE74AB /* Video2.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Video2.swift; sourceTree = "<group>"; };
+		213B969B2BF3B65800DE74AB /* PrivacySetting2.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PrivacySetting2.swift; sourceTree = "<group>"; };
+		213B969C2BF3B65800DE74AB /* Post2.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Post2.swift; sourceTree = "<group>"; };
+		213B969D2BF3B65800DE74AB /* Video2+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Video2+Schema.swift"; sourceTree = "<group>"; };
+		213B96A32BF3B67500DE74AB /* Location1.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Location1.swift; sourceTree = "<group>"; };
+		213B96A42BF3B67500DE74AB /* User1.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = User1.swift; sourceTree = "<group>"; };
+		213B96A52BF3B67500DE74AB /* Post1.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Post1.swift; sourceTree = "<group>"; };
+		213B96A62BF3B67500DE74AB /* User1+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "User1+Schema.swift"; sourceTree = "<group>"; };
+		213B96A72BF3B67500DE74AB /* Location1+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Location1+Schema.swift"; sourceTree = "<group>"; };
+		213B96A82BF3B67500DE74AB /* Post1+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Post1+Schema.swift"; sourceTree = "<group>"; };
+		213B96AF2BF3B6C100DE74AB /* Team3+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Team3+Schema.swift"; sourceTree = "<group>"; };
+		213B96B02BF3B6C100DE74AB /* Member3.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Member3.swift; sourceTree = "<group>"; };
+		213B96B12BF3B6C100DE74AB /* Member3+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Member3+Schema.swift"; sourceTree = "<group>"; };
+		213B96B22BF3B6C100DE74AB /* Team3.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Team3.swift; sourceTree = "<group>"; };
+		213B96B72BF3B6D400DE74AB /* Customer4.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Customer4.swift; sourceTree = "<group>"; };
+		213B96B82BF3B6D400DE74AB /* Cart4.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Cart4.swift; sourceTree = "<group>"; };
+		213B96B92BF3B6D400DE74AB /* Cart4+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Cart4+Schema.swift"; sourceTree = "<group>"; };
+		213B96BA2BF3B6D400DE74AB /* Customer4+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Customer4+Schema.swift"; sourceTree = "<group>"; };
+		213B96CB2BF3BA2300DE74AB /* GraphQLLocationPostUser1Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLLocationPostUser1Tests.swift; sourceTree = "<group>"; };
+		213B96CD2BF3E3D000DE74AB /* GraphQLPostVideoPrivacySetting2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLPostVideoPrivacySetting2Tests.swift; sourceTree = "<group>"; };
+		213B96CF2BF3E64C00DE74AB /* GraphQLTeamMember3Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLTeamMember3Tests.swift; sourceTree = "<group>"; };
+		213B96D12BF3EFD000DE74AB /* GraphQLCartCustomer4Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLCartCustomer4Tests.swift; sourceTree = "<group>"; };
+		213B96D32BF4480900DE74AB /* Todo5.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Todo5.swift; sourceTree = "<group>"; };
+		213B96D42BF4480900DE74AB /* Todo5+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Todo5+Schema.swift"; sourceTree = "<group>"; };
+		213B96D82BF4481F00DE74AB /* Todo6+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Todo6+Schema.swift"; sourceTree = "<group>"; };
+		213B96D92BF4481F00DE74AB /* Todo6.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Todo6.swift; sourceTree = "<group>"; };
+		213B96DD2BF4484700DE74AB /* StoreBranch7.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = StoreBranch7.swift; sourceTree = "<group>"; };
+		213B96DE2BF4484700DE74AB /* StoreBranch7+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "StoreBranch7+Schema.swift"; sourceTree = "<group>"; };
+		213B96E12BF4486900DE74AB /* GraphQLTodo5Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLTodo5Tests.swift; sourceTree = "<group>"; };
+		213B96E32BF4492400DE74AB /* GraphQLTodo6Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLTodo6Tests.swift; sourceTree = "<group>"; };
+		213B96E52BF4493300DE74AB /* GraphQLStoreBranch7Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLStoreBranch7Tests.swift; sourceTree = "<group>"; };
+		213B96E82BF44DE600DE74AB /* GraphQLCustomer8Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLCustomer8Tests.swift; sourceTree = "<group>"; };
+		213B96EC2BF44F4D00DE74AB /* GraphQLCustomer9Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLCustomer9Tests.swift; sourceTree = "<group>"; };
+		213B96EE2BF44F6D00DE74AB /* GraphQLCustomer10Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLCustomer10Tests.swift; sourceTree = "<group>"; };
+		213B96F02BF4500200DE74AB /* Customer8.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Customer8.swift; sourceTree = "<group>"; };
+		213B96F12BF4500200DE74AB /* Customer8+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Customer8+Schema.swift"; sourceTree = "<group>"; };
+		213B96F42BF4500D00DE74AB /* Customer9.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Customer9.swift; sourceTree = "<group>"; };
+		213B96F52BF4500D00DE74AB /* Customer9+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Customer9+Schema.swift"; sourceTree = "<group>"; };
+		213B96F82BF4501B00DE74AB /* Customer10.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Customer10.swift; sourceTree = "<group>"; };
+		213B96F92BF4501B00DE74AB /* Customer10+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Customer10+Schema.swift"; sourceTree = "<group>"; };
+		213B96FD2BF4533500DE74AB /* GraphQLPostPerson41Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLPostPerson41Tests.swift; sourceTree = "<group>"; };
+		213B970B2BF4F1E800DE74AB /* Post41+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Post41+Schema.swift"; sourceTree = "<group>"; };
+		213B970C2BF4F1E800DE74AB /* Person41.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Person41.swift; sourceTree = "<group>"; };
+		213B970D2BF4F1E800DE74AB /* Person41+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Person41+Schema.swift"; sourceTree = "<group>"; };
+		213B970E2BF4F1E800DE74AB /* Post41.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Post41.swift; sourceTree = "<group>"; };
+		213B971C2BF544D500DE74AB /* Post11.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Post11.swift; sourceTree = "<group>"; };
+		213B971D2BF544D500DE74AB /* Post11+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Post11+Schema.swift"; sourceTree = "<group>"; };
+		213B97202BF544E800DE74AB /* Todo12+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Todo12+Schema.swift"; sourceTree = "<group>"; };
+		213B97212BF544E800DE74AB /* Todo12.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Todo12.swift; sourceTree = "<group>"; };
+		213B97242BF544F700DE74AB /* Todo13+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Todo13+Schema.swift"; sourceTree = "<group>"; };
+		213B97252BF544F700DE74AB /* Todo13.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Todo13.swift; sourceTree = "<group>"; };
+		213B97282BF5450D00DE74AB /* Todo14+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Todo14+Schema.swift"; sourceTree = "<group>"; };
+		213B97292BF5450D00DE74AB /* Todo14.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Todo14.swift; sourceTree = "<group>"; };
+		213B972C2BF5451800DE74AB /* Todo15+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Todo15+Schema.swift"; sourceTree = "<group>"; };
+		213B972D2BF5451800DE74AB /* Todo15.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Todo15.swift; sourceTree = "<group>"; };
+		213B97302BF5452300DE74AB /* Todo16.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Todo16.swift; sourceTree = "<group>"; };
+		213B97312BF5452300DE74AB /* Todo16+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Todo16+Schema.swift"; sourceTree = "<group>"; };
+		213B97342BF5453300DE74AB /* Todo17.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Todo17.swift; sourceTree = "<group>"; };
+		213B97352BF5453300DE74AB /* Todo17+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Todo17+Schema.swift"; sourceTree = "<group>"; };
+		213B97382BF5455000DE74AB /* Salary18.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Salary18.swift; sourceTree = "<group>"; };
+		213B97392BF5455000DE74AB /* Salary18+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Salary18+Schema.swift"; sourceTree = "<group>"; };
+		213B97402BF54B7100DE74AB /* GraphQLPost11Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLPost11Tests.swift; sourceTree = "<group>"; };
+		213B97422BF54B7B00DE74AB /* GraphQLTodo12Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLTodo12Tests.swift; sourceTree = "<group>"; };
+		213B97442BF54B8500DE74AB /* GraphQLTodo13Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLTodo13Tests.swift; sourceTree = "<group>"; };
+		213B97462BF54B9100DE74AB /* GraphQLTodo14Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLTodo14Tests.swift; sourceTree = "<group>"; };
+		213B97482BF54B9D00DE74AB /* GraphQLTodo15Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLTodo15Tests.swift; sourceTree = "<group>"; };
+		213B974A2BF54BA700DE74AB /* GraphQLTodo16Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLTodo16Tests.swift; sourceTree = "<group>"; };
+		213B974C2BF54BB300DE74AB /* GraphQLTodo17Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLTodo17Tests.swift; sourceTree = "<group>"; };
+		213B974E2BF54BBC00DE74AB /* GraphQLSalary18Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLSalary18Tests.swift; sourceTree = "<group>"; };
 		213DBB6028A40DAE00B30280 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		213DBC7528A6C47000B30280 /* AWSAPIPluginGraphQLLambdaAuthTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AWSAPIPluginGraphQLLambdaAuthTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		213DBC8028A6C4FB00B30280 /* TestConfigHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestConfigHelper.swift; sourceTree = "<group>"; };
 		213DBC8628A6CEDD00B30280 /* Todo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Todo.swift; sourceTree = "<group>"; };
 		213DBC8828A700E000B30280 /* SubscriptionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionView.swift; sourceTree = "<group>"; };
+		2163D60C2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AWSAPIPluginGen2GraphQLTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		2163D60E2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLBaseTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AWSAPIPluginGen2GraphQLBaseTest.swift; sourceTree = "<group>"; };
+		2163D6152BE96D12009689B1 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
+		2163D6162BE96E3D009689B1 /* TestConfigHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestConfigHelper.swift; sourceTree = "<group>"; };
+		2163D61A2BE97494009689B1 /* GraphQLLazyLoadPostComment4V2Tests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GraphQLLazyLoadPostComment4V2Tests.swift; sourceTree = "<group>"; };
+		2163D61C2BE974B0009689B1 /* GraphQLLazyLoadPostCommentWithCompositeKeyTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GraphQLLazyLoadPostCommentWithCompositeKeyTests.swift; sourceTree = "<group>"; };
+		2163D61E2BE974D7009689B1 /* Comment4V2+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Comment4V2+Schema.swift"; sourceTree = "<group>"; };
+		2163D61F2BE974D7009689B1 /* Post4V2+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Post4V2+Schema.swift"; sourceTree = "<group>"; };
+		2163D6202BE974D8009689B1 /* Post4V2.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Post4V2.swift; sourceTree = "<group>"; };
+		2163D6212BE974D8009689B1 /* Comment4V2.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Comment4V2.swift; sourceTree = "<group>"; };
+		2163D6262BE974E6009689B1 /* PostWithCompositeKey.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PostWithCompositeKey.swift; sourceTree = "<group>"; };
+		2163D6272BE974E6009689B1 /* CommentWithCompositeKey.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CommentWithCompositeKey.swift; sourceTree = "<group>"; };
+		2163D6282BE974E6009689B1 /* CommentWithCompositeKey+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "CommentWithCompositeKey+Schema.swift"; sourceTree = "<group>"; };
+		2163D6292BE974E6009689B1 /* PostWithCompositeKey+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "PostWithCompositeKey+Schema.swift"; sourceTree = "<group>"; };
 		21698A7B28899804004BD994 /* AWSAPIPluginFunctionalTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AWSAPIPluginFunctionalTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		21698A9528899818004BD994 /* AWSAPIPluginGraphQLAuthDirectiveTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AWSAPIPluginGraphQLAuthDirectiveTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		21698A9F28899921004BD994 /* Todo.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Todo.swift; sourceTree = "<group>"; };
@@ -412,6 +754,11 @@
 		2170971429915C9F00FD7EB2 /* GraphQLLazyLoadCompositePKImplicitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLLazyLoadCompositePKImplicitTests.swift; sourceTree = "<group>"; };
 		2170971629915CCC00FD7EB2 /* GraphQLLazyLoadCompositePKStrangeExplicitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLLazyLoadCompositePKStrangeExplicitTests.swift; sourceTree = "<group>"; };
 		2170971829915CEC00FD7EB2 /* GraphQLLazyLoadCompositePKChildSansTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLLazyLoadCompositePKChildSansTests.swift; sourceTree = "<group>"; };
+		21809B782A69BA6A00F70E38 /* API.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
+		21809B7A2A69BC0800F70E38 /* GraphQLWithIAMIntegrationAPISwiftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLWithIAMIntegrationAPISwiftTests.swift; sourceTree = "<group>"; };
+		21809B7C2A69CF6D00F70E38 /* API.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
+		21809B7E2A69CF8800F70E38 /* GraphQLWithUserPoolIntegrationAPISwiftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLWithUserPoolIntegrationAPISwiftTests.swift; sourceTree = "<group>"; };
+		21809B802A69D09B00F70E38 /* GraphQLScalarAPISwiftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLScalarAPISwiftTests.swift; sourceTree = "<group>"; };
 		218D018F291AE3750068D133 /* Post4V2.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Post4V2.swift; sourceTree = "<group>"; };
 		218D0190291AE3750068D133 /* Comment4V2.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Comment4V2.swift; sourceTree = "<group>"; };
 		218D0191291AE3750068D133 /* Comment4V2+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Comment4V2+Schema.swift"; sourceTree = "<group>"; };
@@ -524,6 +871,9 @@
 		21DFAEAC295F9F8C00B4A883 /* PhoneCall+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "PhoneCall+Schema.swift"; sourceTree = "<group>"; };
 		21DFAEAD295F9F8C00B4A883 /* Transcript+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Transcript+Schema.swift"; sourceTree = "<group>"; };
 		21DFAEB4295F9FA600B4A883 /* GraphQLLazyLoadPhoneCallTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLLazyLoadPhoneCallTests.swift; sourceTree = "<group>"; };
+		21E581E12A6707900027D13A /* GraphQLConnectionScenario1APISwiftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLConnectionScenario1APISwiftTests.swift; sourceTree = "<group>"; };
+		21E581E32A6835910027D13A /* API.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
+		21E581E52A698C4D0027D13A /* GraphQLConnectionScenario3APISwiftTests+Subscribe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GraphQLConnectionScenario3APISwiftTests+Subscribe.swift"; sourceTree = "<group>"; };
 		21E73E6B28898D7900D7DB7E /* APIHostApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = APIHostApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		21E73E6E28898D7900D7DB7E /* APIHostAppApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIHostAppApp.swift; sourceTree = "<group>"; };
 		21E73E7028898D7900D7DB7E /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -534,6 +884,7 @@
 		21EA887D28F9BCBB0000BA75 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		21EA888128F9BCD90000BA75 /* TestConfigHelper.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = TestConfigHelper.swift; sourceTree = "<group>"; };
 		21EA888328F9BD2D0000BA75 /* lazyload-schema.graphql */ = {isa = PBXFileReference; lastKnownFileType = text; path = "lazyload-schema.graphql"; sourceTree = "<group>"; };
+		21FA745B2BF6713900F2C9AA /* AuthSignInHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSignInHelper.swift; sourceTree = "<group>"; };
 		21FA8EF6295C9609009F6A07 /* GraphQLLazyLoadHasOneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLLazyLoadHasOneTests.swift; sourceTree = "<group>"; };
 		21FA8EF8295C962E009F6A07 /* GraphQLLazyLoadDefaultPKTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLLazyLoadDefaultPKTests.swift; sourceTree = "<group>"; };
 		21FA8EFA295C9647009F6A07 /* GraphQLLazyLoadCompositePKTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLLazyLoadCompositePKTests.swift; sourceTree = "<group>"; };
@@ -546,13 +897,22 @@
 		39E0F2A128A43FB100939D9F /* AWSAPIPluginGraphQLUserPoolTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AWSAPIPluginGraphQLUserPoolTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		39E0F2AC28A441B100939D9F /* TestConfigHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestConfigHelper.swift; sourceTree = "<group>"; };
 		39E0F2AE28A4425C00939D9F /* Todo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Todo.swift; sourceTree = "<group>"; };
+		606C8B782B895E5A00716094 /* AppSyncRealTimeClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSyncRealTimeClientTests.swift; sourceTree = "<group>"; };
+		681B35292A4395730074F369 /* APIWatchApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = APIWatchApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		681B35892A43962D0074F369 /* AWSAPIPluginFunctionalTestsWatch.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AWSAPIPluginFunctionalTestsWatch.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		681B35A12A4396CF0074F369 /* AWSAPIPluginGraphQLLambdaAuthTestsWatch.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AWSAPIPluginGraphQLLambdaAuthTestsWatch.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		681B35C52A43970A0074F369 /* AWSAPIPluginRESTIAMTestsWatch.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AWSAPIPluginRESTIAMTestsWatch.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		681DFE6F28E7451D0000C36A /* AsyncTesting.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AsyncTesting.swift; sourceTree = "<group>"; };
 		681DFE7028E7451D0000C36A /* AsyncExpectation.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AsyncExpectation.swift; sourceTree = "<group>"; };
 		681DFE7128E7451D0000C36A /* XCTestCase+AsyncTesting.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "XCTestCase+AsyncTesting.swift"; sourceTree = "<group>"; };
+		907EA75F2A4B6C84005E3AA8 /* APIHostApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = APIHostApp.entitlements; sourceTree = "<group>"; };
 		970333E7295CD6F60019981E /* Post.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Post.swift; sourceTree = "<group>"; };
 		970333E8295CD6F60019981E /* PostStatus.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PostStatus.swift; sourceTree = "<group>"; };
 		970333E9295CD6F60019981E /* AmplifyModels.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AmplifyModels.swift; sourceTree = "<group>"; };
 		970333EA295CD6F60019981E /* Post+Schema.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Post+Schema.swift"; sourceTree = "<group>"; };
+		976836D92E7BBED3009CE583 /* AWSAPIPluginRESTUserPoolTestsWatch.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AWSAPIPluginRESTUserPoolTestsWatch.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		976836EE2E7BC015009CE583 /* AWSAPIPluginGraphQLIAMTestsWatch.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AWSAPIPluginGraphQLIAMTestsWatch.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		9768378A2E7BC117009CE583 /* AWSAPIPluginGraphQLAuthDirectiveTestsWatch.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AWSAPIPluginGraphQLAuthDirectiveTestsWatch.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		97914BC529558714002000EA /* GraphQLAPIStressTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLAPIStressTests.swift; sourceTree = "<group>"; };
 		97914C182955872A002000EA /* GraphQLAPIStressTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GraphQLAPIStressTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		97914C1D29558AF2002000EA /* README.md */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
@@ -562,6 +922,13 @@
 
 /* Begin PBXFrameworksBuildPhase section */
 		213DBC7228A6C47000B30280 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2163D6092BE96C90009689B1 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -623,6 +990,58 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		39E0F29E28A43FB100939D9F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B35262A4395730074F369 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				681B35A72A4396F00074F369 /* AWSAPIPlugin in Frameworks */,
+				681B35A52A4396F00074F369 /* Amplify in Frameworks */,
+				681B35A92A4396F00074F369 /* AWSCognitoAuthPlugin in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B35832A43962D0074F369 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B359B2A4396CF0074F369 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B35BF2A43970A0074F369 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		976836D32E7BBED3009CE583 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		976836E82E7BC015009CE583 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		976837842E7BC117009CE583 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -701,6 +1120,210 @@
 			path = Models;
 			sourceTree = "<group>";
 		};
+		213B96942BF3B5EA00DE74AB /* Gen2_2 */ = {
+			isa = PBXGroup;
+			children = (
+				213B969C2BF3B65800DE74AB /* Post2.swift */,
+				213B96992BF3B65800DE74AB /* Post2+Schema.swift */,
+				213B969B2BF3B65800DE74AB /* PrivacySetting2.swift */,
+				213B969A2BF3B65800DE74AB /* Video2.swift */,
+				213B969D2BF3B65800DE74AB /* Video2+Schema.swift */,
+				213B96CD2BF3E3D000DE74AB /* GraphQLPostVideoPrivacySetting2Tests.swift */,
+			);
+			path = Gen2_2;
+			sourceTree = "<group>";
+		};
+		213B96952BF3B62200DE74AB /* Gen2_3 */ = {
+			isa = PBXGroup;
+			children = (
+				213B96B02BF3B6C100DE74AB /* Member3.swift */,
+				213B96B12BF3B6C100DE74AB /* Member3+Schema.swift */,
+				213B96B22BF3B6C100DE74AB /* Team3.swift */,
+				213B96AF2BF3B6C100DE74AB /* Team3+Schema.swift */,
+				213B96CF2BF3E64C00DE74AB /* GraphQLTeamMember3Tests.swift */,
+			);
+			path = Gen2_3;
+			sourceTree = "<group>";
+		};
+		213B96962BF3B62C00DE74AB /* Gen2_1 */ = {
+			isa = PBXGroup;
+			children = (
+				213B96A32BF3B67500DE74AB /* Location1.swift */,
+				213B96A72BF3B67500DE74AB /* Location1+Schema.swift */,
+				213B96A52BF3B67500DE74AB /* Post1.swift */,
+				213B96A82BF3B67500DE74AB /* Post1+Schema.swift */,
+				213B96A42BF3B67500DE74AB /* User1.swift */,
+				213B96A62BF3B67500DE74AB /* User1+Schema.swift */,
+				213B96CB2BF3BA2300DE74AB /* GraphQLLocationPostUser1Tests.swift */,
+			);
+			path = Gen2_1;
+			sourceTree = "<group>";
+		};
+		213B96972BF3B63600DE74AB /* Gen2_4 */ = {
+			isa = PBXGroup;
+			children = (
+				213B96FC2BF4531100DE74AB /* Gen2_41 */,
+				213B96B82BF3B6D400DE74AB /* Cart4.swift */,
+				213B96B92BF3B6D400DE74AB /* Cart4+Schema.swift */,
+				213B96B72BF3B6D400DE74AB /* Customer4.swift */,
+				213B96BA2BF3B6D400DE74AB /* Customer4+Schema.swift */,
+				213B96D12BF3EFD000DE74AB /* GraphQLCartCustomer4Tests.swift */,
+			);
+			path = Gen2_4;
+			sourceTree = "<group>";
+		};
+		213B96982BF3B63E00DE74AB /* Gen2_5 */ = {
+			isa = PBXGroup;
+			children = (
+				213B96D32BF4480900DE74AB /* Todo5.swift */,
+				213B96D42BF4480900DE74AB /* Todo5+Schema.swift */,
+				213B96E12BF4486900DE74AB /* GraphQLTodo5Tests.swift */,
+			);
+			path = Gen2_5;
+			sourceTree = "<group>";
+		};
+		213B96D72BF4480E00DE74AB /* Gen2_6 */ = {
+			isa = PBXGroup;
+			children = (
+				213B96D92BF4481F00DE74AB /* Todo6.swift */,
+				213B96D82BF4481F00DE74AB /* Todo6+Schema.swift */,
+				213B96E32BF4492400DE74AB /* GraphQLTodo6Tests.swift */,
+			);
+			path = Gen2_6;
+			sourceTree = "<group>";
+		};
+		213B96DC2BF4482D00DE74AB /* Gen2_7 */ = {
+			isa = PBXGroup;
+			children = (
+				213B96DD2BF4484700DE74AB /* StoreBranch7.swift */,
+				213B96DE2BF4484700DE74AB /* StoreBranch7+Schema.swift */,
+				213B96E52BF4493300DE74AB /* GraphQLStoreBranch7Tests.swift */,
+			);
+			path = Gen2_7;
+			sourceTree = "<group>";
+		};
+		213B96E72BF44DCD00DE74AB /* Gen2_8 */ = {
+			isa = PBXGroup;
+			children = (
+				213B96F02BF4500200DE74AB /* Customer8.swift */,
+				213B96F12BF4500200DE74AB /* Customer8+Schema.swift */,
+				213B96E82BF44DE600DE74AB /* GraphQLCustomer8Tests.swift */,
+			);
+			path = Gen2_8;
+			sourceTree = "<group>";
+		};
+		213B96EA2BF44F2800DE74AB /* Gen2_9 */ = {
+			isa = PBXGroup;
+			children = (
+				213B96F42BF4500D00DE74AB /* Customer9.swift */,
+				213B96F52BF4500D00DE74AB /* Customer9+Schema.swift */,
+				213B96EC2BF44F4D00DE74AB /* GraphQLCustomer9Tests.swift */,
+			);
+			path = Gen2_9;
+			sourceTree = "<group>";
+		};
+		213B96EB2BF44F3400DE74AB /* Gen2_10 */ = {
+			isa = PBXGroup;
+			children = (
+				213B96F82BF4501B00DE74AB /* Customer10.swift */,
+				213B96F92BF4501B00DE74AB /* Customer10+Schema.swift */,
+				213B96EE2BF44F6D00DE74AB /* GraphQLCustomer10Tests.swift */,
+			);
+			path = Gen2_10;
+			sourceTree = "<group>";
+		};
+		213B96FC2BF4531100DE74AB /* Gen2_41 */ = {
+			isa = PBXGroup;
+			children = (
+				213B970C2BF4F1E800DE74AB /* Person41.swift */,
+				213B970D2BF4F1E800DE74AB /* Person41+Schema.swift */,
+				213B970E2BF4F1E800DE74AB /* Post41.swift */,
+				213B970B2BF4F1E800DE74AB /* Post41+Schema.swift */,
+				213B96FD2BF4533500DE74AB /* GraphQLPostPerson41Tests.swift */,
+			);
+			path = Gen2_41;
+			sourceTree = "<group>";
+		};
+		213B97132BF5444A00DE74AB /* Gen2_11 */ = {
+			isa = PBXGroup;
+			children = (
+				213B971C2BF544D500DE74AB /* Post11.swift */,
+				213B971D2BF544D500DE74AB /* Post11+Schema.swift */,
+				213B97402BF54B7100DE74AB /* GraphQLPost11Tests.swift */,
+			);
+			path = Gen2_11;
+			sourceTree = "<group>";
+		};
+		213B97142BF5445100DE74AB /* Gen2_12 */ = {
+			isa = PBXGroup;
+			children = (
+				213B97212BF544E800DE74AB /* Todo12.swift */,
+				213B97202BF544E800DE74AB /* Todo12+Schema.swift */,
+				213B97422BF54B7B00DE74AB /* GraphQLTodo12Tests.swift */,
+			);
+			path = Gen2_12;
+			sourceTree = "<group>";
+		};
+		213B97152BF5445600DE74AB /* Gen2_13 */ = {
+			isa = PBXGroup;
+			children = (
+				213B97252BF544F700DE74AB /* Todo13.swift */,
+				213B97242BF544F700DE74AB /* Todo13+Schema.swift */,
+				213B97442BF54B8500DE74AB /* GraphQLTodo13Tests.swift */,
+			);
+			path = Gen2_13;
+			sourceTree = "<group>";
+		};
+		213B97162BF5446300DE74AB /* Gen2_14 */ = {
+			isa = PBXGroup;
+			children = (
+				213B97292BF5450D00DE74AB /* Todo14.swift */,
+				213B97282BF5450D00DE74AB /* Todo14+Schema.swift */,
+				213B97462BF54B9100DE74AB /* GraphQLTodo14Tests.swift */,
+			);
+			path = Gen2_14;
+			sourceTree = "<group>";
+		};
+		213B97172BF5446A00DE74AB /* Gen2_15 */ = {
+			isa = PBXGroup;
+			children = (
+				213B972D2BF5451800DE74AB /* Todo15.swift */,
+				213B972C2BF5451800DE74AB /* Todo15+Schema.swift */,
+				213B97482BF54B9D00DE74AB /* GraphQLTodo15Tests.swift */,
+			);
+			path = Gen2_15;
+			sourceTree = "<group>";
+		};
+		213B97182BF5447A00DE74AB /* Gen2_16 */ = {
+			isa = PBXGroup;
+			children = (
+				213B97302BF5452300DE74AB /* Todo16.swift */,
+				213B97312BF5452300DE74AB /* Todo16+Schema.swift */,
+				213B974A2BF54BA700DE74AB /* GraphQLTodo16Tests.swift */,
+			);
+			path = Gen2_16;
+			sourceTree = "<group>";
+		};
+		213B97192BF5448000DE74AB /* Gen2_17 */ = {
+			isa = PBXGroup;
+			children = (
+				213B97342BF5453300DE74AB /* Todo17.swift */,
+				213B97352BF5453300DE74AB /* Todo17+Schema.swift */,
+				213B974C2BF54BB300DE74AB /* GraphQLTodo17Tests.swift */,
+			);
+			path = Gen2_17;
+			sourceTree = "<group>";
+		};
+		213B971A2BF5448700DE74AB /* Gen2_18 */ = {
+			isa = PBXGroup;
+			children = (
+				213B97382BF5455000DE74AB /* Salary18.swift */,
+				213B97392BF5455000DE74AB /* Salary18+Schema.swift */,
+				213B974E2BF54BBC00DE74AB /* GraphQLSalary18Tests.swift */,
+			);
+			path = Gen2_18;
+			sourceTree = "<group>";
+		};
 		213DBC7628A6C47000B30280 /* AWSAPIPluginGraphQLLambdaAuthTests */ = {
 			isa = PBXGroup;
 			children = (
@@ -720,22 +1343,82 @@
 			path = Base;
 			sourceTree = "<group>";
 		};
+		2163D60D2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLTests */ = {
+			isa = PBXGroup;
+			children = (
+				2163D60E2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLBaseTest.swift */,
+				213B96962BF3B62C00DE74AB /* Gen2_1 */,
+				213B96942BF3B5EA00DE74AB /* Gen2_2 */,
+				213B96952BF3B62200DE74AB /* Gen2_3 */,
+				213B96972BF3B63600DE74AB /* Gen2_4 */,
+				213B96982BF3B63E00DE74AB /* Gen2_5 */,
+				213B96D72BF4480E00DE74AB /* Gen2_6 */,
+				213B96DC2BF4482D00DE74AB /* Gen2_7 */,
+				213B96E72BF44DCD00DE74AB /* Gen2_8 */,
+				213B96EA2BF44F2800DE74AB /* Gen2_9 */,
+				213B96EB2BF44F3400DE74AB /* Gen2_10 */,
+				213B97132BF5444A00DE74AB /* Gen2_11 */,
+				213B97142BF5445100DE74AB /* Gen2_12 */,
+				213B97152BF5445600DE74AB /* Gen2_13 */,
+				213B97162BF5446300DE74AB /* Gen2_14 */,
+				213B97172BF5446A00DE74AB /* Gen2_15 */,
+				213B97182BF5447A00DE74AB /* Gen2_16 */,
+				213B97192BF5448000DE74AB /* Gen2_17 */,
+				213B971A2BF5448700DE74AB /* Gen2_18 */,
+				2163D6182BE9740B009689B1 /* LL1 */,
+				2163D6192BE97476009689B1 /* LL3 */,
+				2163D6152BE96D12009689B1 /* README.md */,
+				2163D6162BE96E3D009689B1 /* TestConfigHelper.swift */,
+				21FA745B2BF6713900F2C9AA /* AuthSignInHelper.swift */,
+			);
+			path = AWSAPIPluginGen2GraphQLTests;
+			sourceTree = "<group>";
+		};
+		2163D6182BE9740B009689B1 /* LL1 */ = {
+			isa = PBXGroup;
+			children = (
+				2163D6212BE974D8009689B1 /* Comment4V2.swift */,
+				2163D61E2BE974D7009689B1 /* Comment4V2+Schema.swift */,
+				2163D6202BE974D8009689B1 /* Post4V2.swift */,
+				2163D61F2BE974D7009689B1 /* Post4V2+Schema.swift */,
+				2163D61A2BE97494009689B1 /* GraphQLLazyLoadPostComment4V2Tests.swift */,
+			);
+			path = LL1;
+			sourceTree = "<group>";
+		};
+		2163D6192BE97476009689B1 /* LL3 */ = {
+			isa = PBXGroup;
+			children = (
+				2163D6272BE974E6009689B1 /* CommentWithCompositeKey.swift */,
+				2163D6282BE974E6009689B1 /* CommentWithCompositeKey+Schema.swift */,
+				2163D6262BE974E6009689B1 /* PostWithCompositeKey.swift */,
+				2163D6292BE974E6009689B1 /* PostWithCompositeKey+Schema.swift */,
+				2163D61C2BE974B0009689B1 /* GraphQLLazyLoadPostCommentWithCompositeKeyTests.swift */,
+			);
+			path = LL3;
+			sourceTree = "<group>";
+		};
 		21698A7C28899805004BD994 /* AWSAPIPluginFunctionalTests */ = {
 			isa = PBXGroup;
 			children = (
+				21E581E32A6835910027D13A /* API.swift */,
 				212626CA289ABC79003788E3 /* Base */,
+				606C8B782B895E5A00716094 /* AppSyncRealTimeClientTests.swift */,
 				21698AA82889996A004BD994 /* GraphQLConnectionScenario1Tests.swift */,
+				21E581E12A6707900027D13A /* GraphQLConnectionScenario1APISwiftTests.swift */,
 				21698AB62889996A004BD994 /* GraphQLConnectionScenario2Tests.swift */,
 				21698AAA2889996A004BD994 /* GraphQLConnectionScenario3Tests.swift */,
 				21698AB02889996A004BD994 /* GraphQLConnectionScenario3Tests+Helpers.swift */,
 				21698AAD2889996A004BD994 /* GraphQLConnectionScenario3Tests+List.swift */,
 				21698AB22889996A004BD994 /* GraphQLConnectionScenario3Tests+Subscribe.swift */,
+				21E581E52A698C4D0027D13A /* GraphQLConnectionScenario3APISwiftTests+Subscribe.swift */,
 				21698AB32889996A004BD994 /* GraphQLConnectionScenario4Tests.swift */,
 				21698AB52889996A004BD994 /* GraphQLConnectionScenario5Tests.swift */,
 				21698AAE2889996A004BD994 /* GraphQLConnectionScenario6Tests.swift */,
 				21698AB42889996A004BD994 /* GraphQLModelBasedTests.swift */,
 				21698AAC2889996A004BD994 /* GraphQLModelBasedTests+List.swift */,
 				21698AAB2889996A004BD994 /* GraphQLScalarTests.swift */,
+				21809B802A69D09B00F70E38 /* GraphQLScalarAPISwiftTests.swift */,
 				21698AAF2889996A004BD994 /* GraphQLTestBase.swift */,
 				212626CB289ABC89003788E3 /* Models */,
 				21698AA92889996A004BD994 /* README.md */,
@@ -986,6 +1669,7 @@
 				395906C128AC63A9004B96B1 /* AWSAPIPluginRESTUserPoolTests */,
 				97914BC429558714002000EA /* GraphQLAPIStressTests */,
 				21EA887428F9BC600000BA75 /* AWSAPIPluginLazyLoadTests */,
+				2163D60D2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLTests */,
 				21E73E6C28898D7900D7DB7E /* Products */,
 				21698BD728899EBB004BD994 /* Frameworks */,
 			);
@@ -1004,6 +1688,14 @@
 				395906C028AC63A9004B96B1 /* AWSAPIPluginRESTUserPoolTests.xctest */,
 				97914C182955872A002000EA /* GraphQLAPIStressTests.xctest */,
 				21EA887328F9BC600000BA75 /* AWSAPIPluginLazyLoadTests.xctest */,
+				681B35292A4395730074F369 /* APIWatchApp.app */,
+				681B35892A43962D0074F369 /* AWSAPIPluginFunctionalTestsWatch.xctest */,
+				681B35A12A4396CF0074F369 /* AWSAPIPluginGraphQLLambdaAuthTestsWatch.xctest */,
+				681B35C52A43970A0074F369 /* AWSAPIPluginRESTIAMTestsWatch.xctest */,
+				2163D60C2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLTests.xctest */,
+				976836D92E7BBED3009CE583 /* AWSAPIPluginRESTUserPoolTestsWatch.xctest */,
+				976836EE2E7BC015009CE583 /* AWSAPIPluginGraphQLIAMTestsWatch.xctest */,
+				9768378A2E7BC117009CE583 /* AWSAPIPluginGraphQLAuthDirectiveTestsWatch.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -1011,6 +1703,7 @@
 		21E73E6D28898D7900D7DB7E /* APIHostApp */ = {
 			isa = PBXGroup;
 			children = (
+				907EA75F2A4B6C84005E3AA8 /* APIHostApp.entitlements */,
 				681DFE6E28E7451D0000C36A /* AsyncTesting */,
 				213DBB6028A40DAE00B30280 /* Info.plist */,
 				21698C072889B173004BD994 /* TestCommonConstants.swift */,
@@ -1143,10 +1836,12 @@
 		39E0F13E289DD57D00939D9F /* AWSAPIPluginGraphQLIAMTests */ = {
 			isa = PBXGroup;
 			children = (
+				21809B782A69BA6A00F70E38 /* API.swift */,
 				39E0F149289DD7E000939D9F /* Base */,
 				21698BB028899B61004BD994 /* README.md */,
 				21698BB228899B61004BD994 /* Todo.swift */,
 				21698BAF28899B61004BD994 /* GraphQLWithIAMIntegrationTests.swift */,
+				21809B7A2A69BC0800F70E38 /* GraphQLWithIAMIntegrationAPISwiftTests.swift */,
 			);
 			path = AWSAPIPluginGraphQLIAMTests;
 			sourceTree = "<group>";
@@ -1162,8 +1857,10 @@
 		39E0F2A228A43FB100939D9F /* AWSAPIPluginGraphQLUserPoolTests */ = {
 			isa = PBXGroup;
 			children = (
+				21809B7C2A69CF6D00F70E38 /* API.swift */,
 				39E0F2AB28A4418D00939D9F /* Base */,
 				21698BBD28899B6D004BD994 /* GraphQLWithUserPoolIntegrationTests.swift */,
+				21809B7E2A69CF8800F70E38 /* GraphQLWithUserPoolIntegrationAPISwiftTests.swift */,
 				21698BBE28899B6D004BD994 /* README.md */,
 				39E0F2AE28A4425C00939D9F /* Todo.swift */,
 			);
@@ -1241,6 +1938,25 @@
 			productReference = 213DBC7528A6C47000B30280 /* AWSAPIPluginGraphQLLambdaAuthTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		2163D60B2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2163D6122BE96C90009689B1 /* Build configuration list for PBXNativeTarget "AWSAPIPluginGen2GraphQLTests" */;
+			buildPhases = (
+				2163D6082BE96C90009689B1 /* Sources */,
+				2163D6092BE96C90009689B1 /* Frameworks */,
+				2163D60A2BE96C90009689B1 /* Resources */,
+				2163D62E2BE974F3009689B1 /* Copy Configuration Files */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				2163D6112BE96C90009689B1 /* PBXTargetDependency */,
+			);
+			name = AWSAPIPluginGen2GraphQLTests;
+			productName = AWSAPIPluginGen2GraphQLTests;
+			productReference = 2163D60C2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		21698A7A28899804004BD994 /* AWSAPIPluginFunctionalTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 21698A8328899805004BD994 /* Build configuration list for PBXNativeTarget "AWSAPIPluginFunctionalTests" */;
@@ -1286,6 +2002,7 @@
 				21E73E6728898D7800D7DB7E /* Sources */,
 				21E73E6828898D7800D7DB7E /* Frameworks */,
 				21E73E6928898D7800D7DB7E /* Resources */,
+				212371362BBB0279003B1B44 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -1397,6 +2114,148 @@
 			productReference = 39E0F2A128A43FB100939D9F /* AWSAPIPluginGraphQLUserPoolTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		681B35282A4395730074F369 /* APIWatchApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 681B353C2A4395760074F369 /* Build configuration list for PBXNativeTarget "APIWatchApp" */;
+			buildPhases = (
+				681B35252A4395730074F369 /* Sources */,
+				681B35262A4395730074F369 /* Frameworks */,
+				681B35272A4395730074F369 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = APIWatchApp;
+			packageProductDependencies = (
+				681B35A42A4396F00074F369 /* Amplify */,
+				681B35A62A4396F00074F369 /* AWSAPIPlugin */,
+				681B35A82A4396F00074F369 /* AWSCognitoAuthPlugin */,
+			);
+			productName = "APIWatchApp Watch App";
+			productReference = 681B35292A4395730074F369 /* APIWatchApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		681B353E2A43962D0074F369 /* AWSAPIPluginFunctionalTestsWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 681B35862A43962D0074F369 /* Build configuration list for PBXNativeTarget "AWSAPIPluginFunctionalTestsWatch" */;
+			buildPhases = (
+				681B35412A43962D0074F369 /* Sources */,
+				681B35832A43962D0074F369 /* Frameworks */,
+				681B35842A43962D0074F369 /* Resources */,
+				681B35852A43962D0074F369 /* Copy Configuration folder */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				681B35902A43969C0074F369 /* PBXTargetDependency */,
+			);
+			name = AWSAPIPluginFunctionalTestsWatch;
+			packageProductDependencies = (
+			);
+			productName = AWSAPIPluginFunctionalTests;
+			productReference = 681B35892A43962D0074F369 /* AWSAPIPluginFunctionalTestsWatch.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		681B35912A4396CF0074F369 /* AWSAPIPluginGraphQLLambdaAuthTestsWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 681B359E2A4396CF0074F369 /* Build configuration list for PBXNativeTarget "AWSAPIPluginGraphQLLambdaAuthTestsWatch" */;
+			buildPhases = (
+				681B35942A4396CF0074F369 /* Sources */,
+				681B359B2A4396CF0074F369 /* Frameworks */,
+				681B359C2A4396CF0074F369 /* Resources */,
+				681B359D2A4396CF0074F369 /* Copy Configuration Files */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				681B35A32A4396DB0074F369 /* PBXTargetDependency */,
+			);
+			name = AWSAPIPluginGraphQLLambdaAuthTestsWatch;
+			packageProductDependencies = (
+			);
+			productName = AWSAPIPluginGraphQLLambdaAuthTests;
+			productReference = 681B35A12A4396CF0074F369 /* AWSAPIPluginGraphQLLambdaAuthTestsWatch.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		681B35B62A43970A0074F369 /* AWSAPIPluginRESTIAMTestsWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 681B35C22A43970A0074F369 /* Build configuration list for PBXNativeTarget "AWSAPIPluginRESTIAMTestsWatch" */;
+			buildPhases = (
+				681B35B92A43970A0074F369 /* Sources */,
+				681B35BF2A43970A0074F369 /* Frameworks */,
+				681B35C02A43970A0074F369 /* Resources */,
+				681B35C12A43970A0074F369 /* Copy Configuration Files */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				681B35C72A4397120074F369 /* PBXTargetDependency */,
+			);
+			name = AWSAPIPluginRESTIAMTestsWatch;
+			packageProductDependencies = (
+			);
+			productName = AWSAPIPluginRESTIAMTests;
+			productReference = 681B35C52A43970A0074F369 /* AWSAPIPluginRESTIAMTestsWatch.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		976836CA2E7BBED3009CE583 /* AWSAPIPluginRESTUserPoolTestsWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 976836D62E7BBED3009CE583 /* Build configuration list for PBXNativeTarget "AWSAPIPluginRESTUserPoolTestsWatch" */;
+			buildPhases = (
+				976836CD2E7BBED3009CE583 /* Sources */,
+				976836D32E7BBED3009CE583 /* Frameworks */,
+				976836D42E7BBED3009CE583 /* Resources */,
+				976836D52E7BBED3009CE583 /* Copy Configuration Files */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				976836DB2E7BBEFD009CE583 /* PBXTargetDependency */,
+			);
+			name = AWSAPIPluginRESTUserPoolTestsWatch;
+			productName = AWSAPIPluginRESTUserPoolTests;
+			productReference = 976836D92E7BBED3009CE583 /* AWSAPIPluginRESTUserPoolTestsWatch.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		976836DC2E7BC015009CE583 /* AWSAPIPluginGraphQLIAMTestsWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 976836EB2E7BC015009CE583 /* Build configuration list for PBXNativeTarget "AWSAPIPluginGraphQLIAMTestsWatch" */;
+			buildPhases = (
+				976836DF2E7BC015009CE583 /* Sources */,
+				976836E82E7BC015009CE583 /* Frameworks */,
+				976836E92E7BC015009CE583 /* Resources */,
+				976836EA2E7BC015009CE583 /* Copy Configuration Files */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				976836F02E7BC02E009CE583 /* PBXTargetDependency */,
+			);
+			name = AWSAPIPluginGraphQLIAMTestsWatch;
+			productName = AWSAPIPluginGraphQLIAMTest;
+			productReference = 976836EE2E7BC015009CE583 /* AWSAPIPluginGraphQLIAMTestsWatch.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		976837792E7BC117009CE583 /* AWSAPIPluginGraphQLAuthDirectiveTestsWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 976837872E7BC117009CE583 /* Build configuration list for PBXNativeTarget "AWSAPIPluginGraphQLAuthDirectiveTestsWatch" */;
+			buildPhases = (
+				9768377C2E7BC117009CE583 /* Sources */,
+				976837842E7BC117009CE583 /* Frameworks */,
+				976837852E7BC117009CE583 /* Resources */,
+				976837862E7BC117009CE583 /* Copy Configuration Files */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				9768378C2E7BC13D009CE583 /* PBXTargetDependency */,
+			);
+			name = AWSAPIPluginGraphQLAuthDirectiveTestsWatch;
+			productName = AWSAPIPluginIntegrationTests;
+			productReference = 9768378A2E7BC117009CE583 /* AWSAPIPluginGraphQLAuthDirectiveTestsWatch.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		97914BCC2955872A002000EA /* GraphQLAPIStressTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 97914C152955872A002000EA /* Build configuration list for PBXNativeTarget "GraphQLAPIStressTests" */;
@@ -1423,11 +2282,15 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 1400;
+				LastSwiftUpdateCheck = 1520;
 				LastUpgradeCheck = 1340;
 				TargetAttributes = {
 					213DBC7428A6C47000B30280 = {
 						CreatedOnToolsVersion = 14.0;
+						TestTargetID = 21E73E6A28898D7800D7DB7E;
+					};
+					2163D60B2BE96C90009689B1 = {
+						CreatedOnToolsVersion = 15.2;
 						TestTargetID = 21E73E6A28898D7800D7DB7E;
 					};
 					21698A7A28899804004BD994 = {
@@ -1463,6 +2326,27 @@
 						CreatedOnToolsVersion = 13.4.1;
 						TestTargetID = 21E73E6A28898D7800D7DB7E;
 					};
+					681B35282A4395730074F369 = {
+						CreatedOnToolsVersion = 14.3;
+					};
+					681B353E2A43962D0074F369 = {
+						TestTargetID = 681B35282A4395730074F369;
+					};
+					681B35912A4396CF0074F369 = {
+						TestTargetID = 681B35282A4395730074F369;
+					};
+					681B35B62A43970A0074F369 = {
+						TestTargetID = 681B35282A4395730074F369;
+					};
+					976836CA2E7BBED3009CE583 = {
+						TestTargetID = 681B35282A4395730074F369;
+					};
+					976836DC2E7BC015009CE583 = {
+						TestTargetID = 681B35282A4395730074F369;
+					};
+					976837792E7BC117009CE583 = {
+						TestTargetID = 681B35282A4395730074F369;
+					};
 				};
 			};
 			buildConfigurationList = 21E73E6628898D7800D7DB7E /* Build configuration list for PBXProject "APIHostApp" */;
@@ -1491,12 +2375,27 @@
 				395906BF28AC63A9004B96B1 /* AWSAPIPluginRESTUserPoolTests */,
 				97914BCC2955872A002000EA /* GraphQLAPIStressTests */,
 				21EA887228F9BC600000BA75 /* AWSAPIPluginLazyLoadTests */,
+				681B35282A4395730074F369 /* APIWatchApp */,
+				681B353E2A43962D0074F369 /* AWSAPIPluginFunctionalTestsWatch */,
+				681B35912A4396CF0074F369 /* AWSAPIPluginGraphQLLambdaAuthTestsWatch */,
+				681B35B62A43970A0074F369 /* AWSAPIPluginRESTIAMTestsWatch */,
+				2163D60B2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLTests */,
+				976836CA2E7BBED3009CE583 /* AWSAPIPluginRESTUserPoolTestsWatch */,
+				976836DC2E7BC015009CE583 /* AWSAPIPluginGraphQLIAMTestsWatch */,
+				976837792E7BC117009CE583 /* AWSAPIPluginGraphQLAuthDirectiveTestsWatch */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		213DBC7328A6C47000B30280 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2163D60A2BE96C90009689B1 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -1561,6 +2460,55 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		681B35272A4395730074F369 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B35842A43962D0074F369 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B359C2A4396CF0074F369 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B35C02A43970A0074F369 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		976836D42E7BBED3009CE583 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		976836E92E7BC015009CE583 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		976837852E7BC117009CE583 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		97914C132955872A002000EA /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1574,6 +2522,26 @@
 /* Begin PBXShellScriptBuildPhase section */
 		213DBC7E28A6C49F00B30280 /* Copy Configuration Files */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Configuration Files";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "TEMP_FILE=$HOME/.aws-amplify/amplify-ios/testconfiguration/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n\nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n \ncp -r $TEMP_FILE $DEST_PATH\n";
+		};
+		2163D62E2BE974F3009689B1 /* Copy Configuration Files */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -1592,6 +2560,7 @@
 		};
 		21698CC12889D5FE004BD994 /* Copy Configuration folder */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -1610,6 +2579,7 @@
 		};
 		21EA887C28F9BC720000BA75 /* Copy Configuration Files */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -1628,6 +2598,7 @@
 		};
 		395906B528AC4A22004B96B1 /* Copy Configuration Files */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -1646,6 +2617,7 @@
 		};
 		395906C928AC63DA004B96B1 /* Copy Configuration Files */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -1664,6 +2636,7 @@
 		};
 		39E0F148289DD78400939D9F /* Copy Configuration Files */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -1682,6 +2655,121 @@
 		};
 		39E0F2B028A4479B00939D9F /* Copy Configuration Files */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Configuration Files";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "TEMP_FILE=$HOME/.aws-amplify/amplify-ios/testconfiguration/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n\nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n \ncp -r $TEMP_FILE $DEST_PATH\n";
+		};
+		681B35852A43962D0074F369 /* Copy Configuration folder */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Configuration folder";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "TEMP_FILE=$HOME/.aws-amplify/amplify-ios/testconfiguration/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n\nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n \ncp -r $TEMP_FILE $DEST_PATH\n";
+		};
+		681B359D2A4396CF0074F369 /* Copy Configuration Files */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Configuration Files";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "TEMP_FILE=$HOME/.aws-amplify/amplify-ios/testconfiguration/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n\nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n \ncp -r $TEMP_FILE $DEST_PATH\n";
+		};
+		681B35C12A43970A0074F369 /* Copy Configuration Files */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Configuration Files";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "TEMP_FILE=$HOME/.aws-amplify/amplify-ios/testconfiguration/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n\nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n \ncp -r $TEMP_FILE $DEST_PATH\n";
+		};
+		976836D52E7BBED3009CE583 /* Copy Configuration Files */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Configuration Files";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "TEMP_FILE=$HOME/.aws-amplify/amplify-ios/testconfiguration/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n\nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n \ncp -r $TEMP_FILE $DEST_PATH\n";
+		};
+		976836EA2E7BC015009CE583 /* Copy Configuration Files */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Configuration Files";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "TEMP_FILE=$HOME/.aws-amplify/amplify-ios/testconfiguration/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n\nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n \ncp -r $TEMP_FILE $DEST_PATH\n";
+		};
+		976837862E7BC117009CE583 /* Copy Configuration Files */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -1700,6 +2788,7 @@
 		};
 		97914C142955872A002000EA /* Copy Configuration folder */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -1718,6 +2807,7 @@
 		};
 		97D494692981A6E000397C75 /* Copy Configuration Files */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -1750,12 +2840,103 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		2163D6082BE96C90009689B1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				213B97472BF54B9100DE74AB /* GraphQLTodo14Tests.swift in Sources */,
+				213B96AE2BF3B67500DE74AB /* Post1+Schema.swift in Sources */,
+				213B970F2BF4F1E800DE74AB /* Post41+Schema.swift in Sources */,
+				213B96D52BF4480900DE74AB /* Todo5.swift in Sources */,
+				213B96F72BF4500D00DE74AB /* Customer9+Schema.swift in Sources */,
+				213B969F2BF3B65800DE74AB /* Video2.swift in Sources */,
+				213B96CE2BF3E3D000DE74AB /* GraphQLPostVideoPrivacySetting2Tests.swift in Sources */,
+				213B974F2BF54BBC00DE74AB /* GraphQLSalary18Tests.swift in Sources */,
+				21FA745C2BF6713900F2C9AA /* AuthSignInHelper.swift in Sources */,
+				213B96F22BF4500200DE74AB /* Customer8.swift in Sources */,
+				2163D61B2BE97494009689B1 /* GraphQLLazyLoadPostComment4V2Tests.swift in Sources */,
+				213B97452BF54B8500DE74AB /* GraphQLTodo13Tests.swift in Sources */,
+				213B96E92BF44DE600DE74AB /* GraphQLCustomer8Tests.swift in Sources */,
+				213B96D02BF3E64C00DE74AB /* GraphQLTeamMember3Tests.swift in Sources */,
+				213B97232BF544E800DE74AB /* Todo12.swift in Sources */,
+				213B97112BF4F1E800DE74AB /* Person41+Schema.swift in Sources */,
+				213B96B32BF3B6C100DE74AB /* Team3+Schema.swift in Sources */,
+				213B96F62BF4500D00DE74AB /* Customer9.swift in Sources */,
+				213B96DF2BF4484700DE74AB /* StoreBranch7.swift in Sources */,
+				213B97122BF4F1E800DE74AB /* Post41.swift in Sources */,
+				213B973A2BF5455000DE74AB /* Salary18.swift in Sources */,
+				213B972B2BF5450D00DE74AB /* Todo14.swift in Sources */,
+				213B97102BF4F1E800DE74AB /* Person41.swift in Sources */,
+				213B96D62BF4480900DE74AB /* Todo5+Schema.swift in Sources */,
+				213B97492BF54B9D00DE74AB /* GraphQLTodo15Tests.swift in Sources */,
+				213B974D2BF54BB300DE74AB /* GraphQLTodo17Tests.swift in Sources */,
+				213B972F2BF5451800DE74AB /* Todo15.swift in Sources */,
+				2163D60F2BE96C90009689B1 /* AWSAPIPluginGen2GraphQLBaseTest.swift in Sources */,
+				2163D62D2BE974E6009689B1 /* PostWithCompositeKey+Schema.swift in Sources */,
+				213B971E2BF544D500DE74AB /* Post11.swift in Sources */,
+				213B96FB2BF4501B00DE74AB /* Customer10+Schema.swift in Sources */,
+				213B96A92BF3B67500DE74AB /* Location1.swift in Sources */,
+				213B96BC2BF3B6D400DE74AB /* Cart4.swift in Sources */,
+				2163D6252BE974D8009689B1 /* Comment4V2.swift in Sources */,
+				213B96BD2BF3B6D400DE74AB /* Cart4+Schema.swift in Sources */,
+				2163D6242BE974D8009689B1 /* Post4V2.swift in Sources */,
+				213B96AD2BF3B67500DE74AB /* Location1+Schema.swift in Sources */,
+				213B973B2BF5455000DE74AB /* Salary18+Schema.swift in Sources */,
+				213B96BE2BF3B6D400DE74AB /* Customer4+Schema.swift in Sources */,
+				213B972A2BF5450D00DE74AB /* Todo14+Schema.swift in Sources */,
+				213B97372BF5453300DE74AB /* Todo17+Schema.swift in Sources */,
+				213B96ED2BF44F4D00DE74AB /* GraphQLCustomer9Tests.swift in Sources */,
+				2163D6172BE96E3D009689B1 /* TestConfigHelper.swift in Sources */,
+				213B96B42BF3B6C100DE74AB /* Member3.swift in Sources */,
+				213B97262BF544F700DE74AB /* Todo13+Schema.swift in Sources */,
+				213B97272BF544F700DE74AB /* Todo13.swift in Sources */,
+				213B97322BF5452300DE74AB /* Todo16.swift in Sources */,
+				2163D62A2BE974E6009689B1 /* PostWithCompositeKey.swift in Sources */,
+				213B96E62BF4493300DE74AB /* GraphQLStoreBranch7Tests.swift in Sources */,
+				213B969E2BF3B65800DE74AB /* Post2+Schema.swift in Sources */,
+				2163D61D2BE974B0009689B1 /* GraphQLLazyLoadPostCommentWithCompositeKeyTests.swift in Sources */,
+				213B96F32BF4500200DE74AB /* Customer8+Schema.swift in Sources */,
+				213B96DB2BF4481F00DE74AB /* Todo6.swift in Sources */,
+				213B96E42BF4492400DE74AB /* GraphQLTodo6Tests.swift in Sources */,
+				2163D62C2BE974E6009689B1 /* CommentWithCompositeKey+Schema.swift in Sources */,
+				213B96BB2BF3B6D400DE74AB /* Customer4.swift in Sources */,
+				213B96FE2BF4533500DE74AB /* GraphQLPostPerson41Tests.swift in Sources */,
+				213B96CC2BF3BA2300DE74AB /* GraphQLLocationPostUser1Tests.swift in Sources */,
+				213B96E22BF4486900DE74AB /* GraphQLTodo5Tests.swift in Sources */,
+				213B96DA2BF4481F00DE74AB /* Todo6+Schema.swift in Sources */,
+				213B96D22BF3EFD000DE74AB /* GraphQLCartCustomer4Tests.swift in Sources */,
+				2163D62B2BE974E6009689B1 /* CommentWithCompositeKey.swift in Sources */,
+				213B96B62BF3B6C100DE74AB /* Team3.swift in Sources */,
+				213B96AB2BF3B67500DE74AB /* Post1.swift in Sources */,
+				213B96B52BF3B6C100DE74AB /* Member3+Schema.swift in Sources */,
+				213B97222BF544E800DE74AB /* Todo12+Schema.swift in Sources */,
+				213B97332BF5452300DE74AB /* Todo16+Schema.swift in Sources */,
+				213B974B2BF54BA700DE74AB /* GraphQLTodo16Tests.swift in Sources */,
+				213B96FA2BF4501B00DE74AB /* Customer10.swift in Sources */,
+				213B97362BF5453300DE74AB /* Todo17.swift in Sources */,
+				213B97412BF54B7100DE74AB /* GraphQLPost11Tests.swift in Sources */,
+				213B96E02BF4484700DE74AB /* StoreBranch7+Schema.swift in Sources */,
+				213B96AA2BF3B67500DE74AB /* User1.swift in Sources */,
+				2163D6222BE974D8009689B1 /* Comment4V2+Schema.swift in Sources */,
+				213B96A02BF3B65800DE74AB /* PrivacySetting2.swift in Sources */,
+				213B96A22BF3B65800DE74AB /* Video2+Schema.swift in Sources */,
+				213B96A12BF3B65800DE74AB /* Post2.swift in Sources */,
+				213B97432BF54B7B00DE74AB /* GraphQLTodo12Tests.swift in Sources */,
+				2163D6232BE974D8009689B1 /* Post4V2+Schema.swift in Sources */,
+				213B96AC2BF3B67500DE74AB /* User1+Schema.swift in Sources */,
+				213B972E2BF5451800DE74AB /* Todo15+Schema.swift in Sources */,
+				213B971F2BF544D500DE74AB /* Post11+Schema.swift in Sources */,
+				213B96EF2BF44F6D00DE74AB /* GraphQLCustomer10Tests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		21698A7728899804004BD994 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				2126274E289ABFEB003788E3 /* Team2+Schema.swift in Sources */,
 				21262736289ABFEB003788E3 /* EnumTestModel.swift in Sources */,
+				21809B812A69D09B00F70E38 /* GraphQLScalarAPISwiftTests.swift in Sources */,
 				2126274F289ABFEB003788E3 /* ScalarContainer.swift in Sources */,
 				21262748289ABFEB003788E3 /* Project2.swift in Sources */,
 				2126274D289ABFEB003788E3 /* EnumTestModel+Schema.swift in Sources */,
@@ -1765,6 +2946,7 @@
 				681DFE7228E7451E0000C36A /* AsyncTesting.swift in Sources */,
 				2126273B289ABFEB003788E3 /* ListIntContainer.swift in Sources */,
 				21262741289ABFEB003788E3 /* Team2.swift in Sources */,
+				21E581E62A698C4D0027D13A /* GraphQLConnectionScenario3APISwiftTests+Subscribe.swift in Sources */,
 				21698AA328899921004BD994 /* Todo.swift in Sources */,
 				21262753289ABFEB003788E3 /* ListStringContainer+Schema.swift in Sources */,
 				2126273F289ABFEB003788E3 /* Project2+Schema.swift in Sources */,
@@ -1777,6 +2959,7 @@
 				21698ABE2889996A004BD994 /* GraphQLTestBase.swift in Sources */,
 				21698AC22889996A004BD994 /* GraphQLConnectionScenario4Tests.swift in Sources */,
 				21262750289ABFEB003788E3 /* PostEditor5+Schema.swift in Sources */,
+				21E581E42A6835920027D13A /* API.swift in Sources */,
 				21262740289ABFEB003788E3 /* Nested.swift in Sources */,
 				21262759289ABFEB003788E3 /* Comment3.swift in Sources */,
 				2126274A289ABFEB003788E3 /* Comment6+Schema.swift in Sources */,
@@ -1788,6 +2971,7 @@
 				21262747289ABFEB003788E3 /* Nested+Schema.swift in Sources */,
 				21262739289ABFEB003788E3 /* Post3+Schema.swift in Sources */,
 				21698ABD2889996A004BD994 /* GraphQLConnectionScenario6Tests.swift in Sources */,
+				21E581E22A6707900027D13A /* GraphQLConnectionScenario1APISwiftTests.swift in Sources */,
 				21262746289ABFEB003788E3 /* Comment4.swift in Sources */,
 				21698AC32889996A004BD994 /* GraphQLModelBasedTests.swift in Sources */,
 				21262745289ABFEB003788E3 /* ListIntContainer+Schema.swift in Sources */,
@@ -1798,6 +2982,7 @@
 				2126273D289ABFEB003788E3 /* Blog6.swift in Sources */,
 				2126274B289ABFEB003788E3 /* Comment.swift in Sources */,
 				2126273E289ABFEB003788E3 /* Post6.swift in Sources */,
+				606C8B792B895E5A00716094 /* AppSyncRealTimeClientTests.swift in Sources */,
 				2126275F289ABFEB003788E3 /* Post3.swift in Sources */,
 				21262757289ABFEB003788E3 /* User5+Schema.swift in Sources */,
 				21262754289ABFEB003788E3 /* Blog6+Schema.swift in Sources */,
@@ -2012,6 +3197,8 @@
 				681DFE7528E7451E0000C36A /* AsyncExpectation.swift in Sources */,
 				39E0F146289DD60200939D9F /* GraphQLWithIAMIntegrationTests.swift in Sources */,
 				39E0F147289DD60C00939D9F /* Todo.swift in Sources */,
+				21809B792A69BA6A00F70E38 /* API.swift in Sources */,
+				21809B7B2A69BC0800F70E38 /* GraphQLWithIAMIntegrationAPISwiftTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2025,6 +3212,158 @@
 				681DFE9C28E747450000C36A /* AsyncExpectation.swift in Sources */,
 				39E0F2AF28A4425C00939D9F /* Todo.swift in Sources */,
 				39E0F2AD28A441B100939D9F /* TestConfigHelper.swift in Sources */,
+				21809B7F2A69CF8800F70E38 /* GraphQLWithUserPoolIntegrationAPISwiftTests.swift in Sources */,
+				21809B7D2A69CF6D00F70E38 /* API.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B35252A4395730074F369 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				681B358D2A43965E0074F369 /* APIHostAppApp.swift in Sources */,
+				681B358A2A43965A0074F369 /* TestCommonConstants.swift in Sources */,
+				681B358B2A43965E0074F369 /* TestExtensions.swift in Sources */,
+				681B358E2A4396720074F369 /* SubscriptionView.swift in Sources */,
+				681B358C2A43965E0074F369 /* ContentView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B35412A43962D0074F369 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				681B35422A43962D0074F369 /* Team2+Schema.swift in Sources */,
+				681B35432A43962D0074F369 /* EnumTestModel.swift in Sources */,
+				681B35442A43962D0074F369 /* ScalarContainer.swift in Sources */,
+				681B35452A43962D0074F369 /* Project2.swift in Sources */,
+				681B35462A43962D0074F369 /* EnumTestModel+Schema.swift in Sources */,
+				681B35472A43962D0074F369 /* ListStringContainer.swift in Sources */,
+				681B35482A43962D0074F369 /* GraphQLConnectionScenario3Tests+List.swift in Sources */,
+				681B35492A43962D0074F369 /* GraphQLConnectionScenario3Tests+Helpers.swift in Sources */,
+				681B354A2A43962D0074F369 /* AsyncTesting.swift in Sources */,
+				681B354B2A43962D0074F369 /* ListIntContainer.swift in Sources */,
+				681B354C2A43962D0074F369 /* Team2.swift in Sources */,
+				681B354D2A43962D0074F369 /* Todo.swift in Sources */,
+				681B354E2A43962D0074F369 /* ListStringContainer+Schema.swift in Sources */,
+				681B354F2A43962D0074F369 /* Project2+Schema.swift in Sources */,
+				681B35502A43962D0074F369 /* NestedTypeTestModel+Schema.swift in Sources */,
+				681B35512A43962D0074F369 /* NestedTypeTestModel.swift in Sources */,
+				681B35522A43962D0074F369 /* Post5+Schema.swift in Sources */,
+				681B35532A43962D0074F369 /* TestEnum.swift in Sources */,
+				681B35542A43962D0074F369 /* GraphQLConnectionScenario3Tests.swift in Sources */,
+				681B35552A43962D0074F369 /* XCTestCase+AsyncTesting.swift in Sources */,
+				681B35562A43962D0074F369 /* GraphQLTestBase.swift in Sources */,
+				681B35572A43962D0074F369 /* GraphQLConnectionScenario4Tests.swift in Sources */,
+				681B35582A43962D0074F369 /* PostEditor5+Schema.swift in Sources */,
+				681B35592A43962D0074F369 /* Nested.swift in Sources */,
+				681B355A2A43962D0074F369 /* Comment3.swift in Sources */,
+				681B355B2A43962D0074F369 /* Comment6+Schema.swift in Sources */,
+				681B355C2A43962D0074F369 /* TestConfigHelper.swift in Sources */,
+				681B355D2A43962D0074F369 /* Team1.swift in Sources */,
+				681B355E2A43962D0074F369 /* Comment+Schema.swift in Sources */,
+				681B355F2A43962D0074F369 /* GraphQLConnectionScenario2Tests.swift in Sources */,
+				681B35602A43962D0074F369 /* Post5.swift in Sources */,
+				681B35612A43962D0074F369 /* Nested+Schema.swift in Sources */,
+				681B35622A43962D0074F369 /* Post3+Schema.swift in Sources */,
+				681B35632A43962D0074F369 /* GraphQLConnectionScenario6Tests.swift in Sources */,
+				681B35642A43962D0074F369 /* Comment4.swift in Sources */,
+				681B35652A43962D0074F369 /* GraphQLModelBasedTests.swift in Sources */,
+				681B35662A43962D0074F369 /* ListIntContainer+Schema.swift in Sources */,
+				681B35672A43962D0074F369 /* AsyncExpectation.swift in Sources */,
+				681B35682A43962D0074F369 /* Post4+Schema.swift in Sources */,
+				681B35692A43962D0074F369 /* GraphQLConnectionScenario3Tests+Subscribe.swift in Sources */,
+				681B356A2A43962D0074F369 /* Post+Schema.swift in Sources */,
+				681B356B2A43962D0074F369 /* Blog6.swift in Sources */,
+				681B356C2A43962D0074F369 /* Comment.swift in Sources */,
+				681B356D2A43962D0074F369 /* Post6.swift in Sources */,
+				681B356E2A43962D0074F369 /* Post3.swift in Sources */,
+				681B356F2A43962D0074F369 /* User5+Schema.swift in Sources */,
+				681B35702A43962D0074F369 /* Blog6+Schema.swift in Sources */,
+				681B35712A43962D0074F369 /* Comment6.swift in Sources */,
+				681B35722A43962D0074F369 /* GraphQLScalarTests.swift in Sources */,
+				681B35732A43962D0074F369 /* Post4.swift in Sources */,
+				681B35742A43962D0074F369 /* ScalarContainer+Schema.swift in Sources */,
+				681B35752A43962D0074F369 /* Project1.swift in Sources */,
+				681B35762A43962D0074F369 /* Team1+Schema.swift in Sources */,
+				681B35772A43962D0074F369 /* AmplifyModels.swift in Sources */,
+				681B35782A43962D0074F369 /* User5.swift in Sources */,
+				681B35792A43962D0074F369 /* GraphQLConnectionScenario1Tests.swift in Sources */,
+				681B357A2A43962D0074F369 /* PostStatus.swift in Sources */,
+				681B357B2A43962D0074F369 /* Post.swift in Sources */,
+				681B357C2A43962D0074F369 /* Project1+Schema.swift in Sources */,
+				681B357D2A43962D0074F369 /* Comment3+Schema.swift in Sources */,
+				681B357E2A43962D0074F369 /* GraphQLModelBasedTests+List.swift in Sources */,
+				681B357F2A43962D0074F369 /* Comment4+Schema.swift in Sources */,
+				681B35802A43962D0074F369 /* Post6+Schema.swift in Sources */,
+				681B35812A43962D0074F369 /* PostEditor5.swift in Sources */,
+				681B35822A43962D0074F369 /* GraphQLConnectionScenario5Tests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B35942A4396CF0074F369 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				681B35952A4396CF0074F369 /* TestConfigHelper.swift in Sources */,
+				681B35962A4396CF0074F369 /* AsyncTesting.swift in Sources */,
+				681B35972A4396CF0074F369 /* XCTestCase+AsyncTesting.swift in Sources */,
+				681B35982A4396CF0074F369 /* AsyncExpectation.swift in Sources */,
+				681B35992A4396CF0074F369 /* Todo.swift in Sources */,
+				681B359A2A4396CF0074F369 /* GraphQLWithLambdaAuthIntegrationTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B35B92A43970A0074F369 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				681B35BA2A43970A0074F369 /* RESTWithIAMIntegrationTests.swift in Sources */,
+				681B35BB2A43970A0074F369 /* AsyncTesting.swift in Sources */,
+				681B35BC2A43970A0074F369 /* TestConfigHelper.swift in Sources */,
+				681B35BD2A43970A0074F369 /* XCTestCase+AsyncTesting.swift in Sources */,
+				681B35BE2A43970A0074F369 /* AsyncExpectation.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		976836CD2E7BBED3009CE583 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				976836CE2E7BBED3009CE583 /* RESTWithUserPoolIntegrationTests.swift in Sources */,
+				976836CF2E7BBED3009CE583 /* AsyncTesting.swift in Sources */,
+				976836D02E7BBED3009CE583 /* TestConfigHelper.swift in Sources */,
+				976836D12E7BBED3009CE583 /* XCTestCase+AsyncTesting.swift in Sources */,
+				976836D22E7BBED3009CE583 /* AsyncExpectation.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		976836DF2E7BC015009CE583 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				976836E02E7BC015009CE583 /* TestConfigHelper.swift in Sources */,
+				976836E12E7BC015009CE583 /* AsyncTesting.swift in Sources */,
+				976836E22E7BC015009CE583 /* XCTestCase+AsyncTesting.swift in Sources */,
+				976836E32E7BC015009CE583 /* AsyncExpectation.swift in Sources */,
+				976836E42E7BC015009CE583 /* GraphQLWithIAMIntegrationTests.swift in Sources */,
+				976836E52E7BC015009CE583 /* Todo.swift in Sources */,
+				976836E62E7BC015009CE583 /* API.swift in Sources */,
+				976836E72E7BC015009CE583 /* GraphQLWithIAMIntegrationAPISwiftTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9768377C2E7BC117009CE583 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9768377D2E7BC117009CE583 /* GraphQLAuthDirectiveIntegrationTests.swift in Sources */,
+				9768377E2E7BC117009CE583 /* AsyncTesting.swift in Sources */,
+				9768377F2E7BC117009CE583 /* XCTestCase+AsyncTesting.swift in Sources */,
+				976837802E7BC117009CE583 /* AsyncExpectation.swift in Sources */,
+				976837812E7BC117009CE583 /* TestConfigHelper.swift in Sources */,
+				976837822E7BC117009CE583 /* SocialNote.swift in Sources */,
+				976837832E7BC117009CE583 /* AuthSignInHelper.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2051,6 +3390,11 @@
 			isa = PBXTargetDependency;
 			target = 21E73E6A28898D7800D7DB7E /* APIHostApp */;
 			targetProxy = 213DBC7928A6C47000B30280 /* PBXContainerItemProxy */;
+		};
+		2163D6112BE96C90009689B1 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 21E73E6A28898D7800D7DB7E /* APIHostApp */;
+			targetProxy = 2163D6102BE96C90009689B1 /* PBXContainerItemProxy */;
 		};
 		21698A8028899805004BD994 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -2087,6 +3431,36 @@
 			target = 21E73E6A28898D7800D7DB7E /* APIHostApp */;
 			targetProxy = 39E0F2A528A43FB100939D9F /* PBXContainerItemProxy */;
 		};
+		681B35902A43969C0074F369 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 681B35282A4395730074F369 /* APIWatchApp */;
+			targetProxy = 681B358F2A43969C0074F369 /* PBXContainerItemProxy */;
+		};
+		681B35A32A4396DB0074F369 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 681B35282A4395730074F369 /* APIWatchApp */;
+			targetProxy = 681B35A22A4396DB0074F369 /* PBXContainerItemProxy */;
+		};
+		681B35C72A4397120074F369 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 681B35282A4395730074F369 /* APIWatchApp */;
+			targetProxy = 681B35C62A4397120074F369 /* PBXContainerItemProxy */;
+		};
+		976836DB2E7BBEFD009CE583 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 681B35282A4395730074F369 /* APIWatchApp */;
+			targetProxy = 976836DA2E7BBEFD009CE583 /* PBXContainerItemProxy */;
+		};
+		976836F02E7BC02E009CE583 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 681B35282A4395730074F369 /* APIWatchApp */;
+			targetProxy = 976836EF2E7BC02E009CE583 /* PBXContainerItemProxy */;
+		};
+		9768378C2E7BC13D009CE583 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 681B35282A4395730074F369 /* APIWatchApp */;
+			targetProxy = 9768378B2E7BC13D009CE583 /* PBXContainerItemProxy */;
+		};
 		97914BCD2955872A002000EA /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 21E73E6A28898D7800D7DB7E /* APIHostApp */;
@@ -2103,13 +3477,17 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.AWSAPIPluginGraphQLLambdaAuthTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Debug;
@@ -2122,14 +3500,65 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.AWSAPIPluginGraphQLLambdaAuthTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
+			};
+			name = Release;
+		};
+		2163D6132BE96C90009689B1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.2;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginGen2GraphQLTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIHostApp";
+			};
+			name = Debug;
+		};
+		2163D6142BE96C90009689B1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.2;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginGen2GraphQLTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIHostApp";
 			};
 			name = Release;
 		};
@@ -2141,7 +3570,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -2150,10 +3579,14 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginFunctionalTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Debug;
@@ -2166,7 +3599,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -2175,9 +3608,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginFunctionalTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Release;
@@ -2190,7 +3627,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -2199,10 +3636,14 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginIntegrationTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Debug;
@@ -2215,7 +3656,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -2224,9 +3665,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginIntegrationTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Release;
@@ -2281,7 +3726,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -2335,7 +3780,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
@@ -2350,6 +3795,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = APIHostApp/APIHostApp.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -2362,7 +3808,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -2371,9 +3817,13 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.APIHostApp";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 			};
 			name = Debug;
 		};
@@ -2382,6 +3832,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = APIHostApp/APIHostApp.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -2394,7 +3845,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -2403,9 +3854,13 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.APIHostApp";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 			};
 			name = Release;
 		};
@@ -2420,9 +3875,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.AWSAPIPluginLazyLoadTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Debug;
@@ -2438,9 +3897,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.AWSAPIPluginLazyLoadTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Release;
@@ -2456,9 +3919,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginRESTIAMTests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Debug;
@@ -2474,9 +3941,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginRESTIAMTests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Release;
@@ -2492,9 +3963,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginRESTUserPoolTests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Debug;
@@ -2510,9 +3985,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginRESTUserPoolTests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Release;
@@ -2524,13 +4003,17 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginGraphQLIAMTest";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Debug;
@@ -2542,13 +4025,17 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginGraphQLIAMTest";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Release;
@@ -2560,12 +4047,17 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginGraphQLUserPoolTests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Debug;
@@ -2577,13 +4069,364 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginGraphQLUserPoolTests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
+			};
+			name = Release;
+		};
+		681B353A2A4395760074F369 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_ASSET_PATHS = "";
+				DEVELOPMENT_TEAM = W3DRXD72QU;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = APIWatchApp;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKWatchOnly = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.amazon.aws.amplify.swift.APIWatchApp.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 9.4;
+			};
+			name = Debug;
+		};
+		681B353B2A4395760074F369 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_ASSET_PATHS = "";
+				DEVELOPMENT_TEAM = W3DRXD72QU;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = APIWatchApp;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKWatchOnly = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.amazon.aws.amplify.swift.APIWatchApp.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 9.4;
+			};
+			name = Release;
+		};
+		681B35872A43962D0074F369 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginFunctionalTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
+			};
+			name = Debug;
+		};
+		681B35882A43962D0074F369 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginFunctionalTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
+			};
+			name = Release;
+		};
+		681B359F2A4396CF0074F369 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.AWSAPIPluginGraphQLLambdaAuthTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
+			};
+			name = Debug;
+		};
+		681B35A02A4396CF0074F369 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.AWSAPIPluginGraphQLLambdaAuthTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
+			};
+			name = Release;
+		};
+		681B35C32A43970A0074F369 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginRESTIAMTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
+			};
+			name = Debug;
+		};
+		681B35C42A43970A0074F369 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginRESTIAMTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
+			};
+			name = Release;
+		};
+		976836D72E7BBED3009CE583 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginRESTUserPoolTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
+			};
+			name = Debug;
+		};
+		976836D82E7BBED3009CE583 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginRESTUserPoolTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
+			};
+			name = Release;
+		};
+		976836EC2E7BC015009CE583 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginGraphQLIAMTest";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
+			};
+			name = Debug;
+		};
+		976836ED2E7BC015009CE583 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "Amazon-Web-Services.AWSAPIPluginGraphQLIAMTest";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
+			};
+			name = Release;
+		};
+		976837882E7BC117009CE583 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginIntegrationTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
+			};
+			name = Debug;
+		};
+		976837892E7BC117009CE583 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginIntegrationTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/APIWatchApp";
 			};
 			name = Release;
 		};
@@ -2595,7 +4438,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -2604,10 +4447,14 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginFunctionalTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Debug;
@@ -2620,7 +4467,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -2629,9 +4476,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.api.AWSAPIPluginFunctionalTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/APIHostApp.app/APIHostApp";
 			};
 			name = Release;
@@ -2644,6 +4495,15 @@
 			buildConfigurations = (
 				213DBC7C28A6C47000B30280 /* Debug */,
 				213DBC7D28A6C47000B30280 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		2163D6122BE96C90009689B1 /* Build configuration list for PBXNativeTarget "AWSAPIPluginGen2GraphQLTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2163D6132BE96C90009689B1 /* Debug */,
+				2163D6142BE96C90009689B1 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -2729,6 +4589,69 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		681B353C2A4395760074F369 /* Build configuration list for PBXNativeTarget "APIWatchApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				681B353A2A4395760074F369 /* Debug */,
+				681B353B2A4395760074F369 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		681B35862A43962D0074F369 /* Build configuration list for PBXNativeTarget "AWSAPIPluginFunctionalTestsWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				681B35872A43962D0074F369 /* Debug */,
+				681B35882A43962D0074F369 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		681B359E2A4396CF0074F369 /* Build configuration list for PBXNativeTarget "AWSAPIPluginGraphQLLambdaAuthTestsWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				681B359F2A4396CF0074F369 /* Debug */,
+				681B35A02A4396CF0074F369 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		681B35C22A43970A0074F369 /* Build configuration list for PBXNativeTarget "AWSAPIPluginRESTIAMTestsWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				681B35C32A43970A0074F369 /* Debug */,
+				681B35C42A43970A0074F369 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		976836D62E7BBED3009CE583 /* Build configuration list for PBXNativeTarget "AWSAPIPluginRESTUserPoolTestsWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				976836D72E7BBED3009CE583 /* Debug */,
+				976836D82E7BBED3009CE583 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		976836EB2E7BC015009CE583 /* Build configuration list for PBXNativeTarget "AWSAPIPluginGraphQLIAMTestsWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				976836EC2E7BC015009CE583 /* Debug */,
+				976836ED2E7BC015009CE583 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		976837872E7BC117009CE583 /* Build configuration list for PBXNativeTarget "AWSAPIPluginGraphQLAuthDirectiveTestsWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				976837882E7BC117009CE583 /* Debug */,
+				976837892E7BC117009CE583 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		97914C152955872A002000EA /* Build configuration list for PBXNativeTarget "GraphQLAPIStressTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -2745,7 +4668,7 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/mattgallagher/CwlPreconditionTesting.git";
 			requirement = {
-				kind = upToNextMinorVersion;
+				kind = upToNextMajorVersion;
 				minimumVersion = 2.1.0;
 			};
 		};
@@ -2768,6 +4691,18 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 21698CBE2889D5A9004BD994 /* XCRemoteSwiftPackageReference "CwlPreconditionTesting" */;
 			productName = CwlPreconditionTesting;
+		};
+		681B35A42A4396F00074F369 /* Amplify */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Amplify;
+		};
+		681B35A62A4396F00074F369 /* AWSAPIPlugin */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AWSAPIPlugin;
+		};
+		681B35A82A4396F00074F369 /* AWSCognitoAuthPlugin */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AWSCognitoAuthPlugin;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

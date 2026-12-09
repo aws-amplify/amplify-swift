@@ -10,7 +10,9 @@ import XCTest
 @testable import AWSCognitoAuthPlugin
 @testable import AWSLocationGeoPlugin
 
-final class GeoStressTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+final class GeoStressTests: XCTestCase, @unchecked Sendable {
     let timeout = 30.0
     let searchText = "coffee shop"
     let coordinates = Geo.Coordinates(latitude: 39.7392, longitude: -104.9903)
@@ -33,9 +35,9 @@ final class GeoStressTests: XCTestCase {
     override func tearDown() async throws {
         await Amplify.reset()
     }
-    
+
     // MARK: - Stress Tests
-    
+
     /// Test if concurrent execution of search(for: text) is successful
     /// - Given: Geo plugin with a valid configuration.
     /// - When:
@@ -44,23 +46,24 @@ final class GeoStressTests: XCTestCase {
     ///    - Place results are returned.
     ///
     func testMultipleSearchForText() async {
-        let successExpectation = asyncExpectation(description: "searchForText was successful", expectedFulfillmentCount: concurrencyLimit)
-        for _ in 1...concurrencyLimit {
+        let successExpectation = expectation(description: "searchForText was successful")
+        successExpectation.expectedFulfillmentCount = concurrencyLimit
+        for _ in 1 ... concurrencyLimit {
             Task {
                 do {
                     let options = Geo.SearchForTextOptions(area: .near(coordinates))
                     let places = try await Amplify.Geo.search(for: searchText, options: options)
                     XCTAssertFalse(places.isEmpty)
-                    await successExpectation.fulfill()
+                    successExpectation.fulfill()
                 } catch {
                     XCTFail("Failed with error: \(error)")
                 }
             }
         }
-        
-        await waitForExpectations([successExpectation], timeout: timeout)
+
+        await fulfillment(of: [successExpectation], timeout: timeout)
     }
-    
+
     /// Test if concurrent execution of search(for: coordinates) is successful
     /// - Given: Geo plugin with a valid configuration.
     /// - When:
@@ -69,21 +72,22 @@ final class GeoStressTests: XCTestCase {
     ///    - Place results are returned.
     ///
     func testMultipleSearchForCoordinates() async {
-        let successExpectation = asyncExpectation(description: "searchForCoordinates was successful", expectedFulfillmentCount: concurrencyLimit)
-        for _ in 1...concurrencyLimit {
+        let successExpectation = expectation(description: "searchForCoordinates was successful")
+        successExpectation.expectedFulfillmentCount = concurrencyLimit
+        for _ in 1 ... concurrencyLimit {
             Task {
                 do {
                     let places = try await Amplify.Geo.search(for: coordinates, options: nil)
                     XCTAssertFalse(places.isEmpty)
                     XCTAssertNotNil(places.first?.coordinates)
-                    await successExpectation.fulfill()
+                    successExpectation.fulfill()
                 } catch {
                     XCTFail("Failed with error: \(error)")
                 }
             }
         }
-        
-        await waitForExpectations([successExpectation], timeout: timeout)
+
+        await fulfillment(of: [successExpectation], timeout: timeout)
     }
 
 }

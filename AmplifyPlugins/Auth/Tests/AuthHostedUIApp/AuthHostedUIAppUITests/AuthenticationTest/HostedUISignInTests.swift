@@ -7,12 +7,12 @@
 
 import XCTest
 
-class HostedUISignInTests: UITestCase {
+class HostedUISignInTests: UITestCase, @unchecked Sendable {
 
     func testSignInSuccess() throws {
 
         let username = "hostedUI-\(UUID().uuidString)@amazon.com"
-        let password = "P123@\(UUID().uuidString)"
+        let password = "Pp123@\(UUID().uuidString)"
         let signInScreen = SignInScreen(app: app)
         let signUpScreen = signInScreen.gotoSignUpView()
         _ = signUpScreen
@@ -26,12 +26,12 @@ class HostedUISignInTests: UITestCase {
             .dismissSignInAlert()
             .signIn(username: username, password: password)
             .testSignInSucceeded()
-            
+
     }
 
     func testSignInWithoutPresentationAnchorSuccess() throws {
         let username = "hostedUI-\(UUID().uuidString)@amazon.com"
-        let password = "P123@\(UUID().uuidString)"
+        let password = "Pp123@\(UUID().uuidString)"
         let signInScreen = SignInScreen(app: app)
         let signUpScreen = signInScreen.gotoSignUpView()
         _ = signUpScreen

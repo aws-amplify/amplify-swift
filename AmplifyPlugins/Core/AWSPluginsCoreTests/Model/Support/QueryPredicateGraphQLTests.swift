@@ -11,7 +11,9 @@ import XCTest
 @testable import AWSPluginsCore
 
 // swiftlint:disable type_body_length
-class QueryPredicateGraphQLTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class QueryPredicateGraphQLTests: XCTestCase, @unchecked Sendable {
 
     func testPredicateToGraphQLValues() throws {
         let post = Post.keys
@@ -264,9 +266,11 @@ class QueryPredicateGraphQLTests: XCTestCase {
           ]
         }
         """
-        let result = try GraphQLFilterConverter.toJSON(predicate,
-                                                       modelSchema: Comment4.schema,
-                                                       options: [.prettyPrinted])
+        let result = try GraphQLFilterConverter.toJSON(
+            predicate,
+            modelSchema: Comment4.schema,
+            options: [.prettyPrinted]
+        )
         XCTAssertEqual(result, expected)
     }
 
@@ -290,9 +294,11 @@ class QueryPredicateGraphQLTests: XCTestCase {
           ]
         }
         """
-        let result = try GraphQLFilterConverter.toJSON(predicate,
-                                                       modelSchema: Project2.schema,
-                                                       options: [.prettyPrinted])
+        let result = try GraphQLFilterConverter.toJSON(
+            predicate,
+            modelSchema: Project2.schema,
+            options: [.prettyPrinted]
+        )
         XCTAssertEqual(result, expected)
     }
 

@@ -8,6 +8,7 @@
 import Foundation
 
 /// A utility type that allows us to represent an arbitrary JSON structure
+@dynamicMemberLookup
 public enum JSONValue {
     case array([JSONValue])
     case boolean(Bool)
@@ -59,6 +60,8 @@ extension JSONValue: Codable {
 
 extension JSONValue: Equatable { }
 
+extension JSONValue: @unchecked Sendable { }
+
 extension JSONValue: ExpressibleByArrayLiteral {
     public init(arrayLiteral elements: JSONValue...) {
         self = .array(elements)
@@ -103,5 +106,64 @@ extension JSONValue: ExpressibleByNilLiteral {
 extension JSONValue: ExpressibleByStringLiteral {
     public init(stringLiteral value: String) {
         self = .string(value)
+    }
+}
+
+public extension JSONValue {
+
+    var asObject: [String: JSONValue]? {
+        if case .object(let object) = self {
+            return object
+        }
+
+        return nil
+    }
+
+    var asArray: [JSONValue]? {
+        if case .array(let array) = self {
+            return array
+        }
+
+        return nil
+    }
+
+    var stringValue: String? {
+        if case .string(let string) = self {
+            return string
+        }
+
+        return nil
+    }
+
+    var intValue: Int? {
+        if case .number(let double) = self,
+           double < Double(Int.max) && double >= Double(Int.min) {
+            return Int(double)
+        }
+        return nil
+    }
+
+    var doubleValue: Double? {
+        if case .number(let double) = self {
+            return double
+        }
+
+        return nil
+    }
+
+    var booleanValue: Bool? {
+        if case .boolean(let bool) = self {
+            return bool
+        }
+
+        return nil
+    }
+
+    var isNull: Bool {
+        if case .null = self {
+            return true
+        }
+
+        return false
     }
 }

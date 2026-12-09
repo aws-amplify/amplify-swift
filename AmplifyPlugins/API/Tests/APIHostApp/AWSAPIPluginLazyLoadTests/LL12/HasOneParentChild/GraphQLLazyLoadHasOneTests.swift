@@ -5,14 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Combine
+import Foundation
 import XCTest
 
-@testable import Amplify
 import AWSPluginsCore
+@testable import Amplify
 
-final class GraphQLLazyLoadHasOneTests: GraphQLLazyLoadBaseTest {
+final class GraphQLLazyLoadHasOneTests: GraphQLLazyLoadBaseTest, @unchecked Sendable {
 
     func testConfigure() async throws {
         await setup(withModels: HasOneParentChildModels())
@@ -25,30 +25,38 @@ final class GraphQLLazyLoadHasOneTests: GraphQLLazyLoadBaseTest {
         let hasOneParent = HasOneParent(child: hasOneChild)
         let savedParent = try await mutate(.create(hasOneParent))
 
-        assertLazyReference(savedParent._child,
-                            state: .notLoaded(identifiers: [.init(name: "id", value: savedChild.id)]))
+        assertLazyReference(
+            savedParent._child,
+            state: .notLoaded(identifiers: [.init(name: "id", value: savedChild.id)])
+        )
         let loadedChild = try await savedParent.child
-        assertLazyReference(savedParent._child,
-                            state: .loaded(model: loadedChild))
+        assertLazyReference(
+            savedParent._child,
+            state: .loaded(model: loadedChild)
+        )
     }
 
     func testHasOneParentChildUpdate() async throws {
         await setup(withModels: HasOneParentChildModels())
         let hasOneChild = HasOneChild()
-        let savedChild = try await mutate(.create(hasOneChild))
+        _ = try await mutate(.create(hasOneChild))
         let hasOneParent = HasOneParent(child: hasOneChild)
         var savedParent = try await mutate(.create(hasOneParent))
 
         let newChild = HasOneChild()
-        let savedNewChild = try await mutate(.create(newChild))
+        _ = try await mutate(.create(newChild))
         savedParent.setChild(newChild)
-        var updatedParent = try await mutate(.update(savedParent))
+        let updatedParent = try await mutate(.update(savedParent))
 
-        assertLazyReference(updatedParent._child,
-                            state: .notLoaded(identifiers: [.init(name: "id", value: newChild.id)]))
+        assertLazyReference(
+            updatedParent._child,
+            state: .notLoaded(identifiers: [.init(name: "id", value: newChild.id)])
+        )
         let loadedChild = try await updatedParent.child
-        assertLazyReference(updatedParent._child,
-                            state: .loaded(model: loadedChild))
+        assertLazyReference(
+            updatedParent._child,
+            state: .loaded(model: loadedChild)
+        )
     }
 
     func testHasOneParentChildDelete() async throws {
@@ -56,7 +64,7 @@ final class GraphQLLazyLoadHasOneTests: GraphQLLazyLoadBaseTest {
         let hasOneChild = HasOneChild()
         let savedChild = try await mutate(.create(hasOneChild))
         let hasOneParent = HasOneParent(child: hasOneChild)
-        var savedParent = try await mutate(.create(hasOneParent))
+        let savedParent = try await mutate(.create(hasOneParent))
 
         try await mutate(.delete(savedParent))
         try await assertModelDoesNotExist(savedParent)
@@ -73,28 +81,36 @@ final class GraphQLLazyLoadHasOneTests: GraphQLLazyLoadBaseTest {
         let savedParent = try await mutate(.create(hasOneParent))
 
         let queriedParent = try await query(.get(HasOneParent.self, byId: savedParent.id))!
-        assertLazyReference(queriedParent._child,
-                            state: .notLoaded(identifiers: [.init(name: "id", value: savedChild.id)]))
+        assertLazyReference(
+            queriedParent._child,
+            state: .notLoaded(identifiers: [.init(name: "id", value: savedChild.id)])
+        )
         let loadedChild = try await queriedParent.child
-        assertLazyReference(queriedParent._child,
-                            state: .loaded(model: loadedChild))
+        assertLazyReference(
+            queriedParent._child,
+            state: .loaded(model: loadedChild)
+        )
 
-        let queriedChild = try await query(.get(HasOneChild.self, byId: savedChild.id))!
+        _ = try await query(.get(HasOneChild.self, byId: savedChild.id))!
     }
 
     func testHasOneParentChildList() async throws {
         await setup(withModels: HasOneParentChildModels())
         let hasOneChild = HasOneChild()
-        let savedChild = try await mutate(.create(hasOneChild))
+        _ = try await mutate(.create(hasOneChild))
         let hasOneParent = HasOneParent(child: hasOneChild)
-        let savedParent = try await mutate(.create(hasOneParent))
+        _ = try await mutate(.create(hasOneParent))
 
-        let queriedParents = try await listQuery(.list(HasOneParent.self,
-                                                       where: HasOneParent.keys.id == hasOneParent.id))
+        let queriedParents = try await listQuery(.list(
+            HasOneParent.self,
+            where: HasOneParent.keys.id == hasOneParent.id
+        ))
         assertList(queriedParents, state: .isLoaded(count: 1))
 
-        let queriedChildren = try await listQuery(.list(HasOneChild.self,
-                                                       where: HasOneChild.keys.id == hasOneChild.id))
+        let queriedChildren = try await listQuery(.list(
+            HasOneChild.self,
+            where: HasOneChild.keys.id == hasOneChild.id
+        ))
         assertList(queriedChildren, state: .isLoaded(count: 1))
     }
 
@@ -113,7 +129,7 @@ final class GraphQLLazyLoadHasOneTests: GraphQLLazyLoadBaseTest {
             newChild.identifier == child.identifier
         }
         try await mutate(.create(child))
-        await waitForExpectations([onCreate], timeout: 10)
+        await fulfillment(of: [onCreate], timeout: 10)
         subscription.cancel()
     }
 
@@ -139,7 +155,7 @@ final class GraphQLLazyLoadHasOneTests: GraphQLLazyLoadBaseTest {
 
         try await mutate(.create(child))
         try await mutate(.create(parent))
-        await waitForExpectations([onCreate], timeout: 10)
+        await fulfillment(of: [onCreate], timeout: 10)
         subscription.cancel()
     }
 
@@ -163,7 +179,7 @@ final class GraphQLLazyLoadHasOneTests: GraphQLLazyLoadBaseTest {
         var updatingChild = child
         updatingChild.content = UUID().uuidString
         try await mutate(.update(updatingChild))
-        await waitForExpectations([onUpdate], timeout: 10)
+        await fulfillment(of: [onUpdate], timeout: 10)
         subscription.cancel()
     }
 
@@ -197,7 +213,7 @@ final class GraphQLLazyLoadHasOneTests: GraphQLLazyLoadBaseTest {
         updatingParent.hasOneParentChildId = anotherChild.id
         try await mutate(.create(anotherChild))
         try await mutate(.update(updatingParent))
-        await waitForExpectations([onUpdate], timeout: 10)
+        await fulfillment(of: [onUpdate], timeout: 10)
         subscription.cancel()
     }
 
@@ -219,7 +235,7 @@ final class GraphQLLazyLoadHasOneTests: GraphQLLazyLoadBaseTest {
 
         try await mutate(.create(child))
         try await mutate(.delete(child))
-        await waitForExpectations([onDelete], timeout: 10)
+        await fulfillment(of: [onDelete], timeout: 10)
         subscription.cancel()
     }
 
@@ -248,7 +264,7 @@ final class GraphQLLazyLoadHasOneTests: GraphQLLazyLoadBaseTest {
         try await mutate(.create(child))
         try await mutate(.create(parent))
         try await mutate(.delete(parent))
-        await waitForExpectations([onDelete], timeout: 10)
+        await fulfillment(of: [onDelete], timeout: 10)
         subscription.cancel()
     }
 }
@@ -258,7 +274,7 @@ extension GraphQLLazyLoadHasOneTests: DefaultLogger { }
 extension GraphQLLazyLoadHasOneTests {
 
     struct HasOneParentChildModels: AmplifyModelRegistration {
-        public let version: String = "version"
+        let version: String = "version"
         func registerModels(registry: ModelRegistry.Type) {
             ModelRegistry.register(modelType: HasOneParent.self)
             ModelRegistry.register(modelType: HasOneChild.self)

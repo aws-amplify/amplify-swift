@@ -6,15 +6,17 @@
 //
 
 #if canImport(Combine)
-import XCTest
 import Combine
+import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class HubCombineTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class HubCombineTests: XCTestCase, @unchecked Sendable {
 
-    func testValue() {
+    func testValue() async {
         let receivedValue = expectation(description: "Received value")
 
         let sink = Amplify.Hub.publisher(for: .auth)
@@ -23,11 +25,11 @@ class HubCombineTests: XCTestCase {
             }
 
         Amplify.Hub.dispatch(to: .auth, payload: HubPayload(eventName: "test"))
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(of: [receivedValue], timeout: 0.05)
         sink.cancel()
     }
 
-    func testMultipleSubscribersReceiveValue() {
+    func testMultipleSubscribersReceiveValue() async {
         let sub1ReceivedValue = expectation(description: "Subscriber 1 received value")
         let sub2ReceivedValue = expectation(description: "Subscriber 2 received value")
 
@@ -43,13 +45,19 @@ class HubCombineTests: XCTestCase {
 
         Amplify.Hub.dispatch(to: .auth, payload: HubPayload(eventName: "test"))
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(
+            of: [
+                sub1ReceivedValue,
+                sub2ReceivedValue
+            ],
+            timeout: 0.05
+        )
 
         sub1.cancel()
         sub2.cancel()
     }
 
-    func testCustomChannel() {
+    func testCustomChannel() async {
         let receivedValueForAuth = expectation(description: "receivedValueForAuth")
         let receivedValueForCustom = expectation(description: "receivedValueForCustom")
 
@@ -61,10 +69,37 @@ class HubCombineTests: XCTestCase {
         Amplify.Hub.dispatch(to: .auth, payload: HubPayload(eventName: "test"))
         Amplify.Hub.dispatch(to: .custom("testChannel"), payload: HubPayload(eventName: "test"))
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(
+            of: [
+                receivedValueForAuth,
+                receivedValueForCustom
+            ],
+            timeout: 0.05
+        )
 
         authSink.cancel()
         customSink.cancel()
+    }
+
+    /// Test that Combine publishers receive the `Amplify.configured` event
+    /// dispatched by `notifyAllHubChannels()` during `Amplify.configure()`.
+    /// This verifies the fix for https://github.com/aws-amplify/amplify-swift/issues/3980
+    func testPublisherReceivesConfiguredEvent() async throws {
+        await Amplify.reset()
+
+        let receivedConfigured = expectation(description: "Publisher received Amplify.configured event")
+
+        let sink = Amplify.Hub.publisher(for: .auth)
+            .filter { $0.eventName == HubPayload.EventName.Amplify.configured }
+            .sink { _ in
+                receivedConfigured.fulfill()
+            }
+
+        let config = AmplifyConfiguration()
+        try Amplify.configure(config)
+
+        await fulfillment(of: [receivedConfigured], timeout: 1.0)
+        sink.cancel()
     }
 
 }

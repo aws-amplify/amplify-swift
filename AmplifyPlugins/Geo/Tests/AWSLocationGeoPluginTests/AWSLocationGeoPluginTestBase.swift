@@ -5,30 +5,36 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSLocationGeoPlugin
 @testable import AWSPluginsTestCommon
-import XCTest
 
-class AWSLocationGeoPluginTestBase: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSLocationGeoPluginTestBase: XCTestCase, @unchecked Sendable {
     var geoPlugin: AWSLocationGeoPlugin!
     var mockLocation: MockAWSLocation!
     var pluginConfig: AWSLocationGeoPluginConfiguration!
     var emptyPluginConfig: AWSLocationGeoPluginConfiguration!
 
     override func setUp() async throws {
-        pluginConfig = AWSLocationGeoPluginConfiguration(regionName: GeoPluginTestConfig.regionName,
-                                                         defaultMap: GeoPluginTestConfig.map,
-                                                         maps: GeoPluginTestConfig.maps,
-                                                         defaultSearchIndex: GeoPluginTestConfig.searchIndex,
-                                                         searchIndices: GeoPluginTestConfig.searchIndices)
+        pluginConfig = AWSLocationGeoPluginConfiguration(
+            regionName: GeoPluginTestConfig.regionName,
+            defaultMap: GeoPluginTestConfig.map,
+            maps: GeoPluginTestConfig.maps,
+            defaultSearchIndex: GeoPluginTestConfig.searchIndex,
+            searchIndices: GeoPluginTestConfig.searchIndices
+        )
 
-        emptyPluginConfig = AWSLocationGeoPluginConfiguration(regionName: GeoPluginTestConfig.regionName,
-                                                              defaultMap: nil,
-                                                              maps: [:],
-                                                              defaultSearchIndex: nil,
-                                                              searchIndices: [])
+        emptyPluginConfig = AWSLocationGeoPluginConfiguration(
+            regionName: GeoPluginTestConfig.regionName,
+            defaultMap: nil,
+            maps: [:],
+            defaultSearchIndex: nil,
+            searchIndices: []
+        )
 
         do {
             mockLocation = try MockAWSLocation(pluginConfig: pluginConfig)
@@ -52,6 +58,7 @@ class AWSLocationGeoPluginTestBase: XCTestCase {
 
     override func tearDown() async throws {
         await Amplify.reset()
-        geoPlugin.reset()
+        let resettable = geoPlugin as Resettable
+        await resettable.reset()
     }
 }

@@ -6,7 +6,7 @@
 //
 
 import Amplify
-import AWSPluginsCore
+@_spi(WebSocket) @preconcurrency import AWSPluginsCore
 import Combine
 import Foundation
 
@@ -18,7 +18,9 @@ import Foundation
 /// At initialization, the Queue sets up subscriptions, via the provided `APICategoryGraphQLBehavior`, for each type
 /// `GraphQLSubscriptionType` and holds a reference to the returned operation. The operations' listeners enqueue
 /// incoming successful events onto a `Publisher`, that queue processors can subscribe to.
-final class IncomingAsyncSubscriptionEventPublisher: AmplifyCancellable {
+/// - Note: `@unchecked Sendable`: mutable state is confined to the serial queue this publisher
+///   drives its subscription work on.
+final class IncomingAsyncSubscriptionEventPublisher: AmplifyCancellable, @unchecked Sendable {
     typealias Payload = MutationSync<AnyModel>
     typealias Event = GraphQLSubscriptionEvent<Payload>
 
@@ -39,25 +41,29 @@ final class IncomingAsyncSubscriptionEventPublisher: AmplifyCancellable {
         return onCreateConnected && onUpdateConnected && onDeleteConnected
     }
 
-    private let incomingSubscriptionEvents: PassthroughSubject<Event, DataStoreError>
+    private let incomingSubscriptionEvents = PassthroughSubject<Event, DataStoreError>()
+    private var cancelables = Set<AnyCancellable>()
     private let awsAuthService: AWSAuthServiceBehavior
 
     private let consistencyQueue: DispatchQueue
-
+    private let taskQueue: TaskQueue<Void>
     private let modelName: ModelName
 
-    init(modelSchema: ModelSchema,
-         api: APICategoryGraphQLBehaviorExtended,
-         modelPredicate: QueryPredicate?,
-         auth: AuthCategoryBehavior?,
-         authModeStrategy: AuthModeStrategy,
-         awsAuthService: AWSAuthServiceBehavior? = nil) async {
+    init(
+        modelSchema: ModelSchema,
+        api: APICategoryGraphQLBehavior,
+        modelPredicate: QueryPredicate?,
+        auth: AuthCategoryBehavior?,
+        authModeStrategy: AuthModeStrategy,
+        awsAuthService: AWSAuthServiceBehavior? = nil
+    ) async {
         self.onCreateConnected = false
         self.onUpdateConnected = false
         self.onDeleteConnected = false
         self.consistencyQueue = DispatchQueue(
             label: "com.amazonaws.Amplify.RemoteSyncEngine.\(modelSchema.name)"
         )
+        self.taskQueue = TaskQueue()
         self.modelName = modelSchema.name
 
         self.connectionStatusQueue = OperationQueue()
@@ -66,72 +72,83 @@ final class IncomingAsyncSubscriptionEventPublisher: AmplifyCancellable {
         connectionStatusQueue.maxConcurrentOperationCount = 1
         connectionStatusQueue.isSuspended = false
 
-        let incomingSubscriptionEvents = PassthroughSubject<Event, DataStoreError>()
-        self.incomingSubscriptionEvents = incomingSubscriptionEvents
         self.awsAuthService = awsAuthService ?? AWSAuthService()
 
         // onCreate operation
-        let onCreateValueListener = onCreateValueListenerHandler(event:)
-        let onCreateAuthTypeProvider = await authModeStrategy.authTypesFor(schema: modelSchema,
-                                                                     operation: .create)
-        self.onCreateValueListener = onCreateValueListener
-        self.onCreateOperation = RetryableGraphQLSubscriptionOperation(
-            requestFactory: IncomingAsyncSubscriptionEventPublisher.apiRequestFactoryFor(
-                for: modelSchema,
-                subscriptionType: .onCreate,
-                api: api,
-                auth: auth,
-                awsAuthService: self.awsAuthService,
-                authTypeProvider: onCreateAuthTypeProvider),
-            maxRetries: onCreateAuthTypeProvider.count,
-            resultListener: genericCompletionListenerHandler) { nextRequest, wrappedCompletion in
-            api.subscribe(request: nextRequest,
-                          valueListener: onCreateValueListener,
-                          completionListener: wrappedCompletion)
-        }
-        onCreateOperation?.main()
+        self.onCreateValueListener = onCreateValueListenerHandler(event:)
+        self.onCreateOperation = await retryableOperation(
+            subscriptionType: .create,
+            modelSchema: modelSchema,
+            authModeStrategy: authModeStrategy,
+            auth: auth,
+            api: api
+        )
+        onCreateOperation?.subscribe()
+            .sink(receiveCompletion: genericCompletionListenerHandler(result:), receiveValue: onCreateValueListener!)
+            .store(in: &cancelables)
 
         // onUpdate operation
-        let onUpdateValueListener = onUpdateValueListenerHandler(event:)
-        let onUpdateAuthTypeProvider = await authModeStrategy.authTypesFor(schema: modelSchema,
-                                                                     operation: .update)
-        self.onUpdateValueListener = onUpdateValueListener
-        self.onUpdateOperation = RetryableGraphQLSubscriptionOperation(
-            requestFactory: IncomingAsyncSubscriptionEventPublisher.apiRequestFactoryFor(
-                for: modelSchema,
-                subscriptionType: .onUpdate,
-                api: api,
-                auth: auth,
-                awsAuthService: self.awsAuthService,
-                authTypeProvider: onUpdateAuthTypeProvider),
-            maxRetries: onUpdateAuthTypeProvider.count,
-            resultListener: genericCompletionListenerHandler) { nextRequest, wrappedCompletion in
-            api.subscribe(request: nextRequest,
-                          valueListener: onUpdateValueListener,
-                          completionListener: wrappedCompletion)
-        }
-        onUpdateOperation?.main()
+        self.onUpdateValueListener = onUpdateValueListenerHandler(event:)
+        self.onUpdateOperation = await retryableOperation(
+            subscriptionType: .update,
+            modelSchema: modelSchema,
+            authModeStrategy: authModeStrategy,
+            auth: auth,
+            api: api
+        )
+        onUpdateOperation?.subscribe()
+            .sink(receiveCompletion: genericCompletionListenerHandler(result:), receiveValue: onUpdateValueListener!)
+            .store(in: &cancelables)
 
         // onDelete operation
-        let onDeleteValueListener = onDeleteValueListenerHandler(event:)
-        let onDeleteAuthTypeProvider = await authModeStrategy.authTypesFor(schema: modelSchema,
-                                                                     operation: .delete)
-        self.onDeleteValueListener = onDeleteValueListener
-        self.onDeleteOperation = RetryableGraphQLSubscriptionOperation(
-            requestFactory: IncomingAsyncSubscriptionEventPublisher.apiRequestFactoryFor(
-                for: modelSchema,
-                subscriptionType: .onDelete,
-                api: api,
-                auth: auth,
-                awsAuthService: self.awsAuthService,
-                authTypeProvider: onDeleteAuthTypeProvider),
-            maxRetries: onUpdateAuthTypeProvider.count,
-            resultListener: genericCompletionListenerHandler) { nextRequest, wrappedCompletion in
-            api.subscribe(request: nextRequest,
-                          valueListener: onDeleteValueListener,
-                          completionListener: wrappedCompletion)
-        }
-        onDeleteOperation?.main()
+        self.onDeleteValueListener = onDeleteValueListenerHandler(event:)
+        self.onDeleteOperation = await retryableOperation(
+            subscriptionType: .delete,
+            modelSchema: modelSchema,
+            authModeStrategy: authModeStrategy,
+            auth: auth,
+            api: api
+        )
+        onDeleteOperation?.subscribe()
+            .sink(receiveCompletion: genericCompletionListenerHandler(result:), receiveValue: onDeleteValueListener!)
+            .store(in: &cancelables)
+    }
+
+
+    func retryableOperation(
+        subscriptionType: IncomingAsyncSubscriptionType,
+        modelSchema: ModelSchema,
+        authModeStrategy: AuthModeStrategy,
+        auth: AuthCategoryBehavior?,
+        api: APICategoryGraphQLBehavior
+    ) async -> RetryableGraphQLSubscriptionOperation<Payload> {
+        let authTypeProvider = await authModeStrategy.authTypesFor(
+            schema: modelSchema,
+            operations: subscriptionType.operations
+        )
+
+        return RetryableGraphQLSubscriptionOperation(
+            requestStream: AsyncStream { continuation in
+                for authType in authTypeProvider {
+                    continuation.yield { [weak self] in
+                        guard let self else {
+                            throw APIError.operationError("GraphQL subscription cancelled", "")
+                        }
+
+                        return await api.subscribe(request: IncomingAsyncSubscriptionEventPublisher.makeAPIRequest(
+                            for: modelSchema,
+                            subscriptionType: subscriptionType.subscriptionType,
+                            api: api,
+                            auth: auth,
+                            authType: authType.awsAuthType,
+                            awsAuthService: awsAuthService
+                        ))
+                    }
+                }
+                continuation.finish()
+            }
+
+        )
     }
 
     func onCreateValueListenerHandler(event: Event) {
@@ -170,7 +187,7 @@ final class IncomingAsyncSubscriptionEventPublisher: AmplifyCancellable {
 
     func sendConnectionEventIfConnected(event: Event) {
         if combinedConnectionStatusIsConnected {
-            incomingSubscriptionEvents.send(event)
+            send(event)
         }
     }
 
@@ -178,54 +195,62 @@ final class IncomingAsyncSubscriptionEventPublisher: AmplifyCancellable {
         if case .connection = event {
             connectionStatusQueue.addOperation(cancelAwareBlock)
         } else {
-            incomingSubscriptionEvents.send(event)
+            send(event)
         }
     }
 
-    func genericCompletionListenerHandler(result: Result<Void, APIError>) {
+    func genericCompletionListenerHandler(result: Subscribers.Completion<APIError>) {
         switch result {
-        case .success:
-            incomingSubscriptionEvents.send(completion: .finished)
+        case .finished:
+            send(completion: .finished)
         case .failure(let apiError):
             log.verbose("[InitializeSubscription.1] API.subscribe failed for `\(modelName)` error: \(apiError.errorDescription)")
             let dataStoreError = DataStoreError(error: apiError)
-            incomingSubscriptionEvents.send(completion: .failure(dataStoreError))
+            send(completion: .failure(dataStoreError))
         }
     }
 
-    static func makeAPIRequest(for modelSchema: ModelSchema,
-                               subscriptionType: GraphQLSubscriptionType,
-                               api: APICategoryGraphQLBehaviorExtended,
-                               auth: AuthCategoryBehavior?,
-                               authType: AWSAuthorizationType?,
-                               awsAuthService: AWSAuthServiceBehavior) async -> GraphQLRequest<Payload> {
+    static func makeAPIRequest(
+        for modelSchema: ModelSchema,
+        subscriptionType: GraphQLSubscriptionType,
+        api: APICategoryGraphQLBehavior,
+        auth: AuthCategoryBehavior?,
+        authType: AWSAuthorizationType?,
+        awsAuthService: AWSAuthServiceBehavior
+    ) async -> GraphQLRequest<Payload> {
         let request: GraphQLRequest<Payload>
         if modelSchema.hasAuthenticationRules,
             let _ = auth,
             let tokenString = try? await awsAuthService.getUserPoolAccessToken(),
             case .success(let claims) = awsAuthService.getTokenClaims(tokenString: tokenString) {
-            request = GraphQLRequest<Payload>.subscription(to: modelSchema,
-                                                           subscriptionType: subscriptionType,
-                                                           claims: claims,
-                                                           authType: authType)
+            request = GraphQLRequest<Payload>.subscription(
+                to: modelSchema,
+                subscriptionType: subscriptionType,
+                claims: claims,
+                authType: authType
+            )
         } else if modelSchema.hasAuthenticationRules,
             let oidcAuthProvider = hasOIDCAuthProviderAvailable(api: api),
             let tokenString = try? await oidcAuthProvider.getLatestAuthToken(),
             case .success(let claims) = awsAuthService.getTokenClaims(tokenString: tokenString) {
-            request = GraphQLRequest<Payload>.subscription(to: modelSchema,
-                                                           subscriptionType: subscriptionType,
-                                                           claims: claims,
-                                                           authType: authType)
+            request = GraphQLRequest<Payload>.subscription(
+                to: modelSchema,
+                subscriptionType: subscriptionType,
+                claims: claims,
+                authType: authType
+            )
         } else {
-            request = GraphQLRequest<Payload>.subscription(to: modelSchema,
-                                                           subscriptionType: subscriptionType,
-                                                           authType: authType)
+            request = GraphQLRequest<Payload>.subscription(
+                to: modelSchema,
+                subscriptionType: subscriptionType,
+                authType: authType
+            )
         }
 
         return request
     }
 
-    static func hasOIDCAuthProviderAvailable(api: APICategoryGraphQLBehaviorExtended) -> AmplifyOIDCAuthProvider? {
+    static func hasOIDCAuthProviderAvailable(api: APICategoryGraphQLBehavior) -> AmplifyOIDCAuthProvider? {
         if let apiPlugin = api as? APICategoryAuthProviderFactoryBehavior,
             let oidcAuthProvider = apiPlugin.apiAuthProviderFactory().oidcAuthProvider() {
             return oidcAuthProvider
@@ -237,9 +262,23 @@ final class IncomingAsyncSubscriptionEventPublisher: AmplifyCancellable {
         incomingSubscriptionEvents.subscribe(subscriber)
     }
 
+    func send(_ event: Event) {
+        taskQueue.async { [weak self] in
+            guard let self else { return }
+            incomingSubscriptionEvents.send(event)
+        }
+    }
+
+    func send(completion: Subscribers.Completion<DataStoreError>) {
+        taskQueue.async { [weak self] in
+            guard let self else { return }
+            incomingSubscriptionEvents.send(completion: completion)
+        }
+    }
+
     func cancel() {
         consistencyQueue.sync {
-            genericCompletionListenerHandler(result: .successfulVoid)
+            genericCompletionListenerHandler(result: .finished)
 
             onCreateOperation?.cancel()
             onCreateOperation = nil
@@ -272,30 +311,40 @@ final class IncomingAsyncSubscriptionEventPublisher: AmplifyCancellable {
             onDeleteOperation = nil
             onDeleteValueListener?(.connection(.disconnected))
 
-            genericCompletionListenerHandler(result: .successfulVoid)
+            genericCompletionListenerHandler(result: .finished)
         }
     }
 
 }
 
-// MARK: - IncomingAsyncSubscriptionEventPublisher + API request factory
-extension IncomingAsyncSubscriptionEventPublisher {
-    static func apiRequestFactoryFor(for modelSchema: ModelSchema,
-                                     subscriptionType: GraphQLSubscriptionType,
-                                     api: APICategoryGraphQLBehaviorExtended,
-                                     auth: AuthCategoryBehavior?,
-                                     awsAuthService: AWSAuthServiceBehavior,
-                                     authTypeProvider: AWSAuthorizationTypeIterator) -> RetryableGraphQLOperation<Payload>.RequestFactory {
-        var authTypes = authTypeProvider
-        return {
-            return await IncomingAsyncSubscriptionEventPublisher.makeAPIRequest(for: modelSchema,
-                                                                          subscriptionType: subscriptionType,
-                                                                          api: api,
-                                                                          auth: auth,
-                                                                          authType: authTypes.next(),
-                                                                          awsAuthService: awsAuthService)
+enum IncomingAsyncSubscriptionType {
+    case create
+    case delete
+    case update
+
+    var operations: [ModelOperation] {
+        switch self {
+        case .create: return [.create, .read]
+        case .delete: return [.delete, .read]
+        case .update: return [.update, .read]
         }
     }
+
+    var subscriptionType: GraphQLSubscriptionType {
+        switch self {
+        case .create: return .onCreate
+        case .delete: return .onDelete
+        case .update: return .onUpdate
+        }
+    }
+
 }
 
-extension IncomingAsyncSubscriptionEventPublisher: DefaultLogger { }
+extension IncomingAsyncSubscriptionEventPublisher: DefaultLogger {
+    static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.dataStore.displayName, forNamespace: String(describing: self))
+    }
+    var log: Logger {
+        Self.log
+    }
+}

@@ -6,14 +6,14 @@
 //
 
 import Amplify
-import AWSPluginsCore
+@preconcurrency import AWSPluginsCore
 import Combine
 import Foundation
 
-final class InitialSyncOperation: AsynchronousOperation {
+final class InitialSyncOperation: AsynchronousOperation, @unchecked Sendable {
     typealias SyncQueryResult = PaginatedList<AnyModel>
 
-    private weak var api: APICategoryGraphQLBehaviorExtended?
+    private weak var api: APICategoryGraphQLBehavior?
     private weak var reconciliationQueue: IncomingEventReconciliationQueue?
     private weak var storageAdapter: StorageEngineAdapter?
     private let dataStoreConfiguration: DataStoreConfiguration
@@ -22,6 +22,7 @@ final class InitialSyncOperation: AsynchronousOperation {
     private let modelSchema: ModelSchema
 
     private var recordsReceived: UInt
+    private var queryTask: Task<Void, Never>?
 
     private var syncMaxRecords: UInt {
         return dataStoreConfiguration.syncMaxRecords
@@ -30,17 +31,44 @@ final class InitialSyncOperation: AsynchronousOperation {
         return dataStoreConfiguration.syncPageSize
     }
 
+    private var syncPredicate: QueryPredicate? {
+        return dataStoreConfiguration.syncExpressions.first {
+            $0.modelSchema.name == self.modelSchema.name
+        }?.modelPredicate()
+    }
+
+    private var syncPredicateString: String? {
+        guard let syncPredicate,
+              let data = try? syncPredicateEncoder.encode(syncPredicate) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private lazy var _syncPredicateEncoder: JSONEncoder = {
+        var encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = ModelDateFormatting.encodingStrategy
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }()
+
+    var syncPredicateEncoder: JSONEncoder {
+        _syncPredicateEncoder
+    }
+
     private let initialSyncOperationTopic: PassthroughSubject<InitialSyncOperationEvent, DataStoreError>
     var publisher: AnyPublisher<InitialSyncOperationEvent, DataStoreError> {
         return initialSyncOperationTopic.eraseToAnyPublisher()
     }
 
-    init(modelSchema: ModelSchema,
-         api: APICategoryGraphQLBehaviorExtended?,
-         reconciliationQueue: IncomingEventReconciliationQueue?,
-         storageAdapter: StorageEngineAdapter?,
-         dataStoreConfiguration: DataStoreConfiguration,
-         authModeStrategy: AuthModeStrategy) {
+    init(
+        modelSchema: ModelSchema,
+        api: APICategoryGraphQLBehavior?,
+        reconciliationQueue: IncomingEventReconciliationQueue?,
+        storageAdapter: StorageEngineAdapter?,
+        dataStoreConfiguration: DataStoreConfiguration,
+        authModeStrategy: AuthModeStrategy
+    ) {
         self.modelSchema = modelSchema
         self.api = api
         self.reconciliationQueue = reconciliationQueue
@@ -59,34 +87,11 @@ final class InitialSyncOperation: AsynchronousOperation {
         }
 
         log.info("Beginning sync for \(modelSchema.name)")
-        let lastSyncTime = getLastSyncTime()
-        let syncType: SyncType = lastSyncTime == nil ? .fullSync : .deltaSync
-        initialSyncOperationTopic.send(.started(modelName: modelSchema.name, syncType: syncType))
-        Task {
+        let lastSyncMetadata = getLastSyncMetadata()
+        let lastSyncTime = getLastSyncTime(lastSyncMetadata)
+        queryTask = Task {
             await query(lastSyncTime: lastSyncTime)
         }
-    }
-
-    private func getLastSyncTime() -> Int? {
-        guard !isCancelled else {
-            finish(result: .successfulVoid)
-            return nil
-        }
-
-        let lastSyncMetadata = getLastSyncMetadata()
-        guard let lastSync = lastSyncMetadata?.lastSync else {
-            return nil
-        }
-
-        let lastSyncDate = Date(timeIntervalSince1970: TimeInterval.milliseconds(Double(lastSync)))
-        let secondsSinceLastSync = (lastSyncDate.timeIntervalSinceNow * -1)
-        if secondsSinceLastSync < 0 {
-            log.info("lastSyncTime was in the future, assuming base query")
-            return nil
-        }
-
-        let shouldDoDeltaQuery = secondsSinceLastSync < dataStoreConfiguration.syncInterval
-        return shouldDoDeltaQuery ? lastSync : nil
     }
 
     private func getLastSyncMetadata() -> ModelSyncMetadata? {
@@ -95,7 +100,7 @@ final class InitialSyncOperation: AsynchronousOperation {
             return nil
         }
 
-        guard let storageAdapter = storageAdapter else {
+        guard let storageAdapter else {
             log.error(error: DataStoreError.nilStorageAdapter())
             return nil
         }
@@ -109,73 +114,134 @@ final class InitialSyncOperation: AsynchronousOperation {
         }
     }
 
-    private func query(lastSyncTime: Int?, nextToken: String? = nil) async {
+    /// Retrieve the lastSync time for the request before performing the query operation.
+    ///
+    /// - Parameter lastSyncMetadata: Retrieved persisted sync metadata for this model
+    /// - Returns: A `lastSync` time for the query request.
+    func getLastSyncTime(_ lastSyncMetadata: ModelSyncMetadata?) -> Int64? {
+        let syncType: SyncType
+        let lastSyncTime: Int64?
+        if syncPredicateChanged(syncPredicateString, lastSyncMetadata?.syncPredicate) {
+            log.info("SyncPredicate for \(modelSchema.name) changed, performing full sync.")
+            lastSyncTime = nil
+            syncType = .fullSync
+        } else {
+            lastSyncTime = getLastSyncTime(lastSync: lastSyncMetadata?.lastSync)
+            syncType = lastSyncTime == nil ? .fullSync : .deltaSync
+        }
+        initialSyncOperationTopic.send(.started(modelName: modelSchema.name, syncType: syncType))
+        return lastSyncTime
+    }
+
+    private func syncPredicateChanged(_ lastSyncPredicate: String?, _ currentSyncPredicate: String?) -> Bool {
+        switch (lastSyncPredicate, currentSyncPredicate) {
+        case (.some, .some):
+            return lastSyncPredicate != currentSyncPredicate
+        case (.some, .none), (.none, .some):
+            return true
+        case (.none, .none):
+            return false
+        }
+    }
+
+    private func getLastSyncTime(lastSync: Int64?) -> Int64? {
+        guard let lastSync else {
+            return nil
+        }
+        let lastSyncDate = Date(timeIntervalSince1970: TimeInterval.milliseconds(Double(lastSync)))
+        let secondsSinceLastSync = (lastSyncDate.timeIntervalSinceNow * -1)
+        if secondsSinceLastSync < 0 {
+            log.info("lastSyncTime was in the future, assuming base query")
+            return nil
+        }
+
+        let shouldDoDeltaQuery = secondsSinceLastSync < dataStoreConfiguration.syncInterval
+        return shouldDoDeltaQuery ? lastSync : nil
+    }
+
+    private func query(lastSyncTime: Int64?, nextToken: String? = nil) async {
         guard !isCancelled else {
             finish(result: .successfulVoid)
             return
         }
 
-        guard let api = api else {
+        guard api != nil else {
             finish(result: .failure(DataStoreError.nilAPIHandle()))
             return
         }
         let minSyncPageSize = Int(min(syncMaxRecords - recordsReceived, syncPageSize))
         let limit = minSyncPageSize < 0 ? Int(syncPageSize) : minSyncPageSize
-        let syncExpression = dataStoreConfiguration.syncExpressions.first {
-            $0.modelSchema.name == modelSchema.name
-        }
-        let queryPredicate = syncExpression?.modelPredicate()
+        let authTypes = await authModeStrategy.authTypesFor(schema: modelSchema, operation: .read)
+        let queryRequestsStream = AsyncStream { continuation in
+            for authType in authTypes {
+                // `@Sendable` to match `RetryableGraphQLOperation`'s request stream element type,
+                // which the Swift 6 language mode requires.
+                continuation.yield { @Sendable [weak self] in
+                    guard let self, let api else {
+                        throw APIError.operationError(
+                            "The initial synchronization process can no longer be accessed or referred to",
+                            "The initial synchronization process may be cancelled or terminated"
+                        )
+                    }
 
-        let completionListener: GraphQLOperation<SyncQueryResult>.ResultListener = { result in
-            switch result {
-            case .failure(let apiError):
-                if self.isAuthSignedOutError(apiError: apiError) {
-                    self.dataStoreConfiguration.errorHandler(DataStoreError.api(apiError))
+                    return try await api.query(request: GraphQLRequest<SyncQueryResult>.syncQuery(
+                        modelSchema: modelSchema,
+                        where: syncPredicate,
+                        limit: limit,
+                        nextToken: nextToken,
+                        lastSync: lastSyncTime,
+                        authType: authType.awsAuthType
+                    ))
                 }
-                // TODO: Retry query on error
-                self.finish(result: .failure(DataStoreError.api(apiError)))
-            case .success(let graphQLResult):
-                self.handleQueryResults(lastSyncTime: lastSyncTime, graphQLResult: graphQLResult)
             }
+            continuation.finish()
         }
-
-        var authTypes = await authModeStrategy.authTypesFor(schema: modelSchema, operation: .read)
-
-        RetryableGraphQLOperation(requestFactory: {
-            GraphQLRequest<SyncQueryResult>.syncQuery(modelSchema: self.modelSchema,
-                                                      where: queryPredicate,
-                                                      limit: limit,
-                                                      nextToken: nextToken,
-                                                      lastSync: lastSyncTime,
-                                                      authType: authTypes.next())
-        },
-                                  maxRetries: authTypes.count,
-                                  resultListener: completionListener) { nextRequest, wrappedCompletionListener in
-            api.query(request: nextRequest, listener: wrappedCompletionListener)
-        }.main()
+        switch await RetryableGraphQLOperation(requestStream: queryRequestsStream).run() {
+        case .success(let graphQLResult):
+            await handleQueryResults(lastSyncTime: lastSyncTime, graphQLResult: graphQLResult)
+        case .failure(let apiError):
+            // A query cut short by cancel() isn't an error for the app
+            guard !isCancelled else {
+                finish(result: .successfulVoid)
+                return
+            }
+            if isAuthSignedOutError(apiError: apiError) {
+                log.error("Sync for \(modelSchema.name) failed due to signed out error \(apiError.errorDescription)")
+            }
+            dataStoreConfiguration.errorHandler(DataStoreError.api(apiError))
+            finish(result: .failure(.api(apiError)))
+        }
     }
 
     /// Disposes of the query results: Stops if error, reconciles results if success, and kick off a new query if there
     /// is a next token
-    private func handleQueryResults(lastSyncTime: Int?,
-                                    graphQLResult: Result<SyncQueryResult, GraphQLResponseError<SyncQueryResult>>) {
+    private func handleQueryResults(
+        lastSyncTime: Int64?,
+        graphQLResult: Result<SyncQueryResult, GraphQLResponseError<SyncQueryResult>>
+    ) async {
         guard !isCancelled else {
             finish(result: .successfulVoid)
             return
         }
 
-        guard let reconciliationQueue = reconciliationQueue else {
+        guard let reconciliationQueue else {
             finish(result: .failure(DataStoreError.nilReconciliationQueue()))
             return
         }
 
         let syncQueryResult: SyncQueryResult
         switch graphQLResult {
+        case .success(let queryResult):
+            syncQueryResult = queryResult
+
+        case .failure(.partial(let queryResult, let errors)):
+            syncQueryResult = queryResult
+            errors.map { DataStoreError.api(APIError(errorDescription: $0.message, error: $0)) }
+                .forEach { dataStoreConfiguration.errorHandler($0) }
+
         case .failure(let graphQLResponseError):
             finish(result: .failure(DataStoreError.api(graphQLResponseError)))
             return
-        case .success(let queryResult):
-            syncQueryResult = queryResult
         }
 
         let items = syncQueryResult.items
@@ -187,26 +253,28 @@ final class InitialSyncOperation: AsynchronousOperation {
         }
 
         if let nextToken = syncQueryResult.nextToken, recordsReceived < syncMaxRecords {
-            Task {
-                await self.query(lastSyncTime: lastSyncTime, nextToken: nextToken)
-            }
+            await query(lastSyncTime: lastSyncTime, nextToken: nextToken)
         } else {
             updateModelSyncMetadata(lastSyncTime: syncQueryResult.startedAt)
         }
     }
 
-    private func updateModelSyncMetadata(lastSyncTime: Int?) {
+    private func updateModelSyncMetadata(lastSyncTime: Int64?) {
         guard !isCancelled else {
             finish(result: .successfulVoid)
             return
         }
 
-        guard let storageAdapter = storageAdapter else {
+        guard let storageAdapter else {
             finish(result: .failure(DataStoreError.nilStorageAdapter()))
             return
         }
 
-        let syncMetadata = ModelSyncMetadata(id: modelSchema.name, lastSync: lastSyncTime)
+        let syncMetadata = ModelSyncMetadata(
+            id: modelSchema.name,
+            lastSync: lastSyncTime,
+            syncPredicate: syncPredicateString
+        )
         storageAdapter.save(syncMetadata, condition: nil, eagerLoad: true) { result in
             switch result {
             case .failure(let dataStoreError):
@@ -239,6 +307,18 @@ final class InitialSyncOperation: AsynchronousOperation {
         super.finish()
     }
 
+    override func cancel() {
+        // Sets `isCancelled`, so the checks before reconciling a page and saving lastSync stop this sync
+        super.cancel()
+        queryTask?.cancel()
+    }
 }
 
-extension InitialSyncOperation: DefaultLogger { }
+extension InitialSyncOperation: DefaultLogger {
+    static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.dataStore.displayName, forNamespace: String(describing: self))
+    }
+    var log: Logger {
+        Self.log
+    }
+}

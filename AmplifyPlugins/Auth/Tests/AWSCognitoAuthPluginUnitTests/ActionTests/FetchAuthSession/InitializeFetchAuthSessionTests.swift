@@ -8,8 +8,11 @@
 import XCTest
 
 @testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
-class InitializeFetchAuthSessionTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class InitializeFetchAuthSessionTests: XCTestCase, @unchecked Sendable {
 
     func testInitializeUserPoolTokens()  async {
         let expectation = expectation(description: "initializeUserPool")
@@ -17,7 +20,8 @@ class InitializeFetchAuthSessionTests: XCTestCase {
 
         let environment = Defaults.makeDefaultAuthEnvironment()
 
-        await action.execute(withDispatcher: MockDispatcher { event in
+        await action.execute(
+            withDispatcher: MockDispatcher { event in
 
                 guard let event = event as? FetchAuthSessionEvent else {
                     XCTFail("Expected event to be FetchAuthSessionEvent")
@@ -32,7 +36,10 @@ class InitializeFetchAuthSessionTests: XCTestCase {
             environment: environment
         )
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [expectation],
+            timeout: 0.1
+        )
     }
 
 }

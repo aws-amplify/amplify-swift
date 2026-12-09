@@ -6,7 +6,10 @@
 //
 
 /// The payload of a Hub message
-public struct HubPayload {
+/// - Note: `@unchecked Sendable` rather than `Sendable`: `context` and `data` are `Any?`, which
+///   cannot be checked. Narrowing those to a `Sendable` existential would be a source-breaking change
+///   to a widely used public type, so the guarantee is left to whatever is put in them.
+public struct HubPayload: @unchecked Sendable {
 
     /// Event names registered by Amplify Operations
     public struct EventName {}
@@ -24,9 +27,11 @@ public struct HubPayload {
     /// AmplifyOperations, this field will be the Operation's associated OperationResult.
     public let data: Any?
 
-    public init(eventName: String,
-                context: Any? = nil,
-                data: Any? = nil) {
+    public init(
+        eventName: String,
+        context: Any? = nil,
+        data: Any? = nil
+    ) {
         self.eventName = eventName
         self.context = context
         self.data = data

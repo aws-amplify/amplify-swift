@@ -5,13 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
-import AWSPluginsCore
 import AWSCognitoIdentityProvider
+import AWSPluginsCore
+import Foundation
+import InternalAWSCognitoAuth
 
-class AWSAuthUpdateUserAttributeTask: AuthUpdateUserAttributeTask {
-    typealias CognitoUserPoolFactory = () throws -> CognitoUserPoolBehavior
+/// - Note: `final` and `@unchecked Sendable`: the task is constructed, run once, and discarded.
+final class AWSAuthUpdateUserAttributeTask: AuthUpdateUserAttributeTask, DefaultLogger, @unchecked Sendable {
+    typealias CognitoUserPoolFactory = @Sendable () throws -> CognitoUserPoolBehavior
 
     private let request: AuthUpdateUserAttributeRequest
     private let authStateMachine: AuthStateMachine
@@ -34,14 +36,11 @@ class AWSAuthUpdateUserAttributeTask: AuthUpdateUserAttributeTask {
             await taskHelper.didStateMachineConfigured()
             let accessToken = try await taskHelper.getAccessToken()
             return try await updateUserAttribute(with: accessToken)
-        } catch let error as UpdateUserAttributesOutputError {
-            throw error.authError
-        } catch let error as AuthError {
-            dispatch(result: .failure(error))
-            throw error
-        } catch let error {
-            let error = AuthError.unknown("Unable to execute auth task", error)
-            throw error
+        } catch {
+            if let authError = AuthError(converting: error) {
+                throw authError
+            }
+            throw AuthError.unknown("Unable to execute auth task", error)
         }
     }
 
@@ -52,7 +51,8 @@ class AWSAuthUpdateUserAttributeTask: AuthUpdateUserAttributeTask {
             attributes: [request.userAttribute],
             accessToken: accessToken,
             userPoolFactory: userPoolFactory,
-            clientMetaData: clientMetaData)
+            clientMetaData: clientMetaData
+        )
 
         guard let attributeResult = finalResult[request.userAttribute.key] else {
             let authError = AuthError.unknown("Attribute to be updated does not exist in the result", nil)

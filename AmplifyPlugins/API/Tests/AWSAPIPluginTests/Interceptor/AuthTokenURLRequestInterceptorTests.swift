@@ -5,17 +5,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import AWSPluginsCore
+import InternalAmplifyCredentials
+import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSAPIPlugin
 
-class AuthTokenURLRequestInterceptorTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AuthTokenURLRequestInterceptorTests: XCTestCase, @unchecked Sendable {
     func testAuthTokenInterceptor() async throws {
         let mockTokenProvider = MockTokenProvider()
         let interceptor = AuthTokenURLRequestInterceptor(authTokenProvider: mockTokenProvider)
-        let request = URLRequest(url: URL(string: "http://anapiendpoint.ca")!)
+        let request = RESTOperationRequestUtils.constructURLRequest(
+            with: URL(string: "http://anapiendpoint.ca")!,
+            operationType: .get,
+            requestPayload: nil
+        )
 
         guard let headers = try await interceptor.intercept(request).allHTTPHeaderFields else {
             XCTFail("Failed retrieving headers")
@@ -27,13 +34,38 @@ class AuthTokenURLRequestInterceptorTests: XCTestCase {
         XCTAssertNotNil(headers[URLRequestConstants.Header.xAmzDate])
         XCTAssertNotNil(headers[URLRequestConstants.Header.userAgent])
     }
+
+    func testAuthTokenInterceptor_ThrowsInvalid() async throws {
+        let mockTokenProvider = MockTokenProvider()
+        let interceptor = AuthTokenURLRequestInterceptor(
+            authTokenProvider: mockTokenProvider,
+            isTokenExpired: { _ in return true }
+        )
+        let request = RESTOperationRequestUtils.constructURLRequest(
+            with: URL(string: "http://anapiendpoint.ca")!,
+            operationType: .get,
+            requestPayload: nil
+        )
+
+        do {
+            _ = try await interceptor.intercept(request).allHTTPHeaderFields
+        } catch {
+            guard case .operationError(_, _, let underlyingError) = error as? APIError,
+               let authError = underlyingError as? AuthError,
+               case .sessionExpired = authError
+            else {
+                XCTFail("Should be API.operationError with underlying AuthError.sessionExpired")
+                return
+            }
+        }
+    }
 }
 
 // MARK: - Mocks
 extension AuthTokenURLRequestInterceptorTests {
     class MockTokenProvider: AuthTokenProvider {
         let authorizationToken = "authorizationToken"
-        
+
         func getUserPoolAccessToken() async throws -> String {
             authorizationToken
         }

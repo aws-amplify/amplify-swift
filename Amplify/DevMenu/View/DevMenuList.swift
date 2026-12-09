@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#if canImport(UIKit)
+#if os(iOS) && !os(visionOS)
 import SwiftUI
 
 /// View containing a list of developer menu items
@@ -29,7 +29,8 @@ struct DevMenuList: View {
             }
             .navigationBarTitle(
                 Text(screenTitle),
-                displayMode: .inline)
+                displayMode: .inline
+            )
         }.navigationViewStyle(StackNavigationViewStyle())
     }
 }

@@ -5,14 +5,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import AWSCognitoIdentityProvider
 import AWSPluginsCore
 import ClientRuntime
-import AWSCognitoIdentityProvider
+import Foundation
+import InternalAWSCognitoAuth
 
-class AWSAuthFetchDevicesTask: AuthFetchDevicesTask {
-    typealias CognitoUserPoolFactory = () throws -> CognitoUserPoolBehavior
+/// - Note: `final` and `@unchecked Sendable`: the task is constructed, run once, and discarded.
+final class AWSAuthFetchDevicesTask: AuthFetchDevicesTask, DefaultLogger, @unchecked Sendable {
+    typealias CognitoUserPoolFactory = @Sendable () throws -> CognitoUserPoolBehavior
 
     private let request: AuthFetchDevicesRequest
     private let authStateMachine: AuthStateMachine
@@ -36,13 +38,10 @@ class AWSAuthFetchDevicesTask: AuthFetchDevicesTask {
             let accessToken = try await taskHelper.getAccessToken()
             let devices = try await fetchDevices(with: accessToken)
             return devices
-        } catch let error as ListDevicesOutputError {
-            throw error.authError
-        } catch let error as SdkError<ListDevicesOutputError> {
-            throw error.authError
-        } catch let error as AuthError {
-            throw error
-        } catch let error {
+        } catch {
+            if let authError = AuthError(converting: error) {
+                throw authError
+            }
             throw AuthError.unknown("Unable to execute auth task", error)
         }
     }

@@ -5,13 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
-import AWSPluginsCore
 import AWSCognitoIdentityProvider
+import AWSPluginsCore
+import Foundation
+import InternalAWSCognitoAuth
 
-class AWSAuthChangePasswordTask: AuthChangePasswordTask, DefaultLogger {
-    typealias CognitoUserPoolFactory = () throws -> CognitoUserPoolBehavior
+/// - Note: `final` and `@unchecked Sendable`: the task is constructed, run once, and discarded.
+final class AWSAuthChangePasswordTask: AuthChangePasswordTask, DefaultLogger, @unchecked Sendable {
+    typealias CognitoUserPoolFactory = @Sendable () throws -> CognitoUserPoolBehavior
 
     private let request: AuthChangePasswordRequest
     private let authStateMachine: AuthStateMachine
@@ -22,9 +24,10 @@ class AWSAuthChangePasswordTask: AuthChangePasswordTask, DefaultLogger {
         HubPayload.EventName.Auth.changePasswordAPI
     }
 
-    init(_ request: AuthChangePasswordRequest,
-         authStateMachine: AuthStateMachine,
-         userPoolFactory: @escaping CognitoUserPoolFactory
+    init(
+        _ request: AuthChangePasswordRequest,
+        authStateMachine: AuthStateMachine,
+        userPoolFactory: @escaping CognitoUserPoolFactory
     ) {
         self.request = request
         self.authStateMachine = authStateMachine
@@ -33,24 +36,31 @@ class AWSAuthChangePasswordTask: AuthChangePasswordTask, DefaultLogger {
     }
 
     func execute() async throws {
-        log.verbose("Starting execution")
         do {
             await taskHelper.didStateMachineConfigured()
             let accessToken = try await taskHelper.getAccessToken()
             try await changePassword(with: accessToken)
             log.verbose("Received success")
-        } catch let error as ChangePasswordOutputError {
-            throw error.authError
-        } catch let error {
-            throw AuthError.configuration("Unable to execute auth task", AuthPluginErrorConstants.configurationError, error)
+        } catch {
+            if let authError = AuthError(converting: error) {
+                throw authError
+            }
+            throw AuthError.configuration(
+                "Unable to execute auth task",
+                AuthPluginErrorConstants.configurationError,
+                error
+            )
         }
     }
 
     func changePassword(with accessToken: String) async throws {
         let userPoolService = try userPoolFactory()
-        let input = ChangePasswordInput(accessToken: accessToken,
-                                        previousPassword: request.oldPassword,
-                                        proposedPassword: request.newPassword)
+        let input = ChangePasswordInput(
+            accessToken: accessToken,
+            previousPassword: request.oldPassword,
+            proposedPassword: request.newPassword
+        )
         _ = try await userPoolService.changePassword(input: input)
     }
+
 }

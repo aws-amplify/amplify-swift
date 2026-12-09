@@ -5,14 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Combine
+import Foundation
 import XCTest
 
-@testable import Amplify
 import AWSPluginsCore
+@testable import Amplify
 
-final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest {
+final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest, @unchecked Sendable {
 
     func testConfigure() async throws {
         await setup(withModels: DefaultPKModels())
@@ -25,11 +25,15 @@ final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest {
         let defaultPKChild = DefaultPKChild(parent: savedParent)
         let savedChild = try await mutate(.create(defaultPKChild))
 
-        assertLazyReference(savedChild._parent,
-                            state: .notLoaded(identifiers: [.init(name: "id", value: savedParent.id)]))
+        assertLazyReference(
+            savedChild._parent,
+            state: .notLoaded(identifiers: [.init(name: "id", value: savedParent.id)])
+        )
         let loadedParent = try await savedChild.parent
-        assertLazyReference(savedChild._parent,
-                            state: .loaded(model: loadedParent))
+        assertLazyReference(
+            savedChild._parent,
+            state: .loaded(model: loadedParent)
+        )
     }
 
     func testDefaultParentChildUpdate() async throws {
@@ -42,13 +46,17 @@ final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest {
         let newParent = DefaultPKParent()
         let savedNewParent = try await mutate(.create(newParent))
         savedChild.setParent(savedNewParent)
-        var updatedChild = try await mutate(.update(savedChild))
+        let updatedChild = try await mutate(.update(savedChild))
 
-        assertLazyReference(updatedChild._parent,
-                            state: .notLoaded(identifiers: [.init(name: "id", value: newParent.id)]))
+        assertLazyReference(
+            updatedChild._parent,
+            state: .notLoaded(identifiers: [.init(name: "id", value: newParent.id)])
+        )
         let loadedParent = try await updatedChild.parent
-        assertLazyReference(updatedChild._parent,
-                            state: .loaded(model: loadedParent))
+        assertLazyReference(
+            updatedChild._parent,
+            state: .loaded(model: loadedParent)
+        )
     }
 
     func testDefaultParentChildDelete() async throws {
@@ -73,17 +81,23 @@ final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest {
         let savedChild = try await mutate(.create(defaultPKChild))
 
         let queriedParent = try await query(.get(DefaultPKParent.self, byId: savedParent.id))!
-        assertList(queriedParent.children!, state: .isNotLoaded(associatedIdentifiers: [queriedParent.id],
-                                                                associatedFields: ["parent"]))
+        assertList(queriedParent.children!, state: .isNotLoaded(
+            associatedIdentifiers: [queriedParent.id],
+            associatedFields: ["parent"]
+        ))
         try await queriedParent.children?.fetch()
         assertList(queriedParent.children!, state: .isLoaded(count: 1))
 
         let queriedChild = try await query(.get(DefaultPKChild.self, byId: savedChild.id))!
-        assertLazyReference(queriedChild._parent,
-                            state: .notLoaded(identifiers: [.init(name: "id", value: savedParent.id)]))
+        assertLazyReference(
+            queriedChild._parent,
+            state: .notLoaded(identifiers: [.init(name: "id", value: savedParent.id)])
+        )
         let loadedParent = try await queriedChild.parent
-        assertLazyReference(queriedChild._parent,
-                            state: .loaded(model: loadedParent))
+        assertLazyReference(
+            queriedChild._parent,
+            state: .loaded(model: loadedParent)
+        )
     }
 
     func testDefaultPKParentChildList() async throws {
@@ -91,14 +105,18 @@ final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest {
         let defaultPKParent = DefaultPKParent()
         let savedParent = try await mutate(.create(defaultPKParent))
         let defaultPKChild = DefaultPKChild(parent: savedParent)
-        let savedChild = try await mutate(.create(defaultPKChild))
+        _ = try await mutate(.create(defaultPKChild))
 
-        let queriedParents = try await listQuery(.list(DefaultPKParent.self,
-                                                       where: DefaultPKParent.keys.id == defaultPKParent.id))
+        let queriedParents = try await listQuery(.list(
+            DefaultPKParent.self,
+            where: DefaultPKParent.keys.id == defaultPKParent.id
+        ))
         assertList(queriedParents, state: .isLoaded(count: 1))
 
-        let queriedChildren = try await listQuery(.list(DefaultPKChild.self,
-                                                        where: DefaultPKChild.keys.id == defaultPKChild.id))
+        let queriedChildren = try await listQuery(.list(
+            DefaultPKChild.self,
+            where: DefaultPKChild.keys.id == defaultPKChild.id
+        ))
         assertList(queriedChildren, state: .isLoaded(count: 1))
     }
 
@@ -118,7 +136,7 @@ final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest {
         }
 
         try await mutate(.create(child))
-        await waitForExpectations([onCreate], timeout: 10)
+        await fulfillment(of: [onCreate], timeout: 10)
         subscription.cancel()
     }
 
@@ -146,7 +164,7 @@ final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest {
 
         try await mutate(.create(child))
         try await mutate(.create(parent))
-        await waitForExpectations([onCreate], timeout: 10)
+        await fulfillment(of: [onCreate], timeout: 10)
         subscription.cancel()
     }
 
@@ -171,7 +189,7 @@ final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest {
         var updatingChild = child
         updatingChild.content = UUID().uuidString
         try await mutate(.update(updatingChild))
-        await waitForExpectations([onUpdate], timeout: 10)
+        await fulfillment(of: [onUpdate], timeout: 10)
         subscription.cancel()
     }
 
@@ -208,7 +226,7 @@ final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest {
         var updatingParent = parent
         updatingParent.content = UUID().uuidString
         try await mutate(.update(updatingParent))
-        await waitForExpectations([onUpdate], timeout: 10)
+        await fulfillment(of: [onUpdate], timeout: 10)
         subscription.cancel()
     }
 
@@ -230,7 +248,7 @@ final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest {
 
         try await mutate(.create(child))
         try await mutate(.delete(child))
-        await waitForExpectations([onDelete], timeout: 10)
+        await fulfillment(of: [onDelete], timeout: 10)
         subscription.cancel()
     }
 
@@ -261,7 +279,7 @@ final class GraphQLLazyLoadDefaultPKTests: GraphQLLazyLoadBaseTest {
         try await mutate(.create(child))
         try await mutate(.create(parent))
         try await mutate(.delete(parent))
-        await waitForExpectations([onDelete], timeout: 10)
+        await fulfillment(of: [onDelete], timeout: 10)
         subscription.cancel()
     }
 }
@@ -271,7 +289,7 @@ extension GraphQLLazyLoadDefaultPKTests: DefaultLogger { }
 extension GraphQLLazyLoadDefaultPKTests {
 
     struct DefaultPKModels: AmplifyModelRegistration {
-        public let version: String = "version"
+        let version: String = "version"
         func registerModels(registry: ModelRegistry.Type) {
             ModelRegistry.register(modelType: DefaultPKParent.self)
             ModelRegistry.register(modelType: DefaultPKChild.self)

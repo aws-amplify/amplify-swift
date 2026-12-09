@@ -5,12 +5,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import AWSCognitoIdentityProvider
+import Foundation
 
-extension RevokeTokenOutputResponse {
+extension RevokeTokenOutput {
 
-    static var testData: RevokeTokenOutputResponse {
+    static var testData: RevokeTokenOutput {
         return .init()
     }
 }

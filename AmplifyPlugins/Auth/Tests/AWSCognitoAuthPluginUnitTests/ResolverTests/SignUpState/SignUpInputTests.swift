@@ -10,77 +10,102 @@ import XCTest
 @testable import AWSCognitoAuthPlugin
 
 import AWSCognitoIdentityProvider
+import InternalAWSCognitoAuth
 
-class SignUpInputTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class SignUpInputTests: XCTestCase, @unchecked Sendable {
 
-    func testSignUpInputWithClientSecret() throws {
+    func testSignUpInputWithClientSecret() async throws {
         let username = "jeff"
         let password = "a2z"
         let clientSecret = UUID().uuidString
-        let userPoolConfiguration = UserPoolConfigurationData(poolId: "",
-                                                              clientId: "123456",
-                                                              region: "",
-                                                              clientSecret: clientSecret)
+        let userPoolConfiguration = UserPoolConfigurationData(
+            poolId: "",
+            clientId: "123456",
+            region: "",
+            clientSecret: clientSecret
+        )
         let environment = BasicUserPoolEnvironment(
             userPoolConfiguration: userPoolConfiguration,
             cognitoUserPoolFactory: Defaults.makeDefaultUserPool,
             cognitoUserPoolASFFactory: Defaults.makeDefaultASF,
-            cognitoUserPoolAnalyticsHandlerFactory: Defaults.makeUserPoolAnalytics)
-        let input = SignUpInput(username: username,
-                                password: password,
-                                clientMetadata: [:],
-                                validationData: [:],
-                                attributes: [:],
-                                environment: environment)
+            cognitoUserPoolAnalyticsHandlerFactory: Defaults.makeUserPoolAnalytics
+        )
+        let input = await SignUpInput(
+            username: username,
+            password: password,
+            clientMetadata: [:],
+            validationData: [:],
+            attributes: [:],
+            asfDeviceId: "asFDeviceId",
+            environment: environment
+        )
 
         XCTAssertNotNil(input.secretHash)
+        XCTAssertNotNil(input.userContextData)
     }
 
-    func testSignUpInputWithoutClientSecret() throws {
+    func testSignUpInputWithoutClientSecret() async throws {
         let username = "jeff"
         let password = "a2z"
 
-        let userPoolConfiguration = UserPoolConfigurationData(poolId: "",
-                                                              clientId: "123456",
-                                                              region: "",
-                                                              clientSecret: nil)
+        let userPoolConfiguration = UserPoolConfigurationData(
+            poolId: "",
+            clientId: "123456",
+            region: "",
+            clientSecret: nil
+        )
         let environment = BasicUserPoolEnvironment(
             userPoolConfiguration: userPoolConfiguration,
             cognitoUserPoolFactory: Defaults.makeDefaultUserPool,
             cognitoUserPoolASFFactory: Defaults.makeDefaultASF,
-            cognitoUserPoolAnalyticsHandlerFactory: Defaults.makeUserPoolAnalytics)
-        let input = SignUpInput(username: username,
-                                password: password,
-                                clientMetadata: [:],
-                                validationData: [:],
-                                attributes: [:],
-                                environment: environment)
+            cognitoUserPoolAnalyticsHandlerFactory: Defaults.makeUserPoolAnalytics
+        )
+        let input = await SignUpInput(
+            username: username,
+            password: password,
+            clientMetadata: [:],
+            validationData: [:],
+            attributes: [:],
+            asfDeviceId: nil,
+            environment: environment
+        )
 
         XCTAssertNil(input.secretHash)
+        XCTAssertNil(input.userContextData)
     }
 
-    func testSignUpInputValidationData() throws {
 #if canImport(UIKit)
+    func testSignUpInputValidationData() async throws {
         let username = "jeff"
         let password = "a2z"
         let clientSecret = UUID().uuidString
-        let userPoolConfiguration = UserPoolConfigurationData(poolId: "",
-                                                              clientId: "123456",
-                                                              region: "",
-                                                              clientSecret: clientSecret)
+        let userPoolConfiguration = UserPoolConfigurationData(
+            poolId: "",
+            clientId: "123456",
+            region: "",
+            clientSecret: clientSecret
+        )
         let environment = BasicUserPoolEnvironment(
             userPoolConfiguration: userPoolConfiguration,
             cognitoUserPoolFactory: Defaults.makeDefaultUserPool,
             cognitoUserPoolASFFactory: Defaults.makeDefaultASF,
-            cognitoUserPoolAnalyticsHandlerFactory: Defaults.makeUserPoolAnalytics)
-        let input = SignUpInput(username: username,
-                                password: password,
-                                clientMetadata: [:],
-                                validationData: [:],
-                                attributes: [:],
-                                environment: environment)
+            cognitoUserPoolAnalyticsHandlerFactory: Defaults.makeUserPoolAnalytics
+        )
+        let input = await SignUpInput(
+            username: username,
+            password: password,
+            clientMetadata: [:],
+            validationData: [:],
+            attributes: [:],
+            asfDeviceId: "asFDeviceId",
+            environment: environment
+        )
 
         XCTAssertNotNil(input.validationData)
+        XCTAssertNotNil(input.userContextData)
+
         XCTAssertGreaterThan(input.validationData?.count ?? 0, 0)
         if let validationData = input.validationData {
             assertHasAttributeType(name: "cognito:iOSVersion", validationData: validationData)
@@ -88,15 +113,15 @@ class SignUpInputTests: XCTestCase {
             assertHasAttributeType(name: "cognito:deviceName", validationData: validationData)
             assertHasAttributeType(name: "cognito:model", validationData: validationData)
         }
-#else
-        throw XCTSkip("Skipping test when not iOS")
-#endif
     }
+#endif
 
-    func assertHasAttributeType(name: String,
-                                validationData: [CognitoIdentityProviderClientTypes.AttributeType],
-                                file: StaticString = #file, line: UInt = #line)
-    {
+    func assertHasAttributeType(
+        name: String,
+        validationData: [CognitoIdentityProviderClientTypes.AttributeType],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
 
         let attribute = validationData.first(where: { $0.name == name })
         XCTAssertNotNil(attribute, "Attribute not found for name: \(name)", file: file, line: line)

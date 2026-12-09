@@ -10,7 +10,9 @@ import XCTest
 @testable import AmplifyTestCommon
 @testable import AWSPluginsCore
 
-class ModelSchemaGraphQLTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class ModelSchemaGraphQLTests: XCTestCase, @unchecked Sendable {
 
     func testGraphQLNamesForDeprecatedTodo() throws {
         let todo = DeprecatedTodo.schema
@@ -29,8 +31,10 @@ class ModelSchemaGraphQLTests: XCTestCase {
     }
 
     func testGraphQLNameForWishWithPluralName() {
-        let wish = ModelSchema(name: "Wish",
-                               pluralName: "Wishes")
+        let wish = ModelSchema(
+            name: "Wish",
+            pluralName: "Wishes"
+        )
         XCTAssertEqual(wish.graphQLName(queryType: .get), "getWish")
         XCTAssertEqual(wish.graphQLName(queryType: .list), "listWishes")
         XCTAssertEqual(wish.graphQLName(queryType: .sync), "syncWishes")
@@ -45,9 +49,11 @@ class ModelSchemaGraphQLTests: XCTestCase {
     }
 
     func testGraphQLNameForWishWithListPluralName() {
-        let wish = ModelSchema(name: "Wish",
-                               listPluralName: "Wishes",
-                               syncPluralName: "Wishes")
+        let wish = ModelSchema(
+            name: "Wish",
+            listPluralName: "Wishes",
+            syncPluralName: "Wishes"
+        )
         XCTAssertEqual(wish.graphQLName(queryType: .get), "getWish")
         XCTAssertEqual(wish.graphQLName(queryType: .list), "listWishes")
         XCTAssertEqual(wish.graphQLName(queryType: .sync), "syncWishes")

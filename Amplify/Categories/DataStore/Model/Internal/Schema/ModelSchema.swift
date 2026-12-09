@@ -11,7 +11,7 @@ public typealias ModelFieldName = String
 
 /// - Warning: Although this has `public` access, it is intended for internal & codegen use and should not be used
 ///   directly by host applications. The behavior of this may change without warning.
-public enum ModelAttribute: Equatable {
+public enum ModelAttribute: Equatable, Sendable {
     /// Represents a database index, often used for frequent query optimizations.
     case index(fields: [ModelFieldName], name: String?)
 
@@ -24,20 +24,25 @@ public enum ModelAttribute: Equatable {
     /// Convenience factory method to initialize a `.primaryKey` attribute by
     /// using the model coding keys
     public static func primaryKey(fields: [CodingKey]) -> ModelAttribute {
-        return .primaryKey(fields: fields.map { $0.stringValue })
+        return .primaryKey(fields: fields.map(\.stringValue))
     }
 }
 
 /// - Warning: Although this has `public` access, it is intended for internal & codegen use and should not be used
 ///   directly by host applications. The behavior of this may change without warning.
-public enum ModelFieldAttribute {
+public enum ModelFieldAttribute: Sendable {
     @available(*, deprecated, message: "Use the primaryKey member of the schema")
     case primaryKey
+
+    /// Package alias for the deprecated `.primaryKey` case, used by internal legacy schemas.
+    package static var legacyPrimaryKey: ModelFieldAttribute {
+        .primaryKey
+    }
 }
 
 /// - Warning: Although this has `public` access, it is intended for internal & codegen use and should not be used
 ///   directly by host applications. The behavior of this may change without warning.
-public struct ModelField {
+public struct ModelField: Sendable {
 
     public let name: ModelFieldName
     public let type: ModelFieldType
@@ -50,17 +55,24 @@ public struct ModelField {
 
     @available(*, deprecated, message: "Use the primaryKey member of the schema")
     public var isPrimaryKey: Bool {
-        return attributes.contains { $0 == .primaryKey }
+        return isLegacyPrimaryKey
     }
 
-    public init(name: String,
-                type: ModelFieldType,
-                isRequired: Bool = false,
-                isReadOnly: Bool = false,
-                isArray: Bool = false,
-                attributes: [ModelFieldAttribute] = [],
-                association: ModelAssociation? = nil,
-                authRules: AuthRules = []) {
+    /// Non-deprecated `isPrimaryKey` for internal callers.
+    package var isLegacyPrimaryKey: Bool {
+        return attributes.contains { $0 == .legacyPrimaryKey }
+    }
+
+    public init(
+        name: String,
+        type: ModelFieldType,
+        isRequired: Bool = false,
+        isReadOnly: Bool = false,
+        isArray: Bool = false,
+        attributes: [ModelFieldAttribute] = [],
+        association: ModelAssociation? = nil,
+        authRules: AuthRules = []
+    ) {
         self.name = name
         self.type = type
         self.isRequired = isRequired
@@ -82,12 +94,17 @@ public typealias ModelName = String
 
 /// - Warning: Although this has `public` access, it is intended for internal & codegen use and should not be used
 ///   directly by host applications. The behavior of this may change without warning.
-public struct ModelSchema {
+public struct ModelSchema: Sendable {
 
     public let name: String
 
     @available(*, deprecated, message: "Use of pluralName is deprecated, use syncPluralName instead.")
-    public let pluralName: String?
+    public var pluralName: String? {
+        legacyPluralName
+    }
+
+    /// Non-deprecated storage behind `pluralName`.
+    package let legacyPluralName: String?
 
     public let listPluralName: String?
     public let syncPluralName: String?
@@ -106,25 +123,29 @@ public struct ModelSchema {
         return primaryKey
     }
 
-    public init(name: String,
-                pluralName: String? = nil,
-                listPluralName: String? = nil,
-                syncPluralName: String? = nil,
-                authRules: AuthRules = [],
-                attributes: [ModelAttribute] = [],
-                fields: ModelFields = [:],
-                primaryKeyFieldKeys: [ModelFieldName] = []) {
+    public init(
+        name: String,
+        pluralName: String? = nil,
+        listPluralName: String? = nil,
+        syncPluralName: String? = nil,
+        authRules: AuthRules = [],
+        attributes: [ModelAttribute] = [],
+        fields: ModelFields = [:],
+        primaryKeyFieldKeys: [ModelFieldName] = []
+    ) {
         self.name = name
-        self.pluralName = pluralName
+        self.legacyPluralName = pluralName
         self.listPluralName = listPluralName
         self.syncPluralName = syncPluralName
         self.authRules = authRules
         self.attributes = attributes
         self.fields = fields
         self.indexes = attributes.indexes
-        self._primaryKey = ModelPrimaryKey(allFields: fields,
-                                           attributes: attributes,
-                                           primaryKeyFieldKeys: primaryKeyFieldKeys)
+        self._primaryKey = ModelPrimaryKey(
+            allFields: fields,
+            attributes: attributes,
+            primaryKeyFieldKeys: primaryKeyFieldKeys
+        )
 
         let indexOfPrimaryKeyField = _primaryKey?.indexOfField ?? { (_: String) in nil }
         self.sortedFields = fields.sortedFields(indexOfPrimaryKeyField: indexOfPrimaryKeyField)
@@ -150,7 +171,7 @@ extension ModelAttribute {
 
 /// - Warning: Although this has `public` access, it is intended for internal & codegen use and should not be used
 ///   directly by host applications. The behavior of this may change without warning.
-extension Array where Element == ModelAttribute {
+extension [ModelAttribute] {
     var indexes: [ModelAttribute] {
         filter {
             switch $0 {
@@ -179,7 +200,7 @@ public extension ModelSchema {
 
 // MARK: - Dictionary + ModelField
 
-extension Dictionary where Key == String, Value == ModelField {
+extension [String: ModelField] {
 
     /// Returns an array of the values sorted by some pre-defined rules:
     ///

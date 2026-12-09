@@ -8,7 +8,16 @@
 import Foundation
 
 /// AWS Amplify writes console logs through Logger. You can use Logger in your apps for the same purpose.
-final public class LoggingCategory: Category {
+/// - Note: `@unchecked Sendable`. The lock does **not** cover everything: only `_logLevel` goes through
+///   it. `configurationState` and `plugins` are plain mutable state, written by `add(plugin:)` and
+///   `removePlugin(for:)` after initialization, and read without the lock. So the locking discipline here
+///   is partial rather than complete.
+///
+///   In practice configuration happens once during start-up and the state is read-only afterwards, but
+///   nothing in this type enforces that. Bringing those two under the same lock would be the real fix and
+///   is worth doing separately — it needs care, because several accessors call each other and would
+///   deadlock on a non-recursive lock.
+public final class LoggingCategory: Category, @unchecked Sendable {
     enum ConfigurationState {
         /// Default configuration at initialization
         case `default`
@@ -20,9 +29,9 @@ final public class LoggingCategory: Category {
         case configured
     }
 
-    let concurrencyQueue = DispatchQueue(label: "com.amazonaws.Amplify.Logging.concurrency",
-                                         target: DispatchQueue.global())
-    let lock: NSLocking = NSLock()
+    // Concrete `NSLock` rather than `any NSLocking`: the existential is not `Sendable`,
+    // which blocks the `Sendable` conformance this class needs.
+    let lock = NSLock()
 
     public let categoryType = CategoryType.logging
 
@@ -58,13 +67,11 @@ final public class LoggingCategory: Category {
 
     /// For any external cases, Logging is always ready to be used. Internal configuration state is tracked via a
     /// different mechanism
-    let isConfigured = true
+    var isConfigured: Bool {
+        return !plugins.isEmpty
+    }
 
-    /// Returns the plugin added to the category. Upon creation, the LoggingCategory will have a default plugin and a
-    /// configuration state reflecting that. Customers can still add custom plugins; doing so will remove the default
-    /// plugin.
-    var plugin: LoggingCategoryPlugin = Amplify.getLoggingCategoryPlugin(loggingPlugin: AWSUnifiedLoggingPlugin())
-
+    var plugins: [PluginKey: LoggingCategoryPlugin] = Amplify.getLoggingCategoryPluginLookup(loggingPlugin: AWSUnifiedLoggingPlugin())
     // MARK: - Plugin handling
 
     /// Sets `plugin` as the sole provider of functionality for this category. **Note: this is different from other
@@ -82,17 +89,17 @@ final public class LoggingCategory: Category {
     ///
     /// - Parameter plugin: The Plugin to add
     public func add(plugin: LoggingCategoryPlugin) throws {
-        try concurrencyQueue.sync {
-            let key = plugin.key
-            guard !key.isEmpty else {
-                let pluginDescription = String(describing: plugin)
-                let error = LoggingError.configuration("Plugin \(pluginDescription) has an empty `key`.",
-                    "Set the `key` property for \(String(describing: plugin))")
-                throw error
-            }
-
-            configurationState = .pendingConfiguration(Amplify.getLoggingCategoryPlugin(loggingPlugin: plugin))
+        let key = plugin.key
+        guard !key.isEmpty else {
+            let pluginDescription = String(describing: plugin)
+            let error = LoggingError.configuration(
+                "Plugin \(pluginDescription) has an empty `key`.",
+                "Set the `key` property for \(String(describing: plugin))"
+            )
+            throw error
         }
+
+        configurationState = .pendingConfiguration(Amplify.getLoggingCategoryPlugin(loggingPlugin: plugin))
     }
 
     /// Returns the added plugin with the specified `key` property.
@@ -100,9 +107,11 @@ final public class LoggingCategory: Category {
     /// - Parameter key: The PluginKey (String) of the plugin to retrieve
     /// - Returns: The wrapped plugin
     public func getPlugin(for key: PluginKey) throws -> LoggingCategoryPlugin {
-        guard plugin.key == key else {
-            let error = LoggingError.configuration("No plugin has been added for '\(key)'.",
-                "Either add a plugin for '\(key)', or use the installed plugin, which has the key '\(plugin.key)'")
+        guard let plugin = plugins.first(where: { $0.key == key})?.value else {
+            let error = LoggingError.configuration(
+                "No plugin has been added for '\(key)'.",
+                "Either add a plugin for '\(key)', or use the installed plugin, which has the key '\(key)'"
+            )
             throw error
         }
         return plugin
@@ -113,12 +122,15 @@ final public class LoggingCategory: Category {
     ///
     /// - Parameter key: The key used to `add` the plugin
     public func removePlugin(for key: PluginKey) {
-        concurrencyQueue.sync {
-            guard plugin.key == key else {
-                return
-            }
-            plugin = Amplify.getLoggingCategoryPlugin(loggingPlugin: AWSUnifiedLoggingPlugin())
-        }
+        plugins.removeValue(forKey: key)
     }
+}
 
+extension LoggingCategory: DefaultLogger {
+    public static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.logging.displayName, forNamespace: String(describing: self))
+    }
+    public var log: Logger {
+        Self.log
+    }
 }

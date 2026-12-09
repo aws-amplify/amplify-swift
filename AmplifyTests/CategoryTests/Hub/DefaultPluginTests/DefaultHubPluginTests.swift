@@ -10,7 +10,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class DefaultHubPluginTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DefaultHubPluginTests: XCTestCase, @unchecked Sendable {
 
     var plugin: HubCategoryPlugin {
         guard let plugin = try? Amplify.Hub.getPlugin(for: "awsHubPlugin"),
@@ -69,7 +71,7 @@ class DefaultHubPluginTests: XCTestCase {
         }
 
         plugin.dispatch(to: .storage, payload: HubPayload(eventName: "TEST_EVENT"))
-        await waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [expectedMessageReceived], timeout: 0.5)
     }
 
     /// Given: The default Hub plugin with a registered listener
@@ -92,7 +94,7 @@ class DefaultHubPluginTests: XCTestCase {
         }
 
         plugin.dispatch(to: .storage, payload: HubPayload(eventName: "TEST_EVENT"))
-        await waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [messageReceived], timeout: 0.5)
     }
 
     /// Given: A subscription token from a previous call to the default Hub plugin's `listen` method
@@ -100,8 +102,9 @@ class DefaultHubPluginTests: XCTestCase {
     /// Then: My listener is removed, and I receive no more events
     func testDefaultPluginRemoveListener() async throws {
         let isStillRegistered = AtomicValue(initialValue: true)
-        var isStillRegisteredExpected = true
-        var currentExpectation: XCTestExpectation?
+        // Read from the `@Sendable` Hub listener below, so neither can be a captured `var`.
+        let isStillRegisteredExpected = AtomicValue(initialValue: true)
+        let currentExpectation = AtomicValue<XCTestExpectation?>(initialValue: nil)
         let unsubscribeToken = plugin.listen(to: .storage, isIncluded: nil) { hubPayload in
             if isStillRegistered.get() {
                 // Ignore system-generated notifications (e.g., "configuration finished"). After we `removeListener`
@@ -110,50 +113,54 @@ class DefaultHubPluginTests: XCTestCase {
                 guard hubPayload.eventName == "TEST_EVENT" else {
                     return
                 }
-                if isStillRegisteredExpected {
-                    currentExpectation?.fulfill()
+                if isStillRegisteredExpected.get() {
+                    currentExpectation.get()?.fulfill()
                 }
             } else {
-                if !isStillRegisteredExpected {
-                    currentExpectation?.fulfill()
+                if !isStillRegisteredExpected.get() {
+                    currentExpectation.get()?.fulfill()
                 }
             }
         }
 
-        currentExpectation = expectation(description: "Message was received as expected")
-        guard try await HubListenerTestUtilities.waitForListener(with: unsubscribeToken,
-                                                              plugin: plugin,
-                                                              timeout: 0.5) else {
+        currentExpectation.set(expectation(description: "Message was received as expected"))
+        guard try await HubListenerTestUtilities.waitForListener(
+            with: unsubscribeToken,
+            plugin: plugin,
+            timeout: 0.5
+        ) else {
             XCTFail("Token with \(unsubscribeToken.id) was not registered")
             return
         }
 
         plugin.dispatch(to: .storage, payload: HubPayload(eventName: "TEST_EVENT"))
-        await waitForExpectations(timeout: 0.5)
+        try await fulfillment(of: [XCTUnwrap(currentExpectation.get())], timeout: 0.5)
 
         plugin.removeListener(unsubscribeToken)
         try? await Task.sleep(seconds: 0.01)
 
-        isStillRegisteredExpected = false
-        currentExpectation = expectation(description: "Message was received after removing listener")
-        currentExpectation?.isInverted = true
+        isStillRegisteredExpected.set(false)
+        currentExpectation.set(expectation(description: "Message was received after removing listener"))
+        currentExpectation.get()?.isInverted = true
 
-        await isStillRegistered.set(
-            try HubListenerTestUtilities.waitForListener(with: unsubscribeToken,
-                                                         plugin: plugin,
-                                                         timeout: 0.5)
+        isStillRegistered.set(
+            try await HubListenerTestUtilities.waitForListener(
+                with: unsubscribeToken,
+                plugin: plugin,
+                timeout: 0.5
+            )
         )
 
         XCTAssertFalse(isStillRegistered.get(), "Should not be registered after removeListener")
 
         plugin.dispatch(to: .storage, payload: HubPayload(eventName: "TEST_EVENT"))
-        await waitForExpectations(timeout: 0.5)
+        try await fulfillment(of: [XCTUnwrap(currentExpectation.get())], timeout: 0.5)
     }
 
     /// Given: The default Hub plugin
     /// When: I invoke listen() for a specified channel and subsequently dispatch a message to a different channel
     /// Then: My listener is not invoked
-    func testMessagesAreDeliveredOnlyToSpecifiedChannel() {
+    func testMessagesAreDeliveredOnlyToSpecifiedChannel() async {
         let messageShouldNotBeReceived = expectation(description: "Message should not be received")
         messageShouldNotBeReceived.isInverted = true
         _ = plugin.listen(to: .storage, isIncluded: nil) { hubPayload in
@@ -164,7 +171,7 @@ class DefaultHubPluginTests: XCTestCase {
             messageShouldNotBeReceived.fulfill()
         }
         plugin.dispatch(to: .custom("DifferentChannel"), payload: HubPayload(eventName: "TEST_EVENT"))
-        waitForExpectations(timeout: 0.5)
+        await fulfillment(of: [messageShouldNotBeReceived], timeout: 0.5)
     }
 
 }

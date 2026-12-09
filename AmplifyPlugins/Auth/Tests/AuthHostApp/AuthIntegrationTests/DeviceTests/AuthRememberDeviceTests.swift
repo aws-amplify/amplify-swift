@@ -5,11 +5,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AWSCognitoAuthPlugin
 import XCTest
 @testable import Amplify
-import AWSCognitoAuthPlugin
 
-class AuthRememberDeviceTests: AWSAuthBaseTest {
+class AuthRememberDeviceTests: AWSAuthBaseTest, @unchecked Sendable {
 
     var unsubscribeToken: UnsubscribeToken!
 
@@ -38,14 +38,12 @@ class AuthRememberDeviceTests: AWSAuthBaseTest {
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
 
-        let signInExpectation = asyncExpectation(description: "SignIn event should be fired")
+        let signInExpectation = expectation(description: "SignIn event should be fired")
 
         unsubscribeToken = Amplify.Hub.listen(to: .auth) { payload in
             switch payload.eventName {
             case HubPayload.EventName.Auth.signedIn:
-                Task {
-                    await signInExpectation.fulfill()
-                }
+                signInExpectation.fulfill()
             default:
                 break
             }
@@ -54,13 +52,24 @@ class AuthRememberDeviceTests: AWSAuthBaseTest {
         _ = try await AuthSignInHelper.registerAndSignInUser(
             username: username,
             password: password,
-            email: defaultTestEmail)
-        await waitForExpectations([signInExpectation], timeout: networkTimeout)
+            email: defaultTestEmail
+        )
+        await fulfillment(of: [signInExpectation], timeout: networkTimeout)
 
         _ = try await Amplify.Auth.rememberDevice()
 
         let devices = try await Amplify.Auth.fetchDevices()
         XCTAssertNotNil(devices)
         XCTAssertGreaterThan(devices.count, 0)
+        XCTAssertEqual(devices.first?.name.isEmpty, false)
+        XCTAssertEqual(devices.first?.id.isEmpty, false)
+        guard let awsDevice = devices.first as? AWSAuthDevice else {
+            XCTFail("Should be able to cast to AWSAuthDevice")
+            return
+        }
+        XCTAssertEqual(awsDevice.attributes.isEmpty, false)
+        XCTAssertNotNil(awsDevice.createdDate)
+        XCTAssertNotNil(awsDevice.lastAuthenticatedDate)
+        XCTAssertNotNil(awsDevice.lastModifiedDate)
     }
 }

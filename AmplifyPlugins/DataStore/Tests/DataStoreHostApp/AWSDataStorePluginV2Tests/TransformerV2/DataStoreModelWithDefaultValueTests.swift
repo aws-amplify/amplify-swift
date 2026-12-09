@@ -17,7 +17,9 @@ import XCTest
  }
  */
 
-class DataStoreModelWithDefaultValueTests: SyncEngineIntegrationV2TestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreModelWithDefaultValueTests: SyncEngineIntegrationV2TestBase, @unchecked Sendable {
 
     struct TestModelRegistration: AmplifyModelRegistration {
         func registerModels(registry: ModelRegistry.Type) {
@@ -39,14 +41,16 @@ class DataStoreModelWithDefaultValueTests: SyncEngineIntegrationV2TestBase {
         let createReceived = expectation(description: "Create notification received")
         let hubListener = Amplify.Hub.listen(
             to: .dataStore,
-            eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
+            eventName: HubPayload.EventName.DataStore.syncReceived
+        ) { payload in
                 guard let mutationEvent = payload.data as? MutationEvent
                     else {
                         XCTFail("Can't cast payload as mutation event")
                         return
                 }
                 guard let todoEvent = try? mutationEvent.decodeModel() as? TodoWithDefaultValueV2,
-                        todoEvent.id == todo.id else {
+                        todoEvent.id == todo.id
+                else {
                     return
                 }
 
@@ -75,7 +79,7 @@ class DataStoreModelWithDefaultValueTests: SyncEngineIntegrationV2TestBase {
             }
         }
 
-        wait(for: [getTodoCompleted, createReceived], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [getTodoCompleted, createReceived], timeout: networkTimeout)
     }
 
     func testSaveModelWithoutExplicitContentAndSync() async throws {
@@ -90,14 +94,16 @@ class DataStoreModelWithDefaultValueTests: SyncEngineIntegrationV2TestBase {
         let createReceived = expectation(description: "Create notification received")
         let hubListener = Amplify.Hub.listen(
             to: .dataStore,
-            eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
+            eventName: HubPayload.EventName.DataStore.syncReceived
+        ) { payload in
                 guard let mutationEvent = payload.data as? MutationEvent
                     else {
                         XCTFail("Can't cast payload as mutation event")
                         return
                 }
                 guard let todoEvent = try? mutationEvent.decodeModel() as? TodoWithDefaultValueV2,
-                        todoEvent.id == todo.id else {
+                        todoEvent.id == todo.id
+                else {
                     return
                 }
 
@@ -126,7 +132,7 @@ class DataStoreModelWithDefaultValueTests: SyncEngineIntegrationV2TestBase {
             }
         }
 
-        wait(for: [getTodoCompleted, createReceived], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [getTodoCompleted, createReceived], timeout: networkTimeout)
     }
 
     func saveTodo(content: String?) -> TodoWithDefaultValueV2? {
@@ -142,7 +148,7 @@ class DataStoreModelWithDefaultValueTests: SyncEngineIntegrationV2TestBase {
                 XCTFail("Failed \(error)")
             }
         }
-        wait(for: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [completeInvoked], timeout: networkTimeout)
         return result
     }
 }

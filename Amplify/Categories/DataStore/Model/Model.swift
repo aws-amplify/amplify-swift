@@ -10,7 +10,11 @@ import Foundation
 // MARK: - Model
 
 /// All persistent models should conform to the Model protocol.
-public protocol Model: Codable {
+/// - Note: `Sendable` because models are carried between tasks throughout DataStore and API — the
+///   sync engine, the reconciliation queues, and the GraphQL layer all pass them across isolation
+///   boundaries. Codegen'd model types are structs of value-typed properties, so they satisfy this
+///   already; a hand-written conformance holding reference type state would need to be made safe.
+public protocol Model: Codable, Sendable {
     /// Alias of Model identifier (i.e. primary key)
     @available(*, deprecated, message: "Use ModelIdentifier")
     typealias Identifier = String
@@ -38,15 +42,15 @@ public protocol Model: Codable {
     var identifier: String { get }
 }
 
-extension Model {
-    public var identifier: String {
+public extension Model {
+    var identifier: String {
         guard let schema = ModelRegistry.modelSchema(from: modelName) else {
             preconditionFailure("Schema not found for \(modelName).")
         }
         return identifier(schema: schema).stringValue
     }
 
-    public func identifier(schema modelSchema: ModelSchema) -> ModelIdentifierProtocol {
+    func identifier(schema modelSchema: ModelSchema) -> ModelIdentifierProtocol {
         // resolve current instance identifier fields
         let fields: ModelIdentifierProtocol.Fields = modelSchema.primaryKey.fields.map {
             guard let fieldValue = self[$0.name] else {
@@ -77,5 +81,5 @@ extension Model {
 
     /// The `rootPath` is set to `nil` by default. Specific models should override this
     /// behavior and provide the proper path reference when available.
-    public static var rootPath: PropertyContainerPath? { nil }
+    static var rootPath: PropertyContainerPath? { nil }
 }

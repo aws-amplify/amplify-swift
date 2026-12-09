@@ -11,7 +11,9 @@ import XCTest
 @testable import AmplifyTestCommon
 @testable import AWSPluginsCore
 
-class GraphQLGetQueryTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLGetQueryTests: XCTestCase, @unchecked Sendable {
 
     override func setUp() {
         ModelRegistry.register(modelType: Comment.self)
@@ -32,7 +34,7 @@ class GraphQLGetQueryTests: XCTestCase {
     func testGetGraphQLQueryFromSimpleModel() {
         var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Post.schema, operationType: .query)
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .get))
-        documentBuilder.add(decorator: ModelIdDecorator(id: "id"))
+        documentBuilder.add(decorator: ModelIdDecorator(identifierFields: [(name: "id", value: "id")]))
         let document = documentBuilder.build()
         let expectedQueryDocument = """
         query GetPost($id: ID!) {
@@ -61,7 +63,7 @@ class GraphQLGetQueryTests: XCTestCase {
     func testGetGraphQLQueryFromSimpleModelWithSyncEnabled() {
         var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Post.schema, operationType: .query)
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .get))
-        documentBuilder.add(decorator: ModelIdDecorator(id: "id"))
+        documentBuilder.add(decorator: ModelIdDecorator(identifierFields: [(name: "id", value: "id")]))
         documentBuilder.add(decorator: ConflictResolutionDecorator(graphQLType: .query))
         let document = documentBuilder.build()
         let expectedQueryDocument = """
@@ -105,7 +107,7 @@ class GraphQLGetQueryTests: XCTestCase {
     func testGetGraphQLQueryFromModelWithAssociationPrimaryKeysOnly() {
         var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Comment.schema, operationType: .query, primaryKeysOnly: true)
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .get))
-        documentBuilder.add(decorator: ModelIdDecorator(id: "id"))
+        documentBuilder.add(decorator: ModelIdDecorator(identifierFields: [(name: "id", value: "id")]))
         let document = documentBuilder.build()
         let expectedQueryDocument = """
         query GetComment($id: ID!) {
@@ -129,7 +131,7 @@ class GraphQLGetQueryTests: XCTestCase {
         }
         XCTAssertEqual(variables["id"] as? String, "id")
     }
-    
+
     /// - Given: a `Model` type
     /// - When:
     ///   - the model is of type `Comment`
@@ -144,7 +146,7 @@ class GraphQLGetQueryTests: XCTestCase {
     func testGetGraphQLQueryFromModelWithAssociation() {
         var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Comment.schema, operationType: .query, primaryKeysOnly: false)
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .get))
-        documentBuilder.add(decorator: ModelIdDecorator(id: "id"))
+        documentBuilder.add(decorator: ModelIdDecorator(identifierFields: [(name: "id", value: "id")]))
         let document = documentBuilder.build()
         let expectedQueryDocument = """
         query GetComment($id: ID!) {
@@ -179,7 +181,7 @@ class GraphQLGetQueryTests: XCTestCase {
     func testGetGraphQLQueryFromModelWithAssociationAndSyncEnabledPrimaryKeysOnly() {
         var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Comment.schema, operationType: .query, primaryKeysOnly: true)
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .get))
-        documentBuilder.add(decorator: ModelIdDecorator(id: "id"))
+        documentBuilder.add(decorator: ModelIdDecorator(identifierFields: [(name: "id", value: "id")]))
         documentBuilder.add(decorator: ConflictResolutionDecorator(graphQLType: .query))
         let document = documentBuilder.build()
         let expectedQueryDocument = """
@@ -208,11 +210,11 @@ class GraphQLGetQueryTests: XCTestCase {
         }
         XCTAssertEqual(variables["id"] as? String, "id")
     }
-    
+
     func testGetGraphQLQueryFromModelWithAssociationAndSyncEnabled() {
         var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Comment.schema, operationType: .query, primaryKeysOnly: false)
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .get))
-        documentBuilder.add(decorator: ModelIdDecorator(id: "id"))
+        documentBuilder.add(decorator: ModelIdDecorator(identifierFields: [(name: "id", value: "id")]))
         documentBuilder.add(decorator: ConflictResolutionDecorator(graphQLType: .query, primaryKeysOnly: false))
         let document = documentBuilder.build()
         let expectedQueryDocument = """
@@ -260,7 +262,7 @@ class GraphQLGetQueryTests: XCTestCase {
     func testGetGraphQLQueryModelWithReadOnlyFields() {
         var documentBuilder = ModelBasedGraphQLDocumentBuilder(modelSchema: Record.schema, operationType: .query)
         documentBuilder.add(decorator: DirectiveNameDecorator(type: .get))
-        documentBuilder.add(decorator: ModelIdDecorator(id: "id"))
+        documentBuilder.add(decorator: ModelIdDecorator(identifierFields: [(name: "id", value: "id")]))
         let document = documentBuilder.build()
         let expectedQueryDocument = """
         query GetRecord($id: ID!) {

@@ -5,22 +5,27 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
 import AWSPluginsCore
+import InternalAmplifyCredentials
+import XCTest
 @testable import AmplifyTestCommon
 @testable import AWSAPIPlugin
 @testable import AWSPluginsTestCommon
 
-class AWSAPIEndpointInterceptorsTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSAPIEndpointInterceptorsTests: XCTestCase, @unchecked Sendable {
     let endpointName = "endpointName"
     let apiKey = "apiKey-123456789"
     var config: AWSAuthorizationConfiguration?
 
     override func setUpWithError() throws {
-        config = try AWSAuthorizationConfiguration.makeConfiguration(authType: .apiKey,
-                                                                     region: "us-west-2",
-                                                                     apiKey: apiKey)
+        config = try AWSAuthorizationConfiguration.makeConfiguration(
+            authType: .apiKey,
+            region: "us-west-2",
+            apiKey: apiKey
+        )
     }
 
     /// Given: an AWSAPIEndpointInterceptors
@@ -31,8 +36,9 @@ class AWSAPIEndpointInterceptorsTests: XCTestCase {
 
         try interceptorConfig.addAuthInterceptorsToEndpoint(endpointType: .graphQL, authConfiguration: config!)
 
-        XCTAssertEqual(interceptorConfig.interceptors.count, 1)
-
+        XCTAssertEqual(interceptorConfig.preludeInterceptors.count, 1)
+        XCTAssertEqual(interceptorConfig.interceptors.count, 0)
+        XCTAssertEqual(interceptorConfig.postludeInterceptors.count, 0)
     }
 
     /// Given: an AWSAPIEndpointInterceptors
@@ -44,44 +50,81 @@ class AWSAPIEndpointInterceptorsTests: XCTestCase {
         try interceptorConfig.addAuthInterceptorsToEndpoint(endpointType: .graphQL, authConfiguration: config!)
         interceptorConfig.addInterceptor(CustomInterceptor())
 
-        XCTAssertEqual(interceptorConfig.interceptors.count, 2)
+        XCTAssertEqual(interceptorConfig.preludeInterceptors.count, 1)
+        XCTAssertEqual(interceptorConfig.interceptors.count, 1)
+        XCTAssertEqual(interceptorConfig.postludeInterceptors.count, 0)
     }
 
     func testaddMultipleAuthInterceptors() throws {
-        let apiKeyConfig = try AWSAuthorizationConfiguration.makeConfiguration(authType: .apiKey,
-                                                                               region: "us-west-2",
-                                                                               apiKey: apiKey)
+        let apiKeyConfig = try AWSAuthorizationConfiguration.makeConfiguration(
+            authType: .apiKey,
+            region: "us-west-2",
+            apiKey: apiKey
+        )
 
-        let awsIAMConfig = try AWSAuthorizationConfiguration.makeConfiguration(authType: .awsIAM,
-                                                                               region: "us-west-2",
-                                                                               apiKey: apiKey)
+        let awsIAMConfig = try AWSAuthorizationConfiguration.makeConfiguration(
+            authType: .awsIAM,
+            region: "us-west-2",
+            apiKey: apiKey
+        )
 
-        let userPoolConfig = try AWSAuthorizationConfiguration.makeConfiguration(authType: .amazonCognitoUserPools,
-                                                                                 region: "us-west-2",
-                                                                                 apiKey: nil)
+        let userPoolConfig = try AWSAuthorizationConfiguration.makeConfiguration(
+            authType: .amazonCognitoUserPools,
+            region: "us-west-2",
+            apiKey: nil
+        )
 
         var interceptorConfig = createAPIInterceptorConfig()
-        try interceptorConfig.addAuthInterceptorsToEndpoint(endpointType: .graphQL,
-                                                            authConfiguration: apiKeyConfig)
-        try interceptorConfig.addAuthInterceptorsToEndpoint(endpointType: .graphQL,
-                                                            authConfiguration: awsIAMConfig)
+        try interceptorConfig.addAuthInterceptorsToEndpoint(
+            endpointType: .graphQL,
+            authConfiguration: apiKeyConfig
+        )
+        try interceptorConfig.addAuthInterceptorsToEndpoint(
+            endpointType: .graphQL,
+            authConfiguration: awsIAMConfig
+        )
 
-        try interceptorConfig.addAuthInterceptorsToEndpoint(endpointType: .graphQL,
-                                                            authConfiguration: userPoolConfig)
+        try interceptorConfig.addAuthInterceptorsToEndpoint(
+            endpointType: .graphQL,
+            authConfiguration: userPoolConfig
+        )
 
-        XCTAssertEqual(interceptorConfig.interceptors.count, 3)
-        XCTAssertNotNil(interceptorConfig.interceptors[0] as? APIKeyURLRequestInterceptor)
-        XCTAssertNotNil(interceptorConfig.interceptors[1] as? IAMURLRequestInterceptor)
-        XCTAssertNotNil(interceptorConfig.interceptors[2] as? AuthTokenURLRequestInterceptor)
+        XCTAssertEqual(interceptorConfig.preludeInterceptors.count, 2)
+        XCTAssertEqual(interceptorConfig.interceptors.count, 0)
+        XCTAssertEqual(interceptorConfig.postludeInterceptors.count, 1)
+        XCTAssertNotNil(interceptorConfig.preludeInterceptors[0] as? APIKeyURLRequestInterceptor)
+        XCTAssertNotNil(interceptorConfig.preludeInterceptors[1] as? AuthTokenURLRequestInterceptor)
+        XCTAssertNotNil(interceptorConfig.postludeInterceptors[0] as? IAMURLRequestInterceptor)
+    }
+
+    func testExpiryValidator_Valid() {
+        let validToken = Date().timeIntervalSince1970 + 1
+        let authService = MockAWSAuthService()
+        authService.tokenClaims = ["exp": validToken as AnyObject]
+        let interceptorConfig = createAPIInterceptorConfig(authService: authService)
+
+        let result = interceptorConfig.expiryValidator("")
+        XCTAssertFalse(result)
+    }
+
+    func testExpiryValidator_Expired() {
+        let expiredToken = Date().timeIntervalSince1970 - 1
+        let authService = MockAWSAuthService()
+        authService.tokenClaims = ["exp": expiredToken as AnyObject]
+        let interceptorConfig = createAPIInterceptorConfig(authService: authService)
+
+        let result = interceptorConfig.expiryValidator("")
+        XCTAssertTrue(result)
     }
 
     // MARK: - Test Helpers
 
-    func createAPIInterceptorConfig() -> AWSAPIEndpointInterceptors {
+    func createAPIInterceptorConfig(authService: AWSAuthCredentialsProviderBehavior = MockAWSAuthService()) -> AWSAPIEndpointInterceptors {
         return AWSAPIEndpointInterceptors(
             endpointName: endpointName,
             apiAuthProviderFactory: APIAuthProviderFactory(),
-            authService: MockAWSAuthService())
+            authService: authService
+        )
     }
 
     struct CustomInterceptor: URLRequestInterceptor {

@@ -1,3 +1,11 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+#if !os(watchOS)
 // swiftformat:disable fileHeader
 /*
 Copyright (c) 2014, Ashley Mills
@@ -26,10 +34,11 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 */
 
+import Foundation
+
 // This code was taken from the 5.0.0 release
 // Commit SHA1: 98e968e7b6c1318fb61df23e347bc319761e8acb
 import SystemConfiguration
-import Foundation
 
 public enum AmplifyReachabilityError: Error {
     case failedToCreateWithAddress(sockaddr, Int32)
@@ -46,7 +55,9 @@ public extension Notification.Name {
     static let reachabilityChanged = Notification.Name("reachabilityChanged")
 }
 
-public class AmplifyReachability {
+// `@unchecked Sendable`: `lock` guards all mutable state; the reachability callback writes `flags` on `reachabilitySerialQueue`.
+public class AmplifyReachability: @unchecked Sendable {
+    private let lock = NSLock()
 
     public typealias NetworkReachable = (AmplifyReachability) -> Void
     public typealias NetworkUnreachable = (AmplifyReachability) -> Void
@@ -77,17 +88,37 @@ public class AmplifyReachability {
         }
     }
 
-    public var whenReachable: NetworkReachable?
-    public var whenUnreachable: NetworkUnreachable?
+    private var _whenReachable: NetworkReachable?
+    private var _whenUnreachable: NetworkUnreachable?
+
+    public var whenReachable: NetworkReachable? {
+        get { lock.withLock { _whenReachable } }
+        set { lock.withLock { _whenReachable = newValue } }
+    }
+
+    public var whenUnreachable: NetworkUnreachable? {
+        get { lock.withLock { _whenUnreachable } }
+        set { lock.withLock { _whenUnreachable = newValue } }
+    }
 
     @available(*, deprecated, renamed: "allowsCellularConnection")
     public let reachableOnWWAN: Bool = true
 
+    private var _allowsCellularConnection: Bool
+
     /// Set to `false` to force Reachability.connection to .none when on cellular connection (default value `true`)
-    public var allowsCellularConnection: Bool
+    public var allowsCellularConnection: Bool {
+        get { lock.withLock { _allowsCellularConnection } }
+        set { lock.withLock { _allowsCellularConnection = newValue } }
+    }
+
+    private var _notificationCenter: NotificationCenter = .default
 
     // The notification center on which "reachability changed" events are being posted
-    public var notificationCenter: NotificationCenter = NotificationCenter.default
+    public var notificationCenter: NotificationCenter {
+        get { lock.withLock { _notificationCenter } }
+        set { lock.withLock { _notificationCenter = newValue } }
+    }
 
     @available(*, deprecated, renamed: "connection.description")
     public var currentReachabilityString: String {
@@ -112,7 +143,7 @@ public class AmplifyReachability {
         }
     }
 
-    private var isRunningOnDevice: Bool = {
+    private let isRunningOnDevice: Bool = {
         #if targetEnvironment(simulator)
             return false
         #else
@@ -120,40 +151,62 @@ public class AmplifyReachability {
         #endif
     }()
 
-    private(set) var notifierRunning = false
+    private var _notifierRunning = false
+
+    private(set) var notifierRunning: Bool {
+        get { lock.withLock { _notifierRunning } }
+        set { lock.withLock { _notifierRunning = newValue } }
+    }
+
     private let reachabilityRef: SCNetworkReachability
     private let reachabilitySerialQueue: DispatchQueue
     private let notificationQueue: DispatchQueue?
+    private var _flags: SCNetworkReachabilityFlags?
+
     fileprivate(set) var flags: SCNetworkReachabilityFlags? {
-        didSet {
-            guard flags != oldValue else { return }
-            notifyReachabilityChanged()
+        get { lock.withLock { _flags } }
+        set {
+            let changed = lock.withLock {
+                guard _flags != newValue else { return false }
+                _flags = newValue
+                return true
+            }
+            // Notify after releasing the lock: observers read `connection`, which reads `flags`.
+            if changed {
+                notifyReachabilityChanged()
+            }
         }
     }
 
-    required public init(reachabilityRef: SCNetworkReachability,
-                         queueQoS: DispatchQoS = .default,
-                         targetQueue: DispatchQueue? = nil,
-                         notificationQueue: DispatchQueue? = .main) {
-        self.allowsCellularConnection = true
+    public required init(
+        reachabilityRef: SCNetworkReachability,
+        queueQoS: DispatchQoS = .default,
+        targetQueue: DispatchQueue? = nil,
+        notificationQueue: DispatchQueue? = .main
+    ) {
+        self._allowsCellularConnection = true
         self.reachabilityRef = reachabilityRef
         self.reachabilitySerialQueue = DispatchQueue(label: "uk.co.ashleymills.reachability", qos: queueQoS, target: targetQueue)
         self.notificationQueue = notificationQueue
     }
 
-    public convenience init(hostname: String,
-                            queueQoS: DispatchQoS = .default,
-                            targetQueue: DispatchQueue? = nil,
-                            notificationQueue: DispatchQueue? = .main) throws {
+    public convenience init(
+        hostname: String,
+        queueQoS: DispatchQoS = .default,
+        targetQueue: DispatchQueue? = nil,
+        notificationQueue: DispatchQueue? = .main
+    ) throws {
         guard let ref = SCNetworkReachabilityCreateWithName(nil, hostname) else {
             throw AmplifyReachabilityError.failedToCreateWithHostname(hostname, SCError())
         }
         self.init(reachabilityRef: ref, queueQoS: queueQoS, targetQueue: targetQueue, notificationQueue: notificationQueue)
     }
 
-    public convenience init(queueQoS: DispatchQoS = .default,
-                            targetQueue: DispatchQueue? = nil,
-                            notificationQueue: DispatchQueue? = .main) throws {
+    public convenience init(
+        queueQoS: DispatchQoS = .default,
+        targetQueue: DispatchQueue? = nil,
+        notificationQueue: DispatchQueue? = .main
+    ) throws {
         var zeroAddress = sockaddr()
         zeroAddress.sa_len = UInt8(MemoryLayout<sockaddr>.size)
         zeroAddress.sa_family = sa_family_t(AF_INET)
@@ -176,8 +229,8 @@ public extension AmplifyReachability {
     func startNotifier() throws {
         guard !notifierRunning else { return }
 
-        let callback: SCNetworkReachabilityCallBack = { reachability, flags, info in
-            guard let info = info else { return }
+        let callback: SCNetworkReachabilityCallBack = { _, flags, info in
+            guard let info else { return }
 
             // `weakifiedReachability` is guaranteed to exist by virtue of our
             // retain/release callbacks which we provided to the `SCNetworkReachabilityContext`.
@@ -199,7 +252,7 @@ public extension AmplifyReachability {
                 _ = unmanagedWeakifiedReachability.retain()
                 return UnsafeRawPointer(unmanagedWeakifiedReachability.toOpaque())
             },
-            release: { (info: UnsafeRawPointer) -> Void in
+            release: { (info: UnsafeRawPointer) in
                 let unmanagedWeakifiedReachability = Unmanaged<AmplifyReachabilityWeakifier>.fromOpaque(info)
                 unmanagedWeakifiedReachability.release()
             },
@@ -261,8 +314,8 @@ private extension AmplifyReachability {
     func setReachabilityFlags() throws {
         try reachabilitySerialQueue.sync { [unowned self] in
             var flags = SCNetworkReachabilityFlags()
-            if !SCNetworkReachabilityGetFlags(self.reachabilityRef, &flags) {
-                self.stopNotifier()
+            if !SCNetworkReachabilityGetFlags(reachabilityRef, &flags) {
+                stopNotifier()
                 throw AmplifyReachabilityError.unableToGetFlags(SCError())
             }
 
@@ -271,10 +324,10 @@ private extension AmplifyReachability {
     }
 
     func notifyReachabilityChanged() {
-        let notify = { [weak self] in
-            guard let self = self else { return }
-            self.connection != .unavailable ? self.whenReachable?(self) : self.whenUnreachable?(self)
-            self.notificationCenter.post(name: .reachabilityChanged, object: self)
+        let notify: @Sendable () -> Void = { [weak self] in
+            guard let self else { return }
+            connection != .unavailable ? whenReachable?(self) : whenUnreachable?(self)
+            notificationCenter.post(name: .reachabilityChanged, object: self)
         }
 
         // notify on the configured `notificationQueue`, or the caller's (i.e. `reachabilitySerialQueue`)
@@ -406,3 +459,4 @@ private class AmplifyReachabilityWeakifier {
         self.reachability = reachability
     }
 }
+#endif

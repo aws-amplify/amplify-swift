@@ -6,8 +6,9 @@
 //
 
 import Amplify
-@testable import AWSCognitoAuthPlugin
 import AWSCognitoIdentityProvider
+@testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
 struct MockAnalyticsHandler: UserPoolAnalyticsBehavior {
 

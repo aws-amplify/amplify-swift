@@ -5,22 +5,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Amplify
 import XCTest
-
+@testable import Amplify
 @testable import AWSPinpointAnalyticsPlugin
+@_spi(InternalAWSPinpoint) @testable import InternalAWSPinpoint
 
 // swiftlint:disable:next type_name
-class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase, @unchecked Sendable {
     let testAppId = "testAppId"
     let appId: JSONValue = "testAppId"
     let testRegion = "us-east-1"
     let region: JSONValue = "us-east-1"
-    let testAutoFlushInterval = 300
+    let testAutoFlushInterval: TimeInterval = 300
     let autoFlushInterval: JSONValue = 300
     let testTrackAppSession = false
     let trackAppSession: JSONValue = false
-    let testAutoSessionTrackingInterval = 100
+    let testAutoSessionTrackingInterval: TimeInterval = 100
     let autoSessionTrackingInterval: JSONValue = 100
     let pinpointAnalyticsPluginConfiguration = JSONValue(
         dictionaryLiteral:
@@ -42,17 +44,23 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
             XCTAssertNotNil(config)
             XCTAssertEqual(config.appId, testAppId)
             XCTAssertEqual(config.region, testRegion)
-            XCTAssertEqual(config.autoFlushEventsInterval,
-                           AWSPinpointAnalyticsPluginConfiguration.defaultAutoFlushEventsInterval)
-            XCTAssertEqual(config.trackAppSessions,
-                           AWSPinpointAnalyticsPluginConfiguration.defaultTrackAppSession)
-            XCTAssertEqual(config.autoSessionTrackingInterval,
-                           AWSPinpointAnalyticsPluginConfiguration.defaultAutoSessionTrackingInterval)
+            XCTAssertEqual(
+                config.options.autoFlushEventsInterval,
+                AWSPinpointAnalyticsPlugin.Options.defaultAutoFlushEventsInterval
+            )
+            XCTAssertEqual(
+                config.options.trackAppSessions,
+                AWSPinpointAnalyticsPlugin.Options.defaultTrackAppSession
+            )
+            XCTAssertEqual(
+                config.autoSessionTrackingInterval,
+                AWSPinpointAnalyticsPluginConfiguration.defaultAutoSessionTrackingInterval
+            )
         } catch {
             XCTFail("Failed to instantiate analytics plugin configuration")
         }
     }
-    
+
     func testConfigureSuccess_withoutTargetingConfiguration() throws {
         let analyticsPluginConfig = JSONValue(
             dictionaryLiteral:
@@ -64,12 +72,18 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
             XCTAssertNotNil(config)
             XCTAssertEqual(config.appId, testAppId)
             XCTAssertEqual(config.region, testRegion)
-            XCTAssertEqual(config.autoFlushEventsInterval,
-                           AWSPinpointAnalyticsPluginConfiguration.defaultAutoFlushEventsInterval)
-            XCTAssertEqual(config.trackAppSessions,
-                           AWSPinpointAnalyticsPluginConfiguration.defaultTrackAppSession)
-            XCTAssertEqual(config.autoSessionTrackingInterval,
-                           AWSPinpointAnalyticsPluginConfiguration.defaultAutoSessionTrackingInterval)
+            XCTAssertEqual(
+                config.options.autoFlushEventsInterval,
+                AWSPinpointAnalyticsPlugin.Options.defaultAutoFlushEventsInterval
+            )
+            XCTAssertEqual(
+                config.options.trackAppSessions,
+                AWSPinpointAnalyticsPlugin.Options.defaultTrackAppSession
+            )
+            XCTAssertEqual(
+                config.autoSessionTrackingInterval,
+                AWSPinpointAnalyticsPluginConfiguration.defaultAutoSessionTrackingInterval
+            )
         } catch {
             XCTFail("Failed to instantiate analytics plugin configuration")
         }
@@ -87,11 +101,15 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
             XCTAssertNotNil(config)
             XCTAssertEqual(config.appId, testAppId)
             XCTAssertEqual(config.region, testRegion)
-            XCTAssertEqual(config.autoFlushEventsInterval, testAutoFlushInterval)
-            XCTAssertEqual(config.trackAppSessions,
-                           AWSPinpointAnalyticsPluginConfiguration.defaultTrackAppSession)
-            XCTAssertEqual(config.autoSessionTrackingInterval,
-                           AWSPinpointAnalyticsPluginConfiguration.defaultAutoSessionTrackingInterval)
+            XCTAssertEqual(config.options.autoFlushEventsInterval, testAutoFlushInterval)
+            XCTAssertEqual(
+                config.options.trackAppSessions,
+                AWSPinpointAnalyticsPlugin.Options.defaultTrackAppSession
+            )
+            XCTAssertEqual(
+                config.autoSessionTrackingInterval,
+                AWSPinpointAnalyticsPluginConfiguration.defaultAutoSessionTrackingInterval
+            )
         } catch {
             XCTFail("Failed to instantiate analytics plugin configuration")
         }
@@ -110,8 +128,10 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 XCTFail("Expected PluginError pluginConfigurationError, got: \(error)")
                 return
             }
-            XCTAssertEqual(errorDescription,
-                           AnalyticsPluginErrorConstant.invalidAutoFlushEventsInterval.errorDescription)
+            XCTAssertEqual(
+                errorDescription,
+                AnalyticsPluginErrorConstant.invalidAutoFlushEventsInterval.errorDescription
+            )
         }
     }
 
@@ -127,11 +147,15 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
             XCTAssertNotNil(config)
             XCTAssertEqual(config.appId, testAppId)
             XCTAssertEqual(config.region, testRegion)
-            XCTAssertEqual(config.autoFlushEventsInterval,
-                           AWSPinpointAnalyticsPluginConfiguration.defaultAutoFlushEventsInterval)
-            XCTAssertEqual(config.trackAppSessions, testTrackAppSession)
-            XCTAssertEqual(config.autoSessionTrackingInterval,
-                           AWSPinpointAnalyticsPluginConfiguration.defaultAutoSessionTrackingInterval)
+            XCTAssertEqual(
+                config.options.autoFlushEventsInterval,
+                AWSPinpointAnalyticsPlugin.Options.defaultAutoFlushEventsInterval
+            )
+            XCTAssertEqual(config.options.trackAppSessions, testTrackAppSession)
+            XCTAssertEqual(
+                config.autoSessionTrackingInterval,
+                AWSPinpointAnalyticsPluginConfiguration.defaultAutoSessionTrackingInterval
+            )
         } catch {
             XCTFail("Failed to instantiate analytics plugin configuration")
         }
@@ -149,9 +173,11 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
             XCTAssertNotNil(config)
             XCTAssertEqual(config.appId, testAppId)
             XCTAssertEqual(config.region, testRegion)
-            XCTAssertEqual(config.autoFlushEventsInterval,
-                           AWSPinpointAnalyticsPluginConfiguration.defaultAutoFlushEventsInterval)
-            XCTAssertEqual(config.trackAppSessions, AWSPinpointAnalyticsPluginConfiguration.defaultTrackAppSession)
+            XCTAssertEqual(
+                config.options.autoFlushEventsInterval,
+                AWSPinpointAnalyticsPlugin.Options.defaultAutoFlushEventsInterval
+            )
+            XCTAssertEqual(config.options.trackAppSessions, AWSPinpointAnalyticsPlugin.Options.defaultTrackAppSession)
             XCTAssertEqual(config.autoSessionTrackingInterval, testAutoSessionTrackingInterval)
         } catch {
             XCTFail("Failed to instantiate analytics plugin configuration")
@@ -171,8 +197,10 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 XCTFail("Expected PluginError pluginConfigurationError, got: \(error)")
                 return
             }
-            XCTAssertEqual(errorDescription,
-                           AnalyticsPluginErrorConstant.invalidAutoSessionTrackingInterval.errorDescription)
+            XCTAssertEqual(
+                errorDescription,
+                AnalyticsPluginErrorConstant.invalidAutoSessionTrackingInterval.errorDescription
+            )
         }
     }
 
@@ -184,13 +212,15 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 XCTFail("Expected PluginError pluginConfigurationError, got: \(error)")
                 return
             }
-            XCTAssertEqual(errorDescription,
-                           AnalyticsPluginErrorConstant.configurationObjectExpected.errorDescription)
+            XCTAssertEqual(
+                errorDescription,
+                AnalyticsPluginErrorConstant.configurationObjectExpected.errorDescription
+            )
         }
     }
 
     func testConfigureThrowsErrorForMissingPinpointAnalyticsConfiguration() {
-        
+
         let analyticsPluginConfig = JSONValue(
             dictionaryLiteral:
                 (AWSPinpointAnalyticsPluginConfiguration.regionConfigKey, region)
@@ -201,8 +231,10 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 XCTFail("Expected PluginError pluginConfigurationError, got: \(error)")
                 return
             }
-            XCTAssertEqual(errorDescription,
-                           AnalyticsPluginErrorConstant.missingPinpointAnalyicsConfiguration.errorDescription)
+            XCTAssertEqual(
+                errorDescription,
+                AnalyticsPluginErrorConstant.missingPinpointAnalyicsConfiguration.errorDescription
+            )
         }
     }
 
@@ -218,8 +250,10 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 XCTFail("Expected PluginError pluginConfigurationError, got: \(error)")
                 return
             }
-            XCTAssertEqual(errorDescription,
-                           AnalyticsPluginErrorConstant.pinpointAnalyticsConfigurationExpected.errorDescription)
+            XCTAssertEqual(
+                errorDescription,
+                AWSPinpointErrorConstants.pinpointConfigurationExpected.errorDescription
+            )
         }
     }
 
@@ -237,7 +271,7 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 XCTFail("Expected PluginError pluginConfigurationError, got: \(error)")
                 return
             }
-            XCTAssertEqual(errorDescription, AnalyticsPluginErrorConstant.missingAppId.errorDescription)
+            XCTAssertEqual(errorDescription, AWSPinpointErrorConstants.missingAppId.errorDescription)
         }
     }
 
@@ -257,7 +291,7 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 XCTFail("Expected PluginError pluginConfigurationError, got: \(error)")
                 return
             }
-            XCTAssertEqual(errorDescription, AnalyticsPluginErrorConstant.emptyAppId.errorDescription)
+            XCTAssertEqual(errorDescription, AWSPinpointErrorConstants.emptyAppId.errorDescription)
         }
     }
 
@@ -277,7 +311,7 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 XCTFail("Expected PluginError pluginConfigurationError, got: \(error)")
                 return
             }
-            XCTAssertEqual(errorDescription, AnalyticsPluginErrorConstant.invalidAppId.errorDescription)
+            XCTAssertEqual(errorDescription, AWSPinpointErrorConstants.invalidAppId.errorDescription)
         }
     }
 
@@ -295,7 +329,7 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 XCTFail("Expected PluginError pluginConfigurationError, got: \(error)")
                 return
             }
-            XCTAssertEqual(errorDescription, AnalyticsPluginErrorConstant.missingRegion.errorDescription)
+            XCTAssertEqual(errorDescription, AWSPinpointErrorConstants.missingRegion.errorDescription)
         }
     }
 
@@ -315,7 +349,7 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 XCTFail("Expected PluginError pluginConfigurationError, got: \(error)")
                 return
             }
-            XCTAssertEqual(errorDescription, AnalyticsPluginErrorConstant.emptyRegion.errorDescription)
+            XCTAssertEqual(errorDescription, AWSPinpointErrorConstants.emptyRegion.errorDescription)
         }
     }
 
@@ -335,11 +369,11 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 XCTFail("Expected PluginError pluginConfigurationError, got: \(error)")
                 return
             }
-            XCTAssertEqual(errorDescription, AnalyticsPluginErrorConstant.emptyRegion.errorDescription)
+            XCTAssertEqual(errorDescription, AWSPinpointErrorConstants.emptyRegion.errorDescription)
         }
     }
 
-    func testThrowsOnMissingConfig() throws {
+    func testThrowsOnMissingConfig() async throws {
         let plugin = AWSPinpointAnalyticsPlugin()
         try Amplify.add(plugin: plugin)
 
@@ -354,6 +388,8 @@ class AWSPinpointAnalyticsPluginConfigurationTests: XCTestCase {
                 return
             }
         }
+
+        await Amplify.reset()
     }
 
 }

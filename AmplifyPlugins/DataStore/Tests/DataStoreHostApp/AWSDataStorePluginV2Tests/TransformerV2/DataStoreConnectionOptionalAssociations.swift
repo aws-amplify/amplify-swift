@@ -9,7 +9,9 @@ import XCTest
 
 @testable import Amplify
 @testable import AWSDataStorePlugin
+#if !os(watchOS)
 @testable import DataStoreHostApp
+#endif
 
 /*
 
@@ -53,9 +55,9 @@ import XCTest
  }
  */
 
-class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
-
-    var token: UnsubscribeToken?
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase, @unchecked Sendable {
 
     struct TestModelRegistration: AmplifyModelRegistration {
         func registerModels(registry: ModelRegistry.Type) {
@@ -69,7 +71,7 @@ class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
 
     func testSaveCommentThenQuery() async throws {
         await setUp(withModels: TestModelRegistration(), logLevel: .verbose)
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
 
         guard let comment = try await saveComment() else {
             XCTFail("Failed to save comment")
@@ -80,7 +82,7 @@ class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
 
     func testSavePostThenQuery() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
 
         guard let post = try await savePost() else {
             XCTFail("Failed to save post")
@@ -91,7 +93,7 @@ class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
 
     func testSaveBlogThenQuery() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
 
         guard let blog = try await saveBlog() else {
             XCTFail("Failed to save blog ")
@@ -102,7 +104,7 @@ class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
 
     func testSaveCommentThenUpdateWithPost() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
         guard var comment = try await saveComment(),
               let post = try await savePost() else {
             XCTFail("Failed to save comment and post")
@@ -132,7 +134,7 @@ class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
 
     func testSavePostThenUpdateWithBlog() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
         guard var post = try await savePost(),
               let blog = try await saveBlog() else {
             XCTFail("Failed to save post and blog")
@@ -162,7 +164,7 @@ class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
 
     func testUpdateCommentWithPostAndPostWithBlog() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
         guard var comment = try await saveComment(),
               var post = try await savePost(),
               let blog = try await saveBlog() else {
@@ -185,7 +187,7 @@ class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
 
     func testRemovePostFromCommentAndBlogFromPost() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
         guard let blog = try await saveBlog(),
               let post = try await savePost(withBlog: blog),
               let comment = try await saveComment(withPost: post) else {
@@ -203,7 +205,7 @@ class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
         XCTAssertEqual(queriedComment.post?.blog?.id, blog.id)
         XCTAssertNotNil(queriedPost.blog)
         XCTAssertEqual(queriedPost.blog?.id, blog.id)
-        
+
         queriedComment.post = nil
         // A mock GraphQL request is created to assert that the request variables contains the "postId"
         // with the value `nil` which is sent to the API to persist the removal of the association.
@@ -215,7 +217,7 @@ class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
             XCTFail("Failed to retrieve input object from GraphQL variables")
             return
         }
-        
+
         guard try await saveComment(queriedComment) != nil else {
             XCTFail("Failed to update comment")
             return
@@ -224,15 +226,15 @@ class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
             XCTFail("Failed to query comment without post")
             return
         }
-        
+
         XCTAssertNil(queriedCommentWithoutPost.post)
-        
+
         queriedPost.blog = nil
         guard try await  savePost(queriedPost) != nil else {
             XCTFail("Failed to update post")
             return
         }
-        
+
         guard let queriedPostWithoutBlog = try await queryPost(id: post.id) else {
             XCTFail("Failed to query post")
             return
@@ -242,100 +244,122 @@ class DataStoreConnectionOptionalAssociations: SyncEngineIntegrationV2TestBase {
 
     func testQueryAllPost() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
         let queriedPosts = try await Amplify.DataStore.query(Post8.self)
         XCTAssertTrue(!queriedPosts.isEmpty)
     }
 
     func saveComment(_ comment: Comment8? = nil, withPost post: Post8? = nil) async throws -> Comment8? {
         let commentToSave: Comment8
-        if let comment = comment {
+        if let comment {
             commentToSave = comment
         } else {
             commentToSave = Comment8(content: "content", post: post)
         }
 
-        let waitForSync = asyncExpectation(description: "synced")
-        token = Amplify.Hub.listen(to: .dataStore) { payload in
+        let waitForSync = expectation(description: "synced")
+        // syncReceived can arrive more than once before the listener is removed.
+        waitForSync.assertForOverFulfill = false
+        let token = Amplify.Hub.listen(to: .dataStore) { payload in
             let event = DataStoreHubEvent(payload: payload)
             switch event {
             case .syncReceived(let mutationEvent):
                 if mutationEvent.modelId == commentToSave.id {
-                    Task { await waitForSync.fulfill() }
-                    if let token = self.token {
-                        Amplify.Hub.removeListener(token)
-                    }
+                    waitForSync.fulfill()
                 }
             default:
                 break
             }
         }
+        defer { Amplify.Hub.removeListener(token) }
+        // Ensure the listener is registered before saving, otherwise the synchronously-dispatched
+        // syncReceived event can fire before the listener exists and the wait never fulfills.
+        guard try await HubListenerTestUtilities.waitForListener(with: token, timeout: 5) else {
+            XCTFail("Hub listener was not registered")
+            return nil
+        }
         let savedComment = try await Amplify.DataStore.save(commentToSave)
-        await waitForExpectations([waitForSync], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [waitForSync], timeout: networkTimeout)
         return savedComment
     }
 
     func savePost(_ post: Post8? = nil, withBlog blog: Blog8? = nil) async throws -> Post8? {
         let postToSave: Post8
-        if let post = post {
+        if let post {
             postToSave = post
         } else {
             postToSave = Post8(name: "name", randomId: "randomId", blog: blog)
         }
 
-        let waitForSync = asyncExpectation(description: "synced")
-        token = Amplify.Hub.listen(to: .dataStore) { payload in
+        let waitForSync = expectation(description: "synced")
+        // syncReceived can arrive more than once before the listener is removed.
+        waitForSync.assertForOverFulfill = false
+        let token = Amplify.Hub.listen(to: .dataStore) { payload in
             let event = DataStoreHubEvent(payload: payload)
             switch event {
             case .syncReceived(let mutationEvent):
                 if mutationEvent.modelId == postToSave.id {
-                    Task { await waitForSync.fulfill() }
-                    if let token = self.token {
-                        Amplify.Hub.removeListener(token)
-                    }
+                    waitForSync.fulfill()
                 }
             default:
                 break
             }
         }
+        defer { Amplify.Hub.removeListener(token) }
+        // Ensure the listener is registered before saving, otherwise the synchronously-dispatched
+        // syncReceived event can fire before the listener exists and the wait never fulfills.
+        guard try await HubListenerTestUtilities.waitForListener(with: token, timeout: 5) else {
+            XCTFail("Hub listener was not registered")
+            return nil
+        }
         let savedPost = try await Amplify.DataStore.save(postToSave)
-        await waitForExpectations([waitForSync], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [waitForSync], timeout: networkTimeout)
         return savedPost
     }
 
     func saveBlog(_ blog: Blog8? = nil) async throws -> Blog8? {
         let blogToSave: Blog8
-        if let blog = blog {
+        if let blog {
             blogToSave = blog
         } else {
-            let nestedModel = MyNestedModel8(id: UUID().uuidString,
-                                             nestedName: "nestedName",
-                                             notes: ["notes1", "notes2"])
-            let customModel = MyCustomModel8(id: UUID().uuidString,
-                                             name: "name",
-                                             desc: "desc",
-                                             children: [nestedModel])
+            let nestedModel = MyNestedModel8(
+                id: UUID().uuidString,
+                nestedName: "nestedName",
+                notes: ["notes1", "notes2"]
+            )
+            let customModel = MyCustomModel8(
+                id: UUID().uuidString,
+                name: "name",
+                desc: "desc",
+                children: [nestedModel]
+            )
             blogToSave = Blog8(name: "name", customs: [customModel], notes: ["notes1", "notes2"])
         }
 
-        let waitForSync = asyncExpectation(description: "synced")
-        token = Amplify.Hub.listen(to: .dataStore) { payload in
+        let waitForSync = expectation(description: "synced")
+        // syncReceived can arrive more than once before the listener is removed.
+        waitForSync.assertForOverFulfill = false
+        let token = Amplify.Hub.listen(to: .dataStore) { payload in
             let event = DataStoreHubEvent(payload: payload)
             switch event {
             case .syncReceived(let mutationEvent):
                 if mutationEvent.modelId == blogToSave.id {
-                    Task { await waitForSync.fulfill() }
-                    if let token = self.token {
-                        Amplify.Hub.removeListener(token)
-                    }
+                    waitForSync.fulfill()
                 }
 
             default:
                 break
             }
         }
+        defer { Amplify.Hub.removeListener(token) }
+        // Ensure the listener is registered before saving, otherwise the synchronously-dispatched
+        // syncReceived event can fire before the listener exists and the wait never fulfills.
+        guard try await HubListenerTestUtilities.waitForListener(with: token, timeout: 5) else {
+            XCTFail("Hub listener was not registered")
+            return nil
+        }
         let savedBlog = try await Amplify.DataStore.save(blogToSave)
-        await waitForExpectations([waitForSync], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [waitForSync], timeout: networkTimeout)
         return savedBlog
     }
 

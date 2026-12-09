@@ -5,9 +5,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
 import AWSPluginsCore
+import Foundation
 
 /// Storage Upload File Operation.
 ///
@@ -19,36 +19,46 @@ class AWSS3StorageUploadFileOperation: AmplifyInProcessReportingOperation<
     Progress,
     String,
     StorageError
->, StorageUploadFileOperation {
+>, StorageUploadFileOperation, @unchecked Sendable {
 
     let storageConfiguration: AWSS3StoragePluginConfiguration
-    let storageService: AWSS3StorageServiceBehaviour
+    let storageServiceProvider: AWSS3StorageServiceProvider
     let authService: AWSAuthServiceBehavior
 
     var storageTaskReference: StorageTaskReference?
-
+    private var resolvedPath: String?
     /// Serial queue for synchronizing access to `storageTaskReference`.
     private let storageTaskActionQueue = DispatchQueue(label: "com.amazonaws.amplify.StorageTaskActionQueue")
 
-    init(_ request: StorageUploadFileRequest,
-         storageConfiguration: AWSS3StoragePluginConfiguration,
-         storageService: AWSS3StorageServiceBehaviour,
-         authService: AWSAuthServiceBehavior,
-         progressListener: InProcessListener? = nil,
-         resultListener: ResultListener? = nil) {
+    private var storageService: AWSS3StorageServiceBehavior {
+        get throws {
+            return try storageServiceProvider()
+        }
+    }
+
+    init(
+        _ request: StorageUploadFileRequest,
+        storageConfiguration: AWSS3StoragePluginConfiguration,
+        storageServiceProvider: @escaping AWSS3StorageServiceProvider,
+        authService: AWSAuthServiceBehavior,
+        progressListener: InProcessListener? = nil,
+        resultListener: ResultListener? = nil
+    ) {
 
         self.storageConfiguration = storageConfiguration
-        self.storageService = storageService
+        self.storageServiceProvider = storageServiceProvider
         self.authService = authService
-        super.init(categoryType: .storage,
-                   eventName: HubPayload.EventName.Storage.uploadFile,
-                   request: request,
-                   inProcessListener: progressListener,
-                   resultListener: resultListener)
+        super.init(
+            categoryType: .storage,
+            eventName: HubPayload.EventName.Storage.uploadFile,
+            request: request,
+            inProcessListener: progressListener,
+            resultListener: resultListener
+        )
     }
 
     /// Pauses operation.
-    override public func pause() {
+    override func pause() {
         storageTaskActionQueue.async {
             self.storageTaskReference?.pause()
             super.pause()
@@ -56,7 +66,7 @@ class AWSS3StorageUploadFileOperation: AmplifyInProcessReportingOperation<
     }
 
     /// Resumes operation.
-    override public func resume() {
+    override func resume() {
         storageTaskActionQueue.async {
             self.storageTaskReference?.resume()
             super.resume()
@@ -64,7 +74,7 @@ class AWSS3StorageUploadFileOperation: AmplifyInProcessReportingOperation<
     }
 
     /// Cancels operation.
-    override public func cancel() {
+    override func cancel() {
         storageTaskActionQueue.async {
             self.storageTaskReference?.cancel()
             super.cancel()
@@ -72,7 +82,7 @@ class AWSS3StorageUploadFileOperation: AmplifyInProcessReportingOperation<
     }
 
     /// Performs the task to upload file.
-    override public func main() {
+    override func main() {
         if isCancelled {
             finish()
             return
@@ -88,8 +98,10 @@ class AWSS3StorageUploadFileOperation: AmplifyInProcessReportingOperation<
         // failed silently on access denied.
         if FileManager.default.fileExists(atPath: request.local.path) {
             guard FileManager.default.isReadableFile(atPath: request.local.path) else {
-                dispatch(StorageError.accessDenied("Access to local file denied: \(request.local.path)",
-                                                   "Please ensure that \(request.local) is readable"))
+                dispatch(StorageError.accessDenied(
+                    "Access to local file denied: \(request.local.path)",
+                    "Please ensure that \(request.local) is readable"
+                ))
                 finish()
                 return
             }
@@ -108,26 +120,41 @@ class AWSS3StorageUploadFileOperation: AmplifyInProcessReportingOperation<
             return
         }
 
-        let prefixResolver = storageConfiguration.prefixResolver ??
-        StorageAccessLevelAwarePrefixResolver(authService: authService)
-
         Task {
             do {
-                let prefix = try await prefixResolver.resolvePrefix(for: request.options.accessLevel, targetIdentityId: request.options.targetIdentityId)
-                let serviceKey = prefix + request.key
-                let serviceMetadata = StorageRequestUtils.getServiceMetadata(request.options.metadata)
+
+                let serviceKey: String
+                if let path = request.path {
+                    serviceKey = try await path.resolvePath(authService: self.authService)
+                    resolvedPath = serviceKey
+                } else {
+                    serviceKey = try await resolveLegacyServiceKey()
+                }
+
+                let accelerate = try AWSS3PluginOptions.accelerateValue(pluginOptions: request.options.pluginOptions)
+                let stallSeconds = storageConfiguration.resolvedStallTimeoutSeconds(
+                    operationOverride: request.options.progressStallTimeout
+                )
                 if uploadSize > StorageUploadFileRequest.Options.multiPartUploadSizeThreshold {
-                    storageService.multiPartUpload(serviceKey: serviceKey,
-                                                        uploadSource: .local(request.local),
-                                                        contentType: request.options.contentType,
-                                                        metadata: serviceMetadata) { [weak self] event in
+                    try storageService.multiPartUpload(
+                        serviceKey: serviceKey,
+                        uploadSource: .local(request.local),
+                        contentType: request.options.contentType,
+                        metadata: request.options.metadata,
+                        accelerate: accelerate,
+                        progressStallTimeoutSeconds: stallSeconds
+                    ) { [weak self] event in
                         self?.onServiceEvent(event: event)
                     }
                 } else {
-                    storageService.upload(serviceKey: serviceKey,
-                                               uploadSource: .local(request.local),
-                                               contentType: request.options.contentType,
-                                               metadata: serviceMetadata) { [weak self] event in
+                    try storageService.upload(
+                        serviceKey: serviceKey,
+                        uploadSource: .local(request.local),
+                        contentType: request.options.contentType,
+                        metadata: request.options.metadata,
+                        accelerate: accelerate,
+                        progressStallTimeoutSeconds: stallSeconds
+                    ) { [weak self] event in
                         self?.onServiceEvent(event: event)
                     }
                 }
@@ -153,12 +180,24 @@ class AWSS3StorageUploadFileOperation: AmplifyInProcessReportingOperation<
         case .inProcess(let progress):
             dispatch(progress)
         case .completed:
-            dispatch(request.key)
+            if let path = resolvedPath {
+                dispatch(path)
+            } else {
+                dispatch(request.legacyKey)
+            }
             finish()
         case .failed(let error):
             dispatch(error)
             finish()
         }
+    }
+
+    @available(*, deprecated, message: "Use `path` instead of `key`")
+    private func resolveLegacyServiceKey() async throws -> String {
+        let prefixResolver = storageConfiguration.prefixResolver ??
+            StorageAccessLevelAwarePrefixResolver(authService: authService)
+        let prefix = try await prefixResolver.resolvePrefix(for: request.options.accessLevel, targetIdentityId: request.options.targetIdentityId)
+        return prefix + request.key
     }
 
     private func dispatch(_ progress: Progress) {

@@ -6,13 +6,25 @@
 //
 
 import Amplify
+import AWSPluginsCore
 import Foundation
 import SQLite
-import AWSPluginsCore
 
+// swiftlint:disable type_body_length file_length
 /// [SQLite](https://sqlite.org) `StorageEngineAdapter` implementation. This class provides
 /// an integration layer between the AppSyncLocal `StorageEngine` and SQLite for local storage.
-final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
+/// - Note: `@unchecked Sendable` to satisfy `StorageEngineAdapter`'s `Sendable` requirement, and
+///   unchecked in the literal sense — there is no lock and no serial queue here.
+///
+///   `connection` and `dbFilePath` are plain `var`s. The adapter is called synchronously from many
+///   concurrent query and reconciliation paths, while `setUp` and `clear` reassign `connection`. Nothing
+///   prevents a reassignment overlapping a query; what keeps it working is that set-up completes before
+///   sync starts and `clear` is driven from the plugin's own serialized teardown.
+///
+///   That is a sequencing convention, not a structural guarantee, and it predates this annotation. Giving
+///   the adapter a serial queue would be the real fix and is a change to DataStore's internals rather
+///   than to this conformance.
+final class SQLiteStorageEngineAdapter: StorageEngineAdapter, @unchecked Sendable {
     var connection: Connection?
     var dbFilePath: URL?
     static let dbVersionKey = "com.amazonaws.DataStore.dbVersion"
@@ -24,11 +36,13 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
     // less (equaling 950) than the maximum because it is possible that our SQLStatement already has
     // some expressions.  If we encounter performance problems in the future, we will want to profile
     // our system and find an optimal value.
-    static var maxNumberOfPredicates: Int = 950
+    static let maxNumberOfPredicates: Int = 950
 
-    convenience init(version: String,
-                     databaseName: String = "database",
-                     userDefaults: UserDefaults = UserDefaults.standard) throws {
+    convenience init(
+        version: String,
+        databaseName: String = "database",
+        userDefaults: UserDefaults = UserDefaults.standard
+    ) throws {
         var dbFilePath = SQLiteStorageEngineAdapter.getDbFilePath(databaseName: databaseName)
         _ = try SQLiteStorageEngineAdapter.clearIfNewVersion(version: version, dbFilePath: dbFilePath)
 
@@ -45,17 +59,21 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
             throw DataStoreError.invalidDatabase(path: path, error)
         }
 
-        try self.init(connection: connection,
-                      dbFilePath: dbFilePath,
-                      userDefaults: userDefaults,
-                      version: version)
+        try self.init(
+            connection: connection,
+            dbFilePath: dbFilePath,
+            userDefaults: userDefaults,
+            version: version
+        )
 
     }
 
-    internal init(connection: Connection,
-                  dbFilePath: URL? = nil,
-                  userDefaults: UserDefaults = UserDefaults.standard,
-                  version: String = "version") throws {
+    init(
+        connection: Connection,
+        dbFilePath: URL? = nil,
+        userDefaults: UserDefaults = UserDefaults.standard,
+        version: String = "version"
+    ) throws {
         self.connection = connection
         self.dbFilePath = dbFilePath
         try SQLiteStorageEngineAdapter.initializeDatabase(connection: connection)
@@ -88,7 +106,7 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
     }
 
     func setUp(modelSchemas: [ModelSchema]) throws {
-        guard let connection = connection else {
+        guard let connection else {
             throw DataStoreError.invalidOperation(causedBy: nil)
         }
 
@@ -114,10 +132,18 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
     }
 
     func applyModelMigrations(modelSchemas: [ModelSchema]) throws {
-        let delegate = SQLiteMutationSyncMetadataMigrationDelegate(storageAdapter: self,
-                                                                                 modelSchemas: modelSchemas)
-        let modelMigration = MutationSyncMetadataMigration(delegate: delegate)
-        let modelMigrations = ModelMigrations(modelMigrations: [modelMigration])
+        let delegate = SQLiteMutationSyncMetadataMigrationDelegate(
+            storageAdapter: self,
+            modelSchemas: modelSchemas
+        )
+        let mutationSyncMetadataMigration = MutationSyncMetadataMigration(delegate: delegate)
+
+        let modelSyncMetadataMigration = ModelSyncMetadataMigration(storageAdapter: self)
+
+        let modelMigrations = ModelMigrations(modelMigrations: [
+            mutationSyncMetadataMigration,
+            modelSyncMetadataMigration
+        ])
         do {
             try modelMigrations.apply()
         } catch {
@@ -126,25 +152,44 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
     }
 
     // MARK: - Save
-    func save<M: Model>(_ model: M,
-                        condition: QueryPredicate? = nil,
-                        eagerLoad: Bool = true,
-                        completion: @escaping DataStoreCallback<M>) {
-         save(model,
-              modelSchema: model.schema,
-              condition: condition,
-              eagerLoad: eagerLoad,
-              completion: completion)
+    func save<M: Model>(
+        _ model: M,
+        condition: QueryPredicate? = nil,
+        eagerLoad: Bool = true,
+        completion: @escaping DataStoreCallback<M>
+    ) {
+         save(
+             model,
+             modelSchema: model.schema,
+             condition: condition,
+             eagerLoad: eagerLoad,
+             completion: completion
+         )
      }
 
-    func save<M: Model>(_ model: M,
-                        modelSchema: ModelSchema,
-                        condition: QueryPredicate? = nil,
-                        eagerLoad: Bool = true,
-                        completion: DataStoreCallback<M>) {
-        guard let connection = connection else {
-            completion(.failure(DataStoreError.nilSQLiteConnection()))
-            return
+    func save<M: Model>(
+        _ model: M,
+        modelSchema: ModelSchema,
+        condition: QueryPredicate? = nil,
+        eagerLoad: Bool = true,
+        completion: DataStoreCallback<M>
+    ) {
+        completion(save(
+            model,
+            modelSchema: modelSchema,
+            condition: condition,
+            eagerLoad: eagerLoad
+        ))
+    }
+
+    func save<M: Model>(
+        _ model: M,
+        modelSchema: ModelSchema,
+        condition: QueryPredicate? = nil,
+        eagerLoad: Bool = true
+    ) -> DataStoreResult<M> {
+        guard let connection else {
+            return .failure(DataStoreError.nilSQLiteConnection())
         }
         do {
             let modelType = type(of: model)
@@ -152,12 +197,12 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
             let modelExists = try exists(modelSchema, withIdentifier: modelIdentifier)
 
             if !modelExists {
-                if let condition = condition, !condition.isAll {
+                if let condition, !condition.isAll {
                     let dataStoreError = DataStoreError.invalidCondition(
                         "Cannot apply a condition on model which does not exist.",
-                        "Save the model instance without a condition first.")
-                    completion(.failure(causedBy: dataStoreError))
-                    return
+                        "Save the model instance without a condition first."
+                    )
+                    return .failure(causedBy: dataStoreError)
                 }
 
                 let statement = InsertStatement(model: model, modelSchema: modelSchema)
@@ -165,53 +210,62 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
             }
 
             if modelExists {
-                if let condition = condition, !condition.isAll {
-                    let modelExistsWithCondition = try exists(modelSchema,
-                                                              withIdentifier: modelIdentifier,
-                                                              predicate: condition)
+                if let condition, !condition.isAll {
+                    let modelExistsWithCondition = try exists(
+                        modelSchema,
+                        withIdentifier: modelIdentifier,
+                        predicate: condition
+                    )
                     if !modelExistsWithCondition {
                         let dataStoreError = DataStoreError.invalidCondition(
-                        "Save failed due to condition did not match existing model instance.",
-                        "The save will continue to fail until the model instance is updated.")
-                        completion(.failure(causedBy: dataStoreError))
-
-                        return
+                            "Save failed due to condition did not match existing model instance.",
+                            "The save will continue to fail until the model instance is updated."
+                        )
+                        return .failure(causedBy: dataStoreError)
                     }
                 }
 
-                let statement = UpdateStatement(model: model,
-                                                modelSchema: modelSchema,
-                                                condition: condition)
+                let statement = UpdateStatement(
+                    model: model,
+                    modelSchema: modelSchema,
+                    condition: condition
+                )
                 _ = try connection.prepare(statement.stringValue).run(statement.variables)
             }
 
             // load the recent saved instance and pass it back to the callback
-            query(modelType, modelSchema: modelSchema,
-                  predicate: model.identifier(schema: modelSchema).predicate,
-                  eagerLoad: eagerLoad) {
-                switch $0 {
-                case .success(let result):
-                    if let saved = result.first {
-                        completion(.success(saved))
-                    } else {
-                        completion(.failure(.nonUniqueResult(model: modelType.modelName,
-                                                             count: result.count)))
-                    }
-                case .failure(let error):
-                    completion(.failure(error))
+            let queryResult = query(
+                modelType,
+                modelSchema: modelSchema,
+                predicate: model.identifier(schema: modelSchema).predicate,
+                eagerLoad: eagerLoad
+            )
+            switch queryResult {
+            case .success(let result):
+                if let saved = result.first {
+                    return .success(saved)
+                } else {
+                    return .failure(.nonUniqueResult(
+                        model: modelType.modelName,
+                        count: result.count
+                    ))
                 }
+            case .failure(let error):
+                return .failure(error)
             }
         } catch {
-            completion(.failure(causedBy: error))
+            return .failure(causedBy: error)
         }
     }
 
     // MARK: - Delete
-    func delete<M: Model>(_ modelType: M.Type,
-                          modelSchema: ModelSchema,
-                          filter: QueryPredicate,
-                          completion: (DataStoreResult<[M]>) -> Void) {
-        guard let connection = connection else {
+    func delete<M: Model>(
+        _ modelType: M.Type,
+        modelSchema: ModelSchema,
+        filter: QueryPredicate,
+        completion: (DataStoreResult<[M]>) -> Void
+    ) {
+        guard let connection else {
             completion(.failure(DataStoreError.nilSQLiteConnection()))
             return
         }
@@ -224,15 +278,20 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
         }
     }
 
-    func delete<M: Model>(_ modelType: M.Type,
-                          modelSchema: ModelSchema,
-                          withId id: Model.Identifier,
-                          condition: QueryPredicate? = nil,
-                          completion: (DataStoreResult<M?>) -> Void) {
-        delete(untypedModelType: modelType,
-               modelSchema: modelSchema,
-               withId: id,
-               condition: condition) { result in
+    func delete<M: Model>(
+        _ modelType: M.Type,
+        modelSchema: ModelSchema,
+        withId id: String,
+        condition: QueryPredicate? = nil,
+        // `@Sendable` because the inner `delete` invokes it from an escaping completion.
+        completion: @escaping @Sendable (DataStoreResult<M?>) -> Void
+    ) {
+        delete(
+            untypedModelType: modelType,
+            modelSchema: modelSchema,
+            withId: id,
+            condition: condition
+        ) { result in
             switch result {
             case .success:
                 completion(.success(nil))
@@ -241,17 +300,20 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
             }
         }
     }
-    
-    
-    func delete<M>(_ modelType: M.Type,
-                   modelSchema: ModelSchema,
-                   withIdentifier identifier: ModelIdentifierProtocol,
-                   condition: QueryPredicate?,
-                   completion: @escaping DataStoreCallback<M?>) where M: Model {
-        delete(untypedModelType: modelType,
-               modelSchema: modelSchema,
-               withIdentifier: identifier,
-               condition: condition) { result in
+
+    func delete<M>(
+        _ modelType: M.Type,
+        modelSchema: ModelSchema,
+        withIdentifier identifier: ModelIdentifierProtocol,
+        condition: QueryPredicate?,
+        completion: @escaping DataStoreCallback<M?>
+    ) where M: Model {
+        delete(
+            untypedModelType: modelType,
+            modelSchema: modelSchema,
+            withIdentifier: identifier,
+            condition: condition
+        ) { result in
             switch result {
             case .success:
                 completion(.success(nil))
@@ -260,32 +322,40 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
             }
         }
     }
-    
-    func delete(untypedModelType modelType: Model.Type,
-                modelSchema: ModelSchema,
-                withId id: Model.Identifier,
-                condition: QueryPredicate? = nil,
-                completion: DataStoreCallback<Void>) {
-        delete(untypedModelType: modelType,
-               modelSchema: modelSchema,
-               withIdentifier: DefaultModelIdentifier<AnyModel>.makeDefault(id: id),
-               condition: condition,
-               completion: completion)
+
+    func delete(
+        untypedModelType modelType: Model.Type,
+        modelSchema: ModelSchema,
+        withId id: String,
+        condition: QueryPredicate? = nil,
+        completion: DataStoreCallback<Void>
+    ) {
+        delete(
+            untypedModelType: modelType,
+            modelSchema: modelSchema,
+            withIdentifier: DefaultModelIdentifier<AnyModel>.makeDefault(id: id),
+            condition: condition,
+            completion: completion
+        )
     }
-    
-    func delete(untypedModelType modelType: Model.Type,
-                modelSchema: ModelSchema,
-                withIdentifier id: ModelIdentifierProtocol,
-                condition: QueryPredicate? = nil,
-                completion: DataStoreCallback<Void>) {
-        guard let connection = connection else {
+
+    func delete(
+        untypedModelType modelType: Model.Type,
+        modelSchema: ModelSchema,
+        withIdentifier id: ModelIdentifierProtocol,
+        condition: QueryPredicate? = nil,
+        completion: DataStoreCallback<Void>
+    ) {
+        guard let connection else {
             completion(.failure(DataStoreError.nilSQLiteConnection()))
             return
         }
         do {
-            let statement = DeleteStatement(modelSchema: modelSchema,
-                                            withIdentifier: id,
-                                            predicate: condition)
+            let statement = DeleteStatement(
+                modelSchema: modelSchema,
+                withIdentifier: id,
+                predicate: condition
+            )
             _ = try connection.prepare(statement.stringValue).run(statement.variables)
             completion(.emptyResult)
         } catch {
@@ -294,68 +364,101 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
     }
 
     // MARK: - query
-    func query<M: Model>(_ modelType: M.Type,
-                         predicate: QueryPredicate? = nil,
-                         sort: [QuerySortDescriptor]? = nil,
-                         paginationInput: QueryPaginationInput? = nil,
-                         eagerLoad: Bool = true,
-                         completion: DataStoreCallback<[M]>) {
-        query(modelType,
-              modelSchema: modelType.schema,
-              predicate: predicate,
-              sort: sort,
-              paginationInput: paginationInput,
-              eagerLoad: eagerLoad,
-              completion: completion)
+    func query<M: Model>(
+        _ modelType: M.Type,
+        predicate: QueryPredicate? = nil,
+        sort: [QuerySortDescriptor]? = nil,
+        paginationInput: QueryPaginationInput? = nil,
+        eagerLoad: Bool = true,
+        completion: DataStoreCallback<[M]>
+    ) {
+        query(
+            modelType,
+            modelSchema: modelType.schema,
+            predicate: predicate,
+            sort: sort,
+            paginationInput: paginationInput,
+            eagerLoad: eagerLoad,
+            completion: completion
+        )
     }
 
-    func query<M: Model>(_ modelType: M.Type,
-                         modelSchema: ModelSchema,
-                         predicate: QueryPredicate? = nil,
-                         sort: [QuerySortDescriptor]? = nil,
-                         paginationInput: QueryPaginationInput? = nil,
-                         eagerLoad: Bool = true,
-                         completion: DataStoreCallback<[M]>) {
-        guard let connection = connection else {
-            completion(.failure(DataStoreError.nilSQLiteConnection()))
-            return
+    func query<M: Model>(
+        _ modelType: M.Type,
+        modelSchema: ModelSchema,
+        predicate: QueryPredicate? = nil,
+        sort: [QuerySortDescriptor]? = nil,
+        paginationInput: QueryPaginationInput? = nil,
+        eagerLoad: Bool = true,
+        completion: DataStoreCallback<[M]>
+    ) {
+        completion(query(
+            modelType,
+            modelSchema: modelSchema,
+            predicate: predicate,
+            sort: sort,
+            paginationInput: paginationInput,
+            eagerLoad: eagerLoad
+        ))
+    }
+
+    private func query<M: Model>(
+        _ modelType: M.Type,
+        modelSchema: ModelSchema,
+        predicate: QueryPredicate? = nil,
+        sort: [QuerySortDescriptor]? = nil,
+        paginationInput: QueryPaginationInput? = nil,
+        eagerLoad: Bool = true
+    ) -> DataStoreResult<[M]> {
+        guard let connection else {
+            return .failure(DataStoreError.nilSQLiteConnection())
         }
         do {
-            let statement = SelectStatement(from: modelSchema,
-                                            predicate: predicate,
-                                            sort: sort,
-                                            paginationInput: paginationInput,
-                                            eagerLoad: eagerLoad)
+            let statement = SelectStatement(
+                from: modelSchema,
+                predicate: predicate,
+                sort: sort,
+                paginationInput: paginationInput,
+                eagerLoad: eagerLoad
+            )
             let rows = try connection.prepare(statement.stringValue).run(statement.variables)
-            let result: [M] = try rows.convert(to: modelType,
-                                               withSchema: modelSchema,
-                                               using: statement,
-                                               eagerLoad: eagerLoad)
-            completion(.success(result))
+            let result: [M] = try rows.convert(
+                to: modelType,
+                withSchema: modelSchema,
+                using: statement,
+                eagerLoad: eagerLoad
+            )
+            return .success(result)
         } catch {
-            completion(.failure(causedBy: error))
+            return .failure(causedBy: error)
         }
     }
 
     // MARK: - Exists
-    func exists(_ modelSchema: ModelSchema,
-                withId id: String,
-                predicate: QueryPredicate? = nil) throws -> Bool {
-        try exists(modelSchema,
-                        withIdentifier: DefaultModelIdentifier<AnyModel>.makeDefault(id: id),
-                        predicate: predicate)
+    func exists(
+        _ modelSchema: ModelSchema,
+        withId id: String,
+        predicate: QueryPredicate? = nil
+    ) throws -> Bool {
+        try exists(
+            modelSchema,
+            withIdentifier: DefaultModelIdentifier<AnyModel>.makeDefault(id: id),
+            predicate: predicate
+        )
     }
 
-    func exists(_ modelSchema: ModelSchema,
-                withIdentifier id: ModelIdentifierProtocol,
-                predicate: QueryPredicate? = nil) throws -> Bool {
-        guard let connection = connection else {
+    func exists(
+        _ modelSchema: ModelSchema,
+        withIdentifier id: ModelIdentifierProtocol,
+        predicate: QueryPredicate? = nil
+    ) throws -> Bool {
+        guard let connection else {
             throw DataStoreError.nilSQLiteConnection()
         }
         let primaryKey = modelSchema.primaryKey.sqlName.quoted()
         var sql = "select count(\(primaryKey)) from \"\(modelSchema.name)\" where \(primaryKey) = ?"
         var variables: [Binding?] = [id.stringValue]
-        if let predicate = predicate {
+        if let predicate {
             let conditionStatement = ConditionStatement(modelSchema: modelSchema, predicate: predicate)
             sql = """
             \(sql)
@@ -382,7 +485,7 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
     }
 
     func queryMutationSync(for models: [Model], modelName: String) throws -> [MutationSync<AnyModel>] {
-        guard let connection = connection else {
+        guard let connection else {
             throw DataStoreError.nilSQLiteConnection()
         }
 
@@ -399,15 +502,19 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
 
         // group models by id for fast access when creating the tuple
         let modelById = Dictionary(grouping: models, by: {
-            return MutationSyncMetadata.identifier(modelName: modelName,
-                                                   modelId: $0.identifier(schema: modelSchema).stringValue)
+            return MutationSyncMetadata.identifier(
+                modelName: modelName,
+                modelId: $0.identifier(schema: modelSchema).stringValue
+            )
         }).mapValues { $0.first! }
         let ids = [String](modelById.keys)
         let rows = try connection.prepare(sql).bind(ids)
 
-        let syncMetadataList = try rows.convert(to: MutationSyncMetadata.self,
-                                                withSchema: MutationSyncMetadata.schema,
-                                                using: statement)
+        let syncMetadataList = try rows.convert(
+            to: MutationSyncMetadata.self,
+            withSchema: MutationSyncMetadata.schema,
+            using: statement
+        )
         let mutationSyncList = try syncMetadataList.map { syncMetadata -> MutationSync<AnyModel> in
             guard let model = modelById[syncMetadata.id] else {
                 throw DataStoreError.invalidOperation(causedBy: nil)
@@ -423,9 +530,11 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
         return try results.unique()
     }
 
-    func queryMutationSyncMetadata(for modelIds: [String],
-                                   modelName: String) throws -> [MutationSyncMetadata] {
-        guard let connection = connection else {
+    func queryMutationSyncMetadata(
+        for modelIds: [String],
+        modelName: String
+    ) throws -> [MutationSyncMetadata] {
+        guard let connection else {
             throw DataStoreError.nilSQLiteConnection()
         }
         let modelType = MutationSyncMetadata.self
@@ -436,37 +545,47 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
         for chunkedModelIds in chunkedModelIdsArr {
             var queryPredicates: [QueryPredicateOperation] = []
             for id in chunkedModelIds {
-                let mutationSyncMetadataId = MutationSyncMetadata.identifier(modelName: modelName,
-                                                                             modelId: id)
-                queryPredicates.append(QueryPredicateOperation(field: fields.id.stringValue,
-                                                               operator: .equals(mutationSyncMetadataId)))
+                let mutationSyncMetadataId = MutationSyncMetadata.identifier(
+                    modelName: modelName,
+                    modelId: id
+                )
+                queryPredicates.append(QueryPredicateOperation(
+                    field: fields.id.stringValue,
+                    operator: .equals(mutationSyncMetadataId)
+                ))
             }
             let groupedQueryPredicates = QueryPredicateGroup(type: .or, predicates: queryPredicates)
             let statement = SelectStatement(from: modelSchema, predicate: groupedQueryPredicates)
             let rows = try connection.prepare(statement.stringValue).run(statement.variables)
-            let result = try rows.convert(to: modelType,
-                                          withSchema: modelSchema,
-                                          using: statement)
+            let result = try rows.convert(
+                to: modelType,
+                withSchema: modelSchema,
+                using: statement
+            )
             results.append(contentsOf: result)
         }
         return results
     }
 
     func queryModelSyncMetadata(for modelSchema: ModelSchema) throws -> ModelSyncMetadata? {
-        guard let connection = connection else {
+        guard let connection else {
             throw DataStoreError.nilSQLiteConnection()
         }
-        let statement = SelectStatement(from: ModelSyncMetadata.schema,
-                                        predicate: field("id").eq(modelSchema.name))
+        let statement = SelectStatement(
+            from: ModelSyncMetadata.schema,
+            predicate: field("id").eq(modelSchema.name)
+        )
         let rows = try connection.prepare(statement.stringValue).run(statement.variables)
-        let result = try rows.convert(to: ModelSyncMetadata.self,
-                                      withSchema: ModelSyncMetadata.schema,
-                                      using: statement)
+        let result = try rows.convert(
+            to: ModelSyncMetadata.self,
+            withSchema: ModelSyncMetadata.schema,
+            using: statement
+        )
         return try result.unique()
     }
 
     func transaction(_ transactionBlock: BasicThrowableClosure) throws {
-        guard let connection = connection else {
+        guard let connection else {
             throw DataStoreError.nilSQLiteConnection()
         }
         try connection.transaction {
@@ -475,7 +594,7 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
     }
 
     func clear(completion: @escaping DataStoreCallback<Void>) {
-        guard let dbFilePath = dbFilePath else {
+        guard let dbFilePath else {
             log.error("Attempt to clear DB, but file path was empty")
             completion(.failure(causedBy: DataStoreError.invalidDatabase(path: "Database path not set", nil)))
             return
@@ -487,6 +606,7 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
         } catch {
             log.error("Failed to delete database file located at: \(dbFilePath), error: \(error)")
             completion(.failure(causedBy: DataStoreError.invalidDatabase(path: dbFilePath.absoluteString, error)))
+            return
         }
         completion(.successfulVoid)
     }
@@ -500,10 +620,12 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
         return false
     }
 
-    static func clearIfNewVersion(version: String,
-                                  dbFilePath: URL,
-                                  userDefaults: UserDefaults = UserDefaults.standard,
-                                  fileManager: FileManager = FileManager.default) throws -> Bool {
+    static func clearIfNewVersion(
+        version: String,
+        dbFilePath: URL,
+        userDefaults: UserDefaults = UserDefaults.standard,
+        fileManager: FileManager = FileManager.default
+    ) throws -> Bool {
 
         guard let previousVersion = userDefaults.string(forKey: dbVersionKey) else {
             return false
@@ -535,18 +657,34 @@ final class SQLiteStorageEngineAdapter: StorageEngineAdapter {
 ///
 /// - Returns: the path to the user document directory.
 private func getDocumentPath() -> URL? {
-    return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    return try? FileManager.default.url(
+        for: .documentDirectory,
+        in: .userDomainMask,
+        appropriateFor: nil,
+        create: true
+    )
 }
 
 extension DataStoreError {
 
     static func nilSQLiteConnection() -> DataStoreError {
-        .internalOperation("SQLite connection is `nil`",
+        .internalOperation(
+            "SQLite connection is `nil`",
             """
             This is expected if DataStore.clear is called while syncing as the SQLite connection is closed.
             Call DataStore.start to restart the sync process.
-            """, nil)
+            """,
+            nil
+        )
     }
 }
 
-extension SQLiteStorageEngineAdapter: DefaultLogger { }
+extension SQLiteStorageEngineAdapter: DefaultLogger {
+    static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.dataStore.displayName, forNamespace: String(describing: self))
+    }
+    var log: Logger {
+        Self.log
+    }
+}
+// swiftlint:enable type_body_length file_length

@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
 import AmplifyTestCommon
+import XCTest
 
-class ModelIdentifierTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class ModelIdentifierTests: XCTestCase, @unchecked Sendable {
     override func setUp() {
 
         // default primary keys models
@@ -106,9 +108,11 @@ class ModelIdentifierTests: XCTestCase {
     }
 
     func testModelIdentifierCompositePredicate() {
-        let model = ModelCompositePk(id: "id",
-                                     dob: Temporal.DateTime.now(),
-                                     name: "name")
+        let model = ModelCompositePk(
+            id: "id",
+            dob: Temporal.DateTime.now(),
+            name: "name"
+        )
 
         let identifier = model.identifier(schema: ModelCompositePk.schema)
 

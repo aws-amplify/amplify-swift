@@ -4,9 +4,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
+
 import XCTest
 @testable import Amplify
-@testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
 
 /*
@@ -28,16 +28,18 @@ import XCTest
  See https://docs.amplify.aws/cli/graphql-transformer/connection for more details
  */
 
-class DataStoreConnectionScenario4FlutterTests: SyncEngineFlutterIntegrationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreConnectionScenario4FlutterTests: SyncEngineFlutterIntegrationTestBase, @unchecked Sendable {
 
-    func testCreateCommentAndGetCommentWithPost() throws {
-        try startAmplifyAndWaitForSync()
+    func testCreateCommentAndGetCommentWithPost() async throws {
+        try await startAmplifyAndWaitForSync()
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
-        guard let post = try savePost(title: "title", plugin: plugin) else {
+        guard let post = try await savePost(title: "title", plugin: plugin) else {
             XCTFail("Could not create post")
             return
         }
-        guard let comment = try saveComment(content: "content", post: post, plugin: plugin) else {
+        guard let comment = try await saveComment(content: "content", post: post, plugin: plugin) else {
             XCTFail("Could not create comment")
             return
         }
@@ -54,21 +56,21 @@ class DataStoreConnectionScenario4FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("\(error)")
             }
         }
-        wait(for: [getCommentCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [getCommentCompleted], timeout: TestCommonConstants.networkTimeout)
     }
 
-    func testUpdateComment() throws {
-        try startAmplifyAndWaitForSync()
+    func testUpdateComment() async throws {
+        try await startAmplifyAndWaitForSync()
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
-        guard let post =  try savePost(title: "post", plugin: plugin) else {
+        guard let post =  try await savePost(title: "post", plugin: plugin) else {
             XCTFail("Could not create post")
             return
         }
-        guard let comment =  try saveComment(content: "content", post: post, plugin: plugin) else {
+        guard let comment =  try await saveComment(content: "content", post: post, plugin: plugin) else {
             XCTFail("Could not create comment")
             return
         }
-        guard let anotherPost =  try savePost(title: "anotherPost", plugin: plugin) else {
+        guard let anotherPost =  try await savePost(title: "anotherPost", plugin: plugin) else {
             XCTFail("Could not create post")
             return
         }
@@ -84,18 +86,18 @@ class DataStoreConnectionScenario4FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("\(error)")
             }
         }
-        wait(for: [updateCommentSuccessful], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [updateCommentSuccessful], timeout: TestCommonConstants.networkTimeout)
     }
 
-    func testDeleteAndGetComment() throws {
-        try startAmplifyAndWaitForSync()
+    func testDeleteAndGetComment() async throws {
+        try await startAmplifyAndWaitForSync()
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
 
-        guard let post = try savePost(title: "title", plugin: plugin) else {
+        guard let post = try await savePost(title: "title", plugin: plugin) else {
             XCTFail("Could not create post")
             return
         }
-        guard let comment = try saveComment(content: "content", post: post, plugin: plugin) else {
+        guard let comment = try await saveComment(content: "content", post: post, plugin: plugin) else {
             XCTFail("Could not create comment")
             return
         }
@@ -108,7 +110,7 @@ class DataStoreConnectionScenario4FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("\(error)")
             }
         }
-        wait(for: [deleteCommentSuccessful], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [deleteCommentSuccessful], timeout: TestCommonConstants.networkTimeout)
         let getCommentAfterDeleteCompleted = expectation(description: "get comment after deleted complete")
         plugin.query(FlutterSerializedModel.self, modelSchema: Comment4.schema, where: Comment4.keys.id.eq(comment.idString())) { result in
             switch result {
@@ -122,17 +124,17 @@ class DataStoreConnectionScenario4FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("\(error)")
             }
         }
-        wait(for: [getCommentAfterDeleteCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [getCommentAfterDeleteCompleted], timeout: TestCommonConstants.networkTimeout)
     }
 
-    func testListCommentsByPostID() throws {
-        try startAmplifyAndWaitForSync()
+    func testListCommentsByPostID() async throws {
+        try await startAmplifyAndWaitForSync()
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
-        guard let post = try savePost(title: "title", plugin: plugin) else {
+        guard let post = try await savePost(title: "title", plugin: plugin) else {
             XCTFail("Could not create post")
             return
         }
-        guard try saveComment(content: "content", post: post, plugin: plugin) != nil else {
+        guard try await saveComment(content: "content", post: post, plugin: plugin) != nil else {
             XCTFail("Could not create comment")
             return
         }
@@ -147,40 +149,40 @@ class DataStoreConnectionScenario4FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("\(error)")
             }
         }
-        wait(for: [listCommentByPostIDCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [listCommentByPostIDCompleted], timeout: TestCommonConstants.networkTimeout)
     }
 
-    func savePost(id: String = UUID().uuidString, title: String, plugin: AWSDataStorePlugin) throws -> Post4Wrapper? {
+    func savePost(id: String = UUID().uuidString, title: String, plugin: AWSDataStorePlugin) async throws -> Post4Wrapper? {
         let post = try Post4Wrapper(id: id, title: title)
-        var result: Post4Wrapper?
+        let result = AtomicValue<Post4Wrapper?>(initialValue: nil)
         let completeInvoked = expectation(description: "request completed")
         plugin.save(post.model, modelSchema: Post4.schema) { event in
             switch event {
             case .success(let queriedPost):
-                result = Post4Wrapper(model: queriedPost)
+                result.set(Post4Wrapper(model: queriedPost))
                 completeInvoked.fulfill()
             case .failure(let error):
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
-        return result
+        await fulfillment(of: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+        return result.get()
     }
 
-    func saveComment(id: String = UUID().uuidString, content: String, post: Post4Wrapper, plugin: AWSDataStorePlugin) throws -> Comment4Wrapper? {
+    func saveComment(id: String = UUID().uuidString, content: String, post: Post4Wrapper, plugin: AWSDataStorePlugin) async throws -> Comment4Wrapper? {
         let comment = try Comment4Wrapper(id: id, content: "content", post: post.model)
-        var result: Comment4Wrapper?
+        let result = AtomicValue<Comment4Wrapper?>(initialValue: nil)
         let completeInvoked = expectation(description: "request completed")
         plugin.save(comment.model, modelSchema: Comment4.schema) { event in
             switch event {
             case .success(let queriedComment):
-                result = Comment4Wrapper(model: queriedComment)
+                result.set(Comment4Wrapper(model: queriedComment))
                 completeInvoked.fulfill()
             case .failure(let error):
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
-        return result
+        await fulfillment(of: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+        return result.get()
     }
 }

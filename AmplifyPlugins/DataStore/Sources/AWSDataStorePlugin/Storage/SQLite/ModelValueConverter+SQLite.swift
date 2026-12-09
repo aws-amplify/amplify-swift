@@ -9,7 +9,7 @@ import Amplify
 import Foundation
 import SQLite
 
-internal extension Bool {
+extension Bool {
 
     var intValue: Int {
         return self ? Int(1) : Int(0)
@@ -31,7 +31,13 @@ public struct SQLiteModelValueConverter: ModelValueConverter {
         case .string:
             return value as? String
         case .int:
-            return value as? Int
+            if let intValue = value as? Int {
+                return intValue
+            }
+            if let int64Value = value as? Int64 {
+                return int64Value
+            }
+            return nil
         case .double:
             return value as? Double
         case .date, .dateTime, .time:

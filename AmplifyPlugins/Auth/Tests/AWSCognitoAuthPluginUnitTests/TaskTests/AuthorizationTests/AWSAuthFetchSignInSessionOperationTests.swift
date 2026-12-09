@@ -7,19 +7,20 @@
 
 import Foundation
 
-import XCTest
-@testable import Amplify
-@testable import AWSCognitoAuthPlugin
 import AWSCognitoIdentity
 import AWSCognitoIdentityProvider
 import AWSPluginsCore
 import ClientRuntime
+import XCTest
+@testable import Amplify
+@testable import AWSCognitoAuthPlugin
 
 @testable import AWSPluginsTestCommon
+import InternalAWSCognitoAuth
 
 // swiftlint:disable file_length
 // swiftlint:disable type_body_length
-class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
+class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests, @unchecked Sendable {
 
     /// Test signedIn session with a user signed In to userPool and identityPool enabled
     ///
@@ -37,24 +38,33 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         let initialState = AuthState.configured(
             AuthenticationState.signedIn(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testData))
+                AmplifyCredentials.testData),
+            .notStarted
+        )
 
         let getId: MockIdentity.MockGetIdResponse = { _ in
             return .init(identityId: "mockIdentityId")
         }
 
         let getCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
-            let credentials = CognitoIdentityClientTypes.Credentials(accessKeyId: "accessKey",
-                                                                     expiration: Date(),
-                                                                     secretKey: "secret",
-                                                                     sessionToken: "session")
+            let credentials = CognitoIdentityClientTypes.Credentials(
+                accessKeyId: "accessKey",
+                expiration: Date(),
+                secretKey: "secret",
+                sessionToken: "session"
+            )
             return .init(credentials: credentials, identityId: "responseIdentityID")
         }
 
-        let plugin = configurePluginWith(identityPool: {
-            MockIdentity(mockGetIdResponse: getId,
-                         mockGetCredentialsResponse: getCredentials) },
-                                         initialState: initialState)
+        let plugin = configurePluginWith(
+            identityPool: {
+            MockIdentity(
+                mockGetIdResponse: getId,
+                mockGetCredentialsResponse: getCredentials
+            )
+        },
+            initialState: initialState
+        )
 
         let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
         XCTAssertTrue(session.isSignedIn)
@@ -92,14 +102,17 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         let initialState = AuthState.configured(
             AuthenticationState.signedIn(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testData))
-        let initAuth: MockIdentityProvider.MockInitiateAuthResponse = { _ in
+                AmplifyCredentials.testData),
+            .notStarted
+        )
+        let getTokensFromRefreshToken: MockIdentityProvider.MockGetTokensFromRefreshTokenResponse = { _ in
             resultExpectation.fulfill()
-            return InitiateAuthOutputResponse(authenticationResult: .init(
+            return GetTokensFromRefreshTokenOutput(authenticationResult: .init(
                 accessToken: "accessToken",
-                expiresIn: 1000,
+                expiresIn: 1_000,
                 idToken: "idToken",
-                refreshToken: "refreshToke"))
+                refreshToken: "refreshToke"
+            ))
         }
 
         let awsCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
@@ -108,14 +121,16 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
                 accessKeyId: "accessKey",
                 expiration: Date(),
                 secretKey: "secret",
-                sessionToken: "session")
+                sessionToken: "session"
+            )
             return .init(credentials: credentials, identityId: "responseIdentityID")
         }
 
         let plugin = configurePluginWith(
-            userPool: { MockIdentityProvider(mockInitiateAuthResponse: initAuth) },
+            userPool: { MockIdentityProvider(mockGetTokensFromRefreshTokenResponse: getTokensFromRefreshToken) },
             identityPool: { MockIdentity(mockGetCredentialsResponse: awsCredentials) },
-            initialState: initialState)
+            initialState: initialState
+        )
         let session = try await plugin.fetchAuthSession(options: .forceRefresh())
         resultExpectation.fulfill()
         XCTAssertTrue(session.isSignedIn)
@@ -132,7 +147,7 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         XCTAssertNotNil(tokens?.idToken)
         XCTAssertNotNil(tokens?.refreshToken)
 
-        wait(for: [resultExpectation], timeout: apiTimeout)
+        await fulfillment(of: [resultExpectation], timeout: apiTimeout)
     }
 
     /// Test signedIn session with a user signed In to  identityPool
@@ -152,24 +167,33 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         let initialState = AuthState.configured(
             AuthenticationState.signedOut(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testDataIdentityPoolWithExpiredTokens))
+                AmplifyCredentials.testDataIdentityPoolWithExpiredTokens),
+            .notStarted
+        )
 
         let getId: MockIdentity.MockGetIdResponse = { _ in
             return .init(identityId: "mockIdentityId")
         }
 
         let getCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
-            let credentials = CognitoIdentityClientTypes.Credentials(accessKeyId: "accessKey",
-                                                                     expiration: Date(),
-                                                                     secretKey: "secret",
-                                                                     sessionToken: "session")
+            let credentials = CognitoIdentityClientTypes.Credentials(
+                accessKeyId: "accessKey",
+                expiration: Date(),
+                secretKey: "secret",
+                sessionToken: "session"
+            )
             return .init(credentials: credentials, identityId: "responseIdentityID")
         }
 
-        let plugin = configurePluginWith(identityPool: {
-            MockIdentity(mockGetIdResponse: getId,
-                         mockGetCredentialsResponse: getCredentials) },
-                                         initialState: initialState)
+        let plugin = configurePluginWith(
+            identityPool: {
+            MockIdentity(
+                mockGetIdResponse: getId,
+                mockGetCredentialsResponse: getCredentials
+            )
+        },
+            initialState: initialState
+        )
 
         let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
         XCTAssertFalse(session.isSignedIn)
@@ -183,7 +207,8 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
 
         let tokensResult = (session as? AuthCognitoTokensProvider)?.getCognitoTokens()
         guard case .failure(let error) = tokensResult,
-              case .signedOut = error else {
+              case .signedOut = error
+        else {
             XCTFail("Should return signed out error")
             return
         }
@@ -206,14 +231,15 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         let initialState = AuthState.configured(
             AuthenticationState.signedIn(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testDataWithExpiredTokens))
+                AmplifyCredentials.testDataWithExpiredTokens),
+            .notStarted
+        )
 
-        let initAuth: MockIdentityProvider.MockInitiateAuthResponse = { _ in
-            throw try InitiateAuthOutputError.notAuthorizedException(
-                NotAuthorizedException.init(httpResponse: MockHttpResponse.ok))
+        let getTokensFromRefreshToken: MockIdentityProvider.MockGetTokensFromRefreshTokenResponse = { _ in
+            throw AWSCognitoIdentityProvider.NotAuthorizedException()
         }
 
-        let plugin = configurePluginWith(userPool: { MockIdentityProvider(mockInitiateAuthResponse: initAuth) }, initialState: initialState)
+        let plugin = configurePluginWith(userPool: { MockIdentityProvider(mockGetTokensFromRefreshTokenResponse: getTokensFromRefreshToken) }, initialState: initialState)
         let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
         XCTAssertTrue(session.isSignedIn)
 
@@ -225,14 +251,16 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
 
         let identityIdResult = (session as? AuthCognitoIdentityProvider)?.getIdentityId()
         guard case .failure(let identityIdError) = identityIdResult,
-              case .sessionExpired = identityIdError else {
+              case .sessionExpired = identityIdError
+        else {
             XCTFail("Should return sessionExpired error")
             return
         }
 
         let tokensResult = (session as? AuthCognitoTokensProvider)?.getCognitoTokens()
         guard case .failure(let tokenError) = tokensResult,
-              case .sessionExpired = tokenError else {
+              case .sessionExpired = tokenError
+        else {
             XCTFail("Should return sessionExpired error")
             return
         }
@@ -255,25 +283,28 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         let initialState = AuthState.configured(
             AuthenticationState.signedIn(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testDataWithExpiredTokens))
+                AmplifyCredentials.testDataWithExpiredTokens),
+            .notStarted
+        )
 
-        let initAuth: MockIdentityProvider.MockInitiateAuthResponse = { _ in
-            return InitiateAuthOutputResponse(authenticationResult: .init(accessToken: "accessToken",
-                                                                          expiresIn: 1000,
-                                                                          idToken: "idToken",
-                                                                          refreshToken: "refreshToke"))
+        let getTokensFromRefreshToken: MockIdentityProvider.MockGetTokensFromRefreshTokenResponse = { _ in
+            return GetTokensFromRefreshTokenOutput(authenticationResult: .init(
+                accessToken: "accessToken",
+                expiresIn: 1_000,
+                idToken: "idToken",
+                refreshToken: "refreshToke"
+            ))
         }
 
         let awsCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
-            throw try GetCredentialsForIdentityOutputError.notAuthorizedException(
-                NotAuthorizedException.init(httpResponse: MockHttpResponse.ok)
-            )
+            throw AWSCognitoIdentityProvider.NotAuthorizedException()
         }
 
         let plugin = configurePluginWith(
-            userPool: { MockIdentityProvider(mockInitiateAuthResponse: initAuth) },
+            userPool: { MockIdentityProvider(mockGetTokensFromRefreshTokenResponse: getTokensFromRefreshToken) },
             identityPool: { MockIdentity(mockGetCredentialsResponse: awsCredentials) },
-            initialState: initialState)
+            initialState: initialState
+        )
 
         let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
 
@@ -286,14 +317,16 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
 
         let identityIdResult = (session as? AuthCognitoIdentityProvider)?.getIdentityId()
         guard case .failure(let identityIdError) = identityIdResult,
-              case .sessionExpired = identityIdError else {
+              case .sessionExpired = identityIdError
+        else {
             XCTFail("Should return sessionExpired error")
             return
         }
 
         let tokensResult = (session as? AuthCognitoTokensProvider)?.getCognitoTokens()
         guard case .failure(let tokenError) = tokensResult,
-              case .sessionExpired = tokenError else {
+              case .sessionExpired = tokenError
+        else {
             XCTFail("Should return sessionExpired error")
             return
         }
@@ -354,7 +387,7 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
     //                XCTFail("Received failure with error \(error)")
     //            }
     //        }
-    //        wait(for: [resultExpectation], timeout: apiTimeout)
+    //        await fulfillment(of: [resultExpectation], timeout: apiTimeout)
     //    }
     //
     //    /// Test signedIn session with network error for identityId
@@ -412,7 +445,7 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
     //                XCTFail("Received failure with error \(error)")
     //            }
     //        }
-    //        wait(for: [resultExpectation], timeout: apiTimeout)
+    //        await fulfillment(of: [resultExpectation], timeout: apiTimeout)
     //    }
     //
     //    /// Test signedIn session with network error for aws credentials
@@ -470,7 +503,7 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
     //                XCTFail("Received failure with error \(error)")
     //            }
     //        }
-    //        wait(for: [resultExpectation], timeout: apiTimeout)
+    //        await fulfillment(of: [resultExpectation], timeout: apiTimeout)
     //    }
     //
     /// Test signedIn session with invalid response for tokens
@@ -489,18 +522,23 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         let initialState = AuthState.configured(
             AuthenticationState.signedIn(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testDataWithExpiredTokens))
+                AmplifyCredentials.testDataWithExpiredTokens),
+            .notStarted
+        )
 
-        let initAuth: MockIdentityProvider.MockInitiateAuthResponse = { _ in
-            return InitiateAuthOutputResponse(authenticationResult: .init(accessToken: nil,
-                                                                          expiresIn: 1000,
-                                                                          idToken: "idToken",
-                                                                          refreshToken: "refreshToke"))
+        let refreshTokenAuth: MockIdentityProvider.MockGetTokensFromRefreshTokenResponse = { _ in
+            return GetTokensFromRefreshTokenOutput(authenticationResult: .init(
+                accessToken: nil,
+                expiresIn: 1_000,
+                idToken: "idToken",
+                refreshToken: "refreshToke"
+            ))
         }
 
         let plugin = configurePluginWith(
-            userPool: { MockIdentityProvider(mockInitiateAuthResponse: initAuth) },
-            initialState: initialState)
+            userPool: { MockIdentityProvider(mockGetTokensFromRefreshTokenResponse: refreshTokenAuth) },
+            initialState: initialState
+        )
 
         let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
 
@@ -513,14 +551,16 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
 
         let identityIdResult = (session as? AuthCognitoIdentityProvider)?.getIdentityId()
         guard case .failure(let identityIdError) = identityIdResult,
-              case .unknown = identityIdError else {
+              case .unknown = identityIdError
+        else {
             XCTFail("Should return unknown error")
             return
         }
 
         let tokensResult = (session as? AuthCognitoTokensProvider)?.getCognitoTokens()
         guard case .failure(let tokenError) = tokensResult,
-              case .unknown = tokenError else {
+              case .unknown = tokenError
+        else {
             XCTFail("Should return unknown error")
             return
         }
@@ -542,22 +582,27 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         let initialState = AuthState.configured(
             AuthenticationState.signedIn(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testDataWithExpiredTokens))
+                AmplifyCredentials.testDataWithExpiredTokens),
+            .notStarted
+        )
 
-        let initAuth: MockIdentityProvider.MockInitiateAuthResponse = { _ in
-            return InitiateAuthOutputResponse(authenticationResult: .init(accessToken: "accessToken",
-                                                                          expiresIn: 1000,
-                                                                          idToken: "idToken",
-                                                                          refreshToken: "refreshToke"))
+        let refreshTokenAuth: MockIdentityProvider.MockGetTokensFromRefreshTokenResponse = { _ in
+            return GetTokensFromRefreshTokenOutput(authenticationResult: .init(
+                accessToken: "accessToken",
+                expiresIn: 1_000,
+                idToken: "idToken",
+                refreshToken: "refreshToke"
+            ))
         }
 
         let awsCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
-            return GetCredentialsForIdentityOutputResponse(credentials: nil, identityId: "ss")
+            return GetCredentialsForIdentityOutput(credentials: nil, identityId: "ss")
         }
         let plugin = configurePluginWith(
-            userPool: { MockIdentityProvider(mockInitiateAuthResponse: initAuth) },
+            userPool: { MockIdentityProvider(mockGetTokensFromRefreshTokenResponse: refreshTokenAuth) },
             identityPool: { MockIdentity(mockGetCredentialsResponse: awsCredentials) },
-            initialState: initialState)
+            initialState: initialState
+        )
 
         let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
 
@@ -570,15 +615,80 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
 
         let identityIdResult = (session as? AuthCognitoIdentityProvider)?.getIdentityId()
         guard case .failure(let identityIdError) = identityIdResult,
-              case .unknown = identityIdError else {
+              case .unknown = identityIdError
+        else {
             XCTFail("Should return unknown error")
             return
         }
 
         let tokensResult = (session as? AuthCognitoTokensProvider)?.getCognitoTokens()
         guard case .failure(let tokenError) = tokensResult,
-              case .unknown = tokenError else {
+              case .unknown = tokenError
+        else {
             XCTFail("Should return unknown error")
+            return
+        }
+    }
+
+    /// Test fetch session with authorization in error state
+    ///
+    /// - Given: An auth plugin with signedOut state
+    /// - When:
+    ///    - I invoke fetchAuthSession and mock notSignedIn for getTokens
+    /// - Then:
+    ///    - I should get an a valid session with the following details:
+    ///         - isSignedIn = false
+    ///         - aws credentails = valid values
+    ///         - identity id = valid values
+    ///         - cognito tokens = signedOut
+    ///
+    func testFetchSessionWithAuthorizationInErrorState() async throws {
+
+        let initialState = AuthState.configured(
+            AuthenticationState.signedOut(.testData),
+            AuthorizationState.error(.sessionError(.service(AuthError.unknown("error")), .noCredentials)),
+            .notStarted
+        )
+
+        let getId: MockIdentity.MockGetIdResponse = { _ in
+            return .init(identityId: "mockIdentityId")
+        }
+
+        let getCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
+            let credentials = CognitoIdentityClientTypes.Credentials(
+                accessKeyId: "accessKey",
+                expiration: Date(),
+                secretKey: "secret",
+                sessionToken: "session"
+            )
+            return .init(credentials: credentials, identityId: "responseIdentityID")
+        }
+
+        let plugin = configurePluginWith(
+            identityPool: {
+            MockIdentity(
+                mockGetIdResponse: getId,
+                mockGetCredentialsResponse: getCredentials
+            )
+        },
+            initialState: initialState
+        )
+
+        let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
+        XCTAssertFalse(session.isSignedIn)
+
+        let creds = try? (session as? AuthAWSCredentialsProvider)?.getAWSCredentials().get()
+        XCTAssertNotNil(creds?.accessKeyId)
+        XCTAssertNotNil(creds?.secretAccessKey)
+
+        let identityId = try? (session as? AuthCognitoIdentityProvider)?.getIdentityId().get()
+        XCTAssertNotNil(identityId)
+
+        let tokensResult = (session as? AuthCognitoTokensProvider)?.getCognitoTokens()
+        guard case .failure(let error) = tokensResult,
+              case .signedOut = error
+        else {
+            XCTFail("Should return signed out error")
             return
         }
     }
@@ -600,19 +710,26 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         let initialState = AuthState.configured(
             AuthenticationState.signedOut(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testDataIdentityPoolWithExpiredTokens))
+                AmplifyCredentials.testDataIdentityPoolWithExpiredTokens),
+            .notStarted
+        )
 
         let awsCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
-            let credentials = CognitoIdentityClientTypes.Credentials(accessKeyId: "accessKey",
-                                                                     expiration: Date(),
-                                                                     secretKey: "secret",
-                                                                     sessionToken: "session")
-            return GetCredentialsForIdentityOutputResponse(credentials: credentials,
-                                                           identityId: "ss")
+            let credentials = CognitoIdentityClientTypes.Credentials(
+                accessKeyId: "accessKey",
+                expiration: Date(),
+                secretKey: "secret",
+                sessionToken: "session"
+            )
+            return GetCredentialsForIdentityOutput(
+                credentials: credentials,
+                identityId: "ss"
+            )
         }
         let plugin = configurePluginWith(
             identityPool: { MockIdentity(mockGetCredentialsResponse: awsCredentials) },
-            initialState: initialState)
+            initialState: initialState
+        )
 
         let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
         XCTAssertFalse(session.isSignedIn)
@@ -630,7 +747,8 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
 
         let tokensResult = (session as? AuthCognitoTokensProvider)?.getCognitoTokens()
         guard case .failure(let tokenError) = tokensResult,
-              case .signedOut =  tokenError else {
+              case .signedOut =  tokenError
+        else {
             XCTFail("Should return signedOut error")
             return
         }
@@ -652,18 +770,18 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         let initialState = AuthState.configured(
             AuthenticationState.signedIn(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testDataWithExpiredTokens))
+                AmplifyCredentials.testDataWithExpiredTokens),
+            .notStarted
+        )
 
-        let initAuth: MockIdentityProvider.MockInitiateAuthResponse = { _ in
-            let notAuthorized = InitiateAuthOutputError.notAuthorizedException(.init(message: "NotAuthorized"))
-            let serviceError = SdkError<InitiateAuthOutputError>.service(notAuthorized, .init(body: .none, statusCode: .accepted))
-            let clientError = ClientError.retryError(serviceError)
-            throw SdkError<InitiateAuthOutputError>.client(clientError, nil)
+        let refreshTokenAuth: MockIdentityProvider.MockGetTokensFromRefreshTokenResponse = { _ in
+            throw AWSCognitoIdentityProvider.NotAuthorizedException(message: "NotAuthorized")
         }
 
         let plugin = configurePluginWith(
-            userPool: { MockIdentityProvider(mockInitiateAuthResponse: initAuth) },
-            initialState: initialState)
+            userPool: { MockIdentityProvider(mockGetTokensFromRefreshTokenResponse: refreshTokenAuth) },
+            initialState: initialState
+        )
 
         let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
 
@@ -671,21 +789,24 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         let credentialsResult = (session as? AuthAWSCredentialsProvider)?.getAWSCredentials()
 
         guard case .failure(let error) = credentialsResult,
-                case .sessionExpired = error else {
+                case .sessionExpired = error
+        else {
             XCTFail("Should return sessionExpired error")
             return
         }
 
         let identityIdResult = (session as? AuthCognitoIdentityProvider)?.getIdentityId()
         guard case .failure(let identityIdError) = identityIdResult,
-              case .sessionExpired = identityIdError else {
+              case .sessionExpired = identityIdError
+        else {
             XCTFail("Should return sessionExpired error")
             return
         }
 
         let tokensResult = (session as? AuthCognitoTokensProvider)?.getCognitoTokens()
         guard case .failure(let tokenError) = tokensResult,
-              case .sessionExpired = tokenError else {
+              case .sessionExpired = tokenError
+        else {
             XCTFail("Should return sessionExpired error")
             return
         }
@@ -704,11 +825,12 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
     ///
     func testSessionWhenWaitingConfirmSignIn() async throws {
         let signInMethod = SignInMethod.apiBased(.userSRP)
-        let challenge = SignInChallengeState.waitingForAnswer(.testData, signInMethod)
+        let challenge = SignInChallengeState.waitingForAnswer(.testData(), signInMethod, .confirmSignInWithTOTPCode)
         let initialState = AuthState.configured(
             AuthenticationState.signingIn(
                 .resolvingChallenge(challenge, .smsMfa, signInMethod)),
-            AuthorizationState.configured
+            AuthorizationState.configured,
+            .notStarted
         )
 
         let getId: MockIdentity.MockGetIdResponse = { _ in
@@ -716,17 +838,24 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
         }
 
         let getCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
-            let credentials = CognitoIdentityClientTypes.Credentials(accessKeyId: "accessKey",
-                                                                     expiration: Date(),
-                                                                     secretKey: "secret",
-                                                                     sessionToken: "session")
+            let credentials = CognitoIdentityClientTypes.Credentials(
+                accessKeyId: "accessKey",
+                expiration: Date(),
+                secretKey: "secret",
+                sessionToken: "session"
+            )
             return .init(credentials: credentials, identityId: "responseIdentityID")
         }
 
-        let plugin = configurePluginWith(identityPool: {
-            MockIdentity(mockGetIdResponse: getId,
-                         mockGetCredentialsResponse: getCredentials) },
-                                         initialState: initialState)
+        let plugin = configurePluginWith(
+            identityPool: {
+            MockIdentity(
+                mockGetIdResponse: getId,
+                mockGetCredentialsResponse: getCredentials
+            )
+        },
+            initialState: initialState
+        )
 
         let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
         XCTAssertFalse(session.isSignedIn)
@@ -737,5 +866,69 @@ class AWSAuthFetchSignInSessionOperationTests: BaseAuthorizationTests {
 
         let identityId = try? (session as? AuthCognitoIdentityProvider)?.getIdentityId().get()
         XCTAssertNotNil(identityId)
+    }
+
+    /// Test signedIn session with invalid response for aws credentials
+    ///
+    /// - Given: Given an auth plugin with signedIn state
+    /// - When:
+    ///    - I invoke fetchAuthSession and service throws NSError
+    /// - Then:
+    ///    - I should get an a valid session with the following details:
+    ///         - isSignedIn = true
+    ///         - aws credentails = service error
+    ///         - identity id = service error
+    ///         - cognito tokens = service error
+    ///
+    func testSignInSessionWithNSError() async throws {
+        let initialState = AuthState.configured(
+            AuthenticationState.signedIn(.testData),
+            AuthorizationState.sessionEstablished(
+                AmplifyCredentials.testDataWithExpiredTokens),
+            .notStarted
+        )
+
+        let refreshTokenAuth: MockIdentityProvider.MockGetTokensFromRefreshTokenResponse = { _ in
+            return GetTokensFromRefreshTokenOutput(authenticationResult: .init(
+                accessToken: "accessToken",
+                expiresIn: 1_000,
+                idToken: "idToken",
+                refreshToken: "refreshToke"
+            ))
+        }
+
+        let awsCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
+            throw NSError(domain: NSURLErrorDomain, code: 1, userInfo: nil)
+        }
+        let plugin = configurePluginWith(
+            userPool: { MockIdentityProvider(mockGetTokensFromRefreshTokenResponse: refreshTokenAuth) },
+            identityPool: { MockIdentity(mockGetCredentialsResponse: awsCredentials) },
+            initialState: initialState
+        )
+
+        let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
+
+        XCTAssertTrue(session.isSignedIn)
+        let credentialsResult = (session as? AuthAWSCredentialsProvider)?.getAWSCredentials()
+        guard case .failure(let error) = credentialsResult, case .service = error else {
+            XCTFail("Should return service error")
+            return
+        }
+
+        let identityIdResult = (session as? AuthCognitoIdentityProvider)?.getIdentityId()
+        guard case .failure(let identityIdError) = identityIdResult,
+              case .service = identityIdError
+        else {
+            XCTFail("Should return service error")
+            return
+        }
+
+        let tokensResult = (session as? AuthCognitoTokensProvider)?.getCognitoTokens()
+        guard case .failure(let tokenError) = tokensResult,
+              case .service = tokenError
+        else {
+            XCTFail("Should return service error")
+            return
+        }
     }
 }

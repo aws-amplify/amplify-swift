@@ -5,15 +5,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
+import AWSPluginsCore
 import Foundation
+import InternalAmplifyCredentials
+import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSAPIPlugin
 @testable import AWSPluginsTestCommon
-import AWSPluginsCore
 
-class AWSAPICategoryPluginConfigurationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSAPICategoryPluginConfigurationTests: XCTestCase, @unchecked Sendable {
     let graphQLAPI = "graphQLAPI"
     let apiKey = "apiKey-123"
 
@@ -26,12 +29,15 @@ class AWSAPICategoryPluginConfigurationTests: XCTestCase {
 
         let interceptorsConfig = AWSAPIEndpointInterceptors(
             endpointName: graphQLAPI,
-            apiAuthProviderFactory: apiAuthProviderFactory)
+            apiAuthProviderFactory: apiAuthProviderFactory
+        )
 
-        config = AWSAPICategoryPluginConfiguration(endpoints: [graphQLAPI: endpointConfig!],
-                                                   interceptors: [graphQLAPI: interceptorsConfig],
-                                                   apiAuthProviderFactory: apiAuthProviderFactory,
-                                                   authService: MockAWSAuthService())
+        config = AWSAPICategoryPluginConfiguration(
+            endpoints: [graphQLAPI: endpointConfig!],
+            interceptors: [graphQLAPI: interceptorsConfig],
+            apiAuthProviderFactory: apiAuthProviderFactory,
+            authService: MockAWSAuthService()
+        )
     }
 
     func testThrowsOnMissingConfig() async throws {
@@ -58,18 +64,22 @@ class AWSAPICategoryPluginConfigurationTests: XCTestCase {
     func testAddInterceptors() {
         let apiKeyInterceptor = APIKeyURLRequestInterceptor(apiKeyProvider: BasicAPIKeyProvider(apiKey: apiKey))
         config?.addInterceptor(apiKeyInterceptor, toEndpoint: graphQLAPI)
-        XCTAssertEqual(config?.interceptorsForEndpoint(named: graphQLAPI).count, 1)
+        XCTAssertEqual(config?.interceptorsForEndpoint(named: graphQLAPI)?.preludeInterceptors.count, 0)
+        XCTAssertEqual(config?.interceptorsForEndpoint(named: graphQLAPI)?.interceptors.count, 1)
+        XCTAssertEqual(config?.interceptorsForEndpoint(named: graphQLAPI)?.postludeInterceptors.count, 0)
     }
 
     /// Given: multiple interceptors conforming to URLRequestInterceptor and an EndpointConfig
     /// When: interceptorsForEndpoint is called with the given EndpointConfig
     /// Then: the registered interceptors are returned
-    func testInterceptorsForEndpointWithConfig() throws {
+    func testInterceptorsForEndpointWithConfig() {
         let apiKeyInterceptor = APIKeyURLRequestInterceptor(apiKeyProvider: BasicAPIKeyProvider(apiKey: apiKey))
         config?.addInterceptor(apiKeyInterceptor, toEndpoint: graphQLAPI)
         config?.addInterceptor(CustomURLInterceptor(), toEndpoint: graphQLAPI)
-        let interceptors = try config?.interceptorsForEndpoint(withConfig: endpointConfig!)
-        XCTAssertEqual(interceptors!.count, 2)
+        let interceptors = config?.interceptorsForEndpoint(withConfig: endpointConfig!)
+        XCTAssertEqual(interceptors!.preludeInterceptors.count, 0)
+        XCTAssertEqual(interceptors!.interceptors.count, 2)
+        XCTAssertEqual(interceptors!.postludeInterceptors.count, 0)
     }
 
     /// Given: multiple interceptors conforming to URLRequestInterceptor
@@ -81,12 +91,14 @@ class AWSAPICategoryPluginConfigurationTests: XCTestCase {
         config?.addInterceptor(apiKeyInterceptor, toEndpoint: graphQLAPI)
         config?.addInterceptor(CustomURLInterceptor(), toEndpoint: graphQLAPI)
 
-        let interceptors = try config?.interceptorsForEndpoint(withConfig: endpointConfig!,
-                                                               authType: .amazonCognitoUserPools)
+        let interceptors = try config?.interceptorsForEndpoint(
+            withConfig: endpointConfig!,
+            authType: .amazonCognitoUserPools
+        )
 
-        XCTAssertEqual(interceptors!.count, 2)
-        XCTAssertNotNil(interceptors![0] as? AuthTokenURLRequestInterceptor)
-        XCTAssertNotNil(interceptors![1] as? CustomURLInterceptor)
+        XCTAssertEqual(interceptors!.preludeInterceptors.count, 1)
+        XCTAssertNotNil(interceptors!.preludeInterceptors[0] as? AuthTokenURLRequestInterceptor)
+        XCTAssertNotNil(interceptors!.interceptors[1] as? CustomURLInterceptor)
     }
 
     /// Given: an auth interceptor conforming to URLRequestInterceptor
@@ -99,8 +111,8 @@ class AWSAPICategoryPluginConfigurationTests: XCTestCase {
 
         let interceptors = try config?.interceptorsForEndpoint(withConfig: endpointConfig!, authType: .apiKey)
 
-        XCTAssertEqual(interceptors!.count, 1)
-        XCTAssertNotNil(interceptors![0] as? APIKeyURLRequestInterceptor)
+        XCTAssertEqual(interceptors!.preludeInterceptors.count, 1)
+        XCTAssertNotNil(interceptors!.preludeInterceptors[0] as? APIKeyURLRequestInterceptor)
     }
 
     // MARK: - Helpers
@@ -114,7 +126,8 @@ class AWSAPICategoryPluginConfigurationTests: XCTestCase {
             authorizationType: AWSAuthorizationType.apiKey,
             endpointType: endpointType,
             apiKey: apiKey,
-            apiAuthProviderFactory: APIAuthProviderFactory())
+            apiAuthProviderFactory: APIAuthProviderFactory()
+        )
     }
 
     struct CustomURLInterceptor: URLRequestInterceptor {
@@ -124,7 +137,7 @@ class AWSAPICategoryPluginConfigurationTests: XCTestCase {
     }
 
     struct MockTokenProvider: AuthTokenProvider {
-        
+
         func getUserPoolAccessToken() async throws -> String {
             "token"
         }

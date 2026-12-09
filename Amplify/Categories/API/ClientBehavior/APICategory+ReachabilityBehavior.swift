@@ -6,19 +6,19 @@
 //
 
 #if canImport(Combine)
-import Foundation
 import Combine
+import Foundation
 
 extension APICategory: APICategoryReachabilityBehavior {
-
+#if !os(watchOS)
     /// Default implementation of `reachabilityPublisher` to delegate to plugin's method
     public func reachabilityPublisher(for apiName: String?) throws -> AnyPublisher<ReachabilityUpdate, Never>? {
         return try plugin.reachabilityPublisher(for: apiName)
     }
-
+#endif
     /// Default implementation of `reachabilityPublisher` to delegate to plugin's method
     public func reachabilityPublisher() throws -> AnyPublisher<ReachabilityUpdate, Never>? {
-        return try plugin.reachabilityPublisher(for: nil)
+        return try plugin.reachabilityPublisher()
     }
 }
 #endif

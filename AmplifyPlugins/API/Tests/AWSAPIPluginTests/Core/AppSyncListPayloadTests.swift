@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
+import XCTest
 @testable import AWSAPIPlugin
 
-class AppSyncListPayloadTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AppSyncListPayloadTests: XCTestCase, @unchecked Sendable {
 
     func testRetrieveFilterAndLimit() {
         let variables: [String: JSONValue] = [
@@ -20,9 +22,12 @@ class AppSyncListPayloadTests: XCTestCase {
             ],
             "limit": 500
         ]
-        let payload = AppSyncListPayload(graphQLData: JSONValue.null,
-                                         apiName: "apiName",
-                                         variables: variables)
+        let payload = AppSyncListPayload(
+            graphQLData: JSONValue.null,
+            apiName: "apiName",
+            authMode: nil,
+            variables: variables
+        )
 
         guard let limit = payload.limit else {
             XCTFail("Could not get limit from payload")
@@ -50,18 +55,24 @@ class AppSyncListPayloadTests: XCTestCase {
             ],
             "missingLimit": 500
         ]
-        let payload = AppSyncListPayload(graphQLData: JSONValue.null,
-                                         apiName: "apiName",
-                                         variables: variables)
+        let payload = AppSyncListPayload(
+            graphQLData: JSONValue.null,
+            apiName: "apiName",
+            authMode: nil,
+            variables: variables
+        )
 
         XCTAssertNil(payload.graphQLFilter)
         XCTAssertNil(payload.limit)
     }
 
     func testRetrieveNilFilterAndLimit_MissingVariables() {
-        let payload = AppSyncListPayload(graphQLData: JSONValue.null,
-                                         apiName: "apiName",
-                                         variables: nil)
+        let payload = AppSyncListPayload(
+            graphQLData: JSONValue.null,
+            apiName: "apiName",
+            authMode: nil,
+            variables: nil
+        )
 
         XCTAssertNil(payload.graphQLFilter)
         XCTAssertNil(payload.limit)

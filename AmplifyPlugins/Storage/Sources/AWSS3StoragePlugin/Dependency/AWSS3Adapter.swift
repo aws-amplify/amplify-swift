@@ -9,19 +9,21 @@ import Foundation
 
 import Amplify
 
+import AWSClientRuntime
 import AWSS3
 import ClientRuntime
-import AWSClientRuntime
 
 /// The class conforming to AWSS3Behavior which uses an instance of the AWSS3 to perform its methods.
 /// This class acts as a wrapper to expose AWSS3 functionality through an instance over a singleton,
 /// and allows for mocking in unit tests. The methods contain no other logic other than calling the
 /// same method using the AWSS3 instance.
-class AWSS3Adapter: AWSS3Behavior {
-    let awsS3: S3Client
-    let config: S3ClientConfigurationProtocol
+/// - Note: `@unchecked Sendable`: the adapter wraps an AWS SDK client that is safe to
+///   share, and it is reached from concurrent transfer work.
+class AWSS3Adapter: AWSS3Behavior, @unchecked Sendable {
+    let awsS3: S3ClientProtocol
+    let config: S3Client.S3ClientConfig
 
-    init(_ awsS3: S3Client, config: S3ClientConfigurationProtocol) {
+    init(_ awsS3: S3ClientProtocol, config: S3Client.S3ClientConfig) {
         self.awsS3 = awsS3
         self.config = config
     }
@@ -30,7 +32,7 @@ class AWSS3Adapter: AWSS3Behavior {
     /// - Parameters:
     ///   - request:: request identifying object
     ///   - completion: handle indicates when the operation is done
-    func deleteObject(_ request: AWSS3DeleteObjectRequest, completion: @escaping (Result<Void, StorageError>) -> Void) {
+    func deleteObject(_ request: AWSS3DeleteObjectRequest, completion: @escaping @Sendable (Result<Void, StorageError>) -> Void) {
         Task {
             let input = DeleteObjectInput(bucket: request.bucket, key: request.key)
             do {
@@ -46,18 +48,20 @@ class AWSS3Adapter: AWSS3Behavior {
     /// - Parameters:
     ///   - request: request identifying bucket and options
     ///   - completion: handle which return a result with list of items
-    func listObjectsV2(_ request: AWSS3ListObjectsV2Request, completion: @escaping (Result<StorageListResult, StorageError>) -> Void) {
+    func listObjectsV2(_ request: AWSS3ListObjectsV2Request, completion: @escaping @Sendable (Result<StorageListResult, StorageError>) -> Void) {
         Task {
             var finalPrefix: String?
             if let prefix = request.prefix {
                 finalPrefix = prefix + (request.path ?? "")
             }
-            let input = ListObjectsV2Input(bucket: request.bucket,
-                                           continuationToken: request.continuationToken,
-                                           delimiter: request.delimiter,
-                                           maxKeys: request.maxKeys,
-                                           prefix: finalPrefix,
-                                           startAfter: request.startAfter)
+            let input = ListObjectsV2Input(
+                bucket: request.bucket,
+                continuationToken: request.continuationToken,
+                delimiter: request.delimiter,
+                maxKeys: request.maxKeys,
+                prefix: finalPrefix,
+                startAfter: request.startAfter
+            )
             do {
                 let response = try await awsS3.listObjectsV2(input: input)
                 let contents: S3BucketContents = response.contents ?? []
@@ -66,7 +70,7 @@ class AWSS3Adapter: AWSS3Behavior {
                 }
                 let listResult = StorageListResult(items: items)
                 completion(.success(listResult))
-            } catch let error as SdkError<ListObjectsV2OutputError> {
+            } catch let error as StorageErrorConvertible {
                 completion(.failure(error.storageError))
             } catch {
                 completion(.failure(StorageError(error: error)))
@@ -78,17 +82,19 @@ class AWSS3Adapter: AWSS3Behavior {
     /// - Parameters:
     ///   - request: request
     ///   - completion: handler which returns a result with uploadId
-    func createMultipartUpload(_ request: CreateMultipartUploadRequest, completion: @escaping (Result<AWSS3CreateMultipartUploadResponse, StorageError>) -> Void) {
+    func createMultipartUpload(_ request: CreateMultipartUploadRequest, completion: @escaping @Sendable (Result<AWSS3CreateMultipartUploadResponse, StorageError>) -> Void) {
         Task {
-            let input = CreateMultipartUploadInput(bucket: request.bucket,
-                                                   cacheControl: request.cacheControl,
-                                                   contentDisposition: request.contentDisposition,
-                                                   contentEncoding: request.contentEncoding,
-                                                   contentLanguage: request.contentLanguage,
-                                                   contentType: request.contentType,
-                                                   expires: request.expires,
-                                                   key: request.key,
-                                                   metadata: request.metadata)
+            let input = CreateMultipartUploadInput(
+                bucket: request.bucket,
+                cacheControl: request.cacheControl,
+                contentDisposition: request.contentDisposition,
+                contentEncoding: request.contentEncoding,
+                contentLanguage: request.contentLanguage,
+                contentType: request.contentType,
+                expires: request.expires,
+                key: request.key,
+                metadata: request.metadata
+            )
 
             do {
                 let response = try await awsS3.createMultipartUpload(input: input)
@@ -103,7 +109,7 @@ class AWSS3Adapter: AWSS3Behavior {
         }
     }
 
-    func listParts(bucket: String, key: String, uploadId: UploadID, completion: @escaping (Result<AWSS3ListUploadPartResponse, StorageError>) -> Void) {
+    func listParts(bucket: String, key: String, uploadId: UploadID, completion: @escaping @Sendable (Result<AWSS3ListUploadPartResponse, StorageError>) -> Void) {
         Task {
             let input = ListPartsInput(bucket: bucket, key: key, uploadId: uploadId)
             do {
@@ -123,13 +129,18 @@ class AWSS3Adapter: AWSS3Behavior {
     /// - Parameters:
     ///   - request: request which includes uploadId
     ///   - completion: handler which returns a result with object details
-    func completeMultipartUpload(_ request: AWSS3CompleteMultipartUploadRequest, completion: @escaping (Result<AWSS3CompleteMultipartUploadResponse, StorageError>) -> Void) {
+    func completeMultipartUpload(_ request: AWSS3CompleteMultipartUploadRequest, completion: @escaping @Sendable (Result<AWSS3CompleteMultipartUploadResponse, StorageError>) -> Void) {
         Task {
             let parts = request.parts.map {
                 S3ClientTypes.CompletedPart(eTag: $0.eTag, partNumber: $0.partNumber)
             }
             let completedMultipartUpload = S3ClientTypes.CompletedMultipartUpload(parts: parts)
-            let input = CompleteMultipartUploadInput(bucket: request.bucket, key: request.key, multipartUpload: completedMultipartUpload, uploadId: request.uploadId)
+            let input = CompleteMultipartUploadInput(
+                bucket: request.bucket,
+                key: request.key,
+                multipartUpload: completedMultipartUpload,
+                uploadId: request.uploadId
+            )
             do {
                 let response = try await awsS3.completeMultipartUpload(input: input)
                 guard let eTag = response.eTag else {
@@ -147,7 +158,7 @@ class AWSS3Adapter: AWSS3Behavior {
     /// - Parameters:
     ///   - request: request which includes uploadId
     ///   - completion: handler which indicates when the operation is done
-    func abortMultipartUpload(_ request: AWSS3AbortMultipartUploadRequest, completion: @escaping (Result<Void, StorageError>) -> Void) {
+    func abortMultipartUpload(_ request: AWSS3AbortMultipartUploadRequest, completion: @escaping @Sendable (Result<Void, StorageError>) -> Void) {
         Task {
             let input = AbortMultipartUploadInput(bucket: request.bucket, key: request.key, uploadId: request.uploadId)
             do {
@@ -161,7 +172,7 @@ class AWSS3Adapter: AWSS3Behavior {
 
     /// Instance of S3 service.
     /// - Returns: S3 service instance.
-    func getS3() -> S3Client {
+    func getS3() -> S3ClientProtocol {
         return awsS3
     }
 }

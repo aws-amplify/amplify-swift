@@ -6,9 +6,12 @@
 //
 
 import XCTest
-@testable import AWSCognitoAuthPlugin
+@testable @preconcurrency import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
-class StateMachineListenerTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class StateMachineListenerTests: XCTestCase, @unchecked Sendable {
 
     var stateMachine: CounterStateMachine!
 
@@ -41,7 +44,10 @@ class StateMachineListenerTests: XCTestCase {
         }
         let event = Counter.Event(id: "test", eventType: .increment)
         await stateMachine.send(event)
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [notified],
+            timeout: 0.1
+        )
     }
 
     func testDoesNotNotifyOnNoStateChange() async {
@@ -58,7 +64,10 @@ class StateMachineListenerTests: XCTestCase {
 
         let event = Counter.Event(id: "test", eventType: .adjustBy(0))
         await stateMachine.send(event)
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [notified],
+            timeout: 0.1
+        )
     }
 
     func testDoesNotNotifyAfterUnsubscribe() async {
@@ -77,26 +86,30 @@ class StateMachineListenerTests: XCTestCase {
         seq.cancel()
         let event = Counter.Event(id: "test", eventType: .increment)
         await stateMachine.send(event)
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [notified],
+            timeout: 0.1
+        )
     }
 
     func testOrderOfSubsription() async throws {
         let loop = 1_000
-        for _ in 1...loop {
+        for _ in 1 ... loop {
 
             let notified = expectation(description: "notified")
             notified.expectedFulfillmentCount = 3
             await stateMachine.send(Counter.Event(id: "set1", eventType: .set(10)))
             let seq = await stateMachine.listen()
-            await self.stateMachine.send(Counter.Event(id: "set2", eventType: .set(11)))
+            await stateMachine.send(Counter.Event(id: "set2", eventType: .set(11)))
             Task {
-                var count = 0
+                // Counted from a `@Sendable` closure, so it cannot be a captured `var`.
+                let count = TestCounter()
                 for await state in seq {
-                    if count == 0 {
-                        count += 1
+                    if count.get() == 0 {
+                        count.increment()
                         XCTAssertEqual(state.value, 10)
-                    } else if count == 1 {
-                        count += 1
+                    } else if count.get() == 1 {
+                        count.increment()
                         XCTAssertEqual(state.value, 11)
                     } else {
                         XCTAssertEqual(state.value, 12)
@@ -109,7 +122,10 @@ class StateMachineListenerTests: XCTestCase {
                 try await Task.sleep(nanoseconds: 1_000_000)
                 await self.stateMachine.send(Counter.Event(id: "set3", eventType: .set(12)))
             }
-            await waitForExpectations(timeout: 2)
+            await fulfillment(
+                of: [notified],
+                timeout: 2
+            )
             seq.cancel()
         }
     }
@@ -131,19 +147,22 @@ class StateMachineListenerTests: XCTestCase {
 
         let task2 = Task {
 
-            for index in 1...100 {
+            for index in 1 ... 100 {
 
                 let event = Counter.Event(id: "test", eventType: .adjustBy(index))
                 await stateMachine.send(event)
 
-                if (index == 30) {
+                if index == 30 {
                     task.cancel()
                     await Task.yield()
                 }
             }
         }
 
-        await waitForExpectations(timeout: 1)
+        await fulfillment(
+            of: [notified],
+            timeout: 1
+        )
         task2.cancel()
     }
 

@@ -1,59 +1,134 @@
-name: DataStore Integration Tests
+name: Integration Tests | DataStore - All
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
 
 permissions:
     id-token: write
-    contents: read 
+    contents: read
 
 concurrency:
-  group: ${{ github.head_ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref_name != 'main'}}
 
 jobs:
-  prepare-for-test:
-    runs-on: macos-12
-    environment: IntegrationTest
+  detect:
+    name: Detect whether DataStore is affected
+    # Runs on ubuntu (abundant pool) rather than macOS (the scarce, shared Actions pool this
+    # gating effort conserves). Needs only git, jq, python3, and `swift package dump-package`;
+    # the official swift image supplies Swift on Linux with no third-party action, and the
+    # manifest has no host-OS conditionals so the dumped dependency graph matches macOS.
+    runs-on: ubuntu-latest
+    container: swift:6.0
+    permissions:
+      contents: read
+    outputs:
+      datastore: ${{ steps.sel.outputs.datastore }}
     steps:
-      - uses: actions/checkout@2541b1294d2704b0964813337f33b291d3f8596b
+      - uses: actions/checkout@v4
         with:
-          persist-credentials: false
+          fetch-depth: 0
+      - name: Install jq and python3
+        shell: bash
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends jq python3
+          # The checkout dir is owned by a different UID than the container's root user, so git
+          # in the detect script aborts with "detected dubious ownership" unless we allow it.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - id: sel
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+        run: |
+          # Only gate on pull requests. Pushes to main (post-merge) and manual dispatch run all.
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "datastore=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A file an Xcode project copies into a bundle (a host app's README, say) that is missing from the
+          # checkout breaks the copying target's build, which a skipped job can't show: fail here, naming the project.
+          python3 scripts/python/affected_targets.py --check-bundled
+          base="$BASE_REF"
+          git fetch --no-tags origin "$base" || true
+          # With rename detection a rename lists only its new path. --renames gets each rename's old and new paths;
+          # the selector attributes the old path too, and fails closed on an unknown one unless the new one is attributed.
+          mb="$(git merge-base HEAD "origin/$base")"
+          git diff --name-only -M "$mb" HEAD > /tmp/changed.txt
+          git diff --name-status -M --diff-filter=R "$mb" HEAD | cut -f2- > /tmp/renames.txt
+          swift package dump-package > /tmp/package.json
+          python3 scripts/python/affected_targets.py \
+            --package /tmp/package.json --changed /tmp/changed.txt --renames /tmp/renames.txt \
+            --groups scripts/python/integ_test_groups.json | tee -a "$GITHUB_OUTPUT"
 
-      - name: Verify copy resources
-        uses: ./.github/composite_actions/download_test_configuration
-        with:
-          resource_subfolder: NA
-          aws_role_to_assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
-          aws_region: ${{ secrets.AWS_REGION }}
-          aws_s3_bucket: ${{ secrets.AWS_S3_BUCKET_INTEG }}
+  datastore-base-test:
+    name: Base Tests
+    needs: detect
+    if: ${{ needs.detect.outputs.datastore == 'true' }}
+    uses: ./.github/workflows/integ_test_datastore_base.yml
+    secrets: inherit
 
-  datastore-integration-test:
-    timeout-minutes: 30
-    needs: prepare-for-test
-    runs-on: macos-12
-    environment: IntegrationTest
+  datastore-auth-iam-test:
+    name: Auth IAM Tests
+    needs: detect
+    if: ${{ needs.detect.outputs.datastore == 'true' }}
+    uses: ./.github/workflows/integ_test_datastore_auth_iam.yml
+    secrets: inherit
+
+  datastore-cpk-test:
+    name: CPK Tests
+    needs: detect
+    if: ${{ needs.detect.outputs.datastore == 'true' }}
+    uses: ./.github/workflows/integ_test_datastore_cpk.yml
+    secrets: inherit
+
+  datastore-lazy-load-test:
+    name: Lazy Load Tests
+    needs: detect
+    if: ${{ needs.detect.outputs.datastore == 'true' }}
+    uses: ./.github/workflows/integ_test_datastore_lazy_load.yml
+    secrets: inherit
+
+  datastore-multi-auth-test:
+    name: Multi Auth Tests
+    needs: detect
+    if: ${{ needs.detect.outputs.datastore == 'true' }}
+    uses: ./.github/workflows/integ_test_datastore_multi_auth.yml
+    secrets: inherit
+
+  datastore-transformer-v2-test:
+    name: Transformer V2 Tests
+    needs: detect
+    if: ${{ needs.detect.outputs.datastore == 'true' }}
+    uses: ./.github/workflows/integ_test_datastore_v2.yml
+    secrets: inherit
+
+  datastore-auth-cognito-test:
+    name: Auth Cognito Tests
+    needs: detect
+    if: ${{ needs.detect.outputs.datastore == 'true' }}
+    uses: ./.github/workflows/integ_test_datastore_auth_cognito.yml
+    secrets: inherit
+
+  integ-pass-confirmation:
+    name: Confirm Passing DataStore Integration Tests
+    runs-on: ubuntu-latest
+    if: ${{ !cancelled() }}
+    needs:
+      - detect
+      - datastore-base-test
+      - datastore-auth-iam-test
+      - datastore-cpk-test
+      - datastore-lazy-load-test
+      - datastore-multi-auth-test
+      - datastore-transformer-v2-test
+      - datastore-auth-cognito-test
+    env:
+      # 'cancelled' counts too: a job that hit its timeout, or was cancelled alone, did not finish its tests.
+      EXIT_CODE: ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 1 || 0 }}
     steps:
-      - uses: actions/checkout@2541b1294d2704b0964813337f33b291d3f8596b
-        with:
-          persist-credentials: false
-
-      - name: Make directory
-        run: mkdir -p ~/.aws-amplify/amplify-ios/testconfiguration/
-
-      - name: Copy integration test resouces
-        uses: ./.github/composite_actions/download_test_configuration
-        with:
-          resource_subfolder: datastore
-          aws_role_to_assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
-          aws_region: ${{ secrets.AWS_REGION }}
-          aws_s3_bucket: ${{ secrets.AWS_S3_BUCKET_INTEG }}
-
-      - name: Run Integration test
-        uses: ./.github/composite_actions/run_xcodebuild_test
-        with:
-          project_path: ./AmplifyPlugins/DataStore/Tests/DataStoreHostApp
-          scheme: AWSDataStorePluginIntegrationTests
-
- 
+      - run: exit $EXIT_CODE

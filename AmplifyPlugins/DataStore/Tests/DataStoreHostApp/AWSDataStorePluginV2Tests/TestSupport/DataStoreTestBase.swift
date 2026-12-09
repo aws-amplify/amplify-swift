@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Amplify
 import Foundation
 import XCTest
-import Amplify
 
-class DataStoreTestBase: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreTestBase: XCTestCase, @unchecked Sendable {
     func saveModel<M: Model>(_ model: M) async throws -> M {
         return try await Amplify.DataStore.save(model)
     }
@@ -18,7 +20,7 @@ class DataStoreTestBase: XCTestCase {
         return try await Amplify.DataStore.query(modelType, byId: id)
     }
 
-    func deleteModel<M: Model>(_ model: M) async throws {
+    func deleteModel(_ model: some Model) async throws {
         try await Amplify.DataStore.delete(model)
     }
 }

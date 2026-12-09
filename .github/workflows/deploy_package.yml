@@ -1,0 +1,77 @@
+name: Deploy Package
+on:
+  workflow_call:
+    inputs:
+      type:
+        description: 'The type of deployment. Valid values are unstable (default) and release'
+        default: 'unstable'
+        required: false
+        type: string
+
+permissions:
+  id-token: write
+  contents: write
+  actions: write
+
+jobs:
+  build-amplify-swift:
+    name: Build Amplify package
+    uses: ./.github/workflows/build_amplify_swift_platforms.yml
+    with:
+      identifier: 'workflow-call-build-amplify-swift'
+  
+  unit-tests:
+    name: Run Plugins Unit Tests
+    uses: ./.github/workflows/unit_test.yml
+    with:
+      identifier: 'workflow-call-unit-test'
+    secrets: inherit
+
+  fortify:
+    name: Run Fortify Scan
+    uses: ./.github/workflows/fortify_scan.yml
+    secrets: inherit
+    with:
+      identifier: 'workflow-call-fortify'
+
+  release:
+    environment: Release
+    name: Release new ${{ inputs.type }} version
+    needs: [unit-tests, fortify, build-amplify-swift]
+    runs-on: macos-latest
+    env:
+      GITHUB_EMAIL: aws-amplify-ops@amazon.com
+      GITHUB_USER: aws-amplify-ops
+    steps:
+      - id: retrieve-token
+        name: Generate GitHub App token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: Iv23lil6abCFOvhL0fxO
+          private-key: ${{ secrets.AWS_AMPLIFY_OPS_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Checkout repo
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 #v4.1.1
+        with:
+          fetch-depth: 100
+          token: ${{steps.retrieve-token.outputs.token}}
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@efbf473cab83af4468e8606cc33eca9281bb213f # v1.256.0
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+
+      - name:  Release Package
+        run: bundle exec fastlane ${{ inputs.type }}
+
+  release-docs:
+    name: Release documentation
+    if: ${{ inputs.type == 'release' }}
+    needs: [release]
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/release_doc.yml

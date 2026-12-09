@@ -5,18 +5,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import SQLite
 import SQLite3
+import XCTest
 
 @testable import Amplify
-@testable import AWSPluginsCore
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
+@testable import AWSPluginsCore
 
 // swiftlint:disable type_body_length
 // swiftlint:disable file_length
-class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
+class SQLiteStorageEngineAdapterTests: BaseDataStoreTests, @unchecked Sendable {
 
     /// - Given: a list a `Post` instance
     /// - When:
@@ -24,7 +24,7 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
     /// - Then:
     ///   - call `query(Post)` to check if the model was correctly inserted
     func testInsertPost() {
-        let expectation = self.expectation(
+        let expectation = expectation(
             description: "it should save and select a Post from the database")
 
         // insert a post
@@ -63,7 +63,7 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
     /// - Then:
     ///   - call `query(Post)` to check if the model was correctly inserted
     func testInsertPostWithAll() {
-        let expectation = self.expectation(
+        let expectation = expectation(
             description: "it should save and select a Post from the database")
 
         // insert a post
@@ -103,7 +103,7 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
     ///   - call `query(Post, where: title == post.title)` to check
     ///   if the model was correctly inserted using a predicate
     func testInsertPostAndSelectByTitle() {
-        let expectation = self.expectation(
+        let expectation = expectation(
             description: "it should save and select a Post from the database")
 
         // insert a post
@@ -145,10 +145,10 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
     ///   - check if the `query(Post)` returns only 1 post
     ///   - the post has the updated title
     func testInsertPostAndThenUpdateIt() {
-        let expectation = self.expectation(
+        let expectation = expectation(
             description: "it should insert and update a Post")
 
-        func checkSavedPost(id: String) {
+        @Sendable func checkSavedPost(id: String) {
             storageAdapter.query(Post.self) {
                 switch $0 {
                 case .success(let posts):
@@ -165,15 +165,19 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
             }
         }
 
-        var post = Post(title: "title", content: "content", createdAt: .now())
+        let post = Post(title: "title", content: "content", createdAt: .now())
         storageAdapter.save(post) { insertResult in
             switch insertResult {
             case .success:
-                post.title = "title updated"
-                self.storageAdapter.save(post) { updateResult in
+                let updatedPost: Post = {
+                    var post = post
+                    post.title = "title updated"
+                    return post
+                }()
+                self.storageAdapter.save(updatedPost) { updateResult in
                     switch updateResult {
                     case .success:
-                        checkSavedPost(id: post.id)
+                        checkSavedPost(id: updatedPost.id)
                     case .failure(let error):
                         XCTFail(error.errorDescription)
                     }
@@ -195,10 +199,10 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
     ///    - a successful update for `update(post, condition)`
     ///    - call `query(Post)` to check if the model was correctly updated
     func testInsertPostAndThenUpdateItWithCondition() {
-        let expectation = self.expectation(
+        let expectation = expectation(
             description: "it should insert and update a Post")
 
-        func checkSavedPost(id: String) {
+        @Sendable func checkSavedPost(id: String) {
             storageAdapter.query(Post.self) {
                 switch $0 {
                 case .success(let posts):
@@ -215,16 +219,20 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
             }
         }
 
-        var post = Post(title: "title", content: "content", createdAt: .now())
+        let post = Post(title: "title", content: "content", createdAt: .now())
         storageAdapter.save(post) { insertResult in
             switch insertResult {
             case .success:
-                post.title = "title updated"
+                let updatedPost: Post = {
+                    var post = post
+                    post.title = "title updated"
+                    return post
+                }()
                 let condition = Post.keys.content == post.content
-                self.storageAdapter.save(post, condition: condition) { updateResult in
+                self.storageAdapter.save(updatedPost, condition: condition) { updateResult in
                     switch updateResult {
                     case .success:
-                        checkSavedPost(id: post.id)
+                        checkSavedPost(id: updatedPost.id)
                     case .failure(let error):
                         XCTFail(error.errorDescription)
                     }
@@ -245,10 +253,10 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
     ///    - a successful update for `update(post, condition)`
     ///    - call `query(Post)` to check if the model was correctly updated
     func testInsertPostAndThenUpdateItWithConditionAll() {
-        let expectation = self.expectation(
+        let expectation = expectation(
             description: "it should insert and update a Post")
 
-        func checkSavedPost(id: String) {
+        @Sendable func checkSavedPost(id: String) {
             storageAdapter.query(Post.self) {
                 switch $0 {
                 case .success(let posts):
@@ -265,15 +273,19 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
             }
         }
 
-        var post = Post(title: "title", content: "content", createdAt: .now())
+        let post = Post(title: "title", content: "content", createdAt: .now())
         storageAdapter.save(post) { insertResult in
             switch insertResult {
             case .success:
-                post.title = "title updated"
-                self.storageAdapter.save(post, condition: QueryPredicateConstant.all) { updateResult in
+                let updatedPost: Post = {
+                    var post = post
+                    post.title = "title updated"
+                    return post
+                }()
+                self.storageAdapter.save(updatedPost, condition: QueryPredicateConstant.all) { updateResult in
                     switch updateResult {
                     case .success:
-                        checkSavedPost(id: post.id)
+                        checkSavedPost(id: updatedPost.id)
                     case .failure(let error):
                         XCTFail(error.errorDescription)
                     }
@@ -292,7 +304,7 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
     /// - Then:
     ///    - Fails with conditional save failed error when there is no existing model instance
     func testUpdateWithConditionFailsWhenNoExistingModel() {
-        let expectation = self.expectation(
+        let expectation = expectation(
             description: "it should fail to update the Post that does not exist")
 
         let post = Post(title: "title", content: "content", createdAt: .now())
@@ -321,16 +333,20 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
     ///    - call `update(post, condition)` with `post.title` updated and condition does not match
     ///    - the update for `update(post, condition)` fails with conditional save failed error
     func testInsertPostAndThenUpdateItWithConditionDoesNotMatchShouldReturnError() {
-        let expectation = self.expectation(
+        let expectation = expectation(
             description: "it should insert and then fail to update the Post, given bad condition")
 
-        var post = Post(title: "title not updated", content: "content", createdAt: .now())
+        let post = Post(title: "title not updated", content: "content", createdAt: .now())
         storageAdapter.save(post) { insertResult in
             switch insertResult {
             case .success:
-                post.title = "title updated"
+                let updatedPost: Post = {
+                    var post = post
+                    post.title = "title updated"
+                    return post
+                }()
                 let condition = Post.keys.content == "content 2 does not match previous content"
-                self.storageAdapter.save(post, condition: condition) { updateResult in
+                self.storageAdapter.save(updatedPost, condition: condition) { updateResult in
                     switch updateResult {
                     case .success:
                         XCTFail("Update should not be successful")
@@ -367,9 +383,11 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
             switch insertResult {
             case .success:
                 saveExpectation.fulfill()
-                self.storageAdapter.delete(untypedModelType: Post.self,
-                                           modelSchema: Post.schema,
-                                           withIdentifier: post.identifier(schema: Post.schema)) {
+                self.storageAdapter.delete(
+                    untypedModelType: Post.self,
+                    modelSchema: Post.schema,
+                    withIdentifier: post.identifier(schema: Post.schema)
+                ) {
                     switch $0 {
                     case .success:
                         deleteExpectation.fulfill()
@@ -401,10 +419,12 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
                 saveExpectation.fulfill()
                 let postKeys = Post.keys
                 let predicate = postKeys.createdAt.gt(dateTestStart)
-                self.storageAdapter.delete(Post.self,
-                                           modelSchema: Post.schema,
-                                           withIdentifier: post.identifier(schema: Post.schema),
-                                           condition: predicate) { result in
+                self.storageAdapter.delete(
+                    Post.self,
+                    modelSchema: Post.schema,
+                    withIdentifier: post.identifier(schema: Post.schema),
+                    condition: predicate
+                ) { result in
                     switch result {
                     case .success:
                         deleteExpectation.fulfill()
@@ -436,10 +456,12 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
                 saveExpectation.fulfill()
                 let postKeys = Post.keys
                 let predicate = postKeys.createdAt.lt(dateTestStart)
-                self.storageAdapter.delete(Post.self,
-                                           modelSchema: Post.schema,
-                                           withIdentifier: post.identifier(schema: Post.schema),
-                                           condition: predicate) { result in
+                self.storageAdapter.delete(
+                    Post.self,
+                    modelSchema: Post.schema,
+                    withIdentifier: post.identifier(schema: Post.schema),
+                    condition: predicate
+                ) { result in
                     switch result {
                     case .success:
                         deleteCompleteExpectation.fulfill()
@@ -498,25 +520,30 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
         let contentX = "content"
         var counter = 0
         let maxCount = 10
-        var postsAdded: [String] = []
+        // Appended from a `@Sendable` completion and read from a nested one.
+        let postsAdded = AtomicValue<[String]>(initialValue: [])
         while counter < maxCount {
             let title = "\(titleX)\(counter)"
             let content = "\(contentX)\(counter)"
 
             let post = Post(title: title, content: content, createdAt: .now())
+            // Snapshotted so the completion captures an immutable value rather than the loop variable.
+            let currentIndex = counter
             storageAdapter.save(post) { insertResult in
                 switch insertResult {
                 case .success:
-                    postsAdded.append(post.id)
-                    if counter == maxCount - 1 {
+                    postsAdded.with { $0.append(post.id) }
+                    if currentIndex == maxCount - 1 {
                         saveExpectation.fulfill()
-                        self.storageAdapter.delete(Post.self,
-                                                   modelSchema: Post.schema,
-                                                   filter: QueryPredicateConstant.all) { result in
+                        self.storageAdapter.delete(
+                            Post.self,
+                            modelSchema: Post.schema,
+                            filter: QueryPredicateConstant.all
+                        ) { result in
                             switch result {
                             case .success:
                                 deleteExpectation.fulfill()
-                                for postId in postsAdded {
+                                for postId in postsAdded.get() {
                                     self.checkIfPostIsDeleted(id: postId)
                                 }
                                 queryExpectation.fulfill()
@@ -566,10 +593,12 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
         }
 
         do {
-            _ = try SQLiteStorageEngineAdapter.clearIfNewVersion(version: newVersion,
-                                                             dbFilePath: URL(string: "dbFilePath")!,
-                                                             userDefaults: userDefaults,
-                                                             fileManager: mockFileManager)
+            _ = try SQLiteStorageEngineAdapter.clearIfNewVersion(
+                version: newVersion,
+                dbFilePath: URL(string: "dbFilePath")!,
+                userDefaults: userDefaults,
+                fileManager: mockFileManager
+            )
         } catch {
             XCTFail("Test failed due to \(error)")
         }
@@ -593,10 +622,12 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
         }
 
         do {
-            _ = try SQLiteStorageEngineAdapter.clearIfNewVersion(version: newVersion,
-                                                             dbFilePath: URL(string: "dbFilePath")!,
-                                                             userDefaults: userDefaults,
-                                                             fileManager: mockFileManager)
+            _ = try SQLiteStorageEngineAdapter.clearIfNewVersion(
+                version: newVersion,
+                dbFilePath: URL(string: "dbFilePath")!,
+                userDefaults: userDefaults,
+                fileManager: mockFileManager
+            )
         } catch {
             XCTFail("Test failed due to \(error)")
         }
@@ -620,10 +651,12 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
         }
 
         do {
-            _ = try SQLiteStorageEngineAdapter.clearIfNewVersion(version: newVersion,
-                                                             dbFilePath: URL(string: "dbFilePath")!,
-                                                             userDefaults: userDefaults,
-                                                             fileManager: mockFileManager)
+            _ = try SQLiteStorageEngineAdapter.clearIfNewVersion(
+                version: newVersion,
+                dbFilePath: URL(string: "dbFilePath")!,
+                userDefaults: userDefaults,
+                fileManager: mockFileManager
+            )
         } catch {
             XCTFail("Test failed due to \(error)")
         }
@@ -645,10 +678,12 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
         mockFileManager.fileExists = true
 
         do {
-            _ = try SQLiteStorageEngineAdapter.clearIfNewVersion(version: newVersion,
-                                                             dbFilePath: URL(string: "dbFilePath")!,
-                                                             userDefaults: userDefaults,
-                                                             fileManager: mockFileManager)
+            _ = try SQLiteStorageEngineAdapter.clearIfNewVersion(
+                version: newVersion,
+                dbFilePath: URL(string: "dbFilePath")!,
+                userDefaults: userDefaults,
+                fileManager: mockFileManager
+            )
         } catch {
             guard let dataStoreError = error as? DataStoreError, case .invalidDatabase = dataStoreError else {
                 XCTFail("Expected DataStoreErrorF")
@@ -657,6 +692,30 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
         }
 
         _ = UserDefaults.removeObject(userDefaults)
+    }
+
+    /// A database file that can't be removed fails `clear` once, without also reporting success.
+    ///
+    /// - Given: an adapter whose database file path does not exist, so removing the file throws
+    /// - When:
+    ///    - `clear` is called
+    /// - Then:
+    ///    - its completion is called exactly once, with an `invalidDatabase` failure
+    ///
+    func testClear_whenTheDatabaseFileCannotBeRemoved_completesOnce() throws {
+        let missingFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).db")
+        let adapter = try SQLiteStorageEngineAdapter(connection: Connection(.inMemory), dbFilePath: missingFile)
+        // `clear` completes synchronously, so every completion is recorded by the time it returns.
+        let results = AtomicValue<[DataStoreResult<Void>]>(initialValue: [])
+
+        adapter.clear { results.append($0) }
+
+        let completions = results.get()
+        XCTAssertEqual(completions.count, 1)
+        guard case .failure(.invalidDatabase)? = completions.first else {
+            XCTFail("Expected an invalidDatabase failure, got \(completions)")
+            return
+        }
     }
 
     func testQueryMutationSyncMetadata_EmptyResult() {
@@ -673,11 +732,13 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
         let querySuccess = expectation(description: "query for metadata success")
         let modelId = UUID().uuidString
         let modelName = "modelName"
-        let metadata = MutationSyncMetadata(modelId: modelId,
-                                            modelName: modelName,
-                                            deleted: false,
-                                            lastChangedAt: Int(Date().timeIntervalSince1970),
-                                            version: 1)
+        let metadata = MutationSyncMetadata(
+            modelId: modelId,
+            modelName: modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
 
         storageAdapter.save(metadata) { result in
             switch result {
@@ -697,16 +758,20 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
 
     func testQueryMutationSyncMetadataForModelIds() {
         let modelName = "modelName"
-        let metadata1 = MutationSyncMetadata(modelId: UUID().uuidString,
-                                             modelName: modelName,
-                                             deleted: false,
-                                             lastChangedAt: Int(Date().timeIntervalSince1970),
-                                             version: 1)
-        let metadata2 = MutationSyncMetadata(modelId: UUID().uuidString,
-                                             modelName: modelName,
-                                             deleted: false,
-                                             lastChangedAt: Int(Date().timeIntervalSince1970),
-                                             version: 1)
+        let metadata1 = MutationSyncMetadata(
+            modelId: UUID().uuidString,
+            modelName: modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
+        let metadata2 = MutationSyncMetadata(
+            modelId: UUID().uuidString,
+            modelName: modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
 
         let saveMetadata1 = expectation(description: "save metadata1 success")
         storageAdapter.save(metadata1) { result in
@@ -744,18 +809,22 @@ class SQLiteStorageEngineAdapterTests: BaseDataStoreTests {
     }
 
     func testShouldIgnoreConstraintViolationError() {
-        let constraintViolationError = Result.error(message: "Foreign Key Constraint Violation",
-                                                    code: SQLITE_CONSTRAINT,
-                                                    statement: nil)
+        let constraintViolationError = Result.error(
+            message: "Foreign Key Constraint Violation",
+            code: SQLITE_CONSTRAINT,
+            statement: nil
+        )
         let dataStoreError = DataStoreError.invalidOperation(causedBy: constraintViolationError)
 
         XCTAssertTrue(storageAdapter.shouldIgnoreError(error: dataStoreError))
     }
 
     func testShouldIgnoreErrorFalse() {
-        let constraintViolationError = Result.error(message: "",
-                                                    code: SQLITE_BUSY,
-                                                    statement: nil)
+        let constraintViolationError = Result.error(
+            message: "",
+            code: SQLITE_BUSY,
+            statement: nil
+        )
         let dataStoreError = DataStoreError.invalidOperation(causedBy: constraintViolationError)
 
         XCTAssertFalse(storageAdapter.shouldIgnoreError(error: dataStoreError))

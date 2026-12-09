@@ -6,19 +6,23 @@
 //
 
 import XCTest
-import Amplify
+@testable import Amplify
 @testable import AWSS3StoragePlugin
 
-class StorageDownloadDataRequestTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class StorageDownloadDataRequestTests: XCTestCase, @unchecked Sendable {
 
     let testTargetIdentityId = "TestTargetIdentityId"
     let testKey = "TestKey"
     let testPluginOptions: Any? = [:]
 
     func testValidateSuccess() {
-        let options = StorageDownloadDataRequest.Options(accessLevel: .protected,
-                                                    targetIdentityId: testTargetIdentityId,
-                                                    pluginOptions: testPluginOptions)
+        let options = StorageDownloadDataRequest.Options(
+            accessLevel: .protected,
+            targetIdentityId: testTargetIdentityId,
+            pluginOptions: testPluginOptions
+        )
         let request = StorageDownloadDataRequest(key: testKey, options: options)
 
         let storageErrorOptional = request.validate()
@@ -27,9 +31,11 @@ class StorageDownloadDataRequestTests: XCTestCase {
     }
 
     func testValidateEmptyTargetIdentityIdError() {
-        let options = StorageDownloadDataRequest.Options(accessLevel: .protected,
-                                                    targetIdentityId: "",
-                                                    pluginOptions: testPluginOptions)
+        let options = StorageDownloadDataRequest.Options(
+            accessLevel: .protected,
+            targetIdentityId: "",
+            pluginOptions: testPluginOptions
+        )
         let request = StorageDownloadDataRequest(key: testKey, options: options)
 
         let storageErrorOptional = request.validate()
@@ -50,9 +56,11 @@ class StorageDownloadDataRequestTests: XCTestCase {
     }
 
     func testValidateTargetIdentityIdWithPrivateAccessLevelError() {
-        let options = StorageDownloadDataRequest.Options(accessLevel: .private,
-                                                    targetIdentityId: testTargetIdentityId,
-                                                    pluginOptions: testPluginOptions)
+        let options = StorageDownloadDataRequest.Options(
+            accessLevel: .private,
+            targetIdentityId: testTargetIdentityId,
+            pluginOptions: testPluginOptions
+        )
         let request = StorageDownloadDataRequest(key: testKey, options: options)
 
         let storageErrorOptional = request.validate()
@@ -73,9 +81,11 @@ class StorageDownloadDataRequestTests: XCTestCase {
     }
 
     func testValidateKeyIsEmptyError() {
-        let options = StorageDownloadDataRequest.Options(accessLevel: .protected,
-                                                    targetIdentityId: testTargetIdentityId,
-                                                    pluginOptions: testPluginOptions)
+        let options = StorageDownloadDataRequest.Options(
+            accessLevel: .protected,
+            targetIdentityId: testTargetIdentityId,
+            pluginOptions: testPluginOptions
+        )
         let request = StorageDownloadDataRequest(key: "", options: options)
 
         let storageErrorOptional = request.validate()
@@ -93,5 +103,23 @@ class StorageDownloadDataRequestTests: XCTestCase {
         XCTAssertEqual(field, StorageErrorConstants.keyIsEmpty.field)
         XCTAssertEqual(description, StorageErrorConstants.keyIsEmpty.errorDescription)
         XCTAssertEqual(recovery, StorageErrorConstants.keyIsEmpty.recoverySuggestion)
+    }
+
+    /// Given: StorageDownloadDataRequest with an invalid StringStoragePath
+    /// When: Request validation is executed
+    /// Then: There is no error returned even though the storage path is invalid
+    /// There is no error because the path validation is done at operation execution time and not part of the request
+    func testValidateWithStoragePath() {
+        let options = StorageDownloadDataRequest.Options(
+            accessLevel: .private,
+            targetIdentityId: "",
+            pluginOptions: testPluginOptions
+        )
+        let path = StringStoragePath(resolve: { input in return "my/path/"})
+        let request = StorageDownloadDataRequest(path: path, options: options)
+
+        let storageErrorOptional = request.validate()
+
+        XCTAssertNil(storageErrorOptional)
     }
 }

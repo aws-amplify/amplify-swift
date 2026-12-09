@@ -9,9 +9,9 @@
 import Amplify
 import Foundation
 
-extension CommentWithCompositeKeyUnidirectional {
+public extension CommentWithCompositeKeyUnidirectional {
   // MARK: - CodingKeys
-   public enum CodingKeys: String, ModelKey {
+   enum CodingKeys: String, ModelKey {
     case id
     case content
     case createdAt
@@ -20,13 +20,14 @@ extension CommentWithCompositeKeyUnidirectional {
     case postWithCompositeKeyUnidirectionalCommentsTitle
   }
 
-  public static let keys = CodingKeys.self
+  static let keys = CodingKeys.self
   //  MARK: - ModelSchema
 
-  public static let schema = defineSchema { model in
+  static let schema = defineSchema { model in
     let commentWithCompositeKeyUnidirectional = CommentWithCompositeKeyUnidirectional.keys
 
-    model.pluralName = "CommentWithCompositeKeyUnidirectionals"
+    model.listPluralName = "CommentWithCompositeKeyUnidirectionals"
+    model.syncPluralName = "CommentWithCompositeKeyUnidirectionals"
 
     model.attributes(
       .index(fields: ["id", "content"], name: nil),
@@ -49,9 +50,11 @@ extension CommentWithCompositeKeyUnidirectional: ModelIdentifiable {
   public typealias IdentifierProtocol = ModelIdentifier<Self, ModelIdentifierFormat.Custom>
 }
 
-extension CommentWithCompositeKeyUnidirectional.IdentifierProtocol {
-  public static func identifier(id: String,
-      content: String) -> Self {
+public extension CommentWithCompositeKeyUnidirectional.IdentifierProtocol {
+  static func identifier(
+    id: String,
+    content: String
+  ) -> Self {
     .make(fields: [(name: "id", value: id), (name: "content", value: content)])
   }
 }

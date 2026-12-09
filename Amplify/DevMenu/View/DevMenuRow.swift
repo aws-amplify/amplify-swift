@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
 import SwiftUI
 
 /// View corresponding to each row in Developer Menu

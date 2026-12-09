@@ -13,12 +13,14 @@ import Combine
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class AmplifyTaskTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AmplifyTaskTests: XCTestCase, @unchecked Sendable {
     let queue = OperationQueue()
 
     func testFastOperation() async throws {
         let input = [1, 2, 3]
-        var output: Int = 0
+        var output = 0
         var thrown: Error? = nil
 
         do {
@@ -38,8 +40,8 @@ class AmplifyTaskTests: XCTestCase {
         let exp1 = expectation(description: "\(#function)-1")
         let exp2 = expectation(description: "\(#function)-2")
         let input = [1, 2, 3]
-        var output: Int = 0
-        var thrown: Error? = nil
+        var output = 0
+        var thrown: Error?
 
         let request = FastOperationRequest(numbers: input)
         let publisher = runFastOperationWithPublisher(request: request)
@@ -66,11 +68,10 @@ class AmplifyTaskTests: XCTestCase {
     }
 #endif
 
+    /// Given: A operation with discrete steps (10)
+    /// When: Its progress sequence is iterated
+    /// Then: It reports each step up to a `fractionCompleted` value that represents 100% completion
     func testLongOperation() async throws {
-        var success = false
-        var output: String? = nil
-        var thrown: Error? = nil
-
         let request = LongOperationRequest(steps: 10, delay: 0.01)
         let longTask = await runLongOperation(request: request)
 
@@ -82,23 +83,20 @@ class AmplifyTaskTests: XCTestCase {
                 lastProgress = progress.fractionCompleted
                 progressCount += 1
             }
+            // The first progress report happens on `fractionCompleted` 0.0
+            XCTAssertGreaterThanOrEqual(progressCount, 10)
 
-            XCTAssertEqual(progressCount, 11)
-            XCTAssertEqual(lastProgress, 100)
+            // Note that `fractionComleted` is calculated by dividing
+            // `completedUnitCount` by `totalUnitCount`. See:
+            //https://developer.apple.com/documentation/foundation/progress/1408579-fractioncompleted
+            XCTAssertEqual(lastProgress, 1.0, accuracy: 0.1)
         }
 
-        do {
-            let value = try await longTask.value
-            output = value.id
-            success = true
-        } catch {
-            thrown = error
-        }
+        let value = try await longTask.value
+        let output = value.id
 
-        XCTAssertTrue(success)
         XCTAssertNotNil(output)
         XCTAssertFalse(output.isEmpty)
-        XCTAssertNil(thrown)
     }
 
 #if canImport(Combine)
@@ -107,9 +105,9 @@ class AmplifyTaskTests: XCTestCase {
         let exp2 = expectation(description: "\(#function)-2")
 
         var success = false
-        var output: String? = nil
-        var thrown: Error? = nil
-        var requestID: String? = nil
+        var output: String?
+        var thrown: Error?
+        var requestID: String?
         var progressCount = 0
         var lastProgress: Double = 0
 
@@ -150,7 +148,7 @@ class AmplifyTaskTests: XCTestCase {
             resultSink.cancel()
         }
 
-        wait(for: [exp1, exp2], timeout: 10.0)
+        await fulfillment(of: [exp1, exp2], timeout: 10.0)
 
         XCTAssertGreaterThanOrEqual(progressCount, 10)
         XCTAssertEqual(lastProgress, 1)

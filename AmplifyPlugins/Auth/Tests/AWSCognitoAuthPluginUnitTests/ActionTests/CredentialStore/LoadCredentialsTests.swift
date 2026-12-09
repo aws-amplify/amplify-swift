@@ -7,11 +7,14 @@
 
 import XCTest
 
-@testable import AWSCognitoAuthPlugin
-import AWSPluginsCore
 import Amplify
+import AWSPluginsCore
+@testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
-class LoadCredentialsTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class LoadCredentialsTests: XCTestCase, @unchecked Sendable {
 
     /// Test is responsible to check the happy path of retrieving credentials from the store
     ///
@@ -37,16 +40,21 @@ class LoadCredentialsTests: XCTestCase {
         let amplifyCredentialStoreFactory: BasicCredentialStoreEnvironment.AmplifyAuthCredentialStoreFactory = {
             return mockAmplifyCredentialStoreBehavior
         }
-        let authConfig = AuthConfiguration.userPoolsAndIdentityPools(Defaults.makeDefaultUserPoolConfigData(),
-                                                                     Defaults.makeIdentityConfigData())
+        let authConfig = AuthConfiguration.userPoolsAndIdentityPools(
+            Defaults.makeDefaultUserPoolConfigData(),
+            Defaults.makeIdentityConfigData()
+        )
 
-        let credentialStoreEnv = BasicCredentialStoreEnvironment(amplifyCredentialStoreFactory: amplifyCredentialStoreFactory,
-                                                                 legacyKeychainStoreFactory: legacyKeychainStoreFactory)
+        let credentialStoreEnv = BasicCredentialStoreEnvironment(
+            amplifyCredentialStoreFactory: amplifyCredentialStoreFactory,
+            legacyKeychainStoreFactory: legacyKeychainStoreFactory
+        )
 
         let environment = CredentialEnvironment(
             authConfiguration: authConfig,
             credentialStoreEnvironment: credentialStoreEnv,
-            logger: Amplify.Logging.logger(forCategory: "awsCognitoAuthPluginTest"))
+            logger: AmplifyEngineLogRouter(scope: .category("awsCognitoAuthPluginTest"))
+        )
 
         let action = LoadCredentialStore(credentialStoreType: .amplifyCredentials)
         await action.execute(withDispatcher: MockDispatcher { event in
@@ -67,7 +75,10 @@ class LoadCredentialsTests: XCTestCase {
             }
         }, environment: environment)
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [loadCredentialHandlerInvoked],
+            timeout: 0.1
+        )
     }
 
     /// Test is responsible to check if configuration error is correctly caught by the action
@@ -79,7 +90,7 @@ class LoadCredentialsTests: XCTestCase {
     func testLoadCredentialsInvalidEnvironment() async {
         let expectation = expectation(description: "throwLoadCredentialConfigurationError")
 
-        let expectedError = KeychainStoreError.configuration(
+        let expectedError = EngineCredentialStoreError.configuration(
             message: AuthPluginErrorConstants.configurationError)
 
         let environment = MockInvalidEnvironment()
@@ -99,7 +110,10 @@ class LoadCredentialsTests: XCTestCase {
             }
         }, environment: environment)
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [expectation],
+            timeout: 0.1
+        )
     }
 
     /// Test is responsible to check if the load credentials handle a known error
@@ -112,7 +126,7 @@ class LoadCredentialsTests: XCTestCase {
         let mockedData = "mock"
         let expectation = expectation(description: "loadCredentialErrorInvoked")
 
-        let expectedError = KeychainStoreError.securityError(30_534)
+        let expectedError = EngineCredentialStoreError.securityError(30_534)
 
         let mockLegacyKeychainStoreBehavior = MockKeychainStoreBehavior(data: mockedData)
         let legacyKeychainStoreFactory: BasicCredentialStoreEnvironment.KeychainStoreFactory = { _ in
@@ -127,16 +141,21 @@ class LoadCredentialsTests: XCTestCase {
         let amplifyCredentialStoreFactory: BasicCredentialStoreEnvironment.AmplifyAuthCredentialStoreFactory = {
             return mockAmplifyCredentialStoreBehavior
         }
-        let authConfig = AuthConfiguration.userPoolsAndIdentityPools(Defaults.makeDefaultUserPoolConfigData(),
-                                                                     Defaults.makeIdentityConfigData())
+        let authConfig = AuthConfiguration.userPoolsAndIdentityPools(
+            Defaults.makeDefaultUserPoolConfigData(),
+            Defaults.makeIdentityConfigData()
+        )
 
-        let credentialStoreEnv = BasicCredentialStoreEnvironment(amplifyCredentialStoreFactory: amplifyCredentialStoreFactory,
-                                                                 legacyKeychainStoreFactory: legacyKeychainStoreFactory)
+        let credentialStoreEnv = BasicCredentialStoreEnvironment(
+            amplifyCredentialStoreFactory: amplifyCredentialStoreFactory,
+            legacyKeychainStoreFactory: legacyKeychainStoreFactory
+        )
 
         let environment = CredentialEnvironment(
             authConfiguration: authConfig,
             credentialStoreEnvironment: credentialStoreEnv,
-            logger: Amplify.Logging.logger(forCategory: "awsCognitoAuthPluginTest"))
+            logger: AmplifyEngineLogRouter(scope: .category("awsCognitoAuthPluginTest"))
+        )
 
         let action = LoadCredentialStore(credentialStoreType: .amplifyCredentials)
         await action.execute(withDispatcher: MockDispatcher { event in
@@ -153,7 +172,10 @@ class LoadCredentialsTests: XCTestCase {
             }
         }, environment: environment)
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [expectation],
+            timeout: 0.1
+        )
     }
 
     /// Test is responsible to check if the load credentials handle an unknown error
@@ -167,7 +189,7 @@ class LoadCredentialsTests: XCTestCase {
         let expectation = expectation(description: "loadCredentialErrorInvoked")
 
         let unknownError = AuthorizationError.invalidState(message: "")
-        let expectedError = KeychainStoreError.unknown("An unknown error occurred", unknownError)
+        let expectedError = EngineCredentialStoreError.unknown("An unknown error occurred", unknownError)
 
         let mockLegacyKeychainStoreBehavior = MockKeychainStoreBehavior(data: mockedData)
         let legacyKeychainStoreFactory: BasicCredentialStoreEnvironment.KeychainStoreFactory = { _ in
@@ -184,16 +206,19 @@ class LoadCredentialsTests: XCTestCase {
         }
         let authConfig = AuthConfiguration.userPoolsAndIdentityPools(
             Defaults.makeDefaultUserPoolConfigData(),
-                                                                     Defaults.makeIdentityConfigData())
+            Defaults.makeIdentityConfigData()
+        )
 
         let credentialStoreEnv = BasicCredentialStoreEnvironment(
             amplifyCredentialStoreFactory: amplifyCredentialStoreFactory,
-                                                                 legacyKeychainStoreFactory: legacyKeychainStoreFactory)
+            legacyKeychainStoreFactory: legacyKeychainStoreFactory
+        )
 
         let environment = CredentialEnvironment(
             authConfiguration: authConfig,
             credentialStoreEnvironment: credentialStoreEnv,
-            logger: Amplify.Logging.logger(forCategory: "awsCognitoAuthPluginTest"))
+            logger: AmplifyEngineLogRouter(scope: .category("awsCognitoAuthPluginTest"))
+        )
 
         let action = LoadCredentialStore(credentialStoreType: .amplifyCredentials)
         await action.execute(withDispatcher: MockDispatcher { event in
@@ -210,7 +235,10 @@ class LoadCredentialsTests: XCTestCase {
             }
         }, environment: environment)
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [expectation],
+            timeout: 0.1
+        )
     }
 
 }

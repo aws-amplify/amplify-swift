@@ -7,10 +7,16 @@
 
 import Foundation
 
-@testable import AWSCognitoAuthPlugin
 import AWSPluginsCore
+import InternalAmplifyKeychain
+@testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
-class MockAmplifyCredentialStoreBehavior: AmplifyAuthCredentialStoreBehavior {
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
+
+// by a single test at a time.
+
+class MockAmplifyCredentialStoreBehavior: AmplifyAuthCredentialStoreBehavior, @unchecked Sendable {
 
     typealias Migrationhandler = () -> Void
     typealias SaveCredentialHandler = (Codable) throws -> Void
@@ -21,11 +27,15 @@ class MockAmplifyCredentialStoreBehavior: AmplifyAuthCredentialStoreBehavior {
     let saveCredentialHandler: SaveCredentialHandler?
     let getCredentialHandler: GetCredentialHandler?
     let clearCredentialHandler: ClearCredentialHandler?
+    /// Called with the username whenever device metadata or an ASF device id is saved.
+    var saveDeviceHandler: ((String) -> Void)?
 
-    init(migrationCompleteHandler: Migrationhandler? = nil,
-         saveCredentialHandler: SaveCredentialHandler? = nil,
-         getCredentialHandler: GetCredentialHandler? = nil,
-         clearCredentialHandler: ClearCredentialHandler? = nil) {
+    init(
+        migrationCompleteHandler: Migrationhandler? = nil,
+        saveCredentialHandler: SaveCredentialHandler? = nil,
+        getCredentialHandler: GetCredentialHandler? = nil,
+        clearCredentialHandler: ClearCredentialHandler? = nil
+    ) {
         self.migrationCompleteHandler = migrationCompleteHandler
         self.saveCredentialHandler = saveCredentialHandler
         self.getCredentialHandler = getCredentialHandler
@@ -38,7 +48,7 @@ class MockAmplifyCredentialStoreBehavior: AmplifyAuthCredentialStoreBehavior {
 
     func retrieveCredential() throws -> AmplifyCredentials {
         guard let credentials = try getCredentialHandler?() else {
-            throw KeychainStoreError.unknown("", nil)
+            throw EngineCredentialStoreError.unknown("", nil)
         }
         return credentials as! AmplifyCredentials
     }
@@ -47,12 +57,12 @@ class MockAmplifyCredentialStoreBehavior: AmplifyAuthCredentialStoreBehavior {
         try clearCredentialHandler?()
     }
 
-    func getCredentialStore() -> KeychainStoreBehavior {
+    func getCredentialStore() -> any KeychainItemStoreBehavior {
         return MockKeychainStoreBehavior(data: "mock")
     }
 
     func saveDevice(_ deviceMetadata: DeviceMetadata, for username: String) throws {
-
+        saveDeviceHandler?(username)
     }
 
     func retrieveDevice(for username: String) throws -> DeviceMetadata {
@@ -64,7 +74,7 @@ class MockAmplifyCredentialStoreBehavior: AmplifyAuthCredentialStoreBehavior {
     }
 
     func saveASFDevice(_ deviceId: String, for username: String) throws {
-
+        saveDeviceHandler?(username)
     }
 
     func retrieveASFDevice(for username: String) throws -> String {

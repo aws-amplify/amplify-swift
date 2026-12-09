@@ -5,13 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
-import Foundation
 import AWSAPIPlugin
-@testable import APIHostApp
+import Foundation
+import XCTest
 @testable import Amplify
+@testable import APIHostApp
 
-class AnyModelIntegrationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AnyModelIntegrationTests: XCTestCase, @unchecked Sendable {
     let networkTimeout: TimeInterval = 180.0
 
     override func setUp() async throws {
@@ -42,9 +44,11 @@ class AnyModelIntegrationTests: XCTestCase {
     func testCreateAsAnyModel() throws {
         let createdAt: Temporal.DateTime = .now()
         let content = "Original post content as of \(createdAt)"
-        let originalPost = Post(title: "Post title",
-                                content: content,
-                                createdAt: createdAt)
+        let originalPost = Post(
+            title: "Post title",
+            content: content,
+            createdAt: createdAt
+        )
         let anyPost = try originalPost.eraseToAnyModel()
 
         let callbackInvoked = expectation(description: "Callback invoked")
@@ -61,7 +65,7 @@ class AnyModelIntegrationTests: XCTestCase {
             }
         }
 
-        wait(for: [callbackInvoked], timeout: networkTimeout)
+        await fulfillment(of: [callbackInvoked], timeout: networkTimeout)
 
         guard let response = responseFromOperation else {
             XCTAssertNotNil(responseFromOperation)
@@ -96,9 +100,11 @@ class AnyModelIntegrationTests: XCTestCase {
     func testUpdateAsAnyModel() throws {
         let createdAt: Temporal.DateTime = .now()
         let content = "Original post content as of \(createdAt)"
-        let originalPost = Post(title: "Post title",
-                                content: content,
-                                createdAt: createdAt)
+        let originalPost = Post(
+            title: "Post title",
+            content: content,
+            createdAt: createdAt
+        )
         let originalAnyPost = try originalPost.eraseToAnyModel()
 
         let createCallbackInvoked = expectation(description: "Create callback invoked")
@@ -106,7 +112,7 @@ class AnyModelIntegrationTests: XCTestCase {
             createCallbackInvoked.fulfill()
         }
 
-        wait(for: [createCallbackInvoked], timeout: networkTimeout)
+        await fulfillment(of: [createCallbackInvoked], timeout: networkTimeout)
 
         let newContent = "Updated post content as of \(Date())"
 
@@ -128,7 +134,7 @@ class AnyModelIntegrationTests: XCTestCase {
             }
         }
 
-        wait(for: [updateCallbackInvoked], timeout: networkTimeout)
+        await fulfillment(of: [updateCallbackInvoked], timeout: networkTimeout)
 
         guard let response = responseFromOperation else {
             XCTAssertNotNil(responseFromOperation)
@@ -161,9 +167,11 @@ class AnyModelIntegrationTests: XCTestCase {
     func testDeleteAsAnyModel() throws {
         let createdAt: Temporal.DateTime = .now()
         let content = "Original post content as of \(createdAt)"
-        let originalPost = Post(title: "Post title",
-                                content: content,
-                                createdAt: createdAt)
+        let originalPost = Post(
+            title: "Post title",
+            content: content,
+            createdAt: createdAt
+        )
         let originalAnyPost = try originalPost.eraseToAnyModel()
 
         let createCallbackInvoked = expectation(description: "Create callback invoked")
@@ -171,7 +179,7 @@ class AnyModelIntegrationTests: XCTestCase {
             createCallbackInvoked.fulfill()
         }
 
-        wait(for: [createCallbackInvoked], timeout: networkTimeout)
+        await fulfillment(of: [createCallbackInvoked], timeout: networkTimeout)
 
         let deleteCallbackInvoked = expectation(description: "Delete callback invoked")
         var responseFromOperation: GraphQLResponse<AnyModel>?
@@ -187,7 +195,7 @@ class AnyModelIntegrationTests: XCTestCase {
             }
         }
 
-        wait(for: [deleteCallbackInvoked], timeout: networkTimeout)
+        await fulfillment(of: [deleteCallbackInvoked], timeout: networkTimeout)
 
         guard let response = responseFromOperation else {
             XCTAssertNotNil(responseFromOperation)

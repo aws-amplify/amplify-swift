@@ -41,7 +41,9 @@ import XCTest
  See https://docs.amplify.aws/cli/graphql-transformer/connection for more details.
  */
 
-class DataStoreConnectionScenario5Tests: SyncEngineIntegrationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreConnectionScenario5Tests: SyncEngineIntegrationTestBase, @unchecked Sendable {
 
     struct TestModelRegistration: AmplifyModelRegistration {
         func registerModels(registry: ModelRegistry.Type) {
@@ -101,7 +103,7 @@ class DataStoreConnectionScenario5Tests: SyncEngineIntegrationTestBase {
         let post = try await savePost(title: "title")
         let user = try await saveUser(username: "username")
         _ = try await savePostEditor(post: post, editor: user)
-        
+
         let queriedUserOptional = try await Amplify.DataStore.query(User5.self, byId: user.id)
         guard let queriedUser = queriedUserOptional else {
             XCTFail("Missing queried user")

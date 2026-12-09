@@ -5,12 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import AWSCognitoIdentityProvider
+import XCTest
 
 @testable import AWSCognitoAuthPlugin
+import InternalAWSCognitoAuth
 
-class InitiateAuthSRPTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class InitiateAuthSRPTests: XCTestCase, @unchecked Sendable {
 
     func testInitiate() async {
         let initiateAuthInvoked = expectation(description: "initiateAuthInvoked")
@@ -18,21 +21,24 @@ class InitiateAuthSRPTests: XCTestCase {
             MockIdentityProvider(
                 mockInitiateAuthResponse: { _ in
                     initiateAuthInvoked.fulfill()
-                    return InitiateAuthOutputResponse()
+                    return InitiateAuthOutput()
                 }
             )
         }
 
         let environment = Defaults.makeDefaultAuthEnvironment(
             userPoolFactory: identityProviderFactory)
-        let action = InitiateAuthSRP(username: "testUser", password: "testPassword")
+        let action = InitiateAuthSRP(username: "testUser", password: "testPassword", respondToAuthChallenge: nil)
 
         await action.execute(
             withDispatcher: MockDispatcher { _ in },
             environment: environment
         )
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [initiateAuthInvoked],
+            timeout: 0.1
+        )
     }
 
     func testFailedInitiateAuthPropagatesError() async {
@@ -48,7 +54,7 @@ class InitiateAuthSRPTests: XCTestCase {
         let environment = Defaults.makeDefaultAuthEnvironment(
             userPoolFactory: identityProviderFactory)
 
-        let action = InitiateAuthSRP(username: "testUser", password: "testPassword")
+        let action = InitiateAuthSRP(username: "testUser", password: "testPassword", respondToAuthChallenge: nil)
 
         let errorEventSent = expectation(description: "errorEventSent")
         let dispatcher = MockDispatcher { event in
@@ -70,14 +76,17 @@ class InitiateAuthSRPTests: XCTestCase {
             environment: environment
         )
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [errorEventSent],
+            timeout: 0.1
+        )
     }
 
     func testSuccessfulInitiateAuthPropagatesSuccess() async {
         let identityProviderFactory: BasicSRPAuthEnvironment.CognitoUserPoolFactory = {
             MockIdentityProvider(
                 mockInitiateAuthResponse: { _ in
-                    return InitiateAuthOutputResponse()
+                    return InitiateAuthOutput()
                 }
             )
         }
@@ -85,7 +94,7 @@ class InitiateAuthSRPTests: XCTestCase {
         let environment = Defaults.makeDefaultAuthEnvironment(
             userPoolFactory: identityProviderFactory)
 
-        let action = InitiateAuthSRP(username: "testUser", password: "testPassword")
+        let action = InitiateAuthSRP(username: "testUser", password: "testPassword", respondToAuthChallenge: nil)
 
         let successEventSent = expectation(description: "successEventSent")
 
@@ -95,7 +104,7 @@ class InitiateAuthSRPTests: XCTestCase {
                 return
             }
 
-            if case let .respondPasswordVerifier(_, authResponse) = event.eventType {
+            if case let .respondPasswordVerifier(_, authResponse, _) = event.eventType {
                 XCTAssertNotNil(authResponse)
                 successEventSent.fulfill()
             }
@@ -106,7 +115,9 @@ class InitiateAuthSRPTests: XCTestCase {
             environment: environment
         )
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [successEventSent],
+            timeout: 0.1
+        )
     }
-
 }

@@ -6,48 +6,47 @@
 //
 
 import XCTest
-@testable import AWSAPIPlugin
 @testable import Amplify
 @testable import APIHostApp
+@testable import AWSAPIPlugin
 
 /*
  Model Schema
- 
+
  type Post @model @auth(rules: [{ allow: public }]) {
     id: ID!
     title: String!
     status: PostStatus!
     content: String!
   }
-  
+
   enum PostStatus {
     ACTIVE
     INACTIVE
   }
- 
+
  */
 
-final class APIStressTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+final class APIStressTests: XCTestCase, @unchecked Sendable {
 
     static let amplifyConfiguration = "testconfiguration/AWSGraphQLAPIStressTests-amplifyconfiguration"
     let concurrencyLimit = 50
-    
-    final public class TestModelRegistration: AmplifyModelRegistration {
-        public func registerModels(registry: ModelRegistry.Type) {
+
+    final class TestModelRegistration: AmplifyModelRegistration {
+        func registerModels(registry: ModelRegistry.Type) {
             ModelRegistry.register(modelType: Post.self)
         }
-        
-        public let version: String = "1"
+
+        let version: String = "1"
     }
-    
+
     override func setUp() async throws {
-        await Amplify.reset()
-        Amplify.Logging.logLevel = .verbose
-        let plugin = AWSAPIPlugin(modelRegistration: TestModelRegistration())
-        
         do {
+            Amplify.Logging.logLevel = .verbose
+            let plugin = AWSAPIPlugin(modelRegistration: TestModelRegistration())
             try Amplify.add(plugin: plugin)
-            
             let amplifyConfig = try TestConfigHelper.retrieveAmplifyConfiguration(
                 forResource: Self.amplifyConfiguration)
             try Amplify.configure(amplifyConfig)
@@ -55,23 +54,27 @@ final class APIStressTests: XCTestCase {
             XCTFail("Error during setup: \(error)")
         }
     }
-    
+
     override func tearDown() async throws {
         await Amplify.reset()
+        try await Task.sleep(seconds: 1)
     }
 
     // MARK: - Stress tests
-    
+
     /// - Given: APIPlugin configured with valid configuration and schema
     /// - When: I create 50 subsciptions on createPost mutation and then create a Post
     /// - Then: Subscriptions should receive connected, disconnected  and progress events correctly
     func testMultipleSubscriptions() async throws {
-        let connectedInvoked = asyncExpectation(description: "Connection established", expectedFulfillmentCount: concurrencyLimit)
-        let disconnectedInvoked = asyncExpectation(description: "Connection disconnected", expectedFulfillmentCount: concurrencyLimit)
-        let completedInvoked = asyncExpectation(description: "Completed invoked", expectedFulfillmentCount: concurrencyLimit)
-        let progressInvoked = asyncExpectation(description: "progress invoked", expectedFulfillmentCount: concurrencyLimit)
+        let connectedInvoked = expectation(description: "Connection established")
+        connectedInvoked.expectedFulfillmentCount = concurrencyLimit
+        let disconnectedInvoked = expectation(description: "Connection disconnected")
+        disconnectedInvoked.expectedFulfillmentCount = concurrencyLimit
+        let completedInvoked = expectation(description: "Completed invoked")
+        completedInvoked.expectedFulfillmentCount = concurrencyLimit
+        let progressInvoked = expectation(description: "progress invoked")
+        progressInvoked.expectedFulfillmentCount = concurrencyLimit
 
-        let uuid = UUID().uuidString
         let testMethodName = String("\(#function)".dropLast(2))
         let title = testMethodName + "Title"
 
@@ -79,182 +82,183 @@ final class APIStressTests: XCTestCase {
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 let subscription = Amplify.API.subscribe(request: .subscription(of: Post.self, type: .onCreate))
-                Task {
-                    for try await subscriptionEvent in subscription {
-                        switch subscriptionEvent {
-                        case .connection(let state):
-                            switch state {
-                            case .connecting:
-                                break
-                            case .connected:
-                                await connectedInvoked.fulfill()
-                            case .disconnected:
-                                await disconnectedInvoked.fulfill()
+                await sequenceActor.append(sequence: subscription)
+                for try await subscriptionEvent in subscription {
+                    switch subscriptionEvent {
+                    case .connection(let state):
+                        switch state {
+                        case .connecting:
+                            break
+                        case .connected:
+                            connectedInvoked.fulfill()
+                        case .disconnected:
+                            disconnectedInvoked.fulfill()
+                        }
+                    case .data(let result):
+                        switch result {
+                        case .success(let post):
+                            if post.title == title {
+                                progressInvoked.fulfill()
                             }
-                        case .data(let result):
-                            switch result {
-                            case .success(let post):
-                                if post.id == uuid {
-                                    await progressInvoked.fulfill()
-                                }
-                            case .failure(let error):
-                                XCTFail("\(error)")
-                            }
+                        case .failure(let error):
+                            XCTFail("\(error)")
                         }
                     }
-                    await completedInvoked.fulfill()
                 }
-                
-                await sequenceActor.append(sequence: subscription)
+                completedInvoked.fulfill()
             }
         }
-        
-        await waitForExpectations([connectedInvoked], timeout: TestCommonConstants.networkTimeout)
-        
+
+        await fulfillment(of: [connectedInvoked], timeout: TestCommonConstants.networkTimeout)
+
         let sequenceCount = await sequenceActor.sequences.count
         XCTAssertEqual(sequenceCount, concurrencyLimit)
-        
-        guard try await createPost(id: uuid, title: title) != nil else {
+
+        guard try await Self.createPost(id: UUID().uuidString, title: title) != nil else {
             XCTFail("Failed to create post")
             return
         }
 
-        await waitForExpectations([progressInvoked], timeout: TestCommonConstants.networkTimeout)
-        
+        await fulfillment(of: [progressInvoked], timeout: TestCommonConstants.networkTimeout)
+
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 await sequenceActor.sequences[index].cancel()
             }
         }
 
-        await waitForExpectations([disconnectedInvoked, completedInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [disconnectedInvoked, completedInvoked], timeout: TestCommonConstants.networkTimeout)
     }
-    
+
     /// - Given: APIPlugin configured with valid configuration and schema
     /// - When: I create 50 posts simultaneously
     /// - Then: Operation should succeed
     func testMultipleCreateMutations() async throws {
-        let postCreateExpectation = asyncExpectation(description: "Post was created successfully",
-                                                     expectedFulfillmentCount: concurrencyLimit)
+        let postCreateExpectation = expectation(description: "Post was created successfully")
+        postCreateExpectation.expectedFulfillmentCount = concurrencyLimit
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 let id = UUID().uuidString
                 let title = "title" + String(index)
-                let post = try await createPost(id: id, title: title)
+                let post = try await APIStressTests.createPost(id: id, title: title)
                 XCTAssertNotNil(post)
                 XCTAssertEqual(id, post?.id)
                 XCTAssertEqual(title, post?.title)
-                await postCreateExpectation.fulfill()
+                postCreateExpectation.fulfill()
             }
         }
-        
-        await waitForExpectations([postCreateExpectation], timeout: TestCommonConstants.networkTimeout)
+
+        await fulfillment(of: [postCreateExpectation], timeout: TestCommonConstants.networkTimeout)
     }
-    
+
     /// - Given: APIPlugin configured with valid configuration and schema and 50 posts saved
     /// - When: I update 50 post simultaneously
     /// - Then: Operation should succeed
     func testMultipleUpdateMutations() async throws {
-        let postCreateExpectation = asyncExpectation(description: "Post was created successfully",
-                                                     expectedFulfillmentCount: concurrencyLimit)
-        let postUpdateExpectation = asyncExpectation(description: "Post was updated successfully",
-                                                     expectedFulfillmentCount: concurrencyLimit)
+        let postCreateExpectation = expectation(description: "Post was created successfully")
+        postCreateExpectation.expectedFulfillmentCount = concurrencyLimit
+        let postUpdateExpectation = expectation(description: "Post was updated successfully")
+        postUpdateExpectation.expectedFulfillmentCount = concurrencyLimit
         let postActor = PostActor()
-        
+
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 let id = UUID().uuidString
                 let title = "title" + String(index)
-                let post = try await createPost(id: id, title: title)
+                let post = try await APIStressTests.createPost(id: id, title: title)
                 XCTAssertNotNil(post)
                 XCTAssertEqual(id, post?.id)
                 XCTAssertEqual(title, post?.title)
                 await postActor.append(post: post!)
-                await postCreateExpectation.fulfill()
+                postCreateExpectation.fulfill()
             }
         }
 
-        await waitForExpectations([postCreateExpectation], timeout: TestCommonConstants.networkTimeout)
-        
+        await fulfillment(of: [postCreateExpectation], timeout: TestCommonConstants.networkTimeout)
+
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 var post = await postActor.posts[index]
                 post.title = "newTitle" + String(index)
-                let updatedPost = try await mutatePost(post)
+                let updatedPost = try await APIStressTests.mutatePost(post)
                 XCTAssertNotNil(updatedPost)
                 XCTAssertEqual(post.id, updatedPost.id)
                 XCTAssertEqual(post.title, updatedPost.title)
-                await postUpdateExpectation.fulfill()
+                postUpdateExpectation.fulfill()
             }
         }
-        
-        await waitForExpectations([postUpdateExpectation], timeout: TestCommonConstants.networkTimeout)
+
+        await fulfillment(of: [postUpdateExpectation], timeout: TestCommonConstants.networkTimeout)
     }
-    
+
     /// - Given: APIPlugin configured with valid configuration, schema and 50 posts saved
     /// - When: I delete 50 post simultaneously
     /// - Then: Operation should succeed
     func testMultipleDeleteMutations() async throws {
-        let postCreateExpectation = asyncExpectation(description: "Post was created successfully",
-                                                     expectedFulfillmentCount: concurrencyLimit)
-        let postDeleteExpectation = asyncExpectation(description: "Post was deleted successfully",
-                                                     expectedFulfillmentCount: concurrencyLimit)
+        let postCreateExpectation = expectation(description: "Post was created successfully")
+        postCreateExpectation.expectedFulfillmentCount = concurrencyLimit
+
+        let postDeleteExpectation = expectation(description: "Post was deleted successfully")
+        postDeleteExpectation.expectedFulfillmentCount = concurrencyLimit
+
         let postActor = PostActor()
-        
+
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 let id = UUID().uuidString
                 let title = "title" + String(index)
-                let post = try await createPost(id: id, title: title)
+                let post = try await APIStressTests.createPost(id: id, title: title)
                 XCTAssertNotNil(post)
                 XCTAssertEqual(id, post?.id)
                 XCTAssertEqual(title, post?.title)
                 await postActor.append(post: post!)
-                await postCreateExpectation.fulfill()
+                postCreateExpectation.fulfill()
             }
         }
 
-        await waitForExpectations([postCreateExpectation], timeout: TestCommonConstants.networkTimeout)
-        
+        await fulfillment(of: [postCreateExpectation], timeout: TestCommonConstants.networkTimeout)
+
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 let post = await postActor.posts[index]
-                let deletedPost = try await deletePost(post: post)
+                let deletedPost = try await APIStressTests.deletePost(post: post)
                 XCTAssertNotNil(deletedPost)
                 XCTAssertEqual(post.id, deletedPost.id)
                 XCTAssertEqual(post.title, deletedPost.title)
-                await postDeleteExpectation.fulfill()
+                postDeleteExpectation.fulfill()
             }
         }
-        
-        await waitForExpectations([postDeleteExpectation], timeout: TestCommonConstants.networkTimeout)
+
+        await fulfillment(of: [postDeleteExpectation], timeout: TestCommonConstants.networkTimeout)
     }
-    
+
     /// - Given: APIPlugin configured with valid configuration, schema and 50 posts saved
     /// - When: I query for 50 posts simultaneously
     /// - Then: Operation should succeed
     func testMultipleQueryByID() async throws {
-        let postCreateExpectation = asyncExpectation(description: "Post was created successfully",
-                                                     expectedFulfillmentCount: concurrencyLimit)
-        let postQueryExpectation = asyncExpectation(description: "Post was deleted successfully",
-                                                     expectedFulfillmentCount: concurrencyLimit)
+        let postCreateExpectation = expectation(description: "Post was created successfully")
+        postCreateExpectation.expectedFulfillmentCount = concurrencyLimit
+
+        let postQueryExpectation = expectation(description: "Post was deleted successfully")
+        postQueryExpectation.expectedFulfillmentCount = concurrencyLimit
+
         let postActor = PostActor()
-        
+
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 let id = UUID().uuidString
                 let title = "title" + String(index)
-                let post = try await createPost(id: id, title: title)
+                let post = try await APIStressTests.createPost(id: id, title: title)
                 XCTAssertNotNil(post)
                 XCTAssertEqual(id, post?.id)
                 XCTAssertEqual(title, post?.title)
                 await postActor.append(post: post!)
-                await postCreateExpectation.fulfill()
+                postCreateExpectation.fulfill()
             }
         }
 
-        await waitForExpectations([postCreateExpectation], timeout: TestCommonConstants.networkTimeout)
-        
+        await fulfillment(of: [postCreateExpectation], timeout: TestCommonConstants.networkTimeout)
+
         DispatchQueue.concurrentPerform(iterations: concurrencyLimit) { index in
             Task {
                 let post = await postActor.posts[index]
@@ -270,35 +274,35 @@ final class APIStressTests: XCTestCase {
                 XCTAssertNotNil(queriedPost)
                 XCTAssertEqual(post.id, queriedPost.id)
                 XCTAssertEqual(post.title, queriedPost.title)
-                await postQueryExpectation.fulfill()
+                postQueryExpectation.fulfill()
             }
         }
-        
-        await waitForExpectations([postQueryExpectation], timeout: TestCommonConstants.networkTimeout)
+
+        await fulfillment(of: [postQueryExpectation], timeout: TestCommonConstants.networkTimeout)
     }
-    
+
     actor PostActor {
         var posts: [Post] = []
         func append(post: Post) {
             posts.append(post)
         }
     }
-    
+
     actor SequenceActor {
         var sequences: [AmplifyAsyncThrowingSequence<GraphQLSubscriptionEvent<Post>>] = []
         func append(sequence: AmplifyAsyncThrowingSequence<GraphQLSubscriptionEvent<Post>>) {
             sequences.append(sequence)
         }
     }
-    
+
     // MARK: - Helpers
 
-    func createPost(id: String, title: String) async throws -> Post? {
+    static func createPost(id: String, title: String) async throws -> Post? {
         let post = Post(id: id, title: title, status: .active, content: "content")
         return try await createPost(post: post)
     }
 
-    func createPost(post: Post) async throws -> Post? {
+    static func createPost(post: Post) async throws -> Post? {
         let data = try await Amplify.API.mutate(request: .create(post))
         switch data {
         case .success(let post):
@@ -308,7 +312,7 @@ final class APIStressTests: XCTestCase {
         }
     }
 
-    func mutatePost(_ post: Post) async throws -> Post {
+    static func mutatePost(_ post: Post) async throws -> Post {
         let data = try await Amplify.API.mutate(request: .update(post))
         switch data {
         case .success(let post):
@@ -318,7 +322,7 @@ final class APIStressTests: XCTestCase {
         }
     }
 
-    func deletePost(post: Post) async throws -> Post {
+    static func deletePost(post: Post) async throws -> Post {
         let data = try await Amplify.API.mutate(request: .delete(post))
         switch data {
         case .success(let post):

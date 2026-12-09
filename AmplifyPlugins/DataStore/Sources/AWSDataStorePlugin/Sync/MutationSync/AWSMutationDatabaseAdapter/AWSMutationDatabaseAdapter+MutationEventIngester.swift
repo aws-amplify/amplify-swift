@@ -6,68 +6,66 @@
 //
 
 import Amplify
-import Combine
 import Foundation
 
 extension AWSMutationDatabaseAdapter: MutationEventIngester {
 
     /// Accepts a mutation event without a version, applies the latest version from the MutationSyncMetadata table,
-    /// writes the updated mutation event to the local database, then submits it to `mutationEventSubject`
-    func submit(mutationEvent: MutationEvent, completion: @escaping (Result<MutationEvent, DataStoreError>)->Void) {
-        Task {
+    /// writes the updated mutation event to the local database, then hands the queue's head to a parked outbox request
+    func submit(mutationEvent: MutationEvent, completion: @escaping @Sendable (Result<MutationEvent, DataStoreError>) -> Void) {
+        outboxQueue.async { [self] in
             log.verbose("\(#function): \(mutationEvent)")
-            
-            guard let storageAdapter = self.storageAdapter else {
-                completion(.failure(DataStoreError.nilStorageAdapter()))
-                return
+
+            let result: DataStoreResult<MutationEvent>
+            if let storageAdapter {
+                result = await resolveConflictsThenSave(mutationEvent: mutationEvent, storageAdapter: storageAdapter)
+                // Also after a failure: a save can commit its row and then fail to read it back
+                await servePendingRequest(storageAdapter: storageAdapter)
+            } else {
+                result = .failure(DataStoreError.nilStorageAdapter())
             }
-            
-            self.resolveConflictsThenSave(mutationEvent: mutationEvent,
-                                          storageAdapter: storageAdapter,
-                                          completion: completion)
+
+            // Off the queue, so the caller's work can't hold up the outbox
+            Task { completion(result) }
         }
     }
 
     /// Resolves conflicts for the offered mutationEvent, and either accepts the event, returning a disposition, or
     /// rejects the event with an error
-    func resolveConflictsThenSave(mutationEvent: MutationEvent,
-                                  storageAdapter: StorageEngineAdapter,
-                                  completion: @escaping (Result<MutationEvent, DataStoreError>)->Void) {
-
-        // We don't want to query MutationSync<AnyModel> because a) we already have the model, and b) delete mutations
-        // are submitted *after* the delete has already been applied to the local data store, meaning there is no model
-        // to query.
-        var mutationEvent = mutationEvent
-        do {
-            // TODO: Refactor this so that it's clear that the storage engine is not responsible for setting the version
-            // perhaps as simple as renaming to `submit(unversionedMutationEvent:)` or similar
-            let syncMetadata = try storageAdapter.queryMutationSyncMetadata(for: mutationEvent.modelId,
-                                                                               modelName: mutationEvent.modelName)
-            mutationEvent.version = syncMetadata?.version
-        } catch {
-            completion(.failure(DataStoreError(error: error)))
+    private func resolveConflictsThenSave(
+        mutationEvent: MutationEvent,
+        storageAdapter: StorageEngineAdapter
+    ) async -> DataStoreResult<MutationEvent> {
+        let pendingResult = await withCheckedContinuation { continuation in
+            MutationEvent.pendingMutationEvents(
+                forMutationEvent: mutationEvent,
+                storageAdapter: storageAdapter
+            ) { result in
+                continuation.resume(returning: result)
+            }
         }
 
-        MutationEvent.pendingMutationEvents(
-            for: mutationEvent.modelId,
-            storageAdapter: storageAdapter) { result in
-                switch result {
-                case .failure(let dataStoreError):
-                    completion(.failure(dataStoreError))
-                case .success(let localMutationEvents):
-                    let mutationDisposition = self.disposition(for: mutationEvent,
-                                                          given: localMutationEvents)
-                    self.resolve(candidate: mutationEvent,
-                            localEvents: localMutationEvents,
-                            per: mutationDisposition,
-                            storageAdapter: storageAdapter,
-                            completionPromise: completion)
-                }
+        switch pendingResult {
+        case .failure(let dataStoreError):
+            return .failure(dataStoreError)
+        case .success(let localMutationEvents):
+            let mutationDisposition = disposition(
+                for: mutationEvent,
+                given: localMutationEvents
+            )
+            return await resolve(
+                candidate: mutationEvent,
+                localEvents: localMutationEvents,
+                per: mutationDisposition,
+                storageAdapter: storageAdapter
+            )
         }
     }
 
-    func disposition(for candidate: MutationEvent,
-                     given localEvents: [MutationEvent]) -> MutationDisposition {
+    func disposition(
+        for candidate: MutationEvent,
+        given localEvents: [MutationEvent]
+    ) -> MutationDisposition {
 
         guard !localEvents.isEmpty, let existingEvent = localEvents.first else {
             log.verbose("\(#function) no local events, saving candidate")
@@ -80,15 +78,19 @@ extension AWSMutationDatabaseAdapter: MutationEventIngester {
 
         guard let candidateMutationType = GraphQLMutationType(rawValue: candidate.mutationType) else {
             let dataStoreError =
-                DataStoreError.unknown("Couldn't get mutation type for \(candidate.mutationType)",
-                    AmplifyErrorMessages.shouldNotHappenReportBugToAWS())
+                DataStoreError.unknown(
+                    "Couldn't get mutation type for \(candidate.mutationType)",
+                    AmplifyErrorMessages.shouldNotHappenReportBugToAWS()
+                )
             return .dropCandidateWithError(dataStoreError)
         }
 
         guard let existingMutationType = GraphQLMutationType(rawValue: existingEvent.mutationType) else {
             let dataStoreError =
-                DataStoreError.unknown("Couldn't get mutation type for \(existingEvent.mutationType)",
-                    AmplifyErrorMessages.shouldNotHappenReportBugToAWS())
+                DataStoreError.unknown(
+                    "Couldn't get mutation type for \(existingEvent.mutationType)",
+                    AmplifyErrorMessages.shouldNotHappenReportBugToAWS()
+                )
             return .dropCandidateWithError(dataStoreError)
         }
 
@@ -113,7 +115,7 @@ extension AWSMutationDatabaseAdapter: MutationEventIngester {
                     model. Candidate model is below:
                     \(candidate)
                     """
-            )
+                )
             return .dropCandidateWithError(dataStoreError)
 
         case (.delete, .update):
@@ -125,120 +127,102 @@ extension AWSMutationDatabaseAdapter: MutationEventIngester {
                     model. Candidate model is below:
                     \(candidate)
                     """
-            )
+                )
             return .dropCandidateWithError(dataStoreError)
         }
 
     }
 
-    func resolve(candidate: MutationEvent,
-                 localEvents: [MutationEvent],
-                 per disposition: MutationDisposition,
-                 storageAdapter: StorageEngineAdapter,
-                 completionPromise: @escaping Future<MutationEvent, DataStoreError>.Promise) {
+    private func resolve(
+        candidate: MutationEvent,
+        localEvents: [MutationEvent],
+        per disposition: MutationDisposition,
+        storageAdapter: StorageEngineAdapter
+    ) async -> DataStoreResult<MutationEvent> {
         log.verbose("\(#function) disposition \(disposition)")
 
         switch disposition {
         case .dropCandidateWithError(let dataStoreError):
-            completionPromise(.failure(dataStoreError))
+            return .failure(dataStoreError)
         case .dropCandidateAndDeleteLocal:
-            Task {
-                do {
-                    try await withThrowingTaskGroup(of: Void.self) { group in
-                        for localEvent in localEvents {
-                            group.addTask {
-                                try await withCheckedThrowingContinuation { continuation in
-                                    storageAdapter.delete(untypedModelType: MutationEvent.self,
-                                                          modelSchema: MutationEvent.schema,
-                                                          withIdentifier: localEvent.identifier(schema: MutationEvent.schema),
-                                                          condition: nil) { result in
-                                        continuation.resume(with: result)
-                                    }
-                                }
-                            }
-                        }
-                        try await group.waitForAll()
+            for localEvent in localEvents {
+                let deleteResult = await withCheckedContinuation { continuation in
+                    storageAdapter.delete(
+                        untypedModelType: MutationEvent.self,
+                        modelSchema: MutationEvent.schema,
+                        withIdentifier: localEvent.identifier(schema: MutationEvent.schema),
+                        condition: nil
+                    ) { result in
+                        continuation.resume(returning: result)
                     }
-                    completionPromise(.success(candidate))
-                } catch {
-                    completionPromise(.failure(causedBy: error))
+                }
+                if case .failure(let dataStoreError) = deleteResult {
+                    return .failure(dataStoreError)
                 }
             }
+            return .success(candidate)
         case .saveCandidate:
-            save(mutationEvent: candidate,
-                 storageAdapter: storageAdapter,
-                 completionPromise: completionPromise)
+            return await save(mutationEvent: candidate, storageAdapter: storageAdapter)
         case .replaceLocalWithCandidate:
             guard !localEvents.isEmpty, let eventToUpdate = localEvents.first else {
                 // Should be caught upstream, but being defensive
-                save(mutationEvent: candidate,
-                     storageAdapter: storageAdapter,
-                     completionPromise: completionPromise)
-                return
+                return await save(mutationEvent: candidate, storageAdapter: storageAdapter)
             }
 
             if localEvents.count > 1 {
                 // TODO: Handle errors from delete
                 localEvents
                     .suffix(from: 1)
-                    .forEach { storageAdapter.delete(MutationEvent.self,
-                                                     modelSchema: MutationEvent.schema,
-                                                     withIdentifier: $0.identifier(schema: MutationEvent.schema),
-                                                     condition: nil) { _ in } }
+                    .forEach { storageAdapter.delete(
+                        MutationEvent.self,
+                        modelSchema: MutationEvent.schema,
+                        withIdentifier: $0.identifier(schema: MutationEvent.schema),
+                        condition: nil
+                    ) { _ in } }
             }
 
             let resolvedEvent = getResolvedEvent(for: eventToUpdate, applying: candidate)
 
-            save(mutationEvent: resolvedEvent,
-                 storageAdapter: storageAdapter,
-                 completionPromise: completionPromise)
+            return await save(mutationEvent: resolvedEvent, storageAdapter: storageAdapter)
         }
     }
 
-    private func getResolvedEvent(for originalEvent: MutationEvent,
-                                  applying candidate: MutationEvent) -> MutationEvent {
+    private func getResolvedEvent(
+        for originalEvent: MutationEvent,
+        applying candidate: MutationEvent
+    ) -> MutationEvent {
         var resolvedEvent = originalEvent
         resolvedEvent.json = candidate.json
 
-        let updatedMutationType: String
-        if candidate.mutationType == GraphQLMutationType.delete.rawValue {
-            updatedMutationType = candidate.mutationType
+        let updatedMutationType: String = if candidate.mutationType == GraphQLMutationType.delete.rawValue {
+            candidate.mutationType
         } else {
-            updatedMutationType = originalEvent.mutationType
+            originalEvent.mutationType
         }
         resolvedEvent.mutationType = updatedMutationType
-
-        resolvedEvent.version = candidate.version
 
         return resolvedEvent
     }
 
-    /// Saves the deconflicted mutationEvent, invokes `nextEventPromise` if it exists, and the save was successful,
-    /// and finally invokes the completion promise from the future of the original invocation of `submit`
-    func save(mutationEvent: MutationEvent,
-              storageAdapter: StorageEngineAdapter,
-              completionPromise: @escaping Future<MutationEvent, DataStoreError>.Promise) {
-
+    /// Saves the deconflicted mutationEvent as resolved; serving the outbox is left to `submit`
+    private func save(
+        mutationEvent: MutationEvent,
+        storageAdapter: StorageEngineAdapter
+    ) async -> DataStoreResult<MutationEvent> {
         log.verbose("\(#function) mutationEvent: \(mutationEvent)")
-        var eventToPersist = mutationEvent
-        if nextEventPromise.get() != nil {
-            eventToPersist.inProcess = true
-        }
-        storageAdapter.save(eventToPersist, condition: nil, eagerLoad: true) { result in
-            switch result {
-            case .failure(let dataStoreError):
-                self.log.verbose("\(#function): Error saving mutation event: \(dataStoreError)")
-            case .success(let savedMutationEvent):
-                self.log.verbose("\(#function): saved \(savedMutationEvent)")
-                if let nextEventPromise = self.nextEventPromise.getAndSet(nil) {
-                    self.log.verbose("\(#function): invoking nextEventPromise with \(savedMutationEvent)")
-                    nextEventPromise(.success(savedMutationEvent))
-                }
+        let result = await withCheckedContinuation { continuation in
+            storageAdapter.save(mutationEvent, condition: nil, eagerLoad: true) { result in
+                continuation.resume(returning: result)
             }
-            self.log.verbose("\(#function): invoking completionPromise with \(result)")
-            completionPromise(result)
         }
 
+        switch result {
+        case .failure(let dataStoreError):
+            log.verbose("\(#function): Error saving mutation event: \(dataStoreError)")
+        case .success(let savedMutationEvent):
+            log.verbose("\(#function): saved \(savedMutationEvent)")
+        }
+        return result
     }
 
 }

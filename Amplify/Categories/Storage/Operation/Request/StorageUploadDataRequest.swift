@@ -7,54 +7,149 @@
 
 import Foundation
 
+/// Represents an **data** upload request initiated by an implementation of the
+/// [StorageCategoryPlugin](x-source-tag://StorageCategoryPlugin) protocol.
+///
+/// - Tag: StorageUploadDataRequest
 public struct StorageUploadDataRequest: AmplifyOperationRequest {
 
+    /// The path for the object in storage
+    ///
+    /// - Tag: StorageDownloadFileRequest.path
+    public let path: (any StoragePath)?
+
     /// The unique identifier for the object in storage
-    public let key: String
+    ///
+    /// - Tag: StorageUploadDataRequest.key
+    @available(*, deprecated, message: "Use `path` instead of `key`")
+    public var key: String { legacyKey }
+    package let legacyKey: String
 
     /// The data in memory to be uploaded
+    ///
+    /// - Tag: StorageUploadDataRequest.data
     public let data: Data
 
     /// Options to adjust the behavior of this request, including plugin-options
+    ///
+    /// - Tag: StorageUploadDataRequest.options
     public let options: Options
 
+    /// - Tag: StorageUploadDataRequest.init
+    @available(*, deprecated, message: "Use init(path:data:options)")
     public init(key: String, data: Data, options: Options) {
-        self.key = key
+        self.legacyKey = key
         self.data = data
         self.options = options
+        self.path = nil
+    }
+
+    public init(path: any StoragePath, data: Data, options: Options) {
+        self.legacyKey = ""
+        self.data = data
+        self.options = options
+        self.path = path
     }
 }
 
 public extension StorageUploadDataRequest {
+
     /// Options to adjust the behavior of this request, including plugin-options
+    ///
+    /// - Tag: StorageUploadDataRequestOptions
     struct Options {
+
         /// Access level of the storage system. Defaults to `public`
-        public let accessLevel: StorageAccessLevel
+        ///
+        /// - Tag: StorageUploadDataRequestOptions.accessLevel
+        @available(*, deprecated, message: "Use `path` in Storage API instead of `Options`")
+        public var accessLevel: StorageAccessLevel { .init(legacyAccessLevel) }
+        package let legacyAccessLevel: LegacyStorageAccessLevel
 
         /// Target user to apply the action on.
-        public let targetIdentityId: String?
+        ///
+        /// - Tag: StorageUploadDataRequestOptions.targetIdentityId
+        @available(*, deprecated, message: "Use `path` in Storage API instead of `Options`")
+        public var targetIdentityId: String? { legacyTargetIdentityId }
+        package let legacyTargetIdentityId: String?
 
         /// Metadata for the object to store
+        ///
+        /// - Tag: StorageUploadDataRequestOptions.metadata
         public let metadata: [String: String]?
 
+        /// A specific Storage Bucket to upload the data. Defaults to `nil`, in which case the default one will be used.
+        ///
+        /// - Tag: StorageDownloadDataRequest.bucket
+        public let bucket: (any StorageBucket)?
+
         /// The standard MIME type describing the format of the object to store
+        ///
+        /// - Tag: StorageUploadDataRequestOptions.contentType
         public let contentType: String?
 
         /// Extra plugin specific options, only used in special circumstances when the existing options do not provide
         /// a way to utilize the underlying storage system's functionality. See plugin documentation for expected
         /// key/values
+        ///
+        /// - Tag: StorageUploadDataRequestOptions.pluginOptions
         public let pluginOptions: Any?
 
-        public init(accessLevel: StorageAccessLevel = .guest,
-                    targetIdentityId: String? = nil,
-                    metadata: [String: String]? = nil,
-                    contentType: String? = nil,
-                    pluginOptions: Any? = nil) {
-            self.accessLevel = accessLevel
-            self.targetIdentityId = targetIdentityId
+        /// Override plugin default progress stall timeout for this upload only. `nil` uses the plugin default.
+        public let progressStallTimeout: ProgressStallTimeout?
+
+        /// - Tag: StorageUploadDataRequestOptions.init
+        @available(*, deprecated, message: "Use init(metadata:contentType:options)")
+        public init(
+            accessLevel: StorageAccessLevel = .guest,
+            targetIdentityId: String? = nil,
+            metadata: [String: String]? = nil,
+            contentType: String? = nil,
+            pluginOptions: Any? = nil,
+            progressStallTimeout: ProgressStallTimeout? = nil
+        ) {
+            self.legacyAccessLevel = accessLevel.legacyValue
+            self.legacyTargetIdentityId = targetIdentityId
             self.metadata = metadata
+            self.bucket = nil
             self.contentType = contentType
             self.pluginOptions = pluginOptions
+            self.progressStallTimeout = progressStallTimeout
+        }
+
+        /// - Tag: StorageUploadDataRequestOptions.init
+        public init(
+            metadata: [String: String]? = nil,
+            contentType: String? = nil,
+            pluginOptions: Any? = nil,
+            progressStallTimeout: ProgressStallTimeout? = nil
+        ) {
+            self.legacyAccessLevel = .guest
+            self.legacyTargetIdentityId = nil
+            self.metadata = metadata
+            self.bucket = nil
+            self.contentType = contentType
+            self.pluginOptions = pluginOptions
+            self.progressStallTimeout = progressStallTimeout
+        }
+
+        /// - Tag: StorageUploadDataRequestOptions.init
+        public init(
+            metadata: [String: String]? = nil,
+            bucket: some StorageBucket,
+            contentType: String? = nil,
+            pluginOptions: Any? = nil,
+            progressStallTimeout: ProgressStallTimeout? = nil
+        ) {
+            self.legacyAccessLevel = .guest
+            self.legacyTargetIdentityId = nil
+            self.metadata = metadata
+            self.bucket = bucket
+            self.contentType = contentType
+            self.pluginOptions = pluginOptions
+            self.progressStallTimeout = progressStallTimeout
         }
     }
 }
+
+extension StorageUploadDataRequest.Options: @unchecked Sendable { }

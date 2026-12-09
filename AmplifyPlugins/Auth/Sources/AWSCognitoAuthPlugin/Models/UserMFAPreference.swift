@@ -1,0 +1,21 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Amplify
+
+/// Output for fetching MFA preference
+public struct UserMFAPreference {
+
+    /// nil if none enabled
+    public let enabled: Set<MFAType>?
+
+    /// nil if no preference
+    public let preferred: MFAType?
+
+}
+
+extension UserMFAPreference: Sendable { }

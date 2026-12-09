@@ -7,34 +7,19 @@
 
 import Amplify
 import Foundation
-extension AWSPinpointAnalyticsPlugin {
+@_spi(InternalAWSPinpoint) import InternalAWSPinpoint
+
+public extension AWSPinpointAnalyticsPlugin {
     /// Resets the state of the plugin
-    public func reset() {
+    func reset() async {
         if pinpoint != nil {
             pinpoint = nil
         }
 
-        if authService != nil {
-            authService = nil
+        if options != nil {
+            options = nil
         }
 
-        if autoFlushEventsTimer != nil {
-            autoFlushEventsTimer?.setEventHandler {}
-            autoFlushEventsTimer?.cancel()
-            autoFlushEventsTimer = nil
-        }
-
-        if globalProperties != nil {
-            globalProperties = nil
-        }
-
-        if isEnabled != nil {
-            isEnabled = nil
-        }
-        
-        if networkMonitor != nil {
-            networkMonitor.stopMonitoring()
-            networkMonitor = nil
-        }
+        reportedOperations.set([])
     }
 }

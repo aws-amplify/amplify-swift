@@ -10,7 +10,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class DataStoreCategoryConfigurationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreCategoryConfigurationTests: XCTestCase, @unchecked Sendable {
     override func setUp() async throws {
         await Amplify.reset()
     }
@@ -30,9 +32,26 @@ class DataStoreCategoryConfigurationTests: XCTestCase {
         }
 
         try Amplify.add(plugin: plugin)
-
         let amplifyConfig = AmplifyConfiguration()
         try Amplify.configure(amplifyConfig)
+
+        XCTAssertNotNil(Amplify.DataStore)
+        XCTAssertNotNil(Amplify.DataStore.plugin)
+        wait(for: [methodInvokedOnDefaultPlugin], timeout: 1.0)
+    }
+
+    func testCanConfigureWithAmplifyOutputs() throws {
+        let plugin = MockDataStoreCategoryPlugin()
+        let methodInvokedOnDefaultPlugin = expectation(description: "test method invoked on default plugin")
+        plugin.listeners.append { message in
+            if message == "configure(using:)" {
+                methodInvokedOnDefaultPlugin.fulfill()
+            }
+        }
+
+        try Amplify.add(plugin: plugin)
+        let amplifyOutputs = AmplifyOutputsData()
+        try Amplify.configure(amplifyOutputs)
 
         XCTAssertNotNil(Amplify.DataStore)
         XCTAssertNotNil(Amplify.DataStore.plugin)
@@ -73,7 +92,7 @@ class DataStoreCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         await Amplify.reset()
-        await waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [resetWasInvoked], timeout: 1.0)
     }
 
     func testResetRemovesAddedPlugin() async throws {
@@ -88,8 +107,10 @@ class DataStoreCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         await Amplify.reset()
-        XCTAssertThrowsError(try Amplify.DataStore.getPlugin(for: "MockDataStoreCategoryPlugin"),
-                             "Getting a plugin after reset() should throw") { error in
+        XCTAssertThrowsError(
+            try Amplify.DataStore.getPlugin(for: "MockDataStoreCategoryPlugin"),
+            "Getting a plugin after reset() should throw"
+        ) { error in
                                 guard case DataStoreError.configuration = error else {
                                     XCTFail("Expected PluginError.noSuchPlugin")
                                     return
@@ -134,15 +155,16 @@ class DataStoreCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
 
-        let saveSuccess = asyncExpectation(description: "save successful")
+        let saveSuccess = expectation(description: "save successful")
         Task {
             _ = try await Amplify.DataStore.save(TestModel.make())
-            await saveSuccess.fulfill()
+            saveSuccess.fulfill()
         }
-        await waitForExpectations([saveSuccess], timeout: 1.0)
-        
 
-        await waitForExpectations(timeout: 1.0)
+        await fulfillment(
+            of: [saveSuccess, methodInvokedOnDefaultPlugin],
+            timeout: 1.0
+        )
     }
 
     // TODO: this test is disabled for now since `catchBadInstruction` only takes in closure
@@ -203,19 +225,25 @@ class DataStoreCategoryConfigurationTests: XCTestCase {
         let amplifyConfig = AmplifyConfiguration(dataStore: dataStoreConfig)
 
         try Amplify.configure(amplifyConfig)
-        
-        let saveSuccess = asyncExpectation(description: "save success")
+
+        let saveSuccess = expectation(description: "save success")
         Task {
             _ = try await Amplify.DataStore.getPlugin(for: "MockSecondDataStoreCategoryPlugin")
                 .save(TestModel.make(), where: nil)
-            await saveSuccess.fulfill()
+            saveSuccess.fulfill()
         }
-        await waitForExpectations([saveSuccess], timeout: 1.0)
-        
-        await waitForExpectations(timeout: 1.0)
+
+        await fulfillment(
+            of: [
+                saveSuccess,
+                methodShouldBeInvokedOnSecondPlugin,
+                methodShouldNotBeInvokedOnDefaultPlugin
+            ],
+            timeout: 1.0
+        )
     }
 
-    func testCanConfigurePluginDirectly() throws {
+    func testCanConfigurePluginDirectly() async throws {
         let plugin = MockDataStoreCategoryPlugin()
         let configureShouldBeInvokedFromCategory =
             expectation(description: "Configure should be invoked by Amplify.configure()")
@@ -243,7 +271,7 @@ class DataStoreCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         try Amplify.DataStore.getPlugin(for: "MockDataStoreCategoryPlugin").configure(using: true)
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [configureShouldBeInvokedDirectly, configureShouldBeInvokedFromCategory], timeout: 1)
     }
 
     // TODO: this test is disabled for now since `catchBadInstruction` only takes in closure
@@ -270,8 +298,10 @@ class DataStoreCategoryConfigurationTests: XCTestCase {
         )
 
         try Amplify.DataStore.configure(using: categoryConfig)
-        XCTAssertThrowsError(try Amplify.DataStore.configure(using: categoryConfig),
-                             "configure() an already configured plugin should throw") { error in
+        XCTAssertThrowsError(
+            try Amplify.DataStore.configure(using: categoryConfig),
+            "configure() an already configured plugin should throw"
+        ) { error in
                                 guard case ConfigurationError.amplifyAlreadyConfigured = error else {
                                     XCTFail("Expected ConfigurationError.amplifyAlreadyConfigured")
                                     return
@@ -302,7 +332,7 @@ class DataStoreCategoryConfigurationTests: XCTestCase {
     /// - Then:
     ///    - I should see a log warning
     ///
-    func testWarnsOnMissingPlugin() throws {
+    func testWarnsOnMissingPlugin() async throws {
         let warningReceived = expectation(description: "Warning message received")
 
         let loggingPlugin = MockLoggingCategoryPlugin()
@@ -324,7 +354,7 @@ class DataStoreCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
 
-        waitForExpectations(timeout: 0.1)
+        await fulfillment(of: [warningReceived], timeout: 0.1)
     }
 
     /// Test if adding a plugin after configuration throws an error
@@ -347,8 +377,10 @@ class DataStoreCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
 
-        XCTAssertThrowsError(try Amplify.add(plugin: plugin),
-                             "configure() an already configured plugin should throw") { error in
+        XCTAssertThrowsError(
+            try Amplify.add(plugin: plugin),
+            "configure() an already configured plugin should throw"
+        ) { error in
                                 guard case ConfigurationError.amplifyAlreadyConfigured = error else {
                                     XCTFail("Expected ConfigurationError.amplifyAlreadyConfigured")
                                     return

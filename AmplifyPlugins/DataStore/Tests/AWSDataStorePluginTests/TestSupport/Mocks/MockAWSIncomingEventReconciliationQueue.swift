@@ -12,25 +12,33 @@ import Combine
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
 
-class MockAWSIncomingEventReconciliationQueue: IncomingEventReconciliationQueue {
-    static let factory: IncomingEventReconciliationQueueFactory = { modelSchemas, api, storageAdapter, syncExpressions, auth, _, _  in
-        MockAWSIncomingEventReconciliationQueue(modelSchemas: modelSchemas,
-                                                api: api,
-                                                storageAdapter: storageAdapter,
-                                                syncExpressions: syncExpressions,
-                                                auth: auth)
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
+
+// by a single test at a time.
+
+class MockAWSIncomingEventReconciliationQueue: IncomingEventReconciliationQueue, @unchecked Sendable {
+    static let factory: IncomingEventReconciliationQueueFactory = { modelSchemas, api, storageAdapter, syncExpressions, auth, _, _, _ in
+        MockAWSIncomingEventReconciliationQueue(
+            modelSchemas: modelSchemas,
+            api: api,
+            storageAdapter: storageAdapter,
+            syncExpressions: syncExpressions,
+            auth: auth
+        )
     }
     let incomingEventSubject: PassthroughSubject<IncomingEventReconciliationQueueEvent, DataStoreError>
     var publisher: AnyPublisher<IncomingEventReconciliationQueueEvent, DataStoreError> {
         return incomingEventSubject.eraseToAnyPublisher()
     }
 
-    static var lastInstance = AtomicValue<MockAWSIncomingEventReconciliationQueue?>(initialValue: nil)
-    init(modelSchemas: [ModelSchema],
-         api: APICategoryGraphQLBehavior?,
-         storageAdapter: StorageEngineAdapter?,
-         syncExpressions: [DataStoreSyncExpression],
-         auth: AuthCategoryBehavior?) {
+    static let lastInstance = AtomicValue<MockAWSIncomingEventReconciliationQueue?>(initialValue: nil)
+    init(
+        modelSchemas: [ModelSchema],
+        api: APICategoryGraphQLBehavior?,
+        storageAdapter: StorageEngineAdapter?,
+        syncExpressions: [DataStoreSyncExpression],
+        auth: AuthCategoryBehavior?
+    ) {
         self.incomingEventSubject = PassthroughSubject<IncomingEventReconciliationQueueEvent, DataStoreError>()
         updateLastInstance(instance: self)
     }

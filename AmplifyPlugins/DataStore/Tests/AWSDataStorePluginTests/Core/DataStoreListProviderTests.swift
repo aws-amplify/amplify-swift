@@ -10,7 +10,9 @@ import XCTest
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
 
-class DataStoreListProviderTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreListProviderTests: XCTestCase, @unchecked Sendable {
 
     var mockDataStorePlugin: MockDataStoreCategoryPlugin!
 
@@ -48,8 +50,10 @@ class DataStoreListProviderTests: XCTestCase {
     }
 
     func testInitWithAssociationDataShouldBeInNotLoadedState() {
-        let provider = DataStoreListProvider<Post4>(metadata: .init(dataStoreAssociatedIdentifiers: ["id"],
-                                                                    dataStoreAssociatedFields: ["field"]))
+        let provider = DataStoreListProvider<Post4>(metadata: .init(
+            dataStoreAssociatedIdentifiers: ["id"],
+            dataStoreAssociatedFields: ["field"]
+        ))
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return
@@ -59,12 +63,16 @@ class DataStoreListProviderTests: XCTestCase {
     func testNotLoadedStateLoadSuccess() async throws {
         mockDataStorePlugin.responders[.queryModelsListener] =
             QueryModelsResponder<Comment4> { _, _, _, _ in
-                return .success([Comment4(content: "content"),
-                                 Comment4(content: "content")])
+                return .success([
+                    Comment4(content: "content"),
+                    Comment4(content: "content")
+                ])
             }
 
-        let provider = DataStoreListProvider<Comment4>(metadata: .init(dataStoreAssociatedIdentifiers: ["postId"],
-                                                                    dataStoreAssociatedFields: ["post"]))
+        let provider = DataStoreListProvider<Comment4>(metadata: .init(
+            dataStoreAssociatedIdentifiers: ["postId"],
+            dataStoreAssociatedFields: ["post"]
+        ))
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return
@@ -85,7 +93,7 @@ class DataStoreListProviderTests: XCTestCase {
             XCTFail("Should be loaded")
             return
         }
-        
+
         let results = try await listProvider.load()
         XCTAssertEqual(results.count, 2)
     }
@@ -95,9 +103,11 @@ class DataStoreListProviderTests: XCTestCase {
             QueryModelsResponder<Comment4> { _, _, _, _ in
                 return .failure(DataStoreError.internalOperation("", "", nil))
             }
-        
-        let provider = DataStoreListProvider<Comment4>(metadata: .init(dataStoreAssociatedIdentifiers: ["postId"],
-                                                                    dataStoreAssociatedFields: ["post"]))
+
+        let provider = DataStoreListProvider<Comment4>(metadata: .init(
+            dataStoreAssociatedIdentifiers: ["postId"],
+            dataStoreAssociatedFields: ["post"]
+        ))
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return

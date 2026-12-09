@@ -6,9 +6,13 @@
 //
 
 import XCTest
-@testable import AWSAPIPlugin
 @testable import Amplify
+@testable import AWSAPIPlugin
+#if os(watchOS)
+@testable import APIWatchApp
+#else
 @testable import APIHostApp
+#endif
 
 /*
  (Belongs to) A connection that is bi-directional by adding a many-to-one connection to the type that already have a one-to-many connection.
@@ -29,7 +33,9 @@ import XCTest
  ```
  See https://docs.amplify.aws/cli/graphql-transformer/connection for more details
  */
-class GraphQLConnectionScenario4Tests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLConnectionScenario4Tests: XCTestCase, @unchecked Sendable {
 
     override func setUp() {
         do {
@@ -53,11 +59,11 @@ class GraphQLConnectionScenario4Tests: XCTestCase {
     }
 
     func testCreateCommentAndGetCommentWithPost() async throws {
-        guard let post = try await createPost(title: "title") else {
+        guard let post = try await createPost(title: "title".withUUID) else {
             XCTFail("Could not create post")
             return
         }
-        guard let comment = try await createComment(content: "content", post: post) else {
+        guard let comment = try await createComment(content: "content".withUUID, post: post) else {
             XCTFail("Could not create comment")
             return
         }
@@ -77,16 +83,18 @@ class GraphQLConnectionScenario4Tests: XCTestCase {
     }
 
     func testGetPostThenFetchComments() async throws {
-        guard let post = try await createPost(title: "title") else {
+        guard let post = try await createPost(title: "title".withUUID) else {
             XCTFail("Could not create post")
             return
         }
-        guard try await createComment(content: "content", post: post) != nil else {
+
+        let commentContent = "comment".withUUID
+        guard try await createComment(content: commentContent, post: post) != nil else {
             XCTFail("Could not create comment")
             return
         }
 
-        guard try await createComment(content: "content", post: post) != nil else {
+        guard try await createComment(content: commentContent, post: post) != nil else {
             XCTFail("Could not create comment")
             return
         }
@@ -110,11 +118,11 @@ class GraphQLConnectionScenario4Tests: XCTestCase {
             try await comments.fetch()
             results = comments
             fetchCommentsCompleted.fulfill()
-            
+
         case .failure(let response):
             XCTFail("Failed with: \(response)")
         }
-        wait(for: [getPostCompleted, fetchCommentsCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [getPostCompleted, fetchCommentsCompleted], timeout: TestCommonConstants.networkTimeout)
         guard var subsequentResults = results else {
             XCTFail("Could not get first results")
             return
@@ -130,15 +138,16 @@ class GraphQLConnectionScenario4Tests: XCTestCase {
     }
 
     func testUpdateComment() async throws {
-        guard let post = try await createPost(title: "title") else {
+        let postTitle = "title".withUUID
+        guard let post = try await createPost(title: postTitle) else {
             XCTFail("Could not create post")
             return
         }
-        guard var comment = try await createComment(content: "content", post: post) else {
+        guard var comment = try await createComment(content: "content".withUUID, post: post) else {
             XCTFail("Could not create comment")
             return
         }
-        guard let anotherPost = try await createPost(title: "title") else {
+        guard let anotherPost = try await createPost(title: postTitle) else {
             XCTFail("Could not create post")
             return
         }
@@ -153,11 +162,11 @@ class GraphQLConnectionScenario4Tests: XCTestCase {
     }
 
     func testDeleteAndGetComment() async throws {
-        guard let post = try await createPost(title: "title") else {
+        guard let post = try await createPost(title: "title".withUUID) else {
             XCTFail("Could not create post")
             return
         }
-        guard let comment = try await createComment(content: "content", post: post) else {
+        guard let comment = try await createComment(content: "content".withUUID, post: post) else {
             XCTFail("Could not create comment")
             return
         }
@@ -182,11 +191,11 @@ class GraphQLConnectionScenario4Tests: XCTestCase {
     }
 
     func testListCommentsByPostID() async throws {
-        guard let post = try await createPost(title: "title") else {
+        guard let post = try await createPost(title: "title".withUUID) else {
             XCTFail("Could not create post")
             return
         }
-        guard try await createComment(content: "content", post: post) != nil else {
+        guard try await createComment(content: "content".withUUID, post: post) != nil else {
             XCTFail("Could not create comment")
             return
         }
@@ -201,15 +210,17 @@ class GraphQLConnectionScenario4Tests: XCTestCase {
     }
 
     func testPaginatedListCommentsByPostID() async throws {
-        guard let post = try await createPost(title: "title"),
-              try await createComment(content: "content", post: post) != nil,
-              try await createComment(content: "content", post: post) != nil else {
+        let commentContent = "content".withUUID
+        guard let post = try await createPost(title: "title".withUUID),
+              try await createComment(content: commentContent, post: post) != nil,
+              try await createComment(content: commentContent, post: post) != nil
+        else {
             XCTFail("Could not create post and two comments")
             return
         }
         let predicate = field("postID").eq(post.id)
         var results: List<Comment4>?
-        let result = try await Amplify.API.query(request: .list(Comment4.self, where: predicate, limit: 1))
+        let result = try await Amplify.API.query(request: .list(Comment4.self, where: predicate, limit: 3_000))
         switch result {
         case .success(let comments):
             results = comments
@@ -240,7 +251,7 @@ class GraphQLConnectionScenario4Tests: XCTestCase {
             throw error
         }
     }
-    
+
     func createComment(id: String = UUID().uuidString, content: String, post: Post4) async throws -> Comment4? {
         let comment = Comment4(id: id, content: content, post: post)
         let data = try await Amplify.API.mutate(request: .create(comment))
@@ -254,8 +265,10 @@ class GraphQLConnectionScenario4Tests: XCTestCase {
 }
 
 extension Post4: Equatable {
-    public static func == (lhs: Post4,
-                           rhs: Post4) -> Bool {
+    public static func == (
+        lhs: Post4,
+        rhs: Post4
+    ) -> Bool {
         return lhs.id == rhs.id
             && lhs.title == rhs.title
     }

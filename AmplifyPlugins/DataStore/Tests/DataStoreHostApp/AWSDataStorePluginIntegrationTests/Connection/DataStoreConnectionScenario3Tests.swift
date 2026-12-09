@@ -9,7 +9,9 @@ import XCTest
 
 @testable import Amplify
 @testable import AWSDataStorePlugin
+#if !os(watchOS)
 @testable import DataStoreHostApp
+#endif
 
 /*
 (HasMany) A Post that can have many comments (Explicit)
@@ -30,7 +32,9 @@ type Comment3 @model
 See https://docs.amplify.aws/cli/graphql-transformer/connection for more details
 */
 
-class DataStoreConnectionScenario3Tests: SyncEngineIntegrationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreConnectionScenario3Tests: SyncEngineIntegrationTestBase, @unchecked Sendable {
 
     struct TestModelRegistration: AmplifyModelRegistration {
         func registerModels(registry: ModelRegistry.Type) {
@@ -43,13 +47,15 @@ class DataStoreConnectionScenario3Tests: SyncEngineIntegrationTestBase {
 
     func testSavePostAndCommentSyncToCloud() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
         let post = Post3(title: "title")
         let comment = Comment3(postID: post.id, content: "content")
-        let syncedPostReceived = asyncExpectation(description: "received post from sync event")
-        let syncCommentReceived = asyncExpectation(description: "received comment from sync event")
-        let hubListener = Amplify.Hub.listen(to: .dataStore,
-                                             eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
+        let syncedPostReceived = expectation(description: "received post from sync event")
+        let syncCommentReceived = expectation(description: "received comment from sync event")
+        let hubListener = Amplify.Hub.listen(
+            to: .dataStore,
+            eventName: HubPayload.EventName.DataStore.syncReceived
+        ) { payload in
             guard let mutationEvent = payload.data as? MutationEvent else {
                 XCTFail("Could not cast payload to mutation event")
                 return
@@ -57,10 +63,10 @@ class DataStoreConnectionScenario3Tests: SyncEngineIntegrationTestBase {
 
             if let syncedPost = try? mutationEvent.decodeModel() as? Post3,
                syncedPost == post {
-                Task { await syncedPostReceived.fulfill() }
+                syncedPostReceived.fulfill()
             } else if let syncComment = try? mutationEvent.decodeModel() as? Comment3,
                       syncComment == comment {
-                Task { await syncCommentReceived.fulfill() }
+                syncCommentReceived.fulfill()
             }
         }
         guard try await HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
@@ -68,17 +74,17 @@ class DataStoreConnectionScenario3Tests: SyncEngineIntegrationTestBase {
             return
         }
         _ = try await Amplify.DataStore.save(post)
-        await waitForExpectations([syncedPostReceived], timeout: networkTimeout)
+        await fulfillment(of: [syncedPostReceived], timeout: networkTimeout)
         _ = try await Amplify.DataStore.save(comment)
-        await waitForExpectations([syncCommentReceived], timeout: networkTimeout)
-        
+        await fulfillment(of: [syncCommentReceived], timeout: networkTimeout)
+
         let queriedComment = try await Amplify.DataStore.query(Comment3.self, byId: comment.id)
         XCTAssertEqual(queriedComment, comment)
     }
 
     func testSaveCommentAndGetPostWithComments() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
 
         let post = try await savePost(title: "title")
         _ = try await saveComment(postID: post.id, content: "content")
@@ -99,7 +105,7 @@ class DataStoreConnectionScenario3Tests: SyncEngineIntegrationTestBase {
 
     func testUpdateComment() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
 
         let post = try await savePost(title: "title")
         var comment = try await saveComment(postID: post.id, content: "content")
@@ -112,7 +118,7 @@ class DataStoreConnectionScenario3Tests: SyncEngineIntegrationTestBase {
 
     func testDeleteAndGetComment() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
         let post = try await savePost(title: "title")
         let comment = try await saveComment(postID: post.id, content: "content")
         try await Amplify.DataStore.delete(comment)
@@ -125,7 +131,7 @@ class DataStoreConnectionScenario3Tests: SyncEngineIntegrationTestBase {
 
     func testListCommentsByPostID() async throws {
         await setUp(withModels: TestModelRegistration())
-        try await startAmplifyAndWaitForSync()
+        try await startAmplifyAndWaitForReady()
         let post = try await savePost(title: "title")
         _ = try await saveComment(postID: post.id, content: "content")
         let predicate = Comment3.keys.postID.eq(post.id)

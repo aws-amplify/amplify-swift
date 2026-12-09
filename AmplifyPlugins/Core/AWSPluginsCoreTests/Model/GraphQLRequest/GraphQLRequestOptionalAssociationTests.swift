@@ -11,7 +11,9 @@ import XCTest
 @testable import AmplifyTestCommon
 @testable import AWSPluginsCore
 
-class GraphQLRequestOptionalAssociationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLRequestOptionalAssociationTests: XCTestCase, @unchecked Sendable {
     override func setUp() {
         ModelRegistry.register(modelType: User.self)
         ModelRegistry.register(modelType: UserFollowing.self)
@@ -48,7 +50,7 @@ class GraphQLRequestOptionalAssociationTests: XCTestCase {
         XCTAssertEqual(input["name"] as? String, user.name)
     }
 
-    
+
     func testCreateUserFollowingGraphQLRequest() {
         let user1 = User(name: "user1")
         let user2 = User(name: "user2")

@@ -5,9 +5,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import AWSPluginsCore
 import Combine
+import Foundation
 
 @testable import Amplify
 @testable import AmplifyTestCommon
@@ -15,7 +15,13 @@ import Combine
 
 typealias OnSubmitCallBack = (MutationEvent, @escaping (Result<MutationEvent, DataStoreError>) -> Void) -> Void
 
-class MockRemoteSyncEngine: RemoteSyncEngineBehavior {
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
+
+// by a single test at a time.
+
+class MockRemoteSyncEngine: RemoteSyncEngineBehavior, @unchecked Sendable {
+    var syncing = false
+
     func submit(_ mutationEvent: MutationEvent, completion: @escaping (Result<MutationEvent, DataStoreError>) -> Void) {
         if let callback = callbackOnSubmit {
             callback(mutationEvent, completion)
@@ -35,12 +41,17 @@ class MockRemoteSyncEngine: RemoteSyncEngineBehavior {
     init() {
         self.remoteSyncTopicPublisher = PassthroughSubject<RemoteSyncEngineEvent, DataStoreError>()
     }
-    func start(api: APICategoryGraphQLBehaviorExtended, auth: AuthCategoryBehavior?) {
-
+    func start(api: APICategoryGraphQLBehavior, auth: AuthCategoryBehavior?) {
+        syncing = true
     }
 
     func stop(completion: @escaping DataStoreCallback<Void>) {
+        syncing = false
+        completion(.successfulVoid)
+    }
 
+    func isSyncing() -> Bool {
+        return syncing
     }
 
     func setCallbackOnSubmit(callbackOnSubmit: @escaping OnSubmitCallBack) {

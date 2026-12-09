@@ -5,8 +5,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Foundation
+import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSAPIPlugin
@@ -14,7 +14,9 @@ import Foundation
 
 import AWSPluginsCore
 
-class AWSAPICategoryPluginTestBase: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSAPICategoryPluginTestBase: XCTestCase, @unchecked Sendable {
 
     var apiPlugin: AWSAPIPlugin!
     var authService: MockAWSAuthService!
@@ -38,24 +40,28 @@ class AWSAPICategoryPluginTestBase: XCTestCase {
         self.authService = authService
 
         do {
-            let endpointConfig = [apiName: try AWSAPICategoryPluginConfiguration.EndpointConfig(
+            let endpointConfig = try [apiName: AWSAPICategoryPluginConfiguration.EndpointConfig(
                 name: apiName,
                 baseURL: baseURL,
                 region: region,
                 authorizationType: AWSAuthorizationType.none,
                 endpointType: .graphQL,
-                apiAuthProviderFactory: apiAuthProvider)]
+                apiAuthProviderFactory: apiAuthProvider
+            )]
             let interceptors = [apiName: AWSAPIEndpointInterceptors(
-                                    endpointName: apiName,
-                                    apiAuthProviderFactory: apiAuthProvider)]
-            let pluginConfig = AWSAPICategoryPluginConfiguration(endpoints: endpointConfig,
-                                                                 interceptors: interceptors)
+                endpointName: apiName,
+                apiAuthProviderFactory: apiAuthProvider
+            )]
+            let pluginConfig = AWSAPICategoryPluginConfiguration(
+                endpoints: endpointConfig,
+                interceptors: interceptors
+            )
             self.pluginConfig = pluginConfig
 
             let dependencies = AWSAPIPlugin.ConfigurationDependencies(
                 pluginConfig: pluginConfig,
                 authService: authService,
-                subscriptionConnectionFactory: AWSSubscriptionConnectionFactory(),
+                appSyncRealTimeClientFactory: AppSyncRealTimeClientFactory(),
                 logLevel: .error
             )
             apiPlugin.configure(using: dependencies)

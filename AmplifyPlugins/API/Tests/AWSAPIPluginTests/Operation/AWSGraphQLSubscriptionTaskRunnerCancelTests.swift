@@ -8,14 +8,15 @@
 import XCTest
 
 @testable import Amplify
-@testable import AWSAPIPlugin
 @testable import AmplifyTestCommon
-@testable import AppSyncRealTimeClient
+@testable import AWSAPIPlugin
 @testable import AWSPluginsCore
 @testable import AWSPluginsTestCommon
 
 // swiftlint:disable:next type_name
-class AWSGraphQLSubscriptionTaskRunnerCancelTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSGraphQLSubscriptionTaskRunnerCancelTests: XCTestCase, @unchecked Sendable {
     var apiPlugin: AWSAPIPlugin!
     var authService: MockAWSAuthService!
     var pluginConfig: AWSAPICategoryPluginConfiguration!
@@ -30,27 +31,28 @@ class AWSGraphQLSubscriptionTaskRunnerCancelTests: XCTestCase {
     let testBody = Data()
     let testPath = "testPath"
 
-    func setUp(subscriptionConnectionFactory: SubscriptionConnectionFactory) async {
+    func setUp(appSyncRealTimeClientFactory: AppSyncRealTimeClientFactoryProtocol) async {
         apiPlugin = AWSAPIPlugin()
 
         let authService = MockAWSAuthService()
         self.authService = authService
 
         do {
-            let endpointConfig = [apiName: try AWSAPICategoryPluginConfiguration.EndpointConfig(
+            let endpointConfig = try [apiName: AWSAPICategoryPluginConfiguration.EndpointConfig(
                 name: apiName,
                 baseURL: baseURL,
                 region: region,
                 authorizationType: AWSAuthorizationType.none,
                 endpointType: .graphQL,
-                apiAuthProviderFactory: APIAuthProviderFactory())]
+                apiAuthProviderFactory: APIAuthProviderFactory()
+            )]
             let pluginConfig = AWSAPICategoryPluginConfiguration(endpoints: endpointConfig)
             self.pluginConfig = pluginConfig
 
             let dependencies = AWSAPIPlugin.ConfigurationDependencies(
                 pluginConfig: pluginConfig,
                 authService: authService,
-                subscriptionConnectionFactory: subscriptionConnectionFactory,
+                appSyncRealTimeClientFactory: appSyncRealTimeClientFactory,
                 logLevel: .error
             )
             apiPlugin.configure(using: dependencies)
@@ -66,28 +68,27 @@ class AWSGraphQLSubscriptionTaskRunnerCancelTests: XCTestCase {
             XCTFail("Error setting up Amplify: \(error)")
         }
     }
-    
-    func testCancelSendsCompletion() async {
+
+    func testCancelSendsCompletion() async throws {
+        let mockAppSyncRealTimeClient = MockAppSyncRealTimeClient()
         let mockSubscriptionConnectionFactory = MockSubscriptionConnectionFactory(onGetOrCreateConnection: { _, _, _, _, _ in
-            return MockSubscriptionConnection(onSubscribe: { (_, _, eventHandler) -> SubscriptionItem in
-                let item = SubscriptionItem(requestString: "", variables: nil, eventHandler: { _, _ in
-                })
-                eventHandler(.connection(.connecting), item)
-                return item
-            }, onUnsubscribe: {_ in
-            })
+            return mockAppSyncRealTimeClient
         })
-        await setUp(subscriptionConnectionFactory: mockSubscriptionConnectionFactory)
 
-        let request = GraphQLRequest(apiName: apiName,
-                                     document: testDocument,
-                                     variables: nil,
-                                     responseType: JSONValue.self)
+        await setUp(appSyncRealTimeClientFactory: mockSubscriptionConnectionFactory)
 
-        let receivedValueConnecting = asyncExpectation(description: "Received value for connecting")
-        let receivedValueDisconnected = asyncExpectation(description: "Received value for disconnected")
-        let receivedCompletion = asyncExpectation(description: "Received completion")
-        let receivedFailure = asyncExpectation(description: "Received failure", isInverted: true)
+        let request = GraphQLRequest(
+            apiName: apiName,
+            document: testDocument,
+            variables: nil,
+            responseType: JSONValue.self
+        )
+
+        let receivedValueConnecting = expectation(description: "Received value for connecting")
+        let receivedValueDisconnected = expectation(description: "Received value for disconnected")
+        let receivedCompletion = expectation(description: "Received completion")
+        let receivedFailure = expectation(description: "Received failure")
+        receivedFailure.isInverted = true
         let subscriptionEvents = apiPlugin.subscribe(request: request)
         Task {
             do {
@@ -96,9 +97,9 @@ class AWSGraphQLSubscriptionTaskRunnerCancelTests: XCTestCase {
                     case .connection(let state):
                         switch state {
                         case .connecting:
-                            await receivedValueConnecting.fulfill()
+                            receivedValueConnecting.fulfill()
                         case .disconnected:
-                            await receivedValueDisconnected.fulfill()
+                            receivedValueDisconnected.fulfill()
                         default:
                             XCTFail("Unexpected value on value listener: \(state)")
                         }
@@ -106,84 +107,95 @@ class AWSGraphQLSubscriptionTaskRunnerCancelTests: XCTestCase {
                         XCTFail("Unexpected value on on value listener: \(subscriptionEvent)")
                     }
                 }
-                await receivedCompletion.fulfill()
+                receivedCompletion.fulfill()
             } catch {
-                await receivedFailure.fulfill()
+                receivedFailure.fulfill()
             }
         }
-        await waitForExpectations([receivedValueConnecting])
+        // Drive `.subscribing` once the consumer is iterating, so `.connecting` is delivered.
+        try await mockAppSyncRealTimeClient.waitForSubscirbing()
+        await fulfillment(of: [receivedValueConnecting], timeout: 1)
         subscriptionEvents.cancel()
-        await waitForExpectations([receivedValueDisconnected, receivedCompletion, receivedFailure])
+        try await mockAppSyncRealTimeClient.waitForUnsubscirbed()
+        await fulfillment(of: [receivedValueDisconnected, receivedCompletion, receivedFailure], timeout: 1)
     }
-    
+
     func testFailureOnConnection() async {
-        let mockSubscriptionConnectionFactory = MockSubscriptionConnectionFactory(onGetOrCreateConnection: { _, _, _, _, _ in
+        let mockAppSyncRealTimeClientFactory = MockSubscriptionConnectionFactory(onGetOrCreateConnection: { _, _, _, _, _ in
             throw APIError.invalidConfiguration("something went wrong", "", nil)
         })
 
-        await setUp(subscriptionConnectionFactory: mockSubscriptionConnectionFactory)
+        await setUp(appSyncRealTimeClientFactory: mockAppSyncRealTimeClientFactory)
 
-        let request = GraphQLRequest(apiName: apiName,
-                                     document: testDocument,
-                                     variables: nil,
-                                     responseType: JSONValue.self)
+        let request = GraphQLRequest(
+            apiName: apiName,
+            document: testDocument,
+            variables: nil,
+            responseType: JSONValue.self
+        )
 
-        let receivedCompletion = asyncExpectation(description: "Received completion", isInverted: true)
-        let receivedFailure = asyncExpectation(description: "Received failure")
-        let receivedValue = asyncExpectation(description: "Received value for connecting", isInverted: true)
+        let receivedCompletion = expectation(description: "Received completion")
+        receivedCompletion.isInverted = true
+        let receivedFailure = expectation(description: "Received failure")
+        let receivedValue = expectation(description: "Received value for connecting")
+        receivedValue.isInverted = true
 
         let subscriptionEvents = apiPlugin.subscribe(request: request)
         Task {
             do {
                 for try await _ in subscriptionEvents {
-                    await receivedValue.fulfill()
+                    receivedValue.fulfill()
                 }
-                await receivedCompletion.fulfill()
+                receivedCompletion.fulfill()
             } catch {
-                await receivedFailure.fulfill()
+                receivedFailure.fulfill()
             }
         }
-        
-        await waitForExpectations([receivedValue, receivedFailure, receivedCompletion], timeout: 0.3)
+
+        await fulfillment(of: [receivedValue, receivedFailure, receivedCompletion], timeout: 0.3)
     }
 
-    func testCallingCancelWhileCreatingConnectionShouldCallCompletionListener() async {
-        let connectionCreation = asyncExpectation(description: "connection factory called")
+    func testCallingCancelWhileCreatingConnectionShouldCallCompletionListener() async throws {
+        let connectionCreation = expectation(description: "connection factory called")
+        let mockAppSyncRealTimeClient = MockAppSyncRealTimeClient()
         let mockSubscriptionConnectionFactory = MockSubscriptionConnectionFactory(onGetOrCreateConnection: { _, _, _, _, _ in
-            Task { await connectionCreation.fulfill() }
-            return MockSubscriptionConnection(onSubscribe: { (_, _, eventHandler) -> SubscriptionItem in
-                let item = SubscriptionItem(requestString: "", variables: nil, eventHandler: { _, _ in
-                })
-                eventHandler(.connection(.connecting), item)
-                return item
-            }, onUnsubscribe: {_ in
-            })
+            connectionCreation.fulfill()
+            return mockAppSyncRealTimeClient
         })
 
-        await setUp(subscriptionConnectionFactory: mockSubscriptionConnectionFactory)
+        await setUp(appSyncRealTimeClientFactory: mockSubscriptionConnectionFactory)
 
-        let request = GraphQLRequest(apiName: apiName,
-                                     document: testDocument,
-                                     variables: nil,
-                                     responseType: JSONValue.self)
-        
-        let receivedValue = asyncExpectation(description: "Received value for connecting", expectedFulfillmentCount: 1)
-        let receivedFailure = asyncExpectation(description: "Received failure", isInverted: true)
-        let receivedCompletion = asyncExpectation(description: "Received completion")
-        
+        let request = GraphQLRequest(
+            apiName: apiName,
+            document: testDocument,
+            variables: nil,
+            responseType: JSONValue.self
+        )
+
+        let receivedValue = expectation(description: "Received value for connecting")
+        receivedValue.expectedFulfillmentCount = 1
+        receivedValue.assertForOverFulfill = false
+
+        let receivedFailure = expectation(description: "Received failure")
+        receivedFailure.isInverted = true
+
+        let receivedCompletion = expectation(description: "Received completion")
+
         let subscriptionEvents = apiPlugin.subscribe(request: request)
         Task {
             do {
                 for try await _ in subscriptionEvents {
-                    await receivedValue.fulfill()
+                    receivedValue.fulfill()
                 }
-                await receivedCompletion.fulfill()
+                receivedCompletion.fulfill()
             } catch {
-                await receivedFailure.fulfill()
+                receivedFailure.fulfill()
             }
         }
-        await waitForExpectations([receivedValue, connectionCreation], timeout: 5)
+        // Drive `.subscribing` once the consumer is iterating, so `.connecting` is delivered.
+        try await mockAppSyncRealTimeClient.waitForSubscirbing()
+        await fulfillment(of: [receivedValue, connectionCreation], timeout: 5)
         subscriptionEvents.cancel()
-        await waitForExpectations([receivedFailure, receivedCompletion], timeout: 5)
+        await fulfillment(of: [receivedFailure, receivedCompletion], timeout: 5)
     }
 }

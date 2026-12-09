@@ -5,29 +5,45 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
-
-import AWSS3
 import Amplify
 import AWSPluginsCore
+import AWSS3
+import ClientRuntime
+import Foundation
+@_spi(PluginHTTPClientEngine) import InternalAmplifyCredentials
 
 /// - Tag: AWSS3StorageService
-class AWSS3StorageService: AWSS3StorageServiceBehaviour, StorageServiceProxy {
+/// - Note: `@unchecked Sendable`: the service is held by the plugin and drives transfer
+///   work from detached tasks; its mutable state is established during configuration.
+class AWSS3StorageService: AWSS3StorageServiceBehavior, StorageServiceProxy, @unchecked Sendable {
 
     // resettable values
-    private var authService: AWSAuthServiceBehavior?
+    private var authService: AWSAuthCredentialsProviderBehavior?
     var logger: Logger!
     var preSignedURLBuilder: AWSS3PreSignedURLBuilderBehavior!
     var awsS3: AWSS3Behavior!
     var region: String!
     var bucket: String!
+    weak var urlRequestDelegate: URLRequestDelegate?
 
     /// - Tag: AWSS3StorageService.s3Client
     @available(*, deprecated, renamed: "client")
-    var s3Client: S3Client!
+    var s3Client: S3Client! {
+        get { escapeHatchClient }
+        set { escapeHatchClient = newValue }
+    }
+
+    /// Concrete client returned by `getEscapeHatch()`.
+    var escapeHatchClient: S3Client!
 
     /// - Tag: AWSS3StorageService.client
     var client: S3ClientProtocol
+
+    var userAgent: String {
+        get async {
+            await "\(AmplifyAWSServiceConfiguration.userAgentLib) \(AmplifyAWSServiceConfiguration.userAgentOS)"
+        }
+    }
 
     let storageConfiguration: StorageConfiguration
     let sessionConfiguration: URLSessionConfiguration
@@ -45,29 +61,44 @@ class AWSS3StorageService: AWSS3StorageServiceBehaviour, StorageServiceProxy {
         storageConfiguration.sessionIdentifier
     }
 
-    convenience init(authService: AWSAuthServiceBehavior,
-                     region: String,
-                     bucket: String,
-                     storageConfiguration: StorageConfiguration = .default,
-                     storageTransferDatabase: StorageTransferDatabase = .default,
-                     sessionConfiguration: URLSessionConfiguration? = nil,
-                     delegateQueue: OperationQueue? = nil,
-                     logger: Logger = storageLogger) throws {
-        let credentialsProvider = authService.getCredentialsProvider()
-        let clientConfig = try S3Client.S3ClientConfiguration(
-            credentialsProvider: credentialsProvider,
+    convenience init(
+        authService: AWSAuthCredentialsProviderBehavior,
+        region: String,
+        bucket: String,
+        httpClientEngineProxy: HttpClientEngineProxy? = nil,
+        storageConfiguration: StorageConfiguration? = nil,
+        storageTransferDatabase: StorageTransferDatabase = .default,
+        fileSystem: FileSystem = .default,
+        sessionConfiguration: URLSessionConfiguration? = nil,
+        delegateQueue: OperationQueue? = nil,
+        logger: Logger = storageLogger
+    ) throws {
+        let credentialsProvider = authService.getCredentialIdentityResolver()
+        let storageConfiguration = storageConfiguration ?? .init(forBucket: bucket)
+        var clientConfig = try S3Client.S3ClientConfig(
+            awsCredentialIdentityResolver: credentialsProvider,
             region: region,
-            signingRegion: region)
+            signingRegion: region
+        )
+
+        if var httpClientEngineProxy {
+            httpClientEngineProxy.target = baseClientEngine(for: clientConfig)
+            clientConfig.httpClientEngine = UserAgentSettingClientEngine(
+                target: httpClientEngineProxy
+            )
+        } else {
+            clientConfig.httpClientEngine = .userAgentEngine(for: clientConfig)
+        }
 
         let s3Client = S3Client(config: clientConfig)
         let awsS3 = AWSS3Adapter(s3Client, config: clientConfig)
         let preSignedURLBuilder = AWSS3PreSignedURLBuilderAdapter(config: clientConfig, bucket: bucket)
 
-        var _sessionConfiguration: URLSessionConfiguration
-        if let sessionConfiguration = sessionConfiguration {
-            _sessionConfiguration = sessionConfiguration
+        var sessionConfig: URLSessionConfiguration
+        if let sessionConfiguration {
+            sessionConfig = sessionConfiguration
         } else {
-            #if os(macOS)
+            #if os(macOS) || os(visionOS)
             let sessionConfiguration = URLSessionConfiguration.default
             #else
             let sessionConfiguration = URLSessionConfiguration.background(withIdentifier: storageConfiguration.sessionIdentifier)
@@ -75,32 +106,39 @@ class AWSS3StorageService: AWSS3StorageServiceBehaviour, StorageServiceProxy {
             sessionConfiguration.urlCache = nil
             sessionConfiguration.allowsCellularAccess = storageConfiguration.allowsCellularAccess
             sessionConfiguration.timeoutIntervalForResource = TimeInterval(storageConfiguration.timeoutIntervalForResource)
-            _sessionConfiguration = sessionConfiguration
+            sessionConfig = sessionConfiguration
         }
 
-        _sessionConfiguration.sharedContainerIdentifier = storageConfiguration.sharedContainerIdentifier
+        sessionConfig.sharedContainerIdentifier = storageConfiguration.sharedContainerIdentifier
 
-        self.init(authService: authService,
-                  storageConfiguration: storageConfiguration,
-                  storageTransferDatabase: storageTransferDatabase,
-                  sessionConfiguration: _sessionConfiguration,
-                  s3Client: s3Client,
-                  preSignedURLBuilder: preSignedURLBuilder,
-                  awsS3: awsS3,
-                  bucket: bucket)
+        self.init(
+            authService: authService,
+            storageConfiguration: storageConfiguration,
+            storageTransferDatabase: storageTransferDatabase,
+            fileSystem: fileSystem,
+            sessionConfiguration: sessionConfig,
+            logger: logger,
+            s3Client: s3Client,
+            preSignedURLBuilder: preSignedURLBuilder,
+            awsS3: awsS3,
+            bucket: bucket
+        )
     }
 
-    init(authService: AWSAuthServiceBehavior,
-         storageConfiguration: StorageConfiguration = .default,
-         storageTransferDatabase: StorageTransferDatabase = .default,
-         fileSystem: FileSystem = .default,
-         sessionConfiguration: URLSessionConfiguration,
-         delegateQueue: OperationQueue? = nil,
-         logger: Logger = storageLogger,
-         s3Client: S3Client,
-         preSignedURLBuilder: AWSS3PreSignedURLBuilderBehavior,
-         awsS3: AWSS3Behavior,
-         bucket: String) {
+    init(
+        authService: AWSAuthCredentialsProviderBehavior,
+        storageConfiguration: StorageConfiguration? = nil,
+        storageTransferDatabase: StorageTransferDatabase = .default,
+        fileSystem: FileSystem = .default,
+        sessionConfiguration: URLSessionConfiguration,
+        delegateQueue: OperationQueue? = nil,
+        logger: Logger = storageLogger,
+        s3Client: S3Client,
+        preSignedURLBuilder: AWSS3PreSignedURLBuilderBehavior,
+        awsS3: AWSS3Behavior,
+        bucket: String
+    ) {
+        let storageConfiguration = storageConfiguration ?? .init(forBucket: bucket)
         self.storageConfiguration = storageConfiguration
         self.storageTransferDatabase = storageTransferDatabase
         self.fileSystem = fileSystem
@@ -111,7 +149,7 @@ class AWSS3StorageService: AWSS3StorageServiceBehaviour, StorageServiceProxy {
         self.urlSession = URLSession(configuration: sessionConfiguration, delegate: delegate, delegateQueue: delegateQueue)
 
         self.logger = logger
-        self.s3Client = s3Client
+        self.escapeHatchClient = s3Client
         self.client = s3Client
         self.preSignedURLBuilder = preSignedURLBuilder
         self.awsS3 = awsS3
@@ -122,11 +160,11 @@ class AWSS3StorageService: AWSS3StorageServiceBehaviour, StorageServiceProxy {
         delegate.storageService = self
 
         storageTransferDatabase.recover(urlSession: urlSession) { [weak self] result in
-            guard let self = self else { fatalError() }
+            guard let self else { fatalError() }
             switch result {
             case .success(let pairs):
                 logger.info("Recovery completed: [pairs = \(pairs.count)]")
-                self.processTransferTaskPairs(pairs: pairs)
+                processTransferTaskPairs(pairs: pairs)
             case .failure(let error):
                 logger.error(error: error)
             }
@@ -149,12 +187,15 @@ class AWSS3StorageService: AWSS3StorageServiceBehaviour, StorageServiceProxy {
 
     func resetURLSession() {
         let delegate = StorageServiceSessionDelegate(identifier: storageConfiguration.sessionIdentifier, logger: logger)
-        self.urlSession = URLSession(configuration: sessionConfiguration, delegate: delegate, delegateQueue: delegateQueue)
+        delegate.storageService = self
+        urlSession = URLSession(configuration: sessionConfiguration, delegate: delegate, delegateQueue: delegateQueue)
     }
 
-    func attachEventHandlers(onUpload: AWSS3StorageServiceBehaviour.StorageServiceUploadEventHandler? = nil,
-                             onDownload: AWSS3StorageServiceBehaviour.StorageServiceDownloadEventHandler? = nil,
-                             onMultipartUpload: AWSS3StorageServiceBehaviour.StorageServiceMultiPartUploadEventHandler? = nil) {
+    func attachEventHandlers(
+        onUpload: AWSS3StorageServiceBehavior.StorageServiceUploadEventHandler? = nil,
+        onDownload: AWSS3StorageServiceBehavior.StorageServiceDownloadEventHandler? = nil,
+        onMultipartUpload: AWSS3StorageServiceBehavior.StorageServiceMultiPartUploadEventHandler? = nil
+    ) {
         storageTransferDatabase.attachEventHandlers(onUpload: onUpload, onDownload: onDownload, onMultipartUpload: onMultipartUpload)
     }
 
@@ -163,11 +204,21 @@ class AWSS3StorageService: AWSS3StorageServiceBehaviour, StorageServiceProxy {
             register(task: pair.transferTask)
             if let multipartUpload = pair.multipartUpload,
                let uploadFile = multipartUpload.uploadFile {
-                let client = DefaultStorageMultipartUploadClient(serviceProxy: self,
-                                                                 bucket: pair.transferTask.bucket,
-                                                                 key: pair.transferTask.key,
-                                                                 uploadFile: uploadFile)
-                guard let session = StorageMultipartUploadSession(client: client, transferTask: pair.transferTask, multipartUpload: multipartUpload, logger: logger) else {
+                let client = DefaultStorageMultipartUploadClient(
+                    serviceProxy: self,
+                    bucket: pair.transferTask.bucket,
+                    key: pair.transferTask.key,
+                    uploadFile: uploadFile
+                )
+                guard let session = StorageMultipartUploadSession(
+                    client: client,
+                    transferTask: pair.transferTask,
+                    multipartUpload: multipartUpload,
+                    progressStallTimeoutSeconds: pair.transferTask.resolvedProgressStallTimeoutSeconds(
+                        storageConfiguration: storageConfiguration
+                    ),
+                    logger: logger
+                ) else {
                     return
                 }
                 session.restart()
@@ -236,18 +287,24 @@ class AWSS3StorageService: AWSS3StorageServiceBehaviour, StorageServiceProxy {
         }
     }
 
-    func createTransferTask(transferType: StorageTransferType,
-                            bucket: String,
-                            key: String,
-                            location: URL? = nil,
-                            requestHeaders: [String: String]? = nil) -> StorageTransferTask {
-        let transferTask = StorageTransferTask(transferType: transferType,
-                                               bucket: bucket,
-                                               key: key,
-                                               location: location,
-                                               requestHeaders: requestHeaders,
-                                               storageTransferDatabase: storageTransferDatabase,
-                                               logger: logger)
+    func createTransferTask(
+        transferType: StorageTransferType,
+        bucket: String,
+        key: String,
+        location: URL? = nil,
+        requestHeaders: [String: String]? = nil,
+        progressStallTimeoutSeconds: TimeInterval = 0
+    ) -> StorageTransferTask {
+        let transferTask = StorageTransferTask(
+            transferType: transferType,
+            bucket: bucket,
+            key: key,
+            location: location,
+            requestHeaders: requestHeaders,
+            progressStallTimeoutSeconds: progressStallTimeoutSeconds,
+            storageTransferDatabase: storageTransferDatabase,
+            logger: logger
+        )
         return transferTask
     }
 

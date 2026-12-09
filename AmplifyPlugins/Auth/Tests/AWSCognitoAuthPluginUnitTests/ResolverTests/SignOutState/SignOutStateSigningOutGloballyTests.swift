@@ -7,8 +7,11 @@
 
 import XCTest
 @testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
-class SignOutStateSigningOutGloballyTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class SignOutStateSigningOutGloballyTests: XCTestCase, @unchecked Sendable {
 
     var resolver: AnyResolver<SignOutState> {
         SignOutState.Resolver().logging().eraseToAnyResolver()
@@ -24,7 +27,7 @@ class SignOutStateSigningOutGloballyTests: XCTestCase {
                 .signedOutSuccess,
                 .invokeHostedUISignOut,
                 .signOutGuest,
-                .userCancelled,
+                .hostedUISignOutError,
                 .signedOutFailure:
                 XCTAssertEqual(
                     resolver.resolve(

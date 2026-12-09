@@ -5,12 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import AWSCognitoIdentityProvider
+import XCTest
 @testable import AWSCognitoAuthPlugin
 @testable import AWSPluginsTestCommon
+@testable import InternalAWSCognitoAuth
 
-class SignOutGloballyTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class SignOutGloballyTests: XCTestCase, @unchecked Sendable {
 
     func testGlobalSignOutInvoked() async {
         let globalSignOutInvoked = expectation(description: "globalSignOutInvoked")
@@ -18,7 +21,7 @@ class SignOutGloballyTests: XCTestCase {
             MockIdentityProvider(
                 mockGlobalSignOutResponse: { _ in
                     globalSignOutInvoked.fulfill()
-                    return try GlobalSignOutOutputResponse(httpResponse: MockHttpResponse.ok)
+                    return GlobalSignOutOutput()
                 }
             )
         }
@@ -36,7 +39,10 @@ class SignOutGloballyTests: XCTestCase {
             environment: environment
         )
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [globalSignOutInvoked],
+            timeout: 0.1
+        )
     }
 
     func testFailedGlobalSignOutTriggersBuildRevokeError() async {
@@ -75,14 +81,17 @@ class SignOutGloballyTests: XCTestCase {
             environment: environment
         )
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [revokeTokenEventSent],
+            timeout: 0.1
+        )
     }
 
     func testSuccessfulGlobalSignOutTriggersRevokeToken() async {
         let identityProviderFactory: BasicUserPoolEnvironment.CognitoUserPoolFactory = {
             MockIdentityProvider(
                 mockGlobalSignOutResponse: { _ in
-                    return try GlobalSignOutOutputResponse(httpResponse: MockHttpResponse.ok)
+                    return GlobalSignOutOutput()
                 }
             )
         }
@@ -114,7 +123,53 @@ class SignOutGloballyTests: XCTestCase {
             environment: environment
         )
 
-        await waitForExpectations(timeout: 0.1)
+        await fulfillment(
+            of: [revokeTokenEventSent],
+            timeout: 0.1
+        )
+    }
+
+    /// A failed global sign-out keeps the exception it was made from
+    ///
+    /// - Given: `GlobalSignOut` failing with the user pool's `InternalErrorException`
+    /// - When:
+    ///    - the action runs
+    /// - Then:
+    ///    - the global sign-out failure's engine error is the exception's own `.unknown`, with nothing underneath, as
+    ///      before
+    ///    - its `cause` is the exception
+    ///
+    func testFailedGlobalSignOutKeepsTheExceptionAsTheCause() async throws {
+        let identityProviderFactory: BasicUserPoolEnvironment.CognitoUserPoolFactory = {
+            MockIdentityProvider(
+                mockGlobalSignOutResponse: { _ in
+                    throw AWSCognitoIdentityProvider.InternalErrorException(message: "boom")
+                }
+            )
+        }
+        let environment = BasicUserPoolEnvironment(
+            userPoolConfiguration: Defaults.makeDefaultUserPoolConfigData(),
+            cognitoUserPoolFactory: identityProviderFactory,
+            cognitoUserPoolASFFactory: Defaults.makeDefaultASF,
+            cognitoUserPoolAnalyticsHandlerFactory: Defaults.makeUserPoolAnalytics
+        )
+        let action = SignOutGlobally(signedInData: .testData, hostedUIError: nil)
+        let failures = TestBox<[EngineGlobalSignOutFailure]>([])
+        let dispatcher = MockDispatcher { event in
+            if case .globalSignOutError(_, let globalSignOutError, _) = (event as? SignOutEvent)?.eventType {
+                failures.with { $0.append(globalSignOutError) }
+            }
+        }
+
+        await action.execute(withDispatcher: dispatcher, environment: environment)
+
+        let failure = try XCTUnwrap(failures.get().first)
+        guard case .unknown(let message, let underlying) = failure.error else {
+            return XCTFail("expected .unknown, got \(failure.error)")
+        }
+        XCTAssertEqual(message, "boom")
+        XCTAssertNil(underlying)
+        XCTAssertTrue(failure.cause is AWSCognitoIdentityProvider.InternalErrorException, "\(String(describing: failure.cause))")
     }
 
 }

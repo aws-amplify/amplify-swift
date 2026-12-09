@@ -5,27 +5,46 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AWSAPIPlugin
+import AWSDataStorePlugin
+import Combine
 import Foundation
 import XCTest
-import Combine
-import AWSDataStorePlugin
-import AWSAPIPlugin
+#if !os(watchOS)
+@testable import DataStoreHostApp
+#endif
 
 @testable import Amplify
 
-class AWSDataStorePrimaryKeyBaseTest: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSDataStorePrimaryKeyBaseTest: XCTestCase, @unchecked Sendable {
     var requests: Set<AnyCancellable> = []
 
     var amplifyConfig: AmplifyConfiguration!
 
     override func setUp() {
-        continueAfterFailure = false
+        // With `false`, an async failure runs tearDown alongside the abandoned test body, then exits the process.
+        continueAfterFailure = true
     }
 
     override func tearDown() async throws {
-        try await Amplify.DataStore.clear()
+        // Stop and let in-flight sync unwind before reset clears the ModelRegistry; otherwise a
+        // late outgoing mutation crashes with "Could not retrieve schema for the model ...".
+        var teardownError: Error?
+        do {
+            try await Amplify.DataStore.stop()
+            try await Amplify.DataStore.clear()
+        } catch {
+            teardownError = error
+        }
         requests = []
+        try? await Task.sleep(seconds: 1)
+        // Reset even if stop or clear threw, so the next test can configure Amplify.
         await Amplify.reset()
+        if let teardownError {
+            throw teardownError
+        }
     }
 
     /// Setup DataStore with given models
@@ -33,9 +52,19 @@ class AWSDataStorePrimaryKeyBaseTest: XCTestCase {
     func setup(withModels models: AmplifyModelRegistration) {
         do {
             loadAmplifyConfig()
-            try Amplify.add(plugin: AWSDataStorePlugin(modelRegistration: models))
+            #if os(watchOS)
+            try Amplify.add(plugin: AWSDataStorePlugin(
+                modelRegistration: models,
+                configuration: .custom(syncMaxRecords: 100, disableSubscriptions: { false })
+            ))
+            #else
+            try Amplify.add(plugin: AWSDataStorePlugin(
+                modelRegistration: models,
+                configuration: .custom(syncMaxRecords: 100)
+            ))
+            #endif
 
-            try Amplify.add(plugin: AWSAPIPlugin())
+            try Amplify.add(plugin: AWSAPIPlugin(sessionFactory: AmplifyURLSessionFactory()))
 
             Amplify.Logging.logLevel = .verbose
 
@@ -66,7 +95,7 @@ extension AWSDataStorePrimaryKeyBaseTest {
     ///   - modelType: model type
     ///   - expectation: success XCTestExpectation
     ///   - onFailure: on failure callback
-    func assertQuerySuccess<M: Model>(modelType: M.Type) async throws {
+    func assertQuerySuccess(modelType: (some Model).Type) async throws {
         let models = try await Amplify.DataStore.query(modelType)
         XCTAssertNotNil(models)
     }
@@ -76,8 +105,10 @@ extension AWSDataStorePrimaryKeyBaseTest {
     ///   - modelType: model type
     ///   - expectation: success XCTestExpectation
     ///   - onFailure: on failure callback
-    func assertModelDeleted<M: Model & ModelIdentifiable>(modelType: M.Type,
-                                                          identifier: ModelIdentifier<M, M.IdentifierFormat>) async throws {
+    func assertModelDeleted<M: Model & ModelIdentifiable>(
+        modelType: M.Type,
+        identifier: ModelIdentifier<M, M.IdentifierFormat>
+    ) async throws {
         let model = try await Amplify.DataStore.query(modelType, byIdentifier: identifier)
         XCTAssertNil(model)
     }
@@ -85,10 +116,13 @@ extension AWSDataStorePrimaryKeyBaseTest {
     /// Asserts that DataStore is in a ready state and subscriptions are established
     /// - Parameter events: DataStore Hub events
     func assertDataStoreReady(expectedModelSynced: Int = 1) async throws {
+        // The sink lives until tearDown, and a sync-engine restart sends both events again.
         let ready = expectation(description: "Ready")
+        ready.assertForOverFulfill = false
         let subscriptionsEstablished = expectation(description: "Subscriptions established")
+        subscriptionsEstablished.assertForOverFulfill = false
         let modelsSynced = expectation(description: "Models synced")
-        
+
         var modelSyncedCount = 0
         let dataStoreEvents = HubPayload.EventName.DataStore.self
         Amplify
@@ -115,8 +149,14 @@ extension AWSDataStorePrimaryKeyBaseTest {
             .store(in: &requests)
 
         try await Amplify.DataStore.start()
-
-        await waitForExpectations(timeout: 60)
+        await fulfillment(
+            of: [
+                ready,
+                subscriptionsEstablished,
+                modelsSynced
+            ],
+            timeout: 60
+        )
     }
 
     /// Assert that a save and a delete mutation complete successfully.
@@ -124,8 +164,8 @@ extension AWSDataStorePrimaryKeyBaseTest {
     ///   - model: model instance saved and then deleted
     ///   - expectations: test expectations
     ///   - onFailure: failure callback
-    func assertMutations<M: Model & ModelIdentifiable>(model: M) async throws {
-        
+    func assertMutations(model: some Model & ModelIdentifiable) async throws {
+
         let mutationSaveProcessed = expectation(description: "mutation save processed")
         Amplify
             .Hub
@@ -133,7 +173,8 @@ extension AWSDataStorePrimaryKeyBaseTest {
             .filter { $0.eventName == HubPayload.EventName.DataStore.syncReceived }
             .sink { payload in
                 guard let mutationEvent = payload.data as? MutationEvent,
-                      mutationEvent.modelId == model.identifier else {
+                      mutationEvent.modelId == model.identifier
+                else {
                     return
                 }
 
@@ -146,8 +187,11 @@ extension AWSDataStorePrimaryKeyBaseTest {
 
         let savedModels = try await Amplify.DataStore.save(model)
         XCTAssertNotNil(savedModels)
-        await waitForExpectations(timeout: 60)
-        
+        await fulfillment(
+            of: [mutationSaveProcessed],
+            timeout: 60
+        )
+
         let mutationDeleteProcessed = expectation(description: "mutation delete processed")
         Amplify
             .Hub
@@ -155,7 +199,8 @@ extension AWSDataStorePrimaryKeyBaseTest {
             .filter { $0.eventName == HubPayload.EventName.DataStore.syncReceived }
             .sink { payload in
                 guard let mutationEvent = payload.data as? MutationEvent,
-                      mutationEvent.modelId == model.identifier else {
+                      mutationEvent.modelId == model.identifier
+                else {
                     return
                 }
 
@@ -165,9 +210,12 @@ extension AWSDataStorePrimaryKeyBaseTest {
                 }
             }
             .store(in: &requests)
-        
+
         try await Amplify.DataStore.delete(model)
-        await waitForExpectations(timeout: 60)
+        await fulfillment(
+            of: [mutationDeleteProcessed],
+            timeout: 60
+        )
     }
 
     /// Assert that a save and a delete mutation complete successfully.
@@ -175,20 +223,22 @@ extension AWSDataStorePrimaryKeyBaseTest {
     ///   - model: model instance saved and then deleted
     ///   - expectations: test expectations
     ///   - onFailure: failure callback
-    func assertMutationsParentChild<P: Model & ModelIdentifiable,
-                                    C: Model & ModelIdentifiable>(parent: P,
-                                                                  child: C,
-                                                                  shouldDeleteParent: Bool = true) async throws {
+    func assertMutationsParentChild(
+        parent: some Model & ModelIdentifiable,
+        child: some Model & ModelIdentifiable,
+        shouldDeleteParent: Bool = true
+    ) async throws {
         let mutationSaveProcessed = expectation(description: "mutation saved processed")
         mutationSaveProcessed.expectedFulfillmentCount = 2
-        
+
         Amplify
             .Hub
             .publisher(for: .dataStore)
             .filter { $0.eventName == HubPayload.EventName.DataStore.syncReceived }
             .sink { payload in
                 guard let mutationEvent = payload.data as? MutationEvent,
-                      mutationEvent.modelId == parent.identifier || mutationEvent.modelId == child.identifier else {
+                      mutationEvent.modelId == parent.identifier || mutationEvent.modelId == child.identifier
+                else {
                     return
                 }
 
@@ -201,29 +251,31 @@ extension AWSDataStorePrimaryKeyBaseTest {
 
         // save parent first
         _ = try await Amplify.DataStore.save(parent)
-        
+
         // save child
         _ = try await Amplify.DataStore.save(child)
 
-        await waitForExpectations(timeout: 60)
-        
+        await fulfillment(of: [mutationSaveProcessed], timeout: 60)
+
         guard shouldDeleteParent else {
             return
         }
-        
+
         try await assertDeleteMutation(parent: parent, child: child)
     }
-    
-    func assertDeleteMutation<P: Model & ModelIdentifiable,
-                              C: Model & ModelIdentifiable>(parent: P, child: C) async throws {
+
+    func assertDeleteMutation(parent: some Model & ModelIdentifiable, child: some Model & ModelIdentifiable) async throws {
+        // Deleting the parent cascades to the child, so both deletes sync and match this sink.
         let mutationDeleteProcessed = expectation(description: "mutation delete processed")
+        mutationDeleteProcessed.assertForOverFulfill = false
         Amplify
             .Hub
             .publisher(for: .dataStore)
             .filter { $0.eventName == HubPayload.EventName.DataStore.syncReceived }
             .sink { payload in
                 guard let mutationEvent = payload.data as? MutationEvent,
-                      mutationEvent.modelId == parent.identifier || mutationEvent.modelId == child.identifier else {
+                      mutationEvent.modelId == parent.identifier || mutationEvent.modelId == child.identifier
+                else {
                     return
                 }
 
@@ -233,9 +285,9 @@ extension AWSDataStorePrimaryKeyBaseTest {
                 }
             }
             .store(in: &requests)
-        
+
         // delete parent
         try await Amplify.DataStore.delete(parent)
-        await waitForExpectations(timeout: 60)
+        await fulfillment(of: [mutationDeleteProcessed], timeout: 60)
     }
 }

@@ -10,7 +10,7 @@ import Foundation
 
 typealias AnalyticsPluginErrorString = (errorDescription: ErrorDescription, recoverySuggestion: RecoverySuggestion)
 
-struct AnalyticsPluginErrorConstant {
+enum AnalyticsPluginErrorConstant {
     static let decodeConfigurationError: AnalyticsPluginErrorString = (
         "Unable to decode configuration",
         "Make sure the plugin configuration is JSONValue"
@@ -26,44 +26,14 @@ struct AnalyticsPluginErrorConstant {
         "Add the `PinpointAnalytics` section to the plugin."
     )
 
-    static let pinpointAnalyticsConfigurationExpected: AnalyticsPluginErrorString = (
-        "Configuration at `PinpointAnalytics` is not a dictionary literal",
-        "Make sure the value for the `PinpointAnalytics` is a dictionary literal with `AppId` and `Region`"
+    static let missingAnalyticsCategoryConfiguration: AnalyticsPluginErrorString = (
+        "Plugin is missing `Analytics` category in configuration.",
+        "Add the `Analytics` section to the plugin."
     )
 
-    static let pinpointTargetingConfigurationExpected: AnalyticsPluginErrorString = (
-        "Configuration at `PinpointTargeting` is not a dictionary literal",
-        "Make sure the value for the `PinpointTargeting` is a dictionary literal with `Region`"
-    )
-
-    static let missingAppId: AnalyticsPluginErrorString = (
-        "AppId is missing",
-        "Add AppId to the configuration"
-    )
-
-    static let invalidAppId: AnalyticsPluginErrorString = (
-        "AppId is not a string",
-        "Ensure AppId is a string"
-    )
-
-    static let emptyAppId: AnalyticsPluginErrorString = (
-        "AppId is specified but is empty",
-        "AppId should not be empty"
-    )
-
-    static let missingRegion: AnalyticsPluginErrorString = (
-        "Region is missing",
-        "Add region to the configuration"
-    )
-
-    static let invalidRegion: AnalyticsPluginErrorString = (
-        "Region is invalid",
-        "Ensure Region is a valid region value"
-    )
-
-    static let emptyRegion: AnalyticsPluginErrorString = (
-        "Region is empty",
-        "Ensure should not be empty"
+    static let missingAmazonPinpointConfiguration: AnalyticsPluginErrorString = (
+        "Plugin is missing `amazon_pinpoint` section under `Analytics` category configuration.",
+        "Add the `amazon_pinpoint` section to the plugin."
     )
 
     static let invalidAutoFlushEventsInterval: AnalyticsPluginErrorString = (
@@ -91,10 +61,5 @@ struct AnalyticsPluginErrorConstant {
     static let pinpointTargetingServiceConfigurationError: AnalyticsPluginErrorString = (
         "Could not instantiate service configuration from pinpoint targeting region",
         "Make sure the pinpoint targeting region and cognito credentials provider are correct"
-    )
-    
-    static let deviceOffline: AnalyticsPluginErrorString = (
-        "The device does not have internet access. Please ensure the device is online and try again.",
-        ""
     )
 }

@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Amplify
+import XCTest
 @testable import AWSAPIPlugin
 
-class AWSAppSyncGrpahQLResponseTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSAppSyncGrpahQLResponseTests: XCTestCase, @unchecked Sendable {
 
     static let decoder = JSONDecoder()
     static let encoder = JSONEncoder()

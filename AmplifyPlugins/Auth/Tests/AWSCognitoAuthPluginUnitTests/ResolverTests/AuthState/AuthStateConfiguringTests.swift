@@ -7,10 +7,13 @@
 
 import XCTest
 @testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
-class AuthStateConfiguringTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AuthStateConfiguringTests: XCTestCase, @unchecked Sendable {
     var resolver: AnyResolver<AuthState> {
-        AuthState.Resolver().logging().eraseToAnyResolver()
+        AuthState.Resolver(logger: AmplifyEngineLogRouter()).logging().eraseToAnyResolver()
     }
 
     let oldState = AuthState.configuringAuth
@@ -19,7 +22,8 @@ class AuthStateConfiguringTests: XCTestCase {
         let expected = AuthState.validatingCredentialsAndConfiguration
         let resolution = resolver.resolve(
             oldState: oldState,
-            byApplying: AuthEvent.validateCredentialAndConfiguration)
+            byApplying: AuthEvent.validateCredentialAndConfiguration
+        )
         XCTAssertEqual(resolution.newState, expected)
     }
 

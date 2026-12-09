@@ -5,9 +5,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
-import SQLite
 import Combine
+import SQLite
+import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
@@ -15,29 +15,260 @@ import Combine
 @testable import AWSPluginsCore
 
 // swiftlint:disable type_body_length
-class InitialSyncOperationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class InitialSyncOperationTests: XCTestCase, @unchecked Sendable {
 
     override func setUp() {
         continueAfterFailure = false
         ModelRegistry.register(modelType: MockSynced.self)
     }
 
+    // MARK: - GetLastSyncTime
+
+    func testFullSyncWhenLastSyncPredicateNilAndCurrentSyncPredicateNonNil() async {
+        let lastSyncTime: Int64 = 123_456
+        let lastSyncPredicate: String? = nil
+        let currentSyncPredicate: DataStoreConfiguration
+        #if os(watchOS)
+        currentSyncPredicate = DataStoreConfiguration.custom(
+            syncExpressions: [
+                .syncExpression(
+                    MockSynced.schema,
+                    where: { MockSynced.keys.id.eq("123") }
+                )
+            ],
+            disableSubscriptions: { false }
+        )
+        #else
+        currentSyncPredicate = DataStoreConfiguration.custom(
+            syncExpressions: [
+                .syncExpression(
+                    MockSynced.schema,
+                    where: { MockSynced.keys.id.eq("123") }
+                )
+            ]
+        )
+        #endif
+
+        let expectedSyncType = SyncType.fullSync
+        let expectedLastSync: Int64? = nil
+
+        let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
+        let operation = InitialSyncOperation(
+            modelSchema: MockSynced.schema,
+            api: nil,
+            reconciliationQueue: nil,
+            storageAdapter: nil,
+            dataStoreConfiguration: currentSyncPredicate,
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
+        let sink = operation
+            .publisher
+            .sink(receiveCompletion: { _ in
+            }, receiveValue: { value in
+                switch value {
+                case .started(modelName: let modelName, syncType: let syncType):
+                    XCTAssertEqual(modelName, "MockSynced")
+                    XCTAssertEqual(syncType, expectedSyncType)
+                    syncStartedReceived.fulfill()
+                default:
+                    break
+                }
+            })
+
+        let lastSyncMetadataLastSyncNil = ModelSyncMetadata(
+            id: MockSynced.schema.name,
+            lastSync: lastSyncTime,
+            syncPredicate: lastSyncPredicate
+        )
+        XCTAssertEqual(operation.getLastSyncTime(lastSyncMetadataLastSyncNil), expectedLastSync)
+
+        await fulfillment(of: [syncStartedReceived], timeout: 1)
+        sink.cancel()
+    }
+
+    func testFullSyncWhenLastSyncPredicateNonNilAndCurrentSyncPredicateNil() async {
+        let lastSyncTime: Int64 = 123_456
+        let lastSyncPredicate: String? = "non nil"
+        let expectedSyncType = SyncType.fullSync
+        let expectedLastSync: Int64? = nil
+
+        let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
+        let operation = InitialSyncOperation(
+            modelSchema: MockSynced.schema,
+            api: nil,
+            reconciliationQueue: nil,
+            storageAdapter: nil,
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
+        let sink = operation
+            .publisher
+            .sink(receiveCompletion: { _ in
+            }, receiveValue: { value in
+                switch value {
+                case .started(modelName: let modelName, syncType: let syncType):
+                    XCTAssertEqual(modelName, "MockSynced")
+                    XCTAssertEqual(syncType, expectedSyncType)
+                    syncStartedReceived.fulfill()
+                default:
+                    break
+                }
+            })
+
+        let lastSyncMetadataLastSyncNil = ModelSyncMetadata(
+            id: MockSynced.schema.name,
+            lastSync: lastSyncTime,
+            syncPredicate: lastSyncPredicate
+        )
+        XCTAssertEqual(operation.getLastSyncTime(lastSyncMetadataLastSyncNil), expectedLastSync)
+
+        await fulfillment(of: [syncStartedReceived], timeout: 1)
+        sink.cancel()
+    }
+
+    func testFullSyncWhenLastSyncPredicateDifferentFromCurrentSyncPredicate() async {
+        let lastSyncTime: Int64 = 123_456
+        let lastSyncPredicate: String? = "non nil different from current predicate"
+        let currentSyncPredicate: DataStoreConfiguration
+        #if os(watchOS)
+        currentSyncPredicate = DataStoreConfiguration.custom(
+            syncExpressions: [
+                .syncExpression(
+                    MockSynced.schema,
+                    where: { MockSynced.keys.id.eq("123") }
+                )
+            ],
+            disableSubscriptions: { false }
+        )
+        #else
+        currentSyncPredicate = DataStoreConfiguration.custom(
+            syncExpressions: [
+                .syncExpression(
+                    MockSynced.schema,
+                    where: { MockSynced.keys.id.eq("123") }
+                )
+            ]
+        )
+        #endif
+
+        let expectedSyncType = SyncType.fullSync
+        let expectedLastSync: Int64? = nil
+
+        let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
+        let operation = InitialSyncOperation(
+            modelSchema: MockSynced.schema,
+            api: nil,
+            reconciliationQueue: nil,
+            storageAdapter: nil,
+            dataStoreConfiguration: currentSyncPredicate,
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
+        let sink = operation
+            .publisher
+            .sink(receiveCompletion: { _ in
+            }, receiveValue: { value in
+                switch value {
+                case .started(modelName: let modelName, syncType: let syncType):
+                    XCTAssertEqual(modelName, "MockSynced")
+                    XCTAssertEqual(syncType, expectedSyncType)
+                    syncStartedReceived.fulfill()
+                default:
+                    break
+                }
+            })
+
+        let lastSyncMetadataLastSyncNil = ModelSyncMetadata(
+            id: MockSynced.schema.name,
+            lastSync: lastSyncTime,
+            syncPredicate: lastSyncPredicate
+        )
+        XCTAssertEqual(operation.getLastSyncTime(lastSyncMetadataLastSyncNil), expectedLastSync)
+
+        await fulfillment(of: [syncStartedReceived], timeout: 1)
+        sink.cancel()
+    }
+
+    func testDeltaSyncWhenLastSyncPredicateSameAsCurrentSyncPredicate() async {
+        let startDateSeconds = (Int64(Date().timeIntervalSince1970) - 100)
+        let lastSyncTime: Int64 = startDateSeconds * 1_000
+        let lastSyncPredicate: String? = "{\"field\":\"id\",\"operator\":{\"type\":\"equals\",\"value\":\"123\"}}"
+        let currentSyncPredicate: DataStoreConfiguration
+        #if os(watchOS)
+        currentSyncPredicate = DataStoreConfiguration.custom(
+            syncExpressions: [
+                .syncExpression(
+                    MockSynced.schema,
+                    where: { MockSynced.keys.id.eq("123") }
+                )
+            ],
+            disableSubscriptions: { false }
+        )
+        #else
+        currentSyncPredicate = DataStoreConfiguration.custom(
+            syncExpressions: [
+                .syncExpression(
+                    MockSynced.schema,
+                    where: { MockSynced.keys.id.eq("123") }
+                )
+            ]
+        )
+        #endif
+
+        let expectedSyncType = SyncType.deltaSync
+        let expectedLastSync: Int64? = lastSyncTime
+
+        let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
+        let operation = InitialSyncOperation(
+            modelSchema: MockSynced.schema,
+            api: nil,
+            reconciliationQueue: nil,
+            storageAdapter: nil,
+            dataStoreConfiguration: currentSyncPredicate,
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
+        let sink = operation
+            .publisher
+            .sink(receiveCompletion: { _ in
+            }, receiveValue: { value in
+                switch value {
+                case .started(modelName: let modelName, syncType: let syncType):
+                    XCTAssertEqual(modelName, "MockSynced")
+                    XCTAssertEqual(syncType, expectedSyncType)
+                    syncStartedReceived.fulfill()
+                default:
+                    break
+                }
+            })
+
+        let lastSyncMetadataLastSyncNil = ModelSyncMetadata(
+            id: MockSynced.schema.name,
+            lastSync: lastSyncTime,
+            syncPredicate: lastSyncPredicate
+        )
+        XCTAssertEqual(operation.getLastSyncTime(lastSyncMetadataLastSyncNil), expectedLastSync)
+
+        await fulfillment(of: [syncStartedReceived], timeout: 1)
+        sink.cancel()
+    }
+
+    // MARK: - `main()` tests
+
     /// - Given: An InitialSyncOperation
     /// - When:
     ///    - I invoke main()
     /// - Then:
     ///    - It reads sync metadata from storage
-    func testReadsMetadata() {
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { _, listener in
-            let startDateMilliseconds = Int(Date().timeIntervalSince1970) * 1_000
+    func testReadsMetadata() async {
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { _ in
+            let startDateMilliseconds = Int64(Date().timeIntervalSince1970) * 1_000
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: startDateMilliseconds)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = MockSQLiteStorageEngineAdapter()
         let metadataQueryReceived = expectation(description: "Metadata query received by storage adapter")
@@ -51,8 +282,9 @@ class InitialSyncOperationTests: XCTestCase {
             api: apiPlugin,
             reconciliationQueue: reconciliationQueue,
             storageAdapter: storageAdapter,
-            dataStoreConfiguration: .default,
-            authModeStrategy: AWSDefaultAuthModeStrategy())
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
 
         let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
         let syncCompletionReceived = expectation(description: "Sync completion received, sync operation is complete")
@@ -78,7 +310,7 @@ class InitialSyncOperationTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, syncCompletionReceived, finishedReceived, metadataQueryReceived], timeout: 1)
         sink.cancel()
     }
 
@@ -87,19 +319,17 @@ class InitialSyncOperationTests: XCTestCase {
     ///    - I invoke main()
     /// - Then:
     ///    - It performs a sync query against the API category
-    func testQueriesAPI() {
+    func testQueriesAPI() async {
         let apiWasQueried = expectation(description: "API was queried for a PaginatedList of AnyModel")
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { _, listener in
-            let startDateMilliseconds = Int(Date().timeIntervalSince1970) * 1_000
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { _ in
+            let startDateMilliseconds = Int64(Date().timeIntervalSince1970) * 1_000
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: startDateMilliseconds)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
             apiWasQueried.fulfill()
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = MockSQLiteStorageEngineAdapter()
         storageAdapter.returnOnQueryModelSyncMetadata(nil)
@@ -110,8 +340,9 @@ class InitialSyncOperationTests: XCTestCase {
             api: apiPlugin,
             reconciliationQueue: reconciliationQueue,
             storageAdapter: storageAdapter,
-            dataStoreConfiguration: .default,
-            authModeStrategy: AWSDefaultAuthModeStrategy())
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
 
         let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
         let syncCompletionReceived = expectation(description: "Sync completion received, sync operation is complete")
@@ -137,7 +368,7 @@ class InitialSyncOperationTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, syncCompletionReceived, finishedReceived, apiWasQueried], timeout: 1)
         sink.cancel()
     }
 
@@ -146,17 +377,15 @@ class InitialSyncOperationTests: XCTestCase {
     ///    - I invoke main()
     /// - Then:
     ///    - The method invokes a completion callback when complete
-    func testInvokesPublisherCompletion() {
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { _, listener in
-            let startDateMilliseconds = Int(Date().timeIntervalSince1970) * 1_000
+    func testInvokesPublisherCompletion() async {
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { _ in
+            let startDateMilliseconds = Int64(Date().timeIntervalSince1970) * 1_000
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: startDateMilliseconds)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = MockSQLiteStorageEngineAdapter()
         storageAdapter.returnOnQueryModelSyncMetadata(nil)
@@ -167,8 +396,9 @@ class InitialSyncOperationTests: XCTestCase {
             api: apiPlugin,
             reconciliationQueue: reconciliationQueue,
             storageAdapter: storageAdapter,
-            dataStoreConfiguration: .default,
-            authModeStrategy: AWSDefaultAuthModeStrategy())
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
 
         let syncCompletionReceived = expectation(description: "Sync completion received, sync operation is complete")
         let finishedReceived = expectation(description: "InitialSyncOperation finished paginating and offering")
@@ -187,7 +417,7 @@ class InitialSyncOperationTests: XCTestCase {
 
         operation.main()
 
-        wait(for: [syncCompletionReceived, finishedReceived], timeout: 1.0)
+        await fulfillment(of: [syncCompletionReceived, finishedReceived], timeout: 1)
         sink.cancel()
     }
 
@@ -196,24 +426,22 @@ class InitialSyncOperationTests: XCTestCase {
     ///    - I invoke main() against an API that returns paginated data
     /// - Then:
     ///    - The method invokes a completion callback
-    func testRetrievesPaginatedData() {
+    func testRetrievesPaginatedData() async {
         let apiWasQueried = expectation(description: "API was queried for a PaginatedList of AnyModel")
         apiWasQueried.expectedFulfillmentCount = 3
 
         var nextTokens = ["token1", "token2"]
 
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { _, listener in
-            let startedAt = Int(Date().timeIntervalSince1970)
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { _ in
+            let startedAt = Int64(Date().timeIntervalSince1970)
             let nextToken = nextTokens.isEmpty ? nil : nextTokens.removeFirst()
             let list = PaginatedList<AnyModel>(items: [], nextToken: nextToken, startedAt: startedAt)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
             apiWasQueried.fulfill()
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = MockSQLiteStorageEngineAdapter()
         storageAdapter.returnOnQueryModelSyncMetadata(nil)
@@ -224,8 +452,9 @@ class InitialSyncOperationTests: XCTestCase {
             api: apiPlugin,
             reconciliationQueue: reconciliationQueue,
             storageAdapter: storageAdapter,
-            dataStoreConfiguration: .default,
-            authModeStrategy: AWSDefaultAuthModeStrategy())
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
 
         let syncCompletionReceived = expectation(description: "Sync completion received, sync operation is complete")
         let finishedReceived = expectation(description: "InitialSyncOperation finished paginating and offering")
@@ -244,7 +473,7 @@ class InitialSyncOperationTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncCompletionReceived, finishedReceived, apiWasQueried], timeout: 1)
         sink.cancel()
     }
 
@@ -253,25 +482,25 @@ class InitialSyncOperationTests: XCTestCase {
     ///    - I invoke main() against an API that returns data
     /// - Then:
     ///    - The method submits the returned data to the reconciliation queue
-    func testSubmitsToReconciliationQueue() {
-        let startedAtMilliseconds = Int(Date().timeIntervalSince1970) * 1_000
+    func testSubmitsToReconciliationQueue() async {
+        let startedAtMilliseconds = Int64(Date().timeIntervalSince1970) * 1_000
         let model = MockSynced(id: "1")
         let anyModel = AnyModel(model)
-        let metadata = MutationSyncMetadata(modelId: "1",
-                                            modelName: MockSynced.modelName,
-                                            deleted: false,
-                                            lastChangedAt: Int(Date().timeIntervalSince1970),
-                                            version: 1)
+        let metadata = MutationSyncMetadata(
+            modelId: "1",
+            modelName: MockSynced.modelName,
+            deleted: false,
+            lastChangedAt: Int64(Date().timeIntervalSince1970),
+            version: 1
+        )
         let mutationSync = MutationSync(model: anyModel, syncMetadata: metadata)
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { _, listener in
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { _ in
             let list = PaginatedList<AnyModel>(items: [mutationSync], nextToken: nil, startedAt: startedAtMilliseconds)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = MockSQLiteStorageEngineAdapter()
         storageAdapter.returnOnQueryModelSyncMetadata(nil)
@@ -291,8 +520,9 @@ class InitialSyncOperationTests: XCTestCase {
             api: apiPlugin,
             reconciliationQueue: reconciliationQueue,
             storageAdapter: storageAdapter,
-            dataStoreConfiguration: .default,
-            authModeStrategy: AWSDefaultAuthModeStrategy())
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
 
         let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
         let syncCompletionReceived = expectation(description: "Sync completion received, sync operation is complete")
@@ -321,7 +551,7 @@ class InitialSyncOperationTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, syncCompletionReceived, finishedReceived, itemSubmitted, offeredValueReceived], timeout: 1)
         sink.cancel()
     }
 
@@ -330,18 +560,16 @@ class InitialSyncOperationTests: XCTestCase {
     ///    - I invoke main() against an API that returns data
     /// - Then:
     ///    - The method submits the returned data to the reconciliation queue
-    func testUpdatesSyncMetadata() throws {
-        let startDateMilliseconds = Int(Date().timeIntervalSince1970) * 1_000
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { _, listener in
+    func testUpdatesSyncMetadata() async throws {
+        let startDateMilliseconds = Int64(Date().timeIntervalSince1970) * 1_000
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { _ in
             let startedAt = startDateMilliseconds
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: startedAt)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = try SQLiteStorageEngineAdapter(connection: Connection(.inMemory))
         try storageAdapter.setUp(modelSchemas: StorageEngine.systemModelSchemas + [MockSynced.schema])
@@ -352,8 +580,9 @@ class InitialSyncOperationTests: XCTestCase {
             api: apiPlugin,
             reconciliationQueue: reconciliationQueue,
             storageAdapter: storageAdapter,
-            dataStoreConfiguration: .default,
-            authModeStrategy: AWSDefaultAuthModeStrategy())
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
 
         let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
         let syncCompletionReceived = expectation(description: "Sync completion received, sync operation is complete")
@@ -379,7 +608,7 @@ class InitialSyncOperationTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, syncCompletionReceived, finishedReceived], timeout: 1)
         sink.cancel()
 
         guard let syncMetadata = try storageAdapter.queryModelSyncMetadata(for: MockSynced.schema) else {
@@ -395,45 +624,68 @@ class InitialSyncOperationTests: XCTestCase {
     ///    - I invoke main() against an API that returns .signedOut error
     /// - Then:
     ///    - The method completes with a failure result, error handler is called.
-    func testQueriesAPIReturnSignedOutError() throws {
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { _, listener in
+    func testQueriesAPIReturnSignedOutError() async throws {
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { _ in
             let authError = AuthError.signedOut("", "", nil)
             let apiError = APIError.operationError("", "", authError)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .failure(apiError)
-            listener?(event)
-            return nil
+            throw apiError
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = try SQLiteStorageEngineAdapter(connection: Connection(.inMemory))
 
         let reconciliationQueue = MockReconciliationQueue()
         let expectErrorHandlerCalled = expectation(description: "Expect error handler called")
+
+        #if os(watchOS)
         let configuration = DataStoreConfiguration.custom(errorHandler: { error in
             guard let dataStoreError = error as? DataStoreError,
-                case let .api(amplifyError, mutationEventOptional) = dataStoreError else {
+                case let .api(amplifyError, mutationEventOptional) = dataStoreError
+            else {
                     XCTFail("Expected API error with mutationEvent")
                     return
             }
             guard let actualAPIError = amplifyError as? APIError,
                 case let .operationError(_, _, underlyingError) = actualAPIError,
                 let authError = underlyingError as? AuthError,
-                case .signedOut = authError else {
+                case .signedOut = authError
+            else {
+                    XCTFail("Should be `signedOut` error but got \(amplifyError)")
+                    return
+            }
+            expectErrorHandlerCalled.fulfill()
+            XCTAssertNil(mutationEventOptional)
+        }, disableSubscriptions: { false })
+        #else
+        let configuration = DataStoreConfiguration.custom(errorHandler: { error in
+            guard let dataStoreError = error as? DataStoreError,
+                case let .api(amplifyError, mutationEventOptional) = dataStoreError
+            else {
+                    XCTFail("Expected API error with mutationEvent")
+                    return
+            }
+            guard let actualAPIError = amplifyError as? APIError,
+                case let .operationError(_, _, underlyingError) = actualAPIError,
+                let authError = underlyingError as? AuthError,
+                case .signedOut = authError
+            else {
                     XCTFail("Should be `signedOut` error but got \(amplifyError)")
                     return
             }
             expectErrorHandlerCalled.fulfill()
             XCTAssertNil(mutationEventOptional)
         })
+        #endif
         let operation = InitialSyncOperation(
             modelSchema: MockSynced.schema,
             api: apiPlugin,
             reconciliationQueue: reconciliationQueue,
             storageAdapter: storageAdapter,
             dataStoreConfiguration: configuration,
-            authModeStrategy: AWSDefaultAuthModeStrategy())
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
 
         let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
         let syncCompletionReceived = expectation(description: "Sync completion received, sync operation is complete")
@@ -465,7 +717,12 @@ class InitialSyncOperationTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [
+            expectErrorHandlerCalled,
+            syncStartedReceived,
+            syncCompletionReceived,
+            finishedReceived
+        ], timeout: 1)
 
         sink.cancel()
     }
@@ -476,8 +733,8 @@ class InitialSyncOperationTests: XCTestCase {
     /// - Then:
     ///    - It performs a sync query against the API category with a "lastSync" time from the last start time of
     ///      the stored metadata
-    func testQueriesFromLastSync() throws {
-        let startDateMilliseconds = (Int(Date().timeIntervalSince1970) - 100) * 1_000
+    func testQueriesFromLastSync() async throws {
+        let startDateMilliseconds = (Int64(Date().timeIntervalSince1970) - 100) * 1_000
 
         let storageAdapter = try SQLiteStorageEngineAdapter(connection: Connection(.inMemory))
         try storageAdapter.setUp(modelSchemas: StorageEngine.systemModelSchemas + [MockSynced.schema])
@@ -492,22 +749,20 @@ class InitialSyncOperationTests: XCTestCase {
                 syncMetadataSaved.fulfill()
             }
         }
-        wait(for: [syncMetadataSaved], timeout: 1.0)
+        await fulfillment(of: [syncMetadataSaved], timeout: 1)
 
         let apiWasQueried = expectation(description: "API was queried for a PaginatedList of AnyModel")
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { request, listener in
-            let lastSync = request.variables?["lastSync"] as? Int
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { request in
+            let lastSync = request.variables?["lastSync"] as? Int64
             XCTAssertEqual(lastSync, startDateMilliseconds)
 
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: nil)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
             apiWasQueried.fulfill()
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let reconciliationQueue = MockReconciliationQueue()
         let operation = InitialSyncOperation(
@@ -515,8 +770,9 @@ class InitialSyncOperationTests: XCTestCase {
             api: apiPlugin,
             reconciliationQueue: reconciliationQueue,
             storageAdapter: storageAdapter,
-            dataStoreConfiguration: .default,
-            authModeStrategy: AWSDefaultAuthModeStrategy())
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
 
         let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
         let syncCompletionReceived = expectation(description: "Sync completion received, sync operation is complete")
@@ -542,13 +798,13 @@ class InitialSyncOperationTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, syncCompletionReceived, finishedReceived, apiWasQueried], timeout: 1)
         sink.cancel()
     }
 
-    func testBaseQueryWhenExpiredLastSync() throws {
+    func testBaseQueryWhenExpiredLastSync() async throws {
         // Set start date to 100 seconds in the past
-        let startDateMilliSeconds = (Int(Date().timeIntervalSince1970) - 100) * 1_000
+        let startDateMilliSeconds = (Int64(Date().timeIntervalSince1970) - 100) * 1_000
 
         let storageAdapter = try SQLiteStorageEngineAdapter(connection: Connection(.inMemory))
         try storageAdapter.setUp(modelSchemas: StorageEngine.systemModelSchemas + [MockSynced.schema])
@@ -563,32 +819,36 @@ class InitialSyncOperationTests: XCTestCase {
                 syncMetadataSaved.fulfill()
             }
         }
-        wait(for: [syncMetadataSaved], timeout: 1.0)
+
+        await fulfillment(of: [syncMetadataSaved], timeout: 1.0)
 
         let apiWasQueried = expectation(description: "API was queried for a PaginatedList of AnyModel")
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { request, listener in
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { request in
             let lastSync = request.variables?["lastSync"] as? Int
             XCTAssertNil(lastSync)
 
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: nil)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
             apiWasQueried.fulfill()
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let reconciliationQueue = MockReconciliationQueue()
+        #if os(watchOS)
+        let configuration  = DataStoreConfiguration.custom(syncInterval: 60, disableSubscriptions: { false })
+        #else
         let configuration  = DataStoreConfiguration.custom(syncInterval: 60)
+        #endif
         let operation = InitialSyncOperation(
             modelSchema: MockSynced.schema,
             api: apiPlugin,
             reconciliationQueue: reconciliationQueue,
             storageAdapter: storageAdapter,
             dataStoreConfiguration: configuration,
-            authModeStrategy: AWSDefaultAuthModeStrategy())
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
 
         let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
         let syncCompletionReceived = expectation(description: "Sync completion received, sync operation is complete")
@@ -614,16 +874,16 @@ class InitialSyncOperationTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, syncCompletionReceived, finishedReceived, apiWasQueried], timeout: 1)
         sink.cancel()
     }
 
-    func testBaseQueryWithCustomSyncPageSize() throws {
+    func testBaseQueryWithCustomSyncPageSize() async throws {
         let storageAdapter = try SQLiteStorageEngineAdapter(connection: Connection(.inMemory))
         try storageAdapter.setUp(modelSchemas: StorageEngine.systemModelSchemas + [MockSynced.schema])
 
         let apiWasQueried = expectation(description: "API was queried for a PaginatedList of AnyModel")
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { request, listener in
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { request in
             let lastSync = request.variables?["lastSync"] as? Int
             XCTAssertNil(lastSync)
             XCTAssert(request.document.contains("limit: Int"))
@@ -631,24 +891,27 @@ class InitialSyncOperationTests: XCTestCase {
             XCTAssertEqual(10, limitValue)
 
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: nil)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
             apiWasQueried.fulfill()
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let reconciliationQueue = MockReconciliationQueue()
+        #if os(watchOS)
+        let configuration  = DataStoreConfiguration.custom(syncPageSize: 10, disableSubscriptions: { false })
+        #else
         let configuration  = DataStoreConfiguration.custom(syncPageSize: 10)
+        #endif
         let operation = InitialSyncOperation(
             modelSchema: MockSynced.schema,
             api: apiPlugin,
             reconciliationQueue: reconciliationQueue,
             storageAdapter: storageAdapter,
             dataStoreConfiguration: configuration,
-            authModeStrategy: AWSDefaultAuthModeStrategy())
+            authModeStrategy: AWSDefaultAuthModeStrategy()
+        )
 
         let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
         let syncCompletionReceived = expectation(description: "Sync completion received, sync operation is complete")
@@ -674,7 +937,15 @@ class InitialSyncOperationTests: XCTestCase {
 
         operation.main()
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(
+            of: [
+                syncStartedReceived,
+                syncCompletionReceived,
+                finishedReceived,
+                apiWasQueried
+            ],
+            timeout: 1
+        )
         sink.cancel()
     }
 }

@@ -5,10 +5,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import Foundation
 
-protocol AmplifyAuthTaskNonThrowing {
+/// - Note: `Sendable` for the same reason as `AmplifyAuthTask`.
+protocol AmplifyAuthTaskNonThrowing: Sendable {
 
     associatedtype Success
     associatedtype Request
@@ -23,10 +24,12 @@ protocol AmplifyAuthTaskNonThrowing {
 
 }
 
-extension AmplifyAuthTaskNonThrowing {
+extension AmplifyAuthTaskNonThrowing where Self: DefaultLogger {
     var value: Success {
         get async {
+            log.info("Starting execution for \(eventName)")
             let valueReturned = await execute()
+            log.info("Successfully completed execution for \(eventName) with result:\n\(valueReturned)")
             dispatch(result: valueReturned)
             return valueReturned
         }

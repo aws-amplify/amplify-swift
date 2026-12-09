@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
-import Amplify
+@preconcurrency import Amplify
 import AWSPluginsCore
 import Combine
+import Foundation
+import Foundation
 
+// swiftlint:disable type_body_length file_length
 /// CascadeDeleteOperation has the following logic:
 /// 1. Query models from local store based on the following use cases:
 ///    1a. If the use case is Delete with id, then query by `id`
@@ -20,7 +22,7 @@ import Combine
 /// 3. Delete the original queried items from local store. This performs a cascade delete by default (See
 ///    **CreateTableStatement** for more details, `on delete cascade` when creating the SQL table enables this behavior).
 ///    4. If sync is enabled, then submit the delete mutations to the sync engine, in the order of children to parent models.
-public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
+public class CascadeDeleteOperation<M: Model>: AsynchronousOperation, @unchecked Sendable {
     let storageAdapter: StorageEngineAdapter
     var syncEngine: RemoteSyncEngineBehavior?
     let modelType: M.Type
@@ -29,55 +31,77 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
     let completionForWithId: ((DataStoreResult<M?>) -> Void)?
     let completionForWithFilter: ((DataStoreResult<[M]>) -> Void)?
 
-    private let serialQueueSyncDeletions: DispatchQueue
+    private let serialQueueSyncDeletions = DispatchQueue(label: "com.amazoncom.Storage.CascadeDeleteOperation.concurrency")
+    private let isDeveloperDefinedModel: Bool
 
-    init(storageAdapter: StorageEngineAdapter,
-         syncEngine: RemoteSyncEngineBehavior?,
-         modelType: M.Type,
-         modelSchema: ModelSchema,
-         withIdentifier identifier: ModelIdentifierProtocol,
-         condition: QueryPredicate? = nil,
-         completion: @escaping (DataStoreResult<M?>) -> Void) {
-        self.storageAdapter = storageAdapter
-        self.syncEngine = syncEngine
-        self.modelType = modelType
-        self.modelSchema = modelSchema
-        var deleteInput = DeleteInput.withIdentifier(id: identifier)
-        if let condition = condition {
-            deleteInput = .withIdentifierAndCondition(id: identifier,
-                                                      condition: condition)
+    convenience init(
+        storageAdapter: StorageEngineAdapter,
+        syncEngine: RemoteSyncEngineBehavior?,
+        modelType: M.Type,
+        modelSchema: ModelSchema,
+        withIdentifier identifier: ModelIdentifierProtocol,
+        condition: QueryPredicate? = nil,
+        completion: @escaping (DataStoreResult<M?>) -> Void
+    ) {
+
+            var deleteInput = DeleteInput.withIdentifier(id: identifier)
+            if let condition {
+                deleteInput = .withIdentifierAndCondition(id: identifier, condition: condition)
+            }
+            self.init(
+                storageAdapter: storageAdapter,
+                syncEngine: syncEngine,
+                modelType: modelType,
+                modelSchema: modelSchema,
+                deleteInput: deleteInput,
+                completionForWithId: completion,
+                completionForWithFilter: nil
+            )
         }
-        self.deleteInput = deleteInput
-        self.completionForWithId = completion
-        self.completionForWithFilter = nil
-        self.serialQueueSyncDeletions = DispatchQueue(label: "com.amazoncom.Storage.CascadeDeleteOperation.concurrency")
-        super.init()
-    }
 
-    init(storageAdapter: StorageEngineAdapter,
-         syncEngine: RemoteSyncEngineBehavior?,
-         modelType: M.Type,
-         modelSchema: ModelSchema,
-         filter: QueryPredicate,
-         completion: @escaping (DataStoreResult<[M]>) -> Void) {
+    convenience init(
+        storageAdapter: StorageEngineAdapter,
+        syncEngine: RemoteSyncEngineBehavior?,
+        modelType: M.Type,
+        modelSchema: ModelSchema,
+        filter: QueryPredicate,
+        completion: @escaping (DataStoreResult<[M]>) -> Void
+    ) {
+            self.init(
+                storageAdapter: storageAdapter,
+                syncEngine: syncEngine,
+                modelType: modelType,
+                modelSchema: modelSchema,
+                deleteInput: .withFilter(filter),
+                completionForWithId: nil,
+                completionForWithFilter: completion
+            )
+        }
+
+    private init(
+        storageAdapter: StorageEngineAdapter,
+        syncEngine: RemoteSyncEngineBehavior?,
+        modelType: M.Type,
+        modelSchema: ModelSchema,
+        deleteInput: DeleteInput,
+        completionForWithId: ((DataStoreResult<M?>) -> Void)?,
+        completionForWithFilter: ((DataStoreResult<[M]>) -> Void)?
+    ) {
         self.storageAdapter = storageAdapter
         self.syncEngine = syncEngine
         self.modelType = modelType
         self.modelSchema = modelSchema
-        self.deleteInput = .withFilter(filter)
-        self.completionForWithId = nil
-        self.completionForWithFilter = completion
-        self.serialQueueSyncDeletions = DispatchQueue(label: "com.amazoncom.Storage.CascadeDeleteOperation.concurrency")
+        self.deleteInput = deleteInput
+        self.completionForWithId = completionForWithId
+        self.completionForWithFilter = completionForWithFilter
+        self.isDeveloperDefinedModel = StorageEngine
+            .systemModelSchemas
+            .contains { $0.name != modelSchema.name }
         super.init()
     }
 
     override public func main() {
         queryAndDelete()
-    }
-
-    struct QueryAndDeleteResult<M: Model> {
-        let deletedModels: [M]
-        let associatedModels: [(ModelName, Model)]
     }
 
     func queryAndDelete() {
@@ -92,102 +116,129 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
             syncIfNeededAndFinish(.failure(causedBy: error))
         }
     }
-    
+
     func queryAndDeleteTransaction() async -> DataStoreResult<QueryAndDeleteResult<M>> {
         var queriedResult: DataStoreResult<[M]>?
         var deletedResult: DataStoreResult<[M]>?
         var associatedModels: [(ModelName, Model)] = []
-        
+
         queriedResult = await withCheckedContinuation { continuation in
-            self.storageAdapter.query(self.modelType,
-                                      modelSchema: self.modelSchema,
-                                      predicate: self.deleteInput.predicate,
-                                      sort: nil,
-                                      paginationInput: nil,
-                                      eagerLoad: true) { result in
+            self.storageAdapter.query(
+                self.modelType,
+                modelSchema: self.modelSchema,
+                predicate: self.deleteInput.predicate,
+                sort: nil,
+                paginationInput: nil,
+                eagerLoad: true
+            ) { result in
                 continuation.resume(returning: result)
             }
         }
         guard case .success(let queriedModels) = queriedResult else {
-            return collapseResults(queryResult: queriedResult,
-                                   deleteResult: deletedResult,
-                                   associatedModels: associatedModels)
+            return collapseResults(
+                queryResult: queriedResult,
+                deleteResult: deletedResult,
+                associatedModels: associatedModels
+            )
         }
         guard !queriedModels.isEmpty else {
-            guard case .withIdentifierAndCondition(let identifier, _) = self.deleteInput else {
+            guard case .withIdentifierAndCondition(let identifier, _) = deleteInput else {
                 // Query did not return any results, treat this as a successful no-op delete.
                 deletedResult = .success([M]())
-                return collapseResults(queryResult: queriedResult,
-                                                        deleteResult: deletedResult,
-                                                        associatedModels: associatedModels)
+                return collapseResults(
+                    queryResult: queriedResult,
+                    deleteResult: deletedResult,
+                    associatedModels: associatedModels
+                )
             }
-            
+
             // Query using the computed predicate did not return any results, check if model actually exists.
             do {
-                if try self.storageAdapter.exists(self.modelSchema, withIdentifier: identifier, predicate: nil) {
+                if try storageAdapter.exists(modelSchema, withIdentifier: identifier, predicate: nil) {
                     queriedResult = .failure(
                         DataStoreError.invalidCondition(
                             "Delete failed due to condition did not match existing model instance.",
-                            "Subsequent deletes will continue to fail until the model instance is updated."))
+                            "Subsequent deletes will continue to fail until the model instance is updated."
+                        ))
                 } else {
                     deletedResult = .success([M]())
                 }
             } catch {
                 queriedResult = .failure(DataStoreError.invalidOperation(causedBy: error))
             }
-            
-            return collapseResults(queryResult: queriedResult,
-                                                    deleteResult: deletedResult,
-                                                    associatedModels: associatedModels)
-        }
-        
-        let modelIds = queriedModels.map { $0.identifier(schema: self.modelSchema).stringValue }
 
-        associatedModels = await self.recurseQueryAssociatedModels(modelSchema: self.modelSchema, ids: modelIds)
+            return collapseResults(
+                queryResult: queriedResult,
+                deleteResult: deletedResult,
+                associatedModels: associatedModels
+            )
+        }
+
+        let modelIds = queriedModels.map { $0.identifier(schema: self.modelSchema).stringValue }
+        // swiftformat:disable redundantSelf
+        logMessage("[CascadeDelete.1] Deleting \(self.modelSchema.name) with identifiers: \(modelIds)")
+        // swiftformat:enable redundantSelf
+        associatedModels = await recurseQueryAssociatedModels(modelSchema: modelSchema, ids: modelIds)
 
         deletedResult = await withCheckedContinuation { continuation in
-            self.storageAdapter.delete(self.modelType,
-                                       modelSchema: self.modelSchema,
-                                       filter: self.deleteInput.predicate) { result in
+            self.storageAdapter.delete(
+                self.modelType,
+                modelSchema: self.modelSchema,
+                filter: self.deleteInput.predicate
+            ) { result in
                 continuation.resume(returning: result)
             }
         }
-        return collapseResults(queryResult: queriedResult,
-                               deleteResult: deletedResult,
-                               associatedModels: associatedModels)
+        return collapseResults(
+            queryResult: queriedResult,
+            deleteResult: deletedResult,
+            associatedModels: associatedModels
+        )
     }
 
     func recurseQueryAssociatedModels(modelSchema: ModelSchema, ids: [String]) async -> [(ModelName, Model)] {
         var associatedModels: [(ModelName, Model)] = []
         for (_, modelField) in modelSchema.fields {
-            guard modelField.hasAssociation,
-                  modelField.isOneToOne || modelField.isOneToMany,
-                  let associatedModelName = modelField.associatedModelName,
-                  let associatedField = modelField.associatedField,
-                  let associatedModelSchema = ModelRegistry.modelSchema(from: associatedModelName) else {
+            guard
+                modelField.hasAssociation,
+                modelField.isOneToOne || modelField.isOneToMany,
+                let associatedModelName = modelField.associatedModelName,
+                let associatedField = modelField.associatedField,
+                let associatedModelSchema = ModelRegistry.modelSchema(from: associatedModelName)
+            else {
                 continue
             }
-            
-            guard let modelSchema = ModelRegistry.modelSchema(from: associatedModelName) else {
-                log.error("Failed to lookup associate model \(associatedModelName)")
-                return []
+            logMessage(
+                "[CascadeDelete.2] Querying for \(modelSchema.name)'s associated model \(associatedModelSchema.name)."
+            )
+            let queriedModels = await queryAssociatedModels(
+                associatedModelSchema: associatedModelSchema,
+                associatedField: associatedField,
+                ids: ids
+            )
+
+            let associatedModelIds = queriedModels.map {
+                $0.1.identifier(schema: associatedModelSchema).stringValue
             }
-            
-            let queriedModels = await queryAssociatedModels(associatedModelSchema: modelSchema,
-                                                            associatedField: associatedField,
-                                                            ids: ids)
-                
-            let associatedModelIds = queriedModels.map { $0.1.identifier(schema: modelSchema).stringValue }
+
+            logMessage("[CascadeDelete.2] Queried for \(associatedModelSchema.name), retrieved ids for deletion: \(associatedModelIds)")
+
             associatedModels.append(contentsOf: queriedModels)
-            associatedModels.append(contentsOf: await recurseQueryAssociatedModels(modelSchema: associatedModelSchema,
-                                                                                   ids: associatedModelIds))
+            await associatedModels.append(contentsOf: recurseQueryAssociatedModels(
+                modelSchema: associatedModelSchema,
+                ids: associatedModelIds
+            )
+            )
         }
+
         return associatedModels
     }
 
-    func queryAssociatedModels(associatedModelSchema modelSchema: ModelSchema,
-                               associatedField: ModelField,
-                               ids: [String]) async -> [(ModelName, Model)] {
+    func queryAssociatedModels(
+        associatedModelSchema modelSchema: ModelSchema,
+        associatedField: ModelField,
+        ids: [String]
+    ) async -> [(ModelName, Model)] {
         var queriedModels: [(ModelName, Model)] = []
         let chunkedArrays = ids.chunked(into: SQLiteStorageEngineAdapter.maxNumberOfPredicates)
         for chunkedArray in chunkedArrays {
@@ -197,7 +248,7 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
                 queryPredicates.append(QueryPredicateOperation(field: associatedField.name, operator: .equals(id)))
             }
             let groupedQueryPredicates = QueryPredicateGroup(type: .or, predicates: queryPredicates)
-            
+
             do {
                 let models = try await withCheckedThrowingContinuation { continuation in
                     storageAdapter.query(modelSchema: modelSchema, predicate: groupedQueryPredicates, eagerLoad: true) { result in
@@ -214,34 +265,49 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
         return queriedModels
     }
 
-    private func collapseResults<M: Model>(queryResult: DataStoreResult<[M]>?,
-                                           deleteResult: DataStoreResult<[M]>?,
-                                           associatedModels: [(ModelName, Model)]) -> DataStoreResult<QueryAndDeleteResult<M>> {
-        if let queryResult = queryResult {
-            switch queryResult {
-            case .success(let models):
-                if let deleteResult = deleteResult {
-                    switch deleteResult {
-                    case .success:
-                        return .success(QueryAndDeleteResult(deletedModels: models,
-                                                             associatedModels: associatedModels))
-                    case .failure(let error):
-                        return .failure(error)
-                    }
-                } else {
-                    return .failure(.unknown("deleteResult not set during transaction", "coding error", nil))
-                }
+    private func collapseResults<Q: Model>(
+        queryResult: DataStoreResult<[Q]>?,
+        deleteResult: DataStoreResult<[Q]>?,
+        associatedModels: [(ModelName, Model)]
+    ) -> DataStoreResult<QueryAndDeleteResult<Q>> {
+
+        guard let queryResult else {
+            return .failure(.unknown("queryResult not set during transaction", "coding error", nil))
+        }
+
+        switch queryResult {
+        case .success(let models):
+            guard let deleteResult else {
+                return .failure(.unknown("deleteResult not set during transaction", "coding error", nil))
+            }
+
+            switch deleteResult {
+            case .success:
+                // swiftformat:disable redundantSelf
+                logMessage("[CascadeDelete.3] Local cascade delete of \(self.modelSchema.name) successful!")
+                // swiftformat:enable redundantSelf
+                return .success(QueryAndDeleteResult(
+                    deletedModels: models,
+                    associatedModels: associatedModels
+                ))
             case .failure(let error):
                 return .failure(error)
             }
-        } else {
-            return .failure(.unknown("queryResult not set during transaction", "coding error", nil))
+
+        case .failure(let error):
+            return .failure(error)
         }
     }
 
     func syncIfNeededAndFinish(_ transactionResult: DataStoreResult<QueryAndDeleteResult<M>>) {
         switch transactionResult {
         case .success(let queryAndDeleteResult):
+            logMessage(
+                """
+                [CascadeDelete.4] sending a total of
+                \(queryAndDeleteResult.associatedModels.count + queryAndDeleteResult.deletedModels.count) delete mutations
+                """
+            )
             switch deleteInput {
             case .withIdentifier, .withIdentifierAndCondition:
                 guard queryAndDeleteResult.deletedModels.count <= 1 else {
@@ -263,11 +329,11 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
                 }
             }
 
-            guard modelSchema.isSyncable, let syncEngine = self.syncEngine else {
+            guard modelSchema.isSyncable, let syncEngine else {
                 if !modelSchema.isSystem {
                     log.error("Unable to sync model (\(modelSchema.name)) where isSyncable is false")
                 }
-                if self.syncEngine == nil {
+                if syncEngine == nil {
                     log.error("Unable to sync because syncEngine is nil")
                 }
                 completionForWithId?(.success(queryAndDeleteResult.deletedModels.first))
@@ -297,9 +363,11 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
             // mutation?
             switch deleteInput {
             case .withIdentifier, .withIdentifierAndCondition:
-                syncDeletions(withModels: queryAndDeleteResult.deletedModels,
-                              associatedModels: queryAndDeleteResult.associatedModels,
-                              syncEngine: syncEngine) {
+                syncDeletions(
+                    withModels: queryAndDeleteResult.deletedModels,
+                    associatedModels: queryAndDeleteResult.associatedModels,
+                    syncEngine: syncEngine
+                ) {
                     switch $0 {
                     case .success:
                         self.completionForWithId?(.success(queryAndDeleteResult.deletedModels.first))
@@ -309,10 +377,12 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
                     self.finish()
                 }
             case .withFilter(let filter):
-                syncDeletions(withModels: queryAndDeleteResult.deletedModels,
-                              predicate: filter,
-                              associatedModels: queryAndDeleteResult.associatedModels,
-                              syncEngine: syncEngine) {
+                syncDeletions(
+                    withModels: queryAndDeleteResult.deletedModels,
+                    predicate: filter,
+                    associatedModels: queryAndDeleteResult.associatedModels,
+                    syncEngine: syncEngine
+                ) {
                     switch $0 {
                     case .success:
                         self.completionForWithFilter?(.success(queryAndDeleteResult.deletedModels))
@@ -331,7 +401,7 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
     }
 
     // `syncDeletions` will first sync all associated models in reversed order so the lowest level of children models
-    // are synced first, before the its parent models. See `recurseQueryAssociatedModels()` for more details on the
+    // are synced first, before its parent models. See `recurseQueryAssociatedModels()` for more details on the
     // ordering of the results in `associatedModels`. Once all the associated models are synced, sync the `models`,
     // finishing the sequence of deletions from children to parent.
     //
@@ -343,29 +413,34 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
     // collection and provide access in reverse order.
     // For more details: https://developer.apple.com/documentation/swift/array/1690025-reversed
     @available(iOS 13.0, *)
-    private func syncDeletions(withModels models: [M],
-                               predicate: QueryPredicate? = nil,
-                               associatedModels: [(ModelName, Model)],
-                               syncEngine: RemoteSyncEngineBehavior,
-                               completion: @escaping DataStoreCallback<Void>) {
-        var savedDataStoreError: DataStoreError?
-
+    private func syncDeletions(
+        withModels models: [M],
+        predicate: QueryPredicate? = nil,
+        associatedModels: [(ModelName, Model)],
+        syncEngine: RemoteSyncEngineBehavior,
+        completion: @escaping DataStoreCallback<Void>
+    ) {
         guard !associatedModels.isEmpty else {
-            syncDeletions(withModels: models,
-                          predicate: predicate,
-                          syncEngine: syncEngine,
-                          dataStoreError: savedDataStoreError,
-                          completion: completion)
+            syncDeletions(
+                withModels: models,
+                predicate: predicate,
+                syncEngine: syncEngine,
+                dataStoreError: nil,
+                completion: completion
+            )
             return
         }
+        log.debug("[CascadeDelete.4] Begin syncing \(associatedModels.count) associated models for deletion. ")
 
-        var mutationEventsSubmitCompleted = 0
+        let progress = SyncDeletionsProgress()
         for (modelName, associatedModel) in associatedModels.reversed() {
             let mutationEvent: MutationEvent
             do {
-                mutationEvent = try MutationEvent(untypedModel: associatedModel,
-                                                  modelName: modelName,
-                                                  mutationType: .delete)
+                mutationEvent = try MutationEvent(
+                    untypedModel: associatedModel,
+                    modelName: modelName,
+                    mutationType: .delete
+                )
             } catch {
                 let dataStoreError = DataStoreError(error: error)
                 completion(.failure(dataStoreError))
@@ -374,58 +449,71 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
 
             let mutationEventCallback: DataStoreCallback<MutationEvent> = { result in
                 self.serialQueueSyncDeletions.async {
-                    mutationEventsSubmitCompleted += 1
+                    progress.submitCompleted += 1
                     switch result {
                     case .failure(let dataStoreError):
                         self.log.error("\(#function) failed to submit to sync engine \(mutationEvent)")
-                        if savedDataStoreError == nil {
-                            savedDataStoreError = dataStoreError
+                        if progress.savedError == nil {
+                            progress.savedError = dataStoreError
                         }
                     case .success(let mutationEvent):
-                        self.log.verbose("\(#function) successfully submitted to sync engine \(mutationEvent)")
+                        self.log.verbose("\(#function) successfully submitted \(mutationEvent.modelName) to sync engine \(mutationEvent)")
                     }
 
-                    if mutationEventsSubmitCompleted == associatedModels.count {
-                        self.syncDeletions(withModels: models,
-                                           predicate: predicate,
-                                           syncEngine: syncEngine,
-                                           dataStoreError: savedDataStoreError,
-                                           completion: completion)
+                    if progress.submitCompleted == associatedModels.count {
+                        self.syncDeletions(
+                            withModels: models,
+                            predicate: predicate,
+                            syncEngine: syncEngine,
+                            dataStoreError: progress.savedError,
+                            completion: completion
+                        )
                     }
                 }
             }
-            submitToSyncEngine(mutationEvent: mutationEvent,
-                               syncEngine: syncEngine,
-                               completion: mutationEventCallback)
+            submitToSyncEngine(
+                mutationEvent: mutationEvent,
+                syncEngine: syncEngine,
+                completion: mutationEventCallback
+            )
 
         }
     }
+
     @available(iOS 13.0, *)
-    private func syncDeletions(withModels models: [M],
-                               predicate: QueryPredicate? = nil,
-                               syncEngine: RemoteSyncEngineBehavior,
-                               dataStoreError: DataStoreError?,
-                               completion: @escaping DataStoreCallback<Void>) {
+    private func syncDeletions(
+        withModels models: [M],
+        predicate: QueryPredicate? = nil,
+        syncEngine: RemoteSyncEngineBehavior,
+        dataStoreError: DataStoreError?,
+        completion: @escaping DataStoreCallback<Void>
+    ) {
+        // swiftformat:disable redundantSelf
+        logMessage("[CascadeDelete.4] Begin syncing \(models.count) \(self.modelSchema.name) model for deletion")
+        // swiftformat:enable redundantSelf
         var graphQLFilterJSON: String?
-        if let predicate = predicate {
+        if let predicate {
             do {
-                graphQLFilterJSON = try GraphQLFilterConverter.toJSON(predicate,
-                                                                      modelSchema: modelSchema)
+                graphQLFilterJSON = try GraphQLFilterConverter.toJSON(
+                    predicate,
+                    modelSchema: modelSchema
+                )
             } catch {
                 let dataStoreError = DataStoreError(error: error)
                 completion(.failure(dataStoreError))
                 return
             }
         }
-        var mutationEventsSubmitCompleted = 0
-        var savedDataStoreError = dataStoreError
+        let progress = SyncDeletionsProgress(savedError: dataStoreError)
         for model in models {
             let mutationEvent: MutationEvent
             do {
-                mutationEvent = try MutationEvent(model: model,
-                                                  modelSchema: modelSchema,
-                                                  mutationType: .delete,
-                                                  graphQLFilterJSON: graphQLFilterJSON)
+                mutationEvent = try MutationEvent(
+                    model: model,
+                    modelSchema: modelSchema,
+                    mutationType: .delete,
+                    graphQLFilterJSON: graphQLFilterJSON
+                )
             } catch {
                 let dataStoreError = DataStoreError(error: error)
                 completion(.failure(dataStoreError))
@@ -434,18 +522,18 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
 
             let mutationEventCallback: DataStoreCallback<MutationEvent> = { result in
                 self.serialQueueSyncDeletions.async {
-                    mutationEventsSubmitCompleted += 1
+                    progress.submitCompleted += 1
                     switch result {
                     case .failure(let dataStoreError):
                         self.log.error("\(#function) failed to submit to sync engine \(mutationEvent)")
-                        if savedDataStoreError == nil {
-                            savedDataStoreError = dataStoreError
+                        if progress.savedError == nil {
+                            progress.savedError = dataStoreError
                         }
                     case .success:
                         self.log.verbose("\(#function) successfully submitted to sync engine \(mutationEvent)")
                     }
-                    if mutationEventsSubmitCompleted == models.count {
-                        if let lastEmittedDataStoreError = savedDataStoreError {
+                    if progress.submitCompleted == models.count {
+                        if let lastEmittedDataStoreError = progress.savedError {
                             completion(.failure(lastEmittedDataStoreError))
                         } else {
                             completion(.successfulVoid)
@@ -454,21 +542,39 @@ public class CascadeDeleteOperation<M: Model>: AsynchronousOperation {
                 }
             }
 
-            submitToSyncEngine(mutationEvent: mutationEvent,
-                               syncEngine: syncEngine,
-                               completion: mutationEventCallback)
+            submitToSyncEngine(
+                mutationEvent: mutationEvent,
+                syncEngine: syncEngine,
+                completion: mutationEventCallback
+            )
         }
     }
 
-    private func submitToSyncEngine(mutationEvent: MutationEvent,
-                                    syncEngine: RemoteSyncEngineBehavior,
-                                    completion: @escaping DataStoreCallback<MutationEvent>) {
+    private func submitToSyncEngine(
+        mutationEvent: MutationEvent,
+        syncEngine: RemoteSyncEngineBehavior,
+        completion: @escaping DataStoreCallback<MutationEvent>
+    ) {
         syncEngine.submit(mutationEvent, completion: completion)
     }
+
+    private func logMessage(
+        _ message: @escaping @autoclosure () -> String,
+        level log: (() -> String) -> Void = log.debug
+    ) {
+            guard isDeveloperDefinedModel else { return }
+            log(message)
+        }
 }
 
-// MARK: - CascadeDeleteOperation.DeleteInput
+// MARK: - Supporting types
 extension CascadeDeleteOperation {
+
+    struct QueryAndDeleteResult<Q: Model> {
+        let deletedModels: [Q]
+        let associatedModels: [(ModelName, Model)]
+    }
+
     enum DeleteInput {
         case withIdentifier(id: ModelIdentifierProtocol)
         case withIdentifierAndCondition(id: ModelIdentifierProtocol, condition: QueryPredicate)
@@ -480,9 +586,13 @@ extension CascadeDeleteOperation {
             case .withIdentifier(let identifier):
                 return identifier.predicate
             case .withIdentifierAndCondition(let identifier, let predicate):
-                return QueryPredicateGroup(type: .and,
-                                           predicates: [identifier.predicate,
-                                                        predicate])
+                return QueryPredicateGroup(
+                    type: .and,
+                    predicates: [
+                        identifier.predicate,
+                        predicate
+                    ]
+                )
             case .withFilter(let predicate):
                 return predicate
             }
@@ -490,4 +600,22 @@ extension CascadeDeleteOperation {
     }
 }
 
-extension CascadeDeleteOperation: DefaultLogger { }
+// `@unchecked Sendable`: after creation, only accessed on `serialQueueSyncDeletions`.
+private final class SyncDeletionsProgress: @unchecked Sendable {
+    var submitCompleted = 0
+    var savedError: DataStoreError?
+
+    init(savedError: DataStoreError? = nil) {
+        self.savedError = savedError
+    }
+}
+
+extension CascadeDeleteOperation: DefaultLogger {
+    public static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.dataStore.displayName, forNamespace: String(describing: self))
+    }
+    public var log: Logger {
+        Self.log
+    }
+}
+// swiftlint:enable type_body_length file_length

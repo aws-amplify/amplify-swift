@@ -19,7 +19,9 @@ import XCTest
 /// Tests in this class have a naming convention of `test_<existing>_<candidate>`, which is to say: given that the
 /// mutation queue has an existing record of type `<existing>`, assert the behavior when candidate a mutation of
 /// type `<candidate>`.
-class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class MutationIngesterConflictResolutionTests: SyncEngineTestBase, @unchecked Sendable {
 
     // MARK: - Existing == .create
 
@@ -29,11 +31,13 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     /// - Then:
     ///    - I receive an error
     ///    - The mutation queue retains the original event
-    func test_create_create() async {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+    func test_create_create() async throws {
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -51,19 +55,31 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
 
         let mutationEventVerified = expectation(description: "Verified mutation event")
         let predicate = MutationEvent.keys.id == SyncEngineTestBase.mutationEventId(for: post)
-        storageAdapter.query(MutationEvent.self,
-                             predicate: predicate) { result in
+        storageAdapter.query(
+            MutationEvent.self,
+            predicate: predicate
+        ) { result in
                                 switch result {
                                 case .failure(let dataStoreError):
                                     XCTAssertNil(dataStoreError)
                                 case .success(let mutationEvents):
                                     XCTAssertEqual(mutationEvents.count, 1)
-                                    XCTAssertEqual(mutationEvents.first?.json, try? post.toJSON())
+                                    let firstEventJSON = mutationEvents[0].json
+                                    let firstEventData = Data(firstEventJSON.utf8)
+                                    guard let mutationEventPost = try? JSONDecoder().decode(
+                                        Post.self, from: firstEventData
+                                    ) else {
+                                        return XCTFail("expected Post")
+                                    }
+                                    XCTAssertEqual(mutationEventPost.id, post.id)
+                                    XCTAssertEqual(mutationEventPost.title, post.title)
+                                    XCTAssertEqual(mutationEventPost.content, post.content)
+                                    XCTAssertEqual(mutationEventPost.createdAt, post.createdAt)
                                 }
                                 mutationEventVerified.fulfill()
         }
 
-        await waitForExpectations(timeout: 1)
+        await fulfillment(of: [mutationEventVerified], timeout: 1)
     }
 
     /// - Given: An existing MutationEvent of type .create
@@ -73,10 +89,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - The update is saved to DataStore
     ///    - The mutation event is updated with the new values
     func test_create_update() async throws {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -86,15 +104,20 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             try await startAmplifyAndWaitForSync()
         }
 
-        var mutatedPost = post
-        mutatedPost.content = "UPDATED CONTENT"
+        let mutatedPost: Post = {
+            var post = post
+            post.content = "UPDATED CONTENT"
+            return post
+        }()
         let savedPost = try await Amplify.DataStore.save(mutatedPost)
         XCTAssertEqual(savedPost.content, mutatedPost.content)
 
         let mutationEventVerified = expectation(description: "Verified mutation event")
         let predicate = MutationEvent.keys.id == SyncEngineTestBase.mutationEventId(for: post)
-        storageAdapter.query(MutationEvent.self,
-                             predicate: predicate) { result in
+        storageAdapter.query(
+            MutationEvent.self,
+            predicate: predicate
+        ) { result in
             switch result {
             case .failure(let dataStoreError):
                 XCTAssertNil(dataStoreError)
@@ -112,8 +135,8 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             }
             mutationEventVerified.fulfill()
         }
-        
-        wait(for: [mutationEventVerified], timeout: 1.0)
+
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     /// - Given: An existing MutationEvent of type .create
@@ -123,10 +146,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - The delete is saved to DataStore
     ///    - The mutation event is removed from the mutation queue
     func test_create_delete() async throws {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -135,13 +160,15 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             try setUpDataStore()
             try await startAmplifyAndWaitForSync()
         }
-        
+
         try await Amplify.DataStore.delete(post)
 
         let mutationEventVerified = expectation(description: "Verified mutation event")
         let predicate = MutationEvent.keys.id == SyncEngineTestBase.mutationEventId(for: post)
-        storageAdapter.query(MutationEvent.self,
-                             predicate: predicate) { result in
+        storageAdapter.query(
+            MutationEvent.self,
+            predicate: predicate
+        ) { result in
                                 switch result {
                                 case .failure(let dataStoreError):
                                     XCTAssertNil(dataStoreError)
@@ -151,7 +178,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
                                 mutationEventVerified.fulfill()
         }
 
-        await waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     // MARK: - Existing == .update
@@ -163,10 +190,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - I receive an error
     ///    - The mutation queue retains the original event
     func test_update_create() async {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -184,21 +213,35 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
 
         let mutationEventVerified = expectation(description: "Verified mutation event")
         let predicate = MutationEvent.keys.id == SyncEngineTestBase.mutationEventId(for: post)
-        storageAdapter.query(MutationEvent.self,
-                             predicate: predicate) { result in
+        storageAdapter.query(
+            MutationEvent.self,
+            predicate: predicate
+        ) { result in
                                 switch result {
                                 case .failure(let dataStoreError):
                                     XCTAssertNil(dataStoreError)
                                 case .success(let mutationEvents):
                                     XCTAssertEqual(mutationEvents.count, 1)
-                                    XCTAssertEqual(mutationEvents.first?.mutationType,
-                                                   GraphQLMutationType.update.rawValue)
-                                    XCTAssertEqual(mutationEvents.first?.json, try? post.toJSON())
+                                    XCTAssertEqual(
+                                        mutationEvents.first?.mutationType,
+                                        GraphQLMutationType.update.rawValue
+                                    )
+
+                                    let firstEventJSON = mutationEvents[0].json
+                                    let firstEventData = Data(firstEventJSON.utf8)
+                                    guard let mutationEventPost = try? JSONDecoder().decode(
+                                        Post.self, from: firstEventData
+                                    ) else { return XCTFail("expected Post") }
+
+                                    XCTAssertEqual(mutationEventPost.id, post.id)
+                                    XCTAssertEqual(mutationEventPost.title, post.title)
+                                    XCTAssertEqual(mutationEventPost.content, post.content)
+                                    XCTAssertEqual(mutationEventPost.createdAt, post.createdAt)
                                 }
                                 mutationEventVerified.fulfill()
         }
 
-        wait(for: [mutationEventVerified], timeout: 1.0)
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     /// - Given: An existing MutationEvent of type .update
@@ -208,10 +251,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - The update is saved to DataStore
     ///    - The mutation event is updated with the new values
     func test_update_update() async throws {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -221,15 +266,20 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             try await startAmplifyAndWaitForSync()
         }
 
-        var mutatedPost = post
-        mutatedPost.content = "UPDATED CONTENT"
+        let mutatedPost: Post = {
+            var post = post
+            post.content = "UPDATED CONTENT"
+            return post
+        }()
         let savedPost = try await Amplify.DataStore.save(mutatedPost)
         XCTAssertEqual(savedPost.content, mutatedPost.content)
 
         let mutationEventVerified = expectation(description: "Verified mutation event")
         let predicate = MutationEvent.keys.id == SyncEngineTestBase.mutationEventId(for: post)
-        storageAdapter.query(MutationEvent.self,
-                             predicate: predicate) { result in
+        storageAdapter.query(
+            MutationEvent.self,
+            predicate: predicate
+        ) { result in
             switch result {
             case .failure(let dataStoreError):
                 XCTAssertNil(dataStoreError)
@@ -247,8 +297,8 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             }
             mutationEventVerified.fulfill()
         }
-        
-        wait(for: [mutationEventVerified], timeout: 1.0)
+
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     /// - Given: An existing MutationEvent of type .update
@@ -258,10 +308,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - The delete is saved to DataStore
     ///    - The mutation event is updated to a .delete type
     func test_update_delete() async throws {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -270,13 +322,15 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             try setUpDataStore()
             try await startAmplifyAndWaitForSync()
         }
-        
+
         try await Amplify.DataStore.delete(post)
 
         let mutationEventVerified = expectation(description: "Verified mutation event")
         let predicate = MutationEvent.keys.id == SyncEngineTestBase.mutationEventId(for: post)
-        storageAdapter.query(MutationEvent.self,
-                             predicate: predicate) { result in
+        storageAdapter.query(
+            MutationEvent.self,
+            predicate: predicate
+        ) { result in
                                 switch result {
                                 case .failure(let dataStoreError):
                                     XCTAssertNil(dataStoreError)
@@ -290,7 +344,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
                                 mutationEventVerified.fulfill()
         }
 
-        wait(for: [mutationEventVerified], timeout: 1.0)
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     // MARK: - Existing == .delete
@@ -302,10 +356,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - I receive an error
     ///    - The mutation queue retains the original event
     func test_delete_create() async throws {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -323,8 +379,10 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
 
         let mutationEventVerified = expectation(description: "Verified mutation event")
         let predicate = MutationEvent.keys.id == SyncEngineTestBase.mutationEventId(for: post)
-        storageAdapter.query(MutationEvent.self,
-                             predicate: predicate) { result in
+        storageAdapter.query(
+            MutationEvent.self,
+            predicate: predicate
+        ) { result in
                                 switch result {
                                 case .failure(let dataStoreError):
                                     XCTAssertNil(dataStoreError)
@@ -338,7 +396,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
                                 mutationEventVerified.fulfill()
         }
 
-        wait(for: [mutationEventVerified], timeout: 1.0)
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     // test_<existing>_<candidate>
@@ -349,10 +407,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - I receive an error
     ///    - The mutation queue retains the original event
     func test_delete_update() async {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -362,8 +422,11 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             try await startAmplifyAndWaitForSync()
         }
 
-        var mutatedPost = post
-        mutatedPost.content = "UPDATED CONTENT"
+        let mutatedPost: Post = {
+            var post = post
+            post.content = "UPDATED CONTENT"
+            return post
+        }()
         do {
             _ = try await Amplify.DataStore.save(mutatedPost)
             XCTFail("Should have caught error")
@@ -373,8 +436,10 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
 
         let mutationEventVerified = expectation(description: "Verified mutation event")
         let predicate = MutationEvent.keys.id == SyncEngineTestBase.mutationEventId(for: post)
-        storageAdapter.query(MutationEvent.self,
-                             predicate: predicate) { result in
+        storageAdapter.query(
+            MutationEvent.self,
+            predicate: predicate
+        ) { result in
                                 switch result {
                                 case .failure(let dataStoreError):
                                     XCTAssertNil(dataStoreError)
@@ -388,7 +453,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
                                 mutationEventVerified.fulfill()
         }
 
-        wait(for: [mutationEventVerified], timeout: 1.0)
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     // MARK: - Empty queue tests
@@ -400,10 +465,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - The update is saved to DataStore
     ///    - The mutation event is appended to the queue
     func testCreateMutationAppendedToEmptyQueue() async throws {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -413,7 +480,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
 
         let savedPost = try await Amplify.DataStore.save(post)
         XCTAssertNotNil(savedPost)
-        
+
         let mutationEventVerified = expectation(description: "Verified mutation event")
         storageAdapter.query(MutationEvent.self, predicate: nil) { result in
             switch result {
@@ -434,7 +501,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             mutationEventVerified.fulfill()
         }
 
-        wait(for: [mutationEventVerified], timeout: 1.0)
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     /// - Given: An empty mutation queue
@@ -444,10 +511,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - The update is saved to DataStore
     ///    - The mutation event is appended to the queue
     func testUpdateMutationAppendedToEmptyQueue() async throws {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -479,7 +548,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             mutationEventVerified.fulfill()
         }
 
-        wait(for: [mutationEventVerified], timeout: 1.0)
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     /// - Given: An empty mutation queue
@@ -489,10 +558,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - The update is saved to DataStore
     ///    - The mutation event is appended to the queue
     func testDeleteMutationAppendedToEmptyQueue() async throws {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -519,7 +590,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             mutationEventVerified.fulfill()
         }
 
-        wait(for: [mutationEventVerified], timeout: 1.0)
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     // MARK: - In-process queue tests
@@ -531,10 +602,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - The update is saved to DataStore
     ///    - The mutation event is appended to the queue, even though it would normally have thrown an error
     func testCreateMutationAppendedToInProcessQueue() async throws {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -545,7 +618,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
 
         let savedPost = try await Amplify.DataStore.save(post)
         XCTAssertNotNil(savedPost)
-        
+
         let mutationEventVerified = expectation(description: "Verified mutation event")
         storageAdapter.query(MutationEvent.self, predicate: nil) { result in
             switch result {
@@ -559,7 +632,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             mutationEventVerified.fulfill()
         }
 
-        await waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     /// - Given: A mutation queue with an in-process .create event
@@ -570,10 +643,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - The mutation event is appended to the queue, even though it would normally have overwritten the existing
     ///      create
     func testUpdateMutationAppendedToInProcessQueue() async throws {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -583,8 +658,11 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             try saveMutationEvent(of: .create, for: post, inProcess: true)
         }
 
-        var mutatedPost = post
-        mutatedPost.content = "UPDATED CONTENT"
+        let mutatedPost: Post = {
+            var post = post
+            post.content = "UPDATED CONTENT"
+            return post
+        }()
         let savedPost = try await Amplify.DataStore.save(mutatedPost)
         XCTAssertEqual(savedPost.content, mutatedPost.content)
 
@@ -613,7 +691,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             mutationEventVerified.fulfill()
         }
 
-        await waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
 
     /// - Given: A mutation queue with an in-process .create event
@@ -623,10 +701,12 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
     ///    - The update is saved to DataStore
     ///    - The mutation event is appended to the queue, even though it would normally have thrown an error
     func testDeleteMutationAppendedToInProcessQueue() async throws {
-        let post = Post(id: "post-1",
-                        title: "title",
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: "post-1",
+            title: "title",
+            content: "content",
+            createdAt: .now()
+        )
 
         await tryOrFail {
             try setUpStorageAdapter(preCreating: [Post.self, Comment.self])
@@ -637,7 +717,7 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
         }
 
         try await Amplify.DataStore.delete(post)
-        
+
         let mutationEventVerified = expectation(description: "Verified mutation event")
         storageAdapter.query(MutationEvent.self, predicate: nil) { result in
             switch result {
@@ -651,7 +731,6 @@ class MutationIngesterConflictResolutionTests: SyncEngineTestBase {
             mutationEventVerified.fulfill()
         }
 
-        await waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [mutationEventVerified], timeout: 1.0)
     }
-
 }

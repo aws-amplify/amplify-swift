@@ -5,48 +5,65 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import AWSClientRuntime
 import AWSS3
 import ClientRuntime
-import AWSClientRuntime
+import Foundation
 
 extension AWSS3StorageService {
 
-    func list(prefix: String,
-              options: StorageListRequest.Options) async throws -> StorageListResult {
-        if let error = StorageRequestUtils.validateTargetIdentityId(options.targetIdentityId,
-                                                                    accessLevel: options.accessLevel) {
+    func list(
+        prefix: String,
+        options: StorageListRequest.Options
+    ) async throws -> StorageListResult {
+        if let error = StorageRequestUtils.validateTargetIdentityId(
+            options.legacyTargetIdentityId,
+            accessLevel: options.legacyAccessLevel
+        ) {
             throw error
         }
-        if let error = StorageRequestUtils.validatePath(options.path) {
+        if let error = StorageRequestUtils.validatePath(options.legacyPath) {
             throw error
         }
 
-        let finalPrefix: String
-        if let path = options.path {
-            finalPrefix = prefix + path
+        let finalPrefix: String = if let path = options.legacyPath {
+            prefix + path
         } else {
-            finalPrefix = prefix
+            prefix
         }
-        let input = ListObjectsV2Input(bucket: bucket,
-                                       continuationToken: nil,
-                                       delimiter: nil,
-                                       maxKeys: 1_000,
-                                       prefix: finalPrefix,
-                                       startAfter: nil)
+        let input = ListObjectsV2Input(
+            bucket: bucket,
+            continuationToken: options.nextToken,
+            delimiter: options.subpathStrategy.delimiter,
+            maxKeys: Int(options.pageSize),
+            prefix: finalPrefix,
+            startAfter: nil
+        )
         do {
             let response = try await client.listObjectsV2(input: input)
             let contents: S3BucketContents = response.contents ?? []
             let items = try contents.map {
                 try StorageListResult.Item(s3Object: $0, prefix: prefix)
             }
-            return StorageListResult(items: items)
-        } catch let error as SdkError<ListObjectsV2OutputError> {
+
+            let commonPrefixes = response.commonPrefixes ?? []
+            let excludedSubpaths: [String] = commonPrefixes.compactMap {
+                guard let commonPrefix = $0.prefix else {
+                    return nil
+                }
+                return String(commonPrefix.dropFirst(prefix.count))
+            }
+
+            return StorageListResult(
+                items: items,
+                excludedSubpaths: excludedSubpaths,
+                nextToken: response.nextContinuationToken
+            )
+        } catch let error as StorageErrorConvertible {
             throw error.storageError
         } catch {
             throw StorageError(error: error)
         }
     }
-
 }

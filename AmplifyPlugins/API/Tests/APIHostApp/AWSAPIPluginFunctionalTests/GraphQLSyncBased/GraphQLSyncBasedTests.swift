@@ -6,12 +6,14 @@
 //
 
 import XCTest
-@testable import AWSAPIPlugin
 @testable import Amplify
 @testable import APIHostApp
+@testable import AWSAPIPlugin
 
 // swiftlint:disable type_body_length
-class GraphQLSyncBasedTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLSyncBasedTests: XCTestCase, @unchecked Sendable {
 
     static let amplifyConfiguration = "testconfiguration/GraphQLSyncBasedTests-amplifyconfiguration"
 
@@ -60,7 +62,7 @@ class GraphQLSyncBasedTests: XCTestCase {
                 XCTFail("\(apiError)")
             }
         }
-        wait(for: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
 
         guard let response = responseFromOperation else {
             XCTAssertNotNil(responseFromOperation)
@@ -104,8 +106,10 @@ class GraphQLSyncBasedTests: XCTestCase {
         let completeInvoked = expectation(description: "request completed")
         var responseFromOperation: GraphQLResponse<MutationSync<AnyModel>?>?
 
-        let request = GraphQLRequest<MutationSyncResult?>.query(modelName: createdPost.model.modelName,
-                                                                byId: createdPost.model.id)
+        let request = GraphQLRequest<MutationSyncResult?>.query(
+            modelName: createdPost.model.modelName,
+            byId: createdPost.model.id
+        )
 
         _ = Amplify.API.query(request: request) { event in
             defer {
@@ -118,7 +122,7 @@ class GraphQLSyncBasedTests: XCTestCase {
                 XCTFail("\(apiError)")
             }
         }
-        wait(for: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
 
         guard let response = responseFromOperation else {
             XCTAssertNotNil(responseFromOperation)
@@ -169,10 +173,12 @@ class GraphQLSyncBasedTests: XCTestCase {
 
         let updatedTitle = title + "Updated"
 
-        let modifiedPost = Post(id: createdPost.model["id"] as? String ?? "",
-                                title: updatedTitle,
-                                content: createdPost.model["content"] as? String ?? "",
-                                createdAt: .now())
+        let modifiedPost = Post(
+            id: createdPost.model["id"] as? String ?? "",
+            title: updatedTitle,
+            content: createdPost.model["content"] as? String ?? "",
+            createdAt: .now()
+        )
 
         let completeInvoked = expectation(description: "request completed")
         var responseFromOperation: GraphQLResponse<MutationSync<AnyModel>>?
@@ -190,7 +196,7 @@ class GraphQLSyncBasedTests: XCTestCase {
                 XCTFail("\(apiError)")
             }
         }
-        wait(for: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
 
         guard let response = responseFromOperation else {
             XCTAssertNotNil(responseFromOperation)
@@ -239,18 +245,22 @@ class GraphQLSyncBasedTests: XCTestCase {
 
         let updatedTitle = title + "Updated"
 
-        let modifiedPost = Post(id: createdPost.model["id"] as? String ?? "",
-                                title: updatedTitle,
-                                content: createdPost.model["content"] as? String ?? "",
-                                createdAt: .now())
+        let modifiedPost = Post(
+            id: createdPost.model["id"] as? String ?? "",
+            title: updatedTitle,
+            content: createdPost.model["content"] as? String ?? "",
+            createdAt: .now()
+        )
 
         let completeInvoked = expectation(description: "request completed")
         var responseFromOperation: GraphQLResponse<MutationSync<AnyModel>>?
 
         let queryPredicate = post.title == "Does not match"
-        let request = GraphQLRequest<MutationSyncResult>.updateMutation(of: modifiedPost,
-                                                                        where: queryPredicate.graphQLFilter,
-                                                                        version: 1)
+        let request = GraphQLRequest<MutationSyncResult>.updateMutation(
+            of: modifiedPost,
+            where: queryPredicate.graphQLFilter,
+            version: 1
+        )
 
         _ = Amplify.API.mutate(request: request) { event in
             defer {
@@ -263,7 +273,7 @@ class GraphQLSyncBasedTests: XCTestCase {
                 XCTFail("\(apiError)")
             }
         }
-        wait(for: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
 
         guard let response = responseFromOperation else {
             XCTAssertNotNil(responseFromOperation)
@@ -280,7 +290,8 @@ class GraphQLSyncBasedTests: XCTestCase {
                 XCTAssertEqual(errors.count, 1)
                 guard let error = errors.first,
                     let extensions = error.extensions,
-                    case let .string(errorTypeValue) = extensions["errorType"] else {
+                    case let .string(errorTypeValue) = extensions["errorType"]
+                else {
                         XCTFail("Failed to get errorType from extensions of the GraphQL error")
                         return
                 }
@@ -296,7 +307,7 @@ class GraphQLSyncBasedTests: XCTestCase {
             }
         }
 
-        wait(for: [conditionalFailedError], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [conditionalFailedError], timeout: TestCommonConstants.networkTimeout)
     }
 
     // Given: A newly created post
@@ -311,14 +322,18 @@ class GraphQLSyncBasedTests: XCTestCase {
             return
         }
         let updatedTitle = title + "Updated"
-        let modifiedPost = Post(id: createdPost.model["id"] as? String ?? "",
-                                title: updatedTitle,
-                                content: createdPost.model["content"] as? String ?? "",
-                                createdAt: .now())
+        let modifiedPost = Post(
+            id: createdPost.model["id"] as? String ?? "",
+            title: updatedTitle,
+            content: createdPost.model["content"] as? String ?? "",
+            createdAt: .now()
+        )
         let firstUpdateSuccess = expectation(description: "first update mutation should be successful")
 
-        let request = GraphQLRequest<MutationSyncResult>.updateMutation(of: modifiedPost,
-                                                                        version: 1)
+        let request = GraphQLRequest<MutationSyncResult>.updateMutation(
+            of: modifiedPost,
+            version: 1
+        )
         _ = Amplify.API.mutate(request: request) { event in
             switch event {
             case .success:
@@ -327,7 +342,7 @@ class GraphQLSyncBasedTests: XCTestCase {
                 XCTFail("\(apiError)")
             }
         }
-        wait(for: [firstUpdateSuccess], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [firstUpdateSuccess], timeout: TestCommonConstants.networkTimeout)
 
         var responseFromOperation: GraphQLResponse<MutationSync<AnyModel>>?
         let secondUpdateFailed = expectation(
@@ -344,7 +359,7 @@ class GraphQLSyncBasedTests: XCTestCase {
                 XCTFail("\(apiError)")
             }
         }
-        wait(for: [secondUpdateFailed], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [secondUpdateFailed], timeout: TestCommonConstants.networkTimeout)
 
         guard let response = responseFromOperation else {
             XCTAssertNotNil(responseFromOperation)
@@ -392,7 +407,7 @@ class GraphQLSyncBasedTests: XCTestCase {
             }
         }
 
-        wait(for: [conflictUnhandledError], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [conflictUnhandledError], timeout: TestCommonConstants.networkTimeout)
     }
 
     // Given: Two newly created posts
@@ -416,10 +431,12 @@ class GraphQLSyncBasedTests: XCTestCase {
         var responseFromOperation: GraphQLResponse<PaginatedList<AnyModel>>?
         let post = Post.keys
         let predicate = post.title == title
-        let request = GraphQLRequest<SyncQueryResult>.syncQuery(modelType: Post.self,
-                                                                where: predicate,
-                                                                limit: 1,
-                                                                lastSync: 123)
+        let request = GraphQLRequest<SyncQueryResult>.syncQuery(
+            modelType: Post.self,
+            where: predicate,
+            limit: 1,
+            lastSync: 123
+        )
 
         _ = Amplify.API.query(request: request) { event in
             defer {
@@ -432,7 +449,7 @@ class GraphQLSyncBasedTests: XCTestCase {
                 print(error)
             }
         }
-        wait(for: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
 
         guard let response = responseFromOperation else {
             XCTAssertNotNil(responseFromOperation)
@@ -514,28 +531,32 @@ class GraphQLSyncBasedTests: XCTestCase {
             case .success:
                 completedInvoked.fulfill()
             }
-        })
+        }
+        )
 
         XCTAssertNotNil(operation)
-        wait(for: [connectedInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [connectedInvoked], timeout: TestCommonConstants.networkTimeout)
 
         guard createPost(id: uuid, title: title) != nil else {
             XCTFail("Failed to create post")
             return
         }
 
-        wait(for: [progressInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [progressInvoked], timeout: TestCommonConstants.networkTimeout)
         operation.cancel()
-        wait(for: [disconnectedInvoked, completedInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [disconnectedInvoked, completedInvoked], timeout: TestCommonConstants.networkTimeout)
         XCTAssertTrue(operation.isFinished)
     }
 
     // MARK: Helpers
 
     func createPost(id: String, title: String) -> MutationSyncResult? {
-        let post = Post(id: id, title: title,
-                        content: "content",
-                        createdAt: .now())
+        let post = Post(
+            id: id,
+            title: title,
+            content: "content",
+            createdAt: .now()
+        )
         return createPost(post: post)
     }
 
@@ -558,7 +579,7 @@ class GraphQLSyncBasedTests: XCTestCase {
                 print(error)
             }
         })
-        wait(for: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
         return result
     }
 }

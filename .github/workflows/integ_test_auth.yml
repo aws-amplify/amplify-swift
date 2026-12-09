@@ -1,0 +1,85 @@
+name: Integration Tests | Auth
+on:
+  workflow_dispatch:
+    inputs:
+      ios:
+        description: '📱 iOS'
+        required: true
+        default: true
+        type: boolean
+      tvos:
+        description: '📺 tvOS'
+        required: true
+        default: true
+        type: boolean
+      watchos:
+        description: '⌚️ watchOS'
+        required: true
+        default: true
+        type: boolean
+      hostedui-ios:
+        description: '🌵 HostedUI iOS'
+        required: true
+        default: true
+        type: boolean
+      webauthn-ios:
+        description: '🔐 WebAuthn iOS'
+        required: true
+        default: true
+        type: boolean
+  workflow_call:
+
+permissions:
+    id-token: write
+    contents: read
+
+jobs:
+  auth-integration-tests:
+    name: Auth Integration Tests
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [iOS, tvOS, watchOS]
+        exclude:
+          - platform: ${{ github.event.inputs.ios == 'false' && 'iOS' || 'None' }}
+          - platform: ${{ github.event.inputs.tvos == 'false' && 'tvOS' || 'None' }}
+          - platform: ${{ github.event.inputs.watchos == 'false' && 'watchOS' || 'None' }}
+    uses: ./.github/workflows/run_integration_tests.yml
+    with:
+      scheme: ${{ matrix.platform == 'watchOS' && 'AuthIntegrationTestsWatch' || 'AuthIntegrationTests' }}
+      platform: ${{ matrix.platform }}
+      project_path: ./AmplifyPlugins/Auth/Tests/AuthHostApp/
+      resource_subfolder: auth
+      timeout-minutes: 60
+    secrets: inherit
+
+  auth-ui-integration-test-iOS:
+    if: ${{ github.event.inputs.hostedui-ios != 'false' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # iOS 26: one ASWebAuthenticationSession per simulator
+        include:
+          - name: SignIn
+            test: AuthHostedUIAppUITests/HostedUISignInTests/testSignInSuccess
+          - name: SignInWithoutPresentationAnchor
+            test: AuthHostedUIAppUITests/HostedUISignInTests/testSignInWithoutPresentationAnchorSuccess
+    uses: ./.github/workflows/run_integration_tests.yml
+    with:
+      scheme: AuthHostedUIApp
+      platform: iOS
+      project_path: ./AmplifyPlugins/Auth/Tests/AuthHostedUIApp/
+      resource_subfolder: auth
+      timeout-minutes: 60
+      xcode_version: 'latest'
+      only_testing: ${{ matrix.test }}
+      job_name_suffix: ' | ${{ matrix.name }}'
+    secrets: inherit
+
+  auth-webauthn-integration-test-iOS:
+    if: ${{ github.event.inputs.webauthn-ios != 'false' }}
+    name: Auth WebAuthn Integration Tests (iOS)
+    uses: ./.github/workflows/integ_test_auth_webauthn.yml
+    with:
+      xcode_version: 'latest'
+    secrets: inherit

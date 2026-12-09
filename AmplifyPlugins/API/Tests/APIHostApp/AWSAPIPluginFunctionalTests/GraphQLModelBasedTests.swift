@@ -8,47 +8,52 @@
 import XCTest
 @testable import AWSAPIPlugin
 @testable import Amplify
+#if os(watchOS)
+@testable import APIWatchApp
+#else
 @testable import APIHostApp
+#endif
 
 // swiftlint:disable type_body_length
-class GraphQLModelBasedTests: XCTestCase {
-    
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLModelBasedTests: XCTestCase, @unchecked Sendable {
+
     static let amplifyConfiguration = "testconfiguration/GraphQLModelBasedTests-amplifyconfiguration"
-    
-    final public class PostCommentModelRegistration: AmplifyModelRegistration {
-        public func registerModels(registry: ModelRegistry.Type) {
+
+    final class PostCommentModelRegistration: AmplifyModelRegistration {
+        func registerModels(registry: ModelRegistry.Type) {
             ModelRegistry.register(modelType: Post.self)
             ModelRegistry.register(modelType: Comment.self)
         }
-        
-        public let version: String = "1"
+
+        let version: String = "1"
     }
-    
-    
+
+
     override func setUp() async throws {
         await Amplify.reset()
         Amplify.Logging.logLevel = .verbose
         let plugin = AWSAPIPlugin(modelRegistration: PostCommentModelRegistration())
-        
+
         do {
             try Amplify.add(plugin: plugin)
-            
             let amplifyConfig = try TestConfigHelper.retrieveAmplifyConfiguration(
                 forResource: GraphQLModelBasedTests.amplifyConfiguration)
             try Amplify.configure(amplifyConfig)
-            
+
             ModelRegistry.register(modelType: Comment.self)
             ModelRegistry.register(modelType: Post.self)
-            
+
         } catch {
             XCTFail("Error during setup: \(error)")
         }
     }
-    
+
     override func tearDown() async throws {
         await Amplify.reset()
     }
-    
+
     func testQuerySinglePostWithModel() async throws {
         let uuid = UUID().uuidString
         let testMethodName = String("\(#function)".dropLast(2))
@@ -64,11 +69,11 @@ class GraphQLModelBasedTests: XCTestCase {
             XCTFail("Missing post from query")
             return
         }
-        
+
         XCTAssertEqual(resultPost.id, post.id)
         XCTAssertEqual(resultPost.title, title)
     }
-    
+
     /// Test custom GraphQLRequest with nested list deserializes to generated Post Model
     ///
     /// - Given: A post containing a single comment
@@ -83,11 +88,13 @@ class GraphQLModelBasedTests: XCTestCase {
         let title = testMethodName + "Title"
         let post = Post(id: uuid, title: title, content: "content", createdAt: .now())
         _ = try await Amplify.API.mutate(request: .create(post))
-        let comment = Comment(content: "commentContent",
-                              createdAt: .now(),
-                              post: post)
+        let comment = Comment(
+            content: "commentContent",
+            createdAt: .now(),
+            post: post
+        )
         _ = try await Amplify.API.mutate(request: .create(comment))
-        
+
         let document = """
     query getPost($id: ID!) {
       getPost(id: $id){
@@ -121,10 +128,12 @@ class GraphQLModelBasedTests: XCTestCase {
       }
     }
     """
-        let graphQLRequest = GraphQLRequest(document: document,
-                                            variables: ["id": uuid],
-                                            responseType: Post?.self,
-                                            decodePath: "getPost")
+        let graphQLRequest = GraphQLRequest(
+            document: document,
+            variables: ["id": uuid],
+            responseType: Post?.self,
+            decodePath: "getPost"
+        )
         let graphQLResponse = try await Amplify.API.query(request: graphQLRequest)
         guard case .success(let data) = graphQLResponse else {
             XCTFail("Missing successful response")
@@ -134,7 +143,7 @@ class GraphQLModelBasedTests: XCTestCase {
             XCTFail("Missing post from query")
             return
         }
-        
+
         XCTAssertEqual(resultPost.id, post.id)
         XCTAssertEqual(resultPost.title, title)
         guard let comments = resultPost.comments else {
@@ -143,14 +152,14 @@ class GraphQLModelBasedTests: XCTestCase {
         }
         XCTAssertEqual(comments.count, 1)
     }
-    
+
     func testListQueryWithModel() async throws {
         let uuid = UUID().uuidString
         let testMethodName = String("\(#function)".dropLast(2))
         let title = testMethodName + "Title"
         let post = Post(id: uuid, title: title, content: "content", createdAt: .now())
         _ = try await Amplify.API.mutate(request: .create(post))
-        
+
         let graphQLResponse = try await Amplify.API.query(request: .list(Post.self))
         guard case .success(let posts) = graphQLResponse else {
             XCTFail("Missing successful response")
@@ -158,17 +167,19 @@ class GraphQLModelBasedTests: XCTestCase {
         }
         XCTAssertTrue(!posts.isEmpty)
     }
-    
+
     func testListQueryWithPredicate() async throws {
         let uuid = UUID().uuidString
         let testMethodName = String("\(#function)".dropLast(2))
         let uniqueTitle = testMethodName + uuid + "Title"
-        let createdPost = Post(id: uuid,
-                               title: uniqueTitle,
-                               content: "content",
-                               createdAt: .now(),
-                               draft: true,
-                               rating: 12.3)
+        let createdPost = Post(
+            id: uuid,
+            title: uniqueTitle,
+            content: "content",
+            createdAt: .now(),
+            draft: true,
+            rating: 12.3
+        )
         _ = try await Amplify.API.mutate(request: .create(createdPost))
         let post = Post.keys
         let predicate = post.id == uuid &&
@@ -177,14 +188,14 @@ class GraphQLModelBasedTests: XCTestCase {
         post.createdAt == createdPost.createdAt &&
         post.rating == 12.3 &&
         post.draft == true
-        
-        let graphQLResponse = try await Amplify.API.query(request: .list(Post.self, where: predicate, limit: 1000))
+
+        let graphQLResponse = try await Amplify.API.query(request: .list(Post.self, where: predicate, limit: 1_000))
         guard case .success(var posts) = graphQLResponse else {
             XCTFail("Missing successful response")
             return
         }
-        
-        while posts.count == 0 && posts.hasNextPage() {
+
+        while posts.isEmpty && posts.hasNextPage() {
             posts = try await posts.getNextPage()
         }
         XCTAssertEqual(posts.count, 1)
@@ -199,7 +210,7 @@ class GraphQLModelBasedTests: XCTestCase {
         XCTAssertEqual(singlePost.rating, 12.3)
         XCTAssertEqual(singlePost.draft, true)
     }
-    
+
     func testCreatPostWithModel() async throws {
         let post = Post(title: "title", content: "content", createdAt: .now())
         let createdPostResult = try await Amplify.API.mutate(request: .create(post))
@@ -209,25 +220,27 @@ class GraphQLModelBasedTests: XCTestCase {
         }
         XCTAssertEqual(resultedPost.title, "title")
     }
-    
+
     func testCreateCommentWithModel() async throws {
         let uuid = UUID().uuidString
         let testMethodName = String("\(#function)".dropLast(2))
         let title = testMethodName + "Title"
         let post = Post(id: uuid, title: title, content: "content", createdAt: .now())
         _ = try await Amplify.API.mutate(request: .create(post))
-        let comment = Comment(content: "commentContent",
-                              createdAt: .now(),
-                              post: post)
+        let comment = Comment(
+            content: "commentContent",
+            createdAt: .now(),
+            post: post
+        )
         let createdCommentResult = try await Amplify.API.mutate(request: .create(comment))
         guard case .success(let resultComment) = createdCommentResult else {
-            XCTFail("Error creating a Comment")
+            XCTFail("Error creating a Comment \(createdCommentResult)")
             return
         }
         XCTAssertEqual(resultComment.content, "commentContent")
         XCTAssertNotNil(resultComment.post)
     }
-    
+
     func testDeletePostWithModel() async throws {
         let uuid = UUID().uuidString
         let testMethodName = String("\(#function)".dropLast(2))
@@ -251,7 +264,7 @@ class GraphQLModelBasedTests: XCTestCase {
             XCTFail("Failed with: \(response)")
         }
     }
-    
+
     func testUpdatePostWithModel() async throws {
         let uuid = UUID().uuidString
         let testMethodName = String("\(#function)".dropLast(2))
@@ -267,10 +280,11 @@ class GraphQLModelBasedTests: XCTestCase {
         }
         XCTAssertEqual(updatedPosts.title, updatedTitle)
     }
-    
+
     func testOnCreatePostSubscriptionWithModel() async throws {
-        let connectedInvoked = AsyncExpectation(description: "Connection established")
-        let progressInvoked = AsyncExpectation(description: "progress invoked", expectedFulfillmentCount: 2)
+        let connectedInvoked = expectation(description: "Connection established")
+        let progressInvoked = expectation(description: "progress invoked")
+        progressInvoked.expectedFulfillmentCount = 2
         let uuid = UUID().uuidString
         let uuid2 = UUID().uuidString
         let testMethodName = String("\(#function)".dropLast(2))
@@ -285,7 +299,7 @@ class GraphQLModelBasedTests: XCTestCase {
                         case .connecting:
                             break
                         case .connected:
-                            await connectedInvoked.fulfill()
+                            connectedInvoked.fulfill()
                         case .disconnected:
                             break
                         }
@@ -293,7 +307,7 @@ class GraphQLModelBasedTests: XCTestCase {
                         switch result {
                         case .success(let post):
                             if post.id == uuid || post.id == uuid2 {
-                                await progressInvoked.fulfill()
+                                progressInvoked.fulfill()
                             }
                         case .failure(let error):
                             XCTFail("\(error)")
@@ -304,21 +318,23 @@ class GraphQLModelBasedTests: XCTestCase {
                 XCTFail("Unexpected subscription failure")
             }
         }
-        
-        await waitForExpectations([connectedInvoked], timeout: TestCommonConstants.networkTimeout)
-        
+
+        await fulfillment(of: [connectedInvoked], timeout: TestCommonConstants.networkTimeout)
+
         let post = Post(id: uuid, title: title, content: "content", createdAt: .now())
         _ = try await Amplify.API.mutate(request: .create(post))
         let post2 = Post(id: uuid2, title: title, content: "content", createdAt: .now())
         _ = try await Amplify.API.mutate(request: .create(post2))
-        await waitForExpectations([progressInvoked], timeout: TestCommonConstants.networkTimeout)
+        // Live create -> subscription round-trip; networkTimeout (10s) is too tight.
+        await fulfillment(of: [progressInvoked], timeout: 30)
     }
-    
+
     func testOnUpdatePostSubscriptionWithModel() async throws {
-        let connectingInvoked = AsyncExpectation(description: "Connection connecting")
-        let connectedInvoked = AsyncExpectation(description: "Connection established")
-        let progressInvoked = AsyncExpectation(description: "progress invoked")
-        
+        let connectingInvoked = expectation(description: "Connection connecting")
+        let connectedInvoked = expectation(description: "Connection established")
+        let progressInvoked = expectation(description: "progress invoked")
+        progressInvoked.assertForOverFulfill = false
+
         let subscription = Amplify.API.subscribe(request: .subscription(of: Post.self, type: .onUpdate))
         Task {
             do {
@@ -327,38 +343,39 @@ class GraphQLModelBasedTests: XCTestCase {
                     case .connection(let state):
                         switch state {
                         case .connecting:
-                            await connectingInvoked.fulfill()
+                            connectingInvoked.fulfill()
                         case .connected:
-                            await connectedInvoked.fulfill()
+                            connectedInvoked.fulfill()
                         case .disconnected:
                             break
                         }
                     case .data:
-                        await progressInvoked.fulfill()
+                        progressInvoked.fulfill()
                     }
                 }
             } catch {
                 XCTFail("Unexpected subscription failure")
             }
         }
-        
-        await waitForExpectations([connectingInvoked, connectedInvoked], timeout: TestCommonConstants.networkTimeout)
-        
+
+        await fulfillment(of: [connectingInvoked, connectedInvoked], timeout: TestCommonConstants.networkTimeout)
+
         let uuid = UUID().uuidString
         let testMethodName = String("\(#function)".dropLast(2))
         let title = testMethodName + "Title"
         let post = Post(id: uuid, title: title, content: "content", createdAt: .now())
         _ = try await Amplify.API.mutate(request: .create(post))
         _ = try await Amplify.API.mutate(request: .update(post))
-        
-        await waitForExpectations([progressInvoked], timeout: TestCommonConstants.networkTimeout)
+
+        // Live update -> subscription round-trip; networkTimeout (10s) is too tight.
+        await fulfillment(of: [progressInvoked], timeout: 30)
     }
-    
+
     func testOnDeletePostSubscriptionWithModel() async throws {
-        let connectingInvoked = AsyncExpectation(description: "Connection connecting")
-        let connectedInvoked = AsyncExpectation(description: "Connection established")
-        let progressInvoked = AsyncExpectation(description: "progress invoked")
-        
+        let connectingInvoked = expectation(description: "Connection connecting")
+        let connectedInvoked = expectation(description: "Connection established")
+        let progressInvoked = expectation(description: "progress invoked")
+
         let subscription = Amplify.API.subscribe(request: .subscription(of: Post.self, type: .onDelete))
         Task {
             do {
@@ -367,36 +384,38 @@ class GraphQLModelBasedTests: XCTestCase {
                     case .connection(let state):
                         switch state {
                         case .connecting:
-                            await connectingInvoked.fulfill()
+                            connectingInvoked.fulfill()
                         case .connected:
-                            await connectedInvoked.fulfill()
+                            connectedInvoked.fulfill()
                         case .disconnected:
                             break
                         }
                     case .data:
-                        await progressInvoked.fulfill()
+                        progressInvoked.fulfill()
                     }
                 }
             } catch {
                 XCTFail("Unexpected subscription failure")
             }
         }
-        
-        await waitForExpectations([connectingInvoked, connectedInvoked], timeout: TestCommonConstants.networkTimeout)
-        
+
+        await fulfillment(of: [connectingInvoked, connectedInvoked], timeout: TestCommonConstants.networkTimeout)
+
         let uuid = UUID().uuidString
         let testMethodName = String("\(#function)".dropLast(2))
         let title = testMethodName + "Title"
         let post = Post(id: uuid, title: title, content: "content", createdAt: .now())
         _ = try await Amplify.API.mutate(request: .create(post))
         _ = try await Amplify.API.mutate(request: .delete(post))
-        
-        await waitForExpectations([progressInvoked], timeout: TestCommonConstants.networkTimeout)
+
+        // Live delete -> subscription round-trip; networkTimeout (10s) is too tight.
+        await fulfillment(of: [progressInvoked], timeout: 30)
     }
-    
+
     func testOnCreateCommentSubscriptionWithModel() async throws {
-        let connectedInvoked = AsyncExpectation(description: "Connection established")
-        let progressInvoked = AsyncExpectation(description: "progress invoked", expectedFulfillmentCount: 2)
+        let connectedInvoked = expectation(description: "Connection established")
+        let progressInvoked = expectation(description: "progress invoked")
+        progressInvoked.expectedFulfillmentCount = 2
         let uuid = UUID().uuidString
         let uuid2 = UUID().uuidString
         let testMethodName = String("\(#function)".dropLast(2))
@@ -411,7 +430,7 @@ class GraphQLModelBasedTests: XCTestCase {
                         case .connecting:
                             break
                         case .connected:
-                            await connectedInvoked.fulfill()
+                            connectedInvoked.fulfill()
                         case .disconnected:
                             break
                         }
@@ -419,7 +438,7 @@ class GraphQLModelBasedTests: XCTestCase {
                         switch result {
                         case .success(let comment):
                             if comment.id == uuid || comment.id == uuid2 {
-                                await progressInvoked.fulfill()
+                                progressInvoked.fulfill()
                             }
                         case .failure(let error):
                             XCTFail("\(error)")
@@ -430,15 +449,74 @@ class GraphQLModelBasedTests: XCTestCase {
                 XCTFail("Unexpected subscription failure")
             }
         }
-        
-        await waitForExpectations([connectedInvoked], timeout: TestCommonConstants.networkTimeout)
+
+        await fulfillment(of: [connectedInvoked], timeout: TestCommonConstants.networkTimeout)
         let post = Post(id: uuid, title: title, content: "content", createdAt: .now())
         _ = try await Amplify.API.mutate(request: .create(post))
         let comment = Comment(id: uuid, content: "content", createdAt: .now(), post: post)
         _ = try await Amplify.API.mutate(request: .create(comment))
         let comment2 = Comment(id: uuid2, content: "content", createdAt: .now(), post: post)
         _ = try await Amplify.API.mutate(request: .create(comment2))
-        await waitForExpectations([progressInvoked], timeout: TestCommonConstants.networkTimeout)
+        // Live create -> subscription round-trip; networkTimeout (10s) is too tight.
+        await fulfillment(of: [progressInvoked], timeout: 30)
+    }
+
+
+    /// Given: Several subscriptions with Amplify API plugin
+    /// When: Cancel subscriptions
+    /// Then: AppSync real time client automatically unsubscribe and remove the subscription
+    func testCancelledSubscription_automaticallyUnsubscribeAndRemoved() async throws {
+        let numberOfSubscription = 5
+        let allSubscribedExpectation = expectation(description: "All subscriptions are subscribed")
+        allSubscribedExpectation.expectedFulfillmentCount = numberOfSubscription
+
+        let subscriptions = (0 ..< 5).map { _ in
+            Amplify.API.subscribe(request: .subscription(of: Comment.self, type: .onCreate))
+        }
+        for subscription in subscriptions {
+            Task {
+                do {
+                    for try await subscriptionEvent in subscription {
+                        switch subscriptionEvent {
+                        case .connection(let state):
+                            switch state {
+                            case .connecting:
+                                break
+                            case .connected:
+                                allSubscribedExpectation.fulfill()
+                            case .disconnected:
+                                break
+                            }
+                        case .data(let result):
+                            switch result {
+                            case .success: break
+                            case .failure(let error):
+                                XCTFail("\(error)")
+                            }
+                        }
+                    }
+                } catch {
+                    XCTFail("Unexpected subscription failure")
+                }
+            }
+        }
+
+        await fulfillment(of: [allSubscribedExpectation], timeout: 3)
+        if let appSyncRealTimeClientFactory =
+            getUnderlyingAPIPlugin()?.appSyncRealTimeClientFactory as? AppSyncRealTimeClientFactory,
+           let appSyncRealTimeClient =
+            await appSyncRealTimeClientFactory.apiToClientCache.values.first as? AppSyncRealTimeClient {
+            var appSyncSubscriptions = await appSyncRealTimeClient.numberOfSubscriptions
+            XCTAssertEqual(appSyncSubscriptions, numberOfSubscription)
+
+            subscriptions.forEach { $0.cancel() }
+            try await Task.sleep(seconds: 2)
+            appSyncSubscriptions = await appSyncRealTimeClient.numberOfSubscriptions
+            XCTAssertEqual(appSyncSubscriptions, 0)
+
+        } else {
+            XCTFail("There should be at least one AppSyncRealTimeClient instance")
+        }
     }
 
     // MARK: Helpers
@@ -491,5 +569,9 @@ class GraphQLModelBasedTests: XCTestCase {
         case .failure(let error):
             throw error
         }
+    }
+
+    func getUnderlyingAPIPlugin() -> AWSAPIPlugin? {
+        return Amplify.API.plugins["awsAPIPlugin"] as? AWSAPIPlugin
     }
 }

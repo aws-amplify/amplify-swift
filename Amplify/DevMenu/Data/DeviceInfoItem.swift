@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
 import Foundation
 
 /// Data class for each item shown in the Device Info screen
@@ -43,7 +43,7 @@ struct DeviceInfoItem: Identifiable, InfoItemProvider {
         case .localizedModelName(let value):
             return value ?? DevMenuStringConstants.notAvailable
         case .isSimulator(let value):
-            guard  let value = value else {
+            guard  let value else {
                 return DevMenuStringConstants.notAvailable
             }
             return value ? "Yes" : "No"

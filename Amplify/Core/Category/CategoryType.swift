@@ -7,43 +7,74 @@
 
 /// The Amplify category with which the conforming type is associated. Categories, Plugins, ClientBehaviors, etc must
 /// all share the same CategoryType
+///
+/// - Tag: CategoryTypeable
 public protocol CategoryTypeable {
+    /// - Tag: CategoryTypeable.categoryType
     var categoryType: CategoryType { get }
 }
 
 /// Amplify supports these Category types
-public enum CategoryType: String {
+///
+/// - Tag: CategoryType
+// `Sendable` is explicit rather than inferred: Swift only infers it for non-public
+// types, so a public enum must state it even when every case is payload-free.
+public enum CategoryType: String, Sendable {
     /// Record app metrics and analytics data
+    ///
+    /// - Tag: CategoryType.analytics
     case analytics
 
     /// Retrieve data from a remote service
+    ///
+    /// - Tag: CategoryType.api
     case api
 
     /// Authentication
+    ///
+    /// - Tag: CategoryType.auth
     case auth
 
     /// Persist data
+    ///
+    /// - Tag: CategoryType.dataStore
     case dataStore
 
     /// Interact with geospatial services
+    ///
+    /// - Tag: CategoryType.geo
     case geo
 
     /// Listen for or dispatch Amplify events
+    ///
+    /// - Tag: CategoryType.hub
     case hub
 
     /// Log Amplify and app messages
+    ///
+    /// - Tag: CategoryType.logging
     case logging
 
     /// Prediction
+    ///
+    /// - Tag: CategoryType.predictions
     case predictions
 
+    /// Push Notifications
+    ///
+    /// - Tag: CategoryType.pushNotifications
+    case pushNotifications
+
     /// Upload and download files from the cloud
+    ///
+    /// - Tag: CategoryType.storage
     case storage
 }
 
 extension CategoryType: CaseIterable {}
 
 public extension CategoryType {
+    /// - Tag: CategoryType.displayName
     var displayName: String {
         switch self {
         case .analytics:
@@ -62,11 +93,14 @@ public extension CategoryType {
             return "Logging"
         case .predictions:
             return "Predictions"
+        case .pushNotifications:
+            return "PushNotifications"
         case .storage:
             return "Storage"
         }
     }
 
+    /// - Tag: CategoryType.category
     var category: Category {
         switch self {
         case .analytics:
@@ -85,6 +119,8 @@ public extension CategoryType {
             return Amplify.Logging
         case .predictions:
             return Amplify.Predictions
+        case .pushNotifications:
+            return Amplify.Notifications.Push
         case .storage:
             return Amplify.Storage
         }

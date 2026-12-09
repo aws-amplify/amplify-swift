@@ -8,16 +8,18 @@
 import XCTest
 
 import AmplifyTestCommon
-@testable import AWSS3StoragePlugin
 @testable import Amplify
+@testable import AWSS3StoragePlugin
 
-class AttemptTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AttemptTests: XCTestCase, @unchecked Sendable {
     let goodNumber = 42
     let badNumber = 13
 
     func testAttemptWithReturnSomething() throws {
         var error: Error?
-        let result = attempt(try work1(number: goodNumber)) {
+        let result = try attempt(work1(number: goodNumber)) {
             error = $0
         }
         XCTAssertNil(error)
@@ -26,7 +28,7 @@ class AttemptTests: XCTestCase {
 
     func testAttemptWithReturnNothing() throws {
         var error: Error?
-        let result = attempt(try work1(number: badNumber)) {
+        let result = try attempt(work1(number: badNumber)) {
             error = $0
         }
         XCTAssertNotNil(error)
@@ -34,26 +36,32 @@ class AttemptTests: XCTestCase {
     }
 
     func testAttemptNoThrow() throws {
-        let result = attempt(try work2(number: goodNumber)) {
+        let result = try attempt(work2(number: goodNumber)) {
             XCTFail("Error: \($0)")
         }
         XCTAssertEqual(true, result)
     }
 
     func testAttemptThrow() throws {
-        let result = attempt(try work2(number: badNumber)) {
+        let result = try attempt(work2(number: badNumber)) {
             print("Error: \($0)")
         }
         XCTAssertEqual(false, result)
     }
 
     func testAttemptNoFailClosureNoThrow() throws {
-        let result = attempt(try work1(number: badNumber))
+        let result = try attempt(
+            work1(number: badNumber),
+            fail: { error in }
+        )
         XCTAssertNil(result)
     }
 
     func testAttemptNoFailClosureThrow() throws {
-        let result = attempt(try work2(number: badNumber))
+        let result = try attempt(
+            work2(number: badNumber),
+            fail: { error in }
+        )
         XCTAssertEqual(false, result)
     }
 

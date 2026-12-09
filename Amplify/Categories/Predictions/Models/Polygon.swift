@@ -7,11 +7,12 @@
 
 import CoreGraphics
 
-public struct Polygon {
+public extension Predictions {
+    struct Polygon: Sendable {
+        public let points: [CGPoint]
 
-    public let points: [CGPoint]
-
-    public init(points: [CGPoint]) {
-        self.points = points
+        public init(points: [CGPoint]) {
+            self.points = points
+        }
     }
 }

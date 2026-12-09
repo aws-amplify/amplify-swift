@@ -5,175 +5,167 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Combine
 import Foundation
 
-/// Convenience protocol to handle any kind of GraphQLOperation
-public protocol AnyGraphQLOperation {
-    associatedtype Success
-    associatedtype Failure: Error
-    typealias ResultListener = (Result<Success, Failure>) -> Void
-}
-
-/// Abastraction for a retryable GraphQLOperation.
-public protocol RetryableGraphQLOperationBehavior: Operation, DefaultLogger {
-    associatedtype Payload: Decodable
-
-    /// GraphQLOperation concrete type
-    associatedtype OperationType: AnyGraphQLOperation
-
-    typealias RequestFactory = () async -> GraphQLRequest<Payload>
-    typealias OperationFactory = (GraphQLRequest<Payload>, @escaping OperationResultListener) -> OperationType
-    typealias OperationResultListener = OperationType.ResultListener
-
-    /// Operation unique identifier
-    var id: UUID { get }
-
-    /// Number of attempts (min 1)
-    var attempts: Int { get set }
-
-    /// Underlying GraphQL operation instantiated by `operationFactory`
-    var underlyingOperation: AtomicValue<OperationType?> { get set }
-
-    /// Maximum number of allowed retries
-    var maxRetries: Int { get }
-
-    /// GraphQLRequest factory, invoked to create a new operation
-    var requestFactory: RequestFactory { get }
-
-    /// GraphQL operation factory, invoked with a newly created GraphQL request
-    /// and a wrapped result listener.
-    var operationFactory: OperationFactory { get }
-
-    var resultListener: OperationResultListener { get }
-
-    init(requestFactory: @escaping RequestFactory,
-         maxRetries: Int,
-         resultListener: @escaping OperationResultListener,
-         _ operationFactory: @escaping OperationFactory)
-
-    func start(request: GraphQLRequest<Payload>)
-
-    func shouldRetry(error: APIError?) -> Bool
-}
-
-// MARK: RetryableGraphQLOperationBehavior + default implementation
-extension RetryableGraphQLOperationBehavior {
-    public func start(request: GraphQLRequest<Payload>) {
-        attempts += 1
-        log.debug("[\(id)] - Try [\(attempts)/\(maxRetries)]")
-        let wrappedResultListener: OperationResultListener = { result in
-            if case let .failure(error) = result, self.shouldRetry(error: error as? APIError) {
-                self.log.debug("\(error)")
-                Task {
-                    self.start(request: await self.requestFactory())
-                }
-                return
-            }
-
-            if case let .failure(error) = result {
-                self.log.debug("\(error)")
-                self.log.debug("[\(self.id)] - Failed")
-            }
-
-            if case .success = result {
-                self.log.debug("[Operation \(self.id)] - Success")
-            }
-            self.resultListener(result)
-        }
-        underlyingOperation.set(operationFactory(request, wrappedResultListener))
-    }
-}
 
 // MARK: - RetryableGraphQLOperation
-public final class RetryableGraphQLOperation<Payload: Decodable>: Operation, RetryableGraphQLOperationBehavior {
+public final class RetryableGraphQLOperation<Payload: Decodable & Sendable> {
     public typealias Payload = Payload
-    public typealias OperationType = GraphQLOperation<Payload>
 
-    public var id: UUID
-    public var maxRetries: Int
-    public var attempts: Int = 0
-    public var requestFactory: RequestFactory
-    public var underlyingOperation: AtomicValue<GraphQLOperation<Payload>?> = AtomicValue(initialValue: nil)
-    public var resultListener: OperationResultListener
-    public var operationFactory: OperationFactory
+    private let nondeterminsticOperation: NondeterminsticOperation<GraphQLTask<Payload>.Success>
 
-    public init(requestFactory: @escaping RequestFactory,
-                maxRetries: Int,
-                resultListener: @escaping OperationResultListener,
-                _ operationFactory: @escaping OperationFactory) {
-        self.id = UUID()
-        self.maxRetries = max(1, maxRetries)
-        self.requestFactory = requestFactory
-        self.operationFactory = operationFactory
-        self.resultListener = resultListener
-    }
-    
-    public override func main() {
-        Task {
-            start(request: await requestFactory())
-        }
+    public init(
+        requestStream: AsyncStream<@Sendable () async throws -> GraphQLTask<Payload>.Success>
+    ) {
+        self.nondeterminsticOperation = NondeterminsticOperation(
+            operations: requestStream,
+            shouldTryNextOnError: Self.onError(_:)
+        )
     }
 
-    override public func cancel() {
-        self.underlyingOperation.get()?.cancel()
+    deinit {
+        cancel()
     }
 
-    public func shouldRetry(error: APIError?) -> Bool {
-        guard case let .operationError(_, _, underlyingError) = error,
-              let authError = underlyingError as? AuthError else {
-                  return false
-              }
-
-        switch authError {
-        case .signedOut, .notAuthorized:
-            return attempts < maxRetries
-        default:
+    static func onError(_ error: Error) -> Bool {
+        guard let error = error as? APIError,
+              let authError = error.underlyingError as? AuthError
+        else {
             return false
         }
-    }
-}
 
-// MARK: - RetryableGraphQLSubscriptionOperation
-public final class RetryableGraphQLSubscriptionOperation<Payload: Decodable>: Operation,
-                                                                              RetryableGraphQLOperationBehavior {
-    public typealias OperationType = GraphQLSubscriptionOperation<Payload>
-
-    public typealias Payload = Payload
-
-    public var id: UUID
-    public var maxRetries: Int
-    public var attempts: Int = 0
-    public var underlyingOperation: AtomicValue<GraphQLSubscriptionOperation<Payload>?> = AtomicValue(initialValue: nil)
-    public var requestFactory: RequestFactory
-    public var resultListener: OperationResultListener
-    public var operationFactory: OperationFactory
-
-    public init(requestFactory: @escaping RequestFactory,
-                maxRetries: Int,
-                resultListener: @escaping OperationResultListener,
-                _ operationFactory: @escaping OperationFactory) {
-        self.id = UUID()
-        self.maxRetries = max(1, maxRetries)
-        self.requestFactory = requestFactory
-        self.operationFactory = operationFactory
-        self.resultListener = resultListener
-    }
-    public override func main() {
-        Task {
-            start(request: await requestFactory())
+        switch authError {
+        case .notAuthorized: return true
+        default: return false
         }
     }
 
-    public override func cancel() {
-        self.underlyingOperation.get()?.cancel()
+    public func execute(
+        _ operationType: GraphQLOperationType
+    ) -> AnyPublisher<GraphQLTask<Payload>.Success, APIError> {
+        nondeterminsticOperation.execute().mapError {
+            if let apiError = $0 as? APIError {
+                return apiError
+            } else {
+                return APIError.operationError("Failed to execute GraphQL operation", "", $0)
+            }
+        }.eraseToAnyPublisher()
     }
 
-    public func shouldRetry(error: APIError?) -> Bool {
-        return attempts < maxRetries
+    public func run() async -> Result<GraphQLTask<Payload>.Success, APIError> {
+        do {
+            let result = try await nondeterminsticOperation.run()
+            return .success(result)
+        } catch {
+            if let apiError = error as? APIError {
+                return .failure(apiError)
+            } else {
+                return .failure(.operationError("Failed to execute GraphQL operation", "", error))
+            }
+        }
+    }
+
+    public func cancel() {
+        nondeterminsticOperation.cancel()
     }
 
 }
 
-// MARK: GraphQLOperation - GraphQLSubscriptionOperation + AnyGraphQLOperation
-extension GraphQLOperation: AnyGraphQLOperation {}
-extension GraphQLSubscriptionOperation: AnyGraphQLOperation {}
+/// - Note: `@unchecked Sendable` because `_task` is mutable but every access is serialized by
+///   `lock`.
+public final class RetryableGraphQLSubscriptionOperation<Payload>: @unchecked Sendable
+    where Payload: Decodable, Payload: Sendable {
+
+    public typealias Payload = Payload
+    public typealias SubscriptionEvents = GraphQLSubscriptionEvent<Payload>
+
+    /// Guards `_task`.
+    private let lock = NSLock()
+    private var _task: Task<Void, Never>?
+
+    private var task: Task<Void, Never>? {
+        get { lock.withLock { _task } }
+        set { lock.withLock { _task = newValue } }
+    }
+
+    private let nondeterminsticOperation: NondeterminsticOperation<AmplifyAsyncThrowingSequence<SubscriptionEvents>>
+
+    public init(
+        requestStream: AsyncStream<@Sendable () async throws -> AmplifyAsyncThrowingSequence<SubscriptionEvents>>
+    ) {
+        self.nondeterminsticOperation = NondeterminsticOperation(operations: requestStream)
+    }
+
+    deinit {
+        cancel()
+    }
+
+    public func subscribe() -> AnyPublisher<SubscriptionEvents, APIError> {
+        let subject = PassthroughSubject<SubscriptionEvents, APIError>()
+        // `PassthroughSubject` is not `Sendable`, but `send` is safe to call from any thread.
+        let boxedSubject = UncheckedSendable(subject)
+        task = Task { await self.trySubscribe(boxedSubject.value) }
+        return subject.eraseToAnyPublisher()
+    }
+
+    private func trySubscribe(_ subject: PassthroughSubject<SubscriptionEvents, APIError>) async {
+        var apiError: APIError?
+        do {
+            try Task.checkCancellation()
+            let sequence = try await nondeterminsticOperation.run()
+            defer { sequence.cancel() }
+            for try await event in sequence {
+                try Task.checkCancellation()
+                subject.send(event)
+            }
+        } catch is CancellationError {
+            subject.send(completion: .finished)
+        } catch {
+            if let error = error as? APIError {
+                apiError = error
+            }
+            Self.log.debug("Failed with subscription request: \(error)")
+        }
+
+        if apiError != nil {
+            subject.send(completion: .failure(apiError!))
+        } else {
+            subject.send(completion: .finished)
+        }
+    }
+
+    public func cancel() {
+        task?.cancel()
+        nondeterminsticOperation.cancel()
+    }
+}
+
+// The sequence is captured by a `Task` and its elements are yielded to a continuation, so
+// both must be `Sendable` in the Swift 6 language mode.
+private extension AsyncSequence where Self: Sendable, Element: Sendable {
+    var asyncStream: AsyncStream<Self.Element> {
+        AsyncStream { continuation in
+            Task {
+                var it = self.makeAsyncIterator()
+                do {
+                    while let ele = try await it.next() {
+                        continuation.yield(ele)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish()
+                }
+            }
+        }
+    }
+}
+
+public extension RetryableGraphQLSubscriptionOperation {
+    static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.api.displayName, forNamespace: String(describing: self))
+    }
+    var log: Logger {
+        Self.log
+    }
+}

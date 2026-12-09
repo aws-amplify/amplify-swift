@@ -9,7 +9,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class AmplifyOperationHubTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AmplifyOperationHubTests: XCTestCase, @unchecked Sendable {
 
     override func setUp() async throws {
         await Amplify.reset()
@@ -34,7 +36,7 @@ class AmplifyOperationHubTests: XCTestCase {
     /// Then: I am notified of events for that operation, in the operation event listener format
     func testlistenerViaListenToOperation() async throws {
         let options = StorageListRequest.Options(pluginOptions: ["pluginDelay": 0.5])
-        let request = StorageListRequest(options: options)
+        let request = StorageListRequest(path: .fromString(""), options: options)
 
         let operation = MockDispatchingStorageListOperation(request: request)
 
@@ -48,7 +50,7 @@ class AmplifyOperationHubTests: XCTestCase {
 
         operation.doMockDispatch()
 
-        await waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [listenerWasInvoked], timeout: 1.0)
     }
 
     /// Given: A configured system
@@ -111,111 +113,15 @@ class AmplifyOperationHubTests: XCTestCase {
 
 }
 
-class MockDispatchingStoragePlugin: StorageCategoryPlugin {
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
+// by a single test at a time.
+class MockDispatchingStoragePlugin: StorageCategoryPlugin, @unchecked Sendable {
 
     var key: PluginKey = "MockDispatchingStoragePlugin"
 
     let queue = DispatchQueue(label: "MockDispatchingStoragePlugin.dispatch")
 
     func configure(using configuration: Any?) throws {}
-
-    func getURL(key: String,
-                options: StorageGetURLRequest.Options? = nil,
-                resultListener: StorageGetURLOperation.ResultListener? = nil) -> StorageGetURLOperation {
-        let options = options ?? StorageGetURLRequest.Options()
-
-        let request = StorageGetURLRequest(key: key, options: options)
-
-        let operation = MockDispatchingStorageGetURLOperation(request: request,
-                                                              resultListener: resultListener)
-        return operation
-    }
-
-    func downloadData(key: String,
-                      options: StorageDownloadDataRequest.Options? = nil,
-                      progressListener: ProgressListener? = nil,
-                      resultListener: StorageDownloadDataOperation.ResultListener? = nil
-    ) -> StorageDownloadDataOperation {
-        let options = options ?? StorageDownloadDataRequest.Options()
-
-        let request = StorageDownloadDataRequest(key: key, options: options)
-
-        let operation = MockDispatchingStorageDownloadDataOperation(request: request,
-                                                                    progressListener: progressListener,
-                                                                    resultListener: resultListener)
-        return operation
-    }
-
-    func downloadFile(key: String,
-                      local: URL,
-                      options: StorageDownloadFileRequest.Options? = nil,
-                      progressListener: ProgressListener? = nil,
-                      resultListener: StorageDownloadFileOperation.ResultListener? = nil
-    ) -> StorageDownloadFileOperation {
-            let options = options ?? StorageDownloadFileRequest.Options()
-
-            let request = StorageDownloadFileRequest(key: key, local: local, options: options)
-
-            let operation = MockDispatchingStorageDownloadFileOperation(request: request,
-                                                                        progressListener: progressListener,
-                                                                        resultListener: resultListener)
-            return operation
-    }
-
-    func uploadData(key: String,
-                    data: Data,
-                    options: StorageUploadDataRequest.Options? = nil,
-                    progressListener: ProgressListener? = nil,
-                    resultListener: StorageUploadDataOperation.ResultListener? = nil
-    ) -> StorageUploadDataOperation {
-        let options = options ?? StorageUploadDataRequest.Options()
-
-        let request = StorageUploadDataRequest(key: key, data: data, options: options)
-
-        let operation = MockDispatchingStorageUploadDataOperation(request: request,
-                                                                  progressListener: progressListener,
-                                                                  resultListener: resultListener)
-        return operation
-    }
-
-    func uploadFile(key: String,
-                    local: URL,
-                    options: StorageUploadFileRequest.Options? = nil,
-                    progressListener: ProgressListener? = nil,
-                    resultListener: StorageUploadFileOperation.ResultListener? = nil
-    ) -> StorageUploadFileOperation {
-        let options = options ?? StorageUploadFileRequest.Options()
-
-        let request = StorageUploadFileRequest(key: key, local: local, options: options)
-
-        let operation = MockDispatchingStorageUploadFileOperation(request: request,
-                                                                  progressListener: progressListener,
-                                                                  resultListener: resultListener)
-        return operation
-    }
-
-    func remove(key: String,
-                options: StorageRemoveRequest.Options? = nil,
-                resultListener: StorageRemoveOperation.ResultListener? = nil) -> StorageRemoveOperation {
-        let options = options ?? StorageRemoveRequest.Options()
-
-        let request = StorageRemoveRequest(key: key, options: options)
-
-        let operation = MockDispatchingStorageRemoveOperation(request: request,
-                                                              resultListener: resultListener)
-        return operation
-    }
-
-    func list(options: StorageListRequest.Options?,
-              resultListener: StorageListOperation.ResultListener?) -> StorageListOperation {
-        let options = options ?? StorageListRequest.Options()
-
-        let request = StorageListRequest(options: options)
-
-        let operation = MockDispatchingStorageListOperation(request: request,
-                                                            resultListener: resultListener)
-        return operation
-    }
 
     func handleBackgroundEvents(identifier: String) async -> Bool {
         false
@@ -228,8 +134,10 @@ class MockDispatchingStoragePlugin: StorageCategoryPlugin {
     // MARK: - Async API -
 
     @discardableResult
-    func getURL(key: String,
-                options: StorageGetURLOperation.Request.Options?) async throws -> URL {
+    func getURL(
+        key: String,
+        options: StorageGetURLOperation.Request.Options?
+    ) async throws -> URL {
         let options = options ?? StorageGetURLRequest.Options()
         let request = StorageGetURLRequest(key: key, options: options)
         let operation = MockStorageGetURLOperation(request: request)
@@ -238,8 +146,10 @@ class MockDispatchingStoragePlugin: StorageCategoryPlugin {
     }
 
     @discardableResult
-    public func downloadData(key: String,
-                      options: StorageDownloadDataOperation.Request.Options? = nil) -> StorageDownloadDataTask {
+    func downloadData(
+        key: String,
+        options: StorageDownloadDataOperation.Request.Options? = nil
+    ) -> StorageDownloadDataTask {
         let options = options ?? StorageDownloadDataRequest.Options()
         let request = StorageDownloadDataRequest(key: key, options: options)
         let operation = MockDispatchingStorageDownloadDataOperation(request: request)
@@ -248,9 +158,11 @@ class MockDispatchingStoragePlugin: StorageCategoryPlugin {
     }
 
     @discardableResult
-    public func downloadFile(key: String,
-                             local: URL,
-                             options: StorageDownloadFileOperation.Request.Options?) -> StorageDownloadFileTask {
+    func downloadFile(
+        key: String,
+        local: URL,
+        options: StorageDownloadFileOperation.Request.Options?
+    ) -> StorageDownloadFileTask {
         let options = options ?? StorageDownloadFileRequest.Options()
         let request = StorageDownloadFileRequest(key: key, local: local, options: options)
         let operation = MockDispatchingStorageDownloadFileOperation(request: request)
@@ -259,9 +171,11 @@ class MockDispatchingStoragePlugin: StorageCategoryPlugin {
     }
 
     @discardableResult
-    public func uploadData(key: String,
-                           data: Data,
-                           options: StorageUploadDataOperation.Request.Options?) -> StorageUploadDataTask {
+    func uploadData(
+        key: String,
+        data: Data,
+        options: StorageUploadDataOperation.Request.Options?
+    ) -> StorageUploadDataTask {
         let options = options ?? StorageUploadDataRequest.Options()
         let request = StorageUploadDataRequest(key: key, data: data, options: options)
         let operation = MockDispatchingStorageUploadDataOperation(request: request)
@@ -270,9 +184,11 @@ class MockDispatchingStoragePlugin: StorageCategoryPlugin {
     }
 
     @discardableResult
-    public func uploadFile(key: String,
-                           local: URL,
-                           options: StorageUploadFileOperation.Request.Options?) -> StorageUploadFileTask {
+    func uploadFile(
+        key: String,
+        local: URL,
+        options: StorageUploadFileOperation.Request.Options?
+    ) -> StorageUploadFileTask {
         let options = options ?? StorageUploadFileRequest.Options()
         let request = StorageUploadFileRequest(key: key, local: local, options: options)
         let operation = MockDispatchingStorageUploadFileOperation(request: request)
@@ -281,8 +197,10 @@ class MockDispatchingStoragePlugin: StorageCategoryPlugin {
     }
 
     @discardableResult
-    public func remove(key: String,
-                       options: StorageRemoveRequest.Options? = nil) async throws -> String {
+    func remove(
+        key: String,
+        options: StorageRemoveRequest.Options? = nil
+    ) async throws -> String {
         let options = options ?? StorageRemoveRequest.Options()
         let request = StorageRemoveRequest(key: key, options: options)
         let operation = MockDispatchingStorageRemoveOperation(request: request)
@@ -299,6 +217,93 @@ class MockDispatchingStoragePlugin: StorageCategoryPlugin {
         return try await taskAdapter.value
     }
 
+    @discardableResult
+    func getURL(
+        path: any StoragePath,
+        options: StorageGetURLOperation.Request.Options?
+    ) async throws -> URL {
+        let options = options ?? StorageGetURLRequest.Options()
+        let request = StorageGetURLRequest(path: path, options: options)
+        let operation = MockStorageGetURLOperation(request: request)
+        let taskAdapter = AmplifyOperationTaskAdapter(operation: operation)
+        return try await taskAdapter.value
+    }
+
+    @discardableResult
+    func downloadData(
+        path: any StoragePath,
+        options: StorageDownloadDataOperation.Request.Options? = nil
+    ) -> StorageDownloadDataTask {
+        let options = options ?? StorageDownloadDataRequest.Options()
+        let request = StorageDownloadDataRequest(path: path, options: options)
+        let operation = MockDispatchingStorageDownloadDataOperation(request: request)
+        let taskAdapter = AmplifyInProcessReportingOperationTaskAdapter(operation: operation)
+        return taskAdapter
+    }
+
+    @discardableResult
+    func downloadFile(
+        path: any StoragePath,
+        local: URL,
+        options: StorageDownloadFileOperation.Request.Options?
+    ) -> StorageDownloadFileTask {
+        let options = options ?? StorageDownloadFileRequest.Options()
+        let request = StorageDownloadFileRequest(path: path, local: local, options: options)
+        let operation = MockDispatchingStorageDownloadFileOperation(request: request)
+        let taskAdapter = AmplifyInProcessReportingOperationTaskAdapter(operation: operation)
+        return taskAdapter
+    }
+
+    @discardableResult
+    func uploadData(
+        path: any StoragePath,
+        data: Data,
+        options: StorageUploadDataOperation.Request.Options?
+    ) -> StorageUploadDataTask {
+        let options = options ?? StorageUploadDataRequest.Options()
+        let request = StorageUploadDataRequest(path: path, data: data, options: options)
+        let operation = MockDispatchingStorageUploadDataOperation(request: request)
+        let taskAdapter = AmplifyInProcessReportingOperationTaskAdapter(operation: operation)
+        return taskAdapter
+    }
+
+    @discardableResult
+    func uploadFile(
+        path: any StoragePath,
+        local: URL,
+        options: StorageUploadFileOperation.Request.Options?
+    ) -> StorageUploadFileTask {
+        let options = options ?? StorageUploadFileRequest.Options()
+        let request = StorageUploadFileRequest(path: path, local: local, options: options)
+        let operation = MockDispatchingStorageUploadFileOperation(request: request)
+        let taskAdapter = AmplifyInProcessReportingOperationTaskAdapter(operation: operation)
+        return taskAdapter
+    }
+
+    @discardableResult
+    func remove(
+        path: any StoragePath,
+        options: StorageRemoveRequest.Options? = nil
+    ) async throws -> String {
+        let options = options ?? StorageRemoveRequest.Options()
+        let request = StorageRemoveRequest(path: path, options: options)
+        let operation = MockDispatchingStorageRemoveOperation(request: request)
+        let taskAdapter = AmplifyOperationTaskAdapter(operation: operation)
+        return try await taskAdapter.value
+    }
+
+    @discardableResult
+    func list(
+        path: any StoragePath,
+        options: StorageListOperation.Request.Options?
+    ) async throws -> StorageListResult {
+        let options = options ?? StorageListRequest.Options()
+        let request = StorageListRequest(path: path, options: options)
+        let operation = MockDispatchingStorageListOperation(request: request)
+        let taskAdapter = AmplifyOperationTaskAdapter(operation: operation)
+        return try await taskAdapter.value
+    }
+
 }
 
 // swiftlint:disable:next type_name
@@ -307,13 +312,15 @@ class MockDispatchingStorageDownloadFileOperation: AmplifyInProcessReportingOper
     Progress,
     Void,
     StorageError
->, StorageDownloadFileOperation {
+>, StorageDownloadFileOperation, @unchecked Sendable {
     init(request: Request, progressListener: ProgressListener? = nil, resultListener: ResultListener? = nil) {
-        super.init(categoryType: .storage,
-                   eventName: HubPayload.EventName.Storage.downloadFile,
-                   request: request,
-                   inProcessListener: progressListener,
-                   resultListener: resultListener)
+        super.init(
+            categoryType: .storage,
+            eventName: HubPayload.EventName.Storage.downloadFile,
+            request: request,
+            inProcessListener: progressListener,
+            resultListener: resultListener
+        )
     }
 
     func doMockDispatch() {
@@ -331,13 +338,15 @@ class MockDispatchingStorageDownloadDataOperation: AmplifyInProcessReportingOper
     Progress,
     Data,
     StorageError
->, StorageDownloadDataOperation {
+>, StorageDownloadDataOperation, @unchecked Sendable {
     init(request: Request, progressListener: ProgressListener? = nil, resultListener: ResultListener? = nil) {
-        super.init(categoryType: .storage,
-                   eventName: HubPayload.EventName.Storage.downloadData,
-                   request: request,
-                   inProcessListener: progressListener,
-                   resultListener: resultListener)
+        super.init(
+            categoryType: .storage,
+            eventName: HubPayload.EventName.Storage.downloadData,
+            request: request,
+            inProcessListener: progressListener,
+            resultListener: resultListener
+        )
     }
 
     func doMockDispatch(result: StorageDownloadDataOperation.OperationResult = .success(Data())) {
@@ -353,12 +362,14 @@ class MockDispatchingStorageGetURLOperation: AmplifyOperation<
     StorageGetURLRequest,
     URL,
     StorageError
->, StorageGetURLOperation {
+>, StorageGetURLOperation, @unchecked Sendable {
     init(request: Request, resultListener: ResultListener? = nil) {
-        super.init(categoryType: .storage,
-                   eventName: HubPayload.EventName.Storage.getURL,
-                   request: request,
-                   resultListener: resultListener)
+        super.init(
+            categoryType: .storage,
+            eventName: HubPayload.EventName.Storage.getURL,
+            request: request,
+            resultListener: resultListener
+        )
     }
 
     func doMockDispatch(result: StorageGetURLOperation.OperationResult = .success(URL(fileURLWithPath: "/path"))) {
@@ -370,12 +381,14 @@ class MockDispatchingStorageListOperation: AmplifyOperation<
     StorageListRequest,
     StorageListResult,
     StorageError
->, StorageListOperation {
+>, StorageListOperation, @unchecked Sendable {
     init(request: Request, resultListener: ResultListener? = nil) {
-        super.init(categoryType: .storage,
-                   eventName: HubPayload.EventName.Storage.list,
-                   request: request,
-                   resultListener: resultListener)
+        super.init(
+            categoryType: .storage,
+            eventName: HubPayload.EventName.Storage.list,
+            request: request,
+            resultListener: resultListener
+        )
     }
 
     func doMockDispatch() {
@@ -387,12 +400,14 @@ class MockDispatchingStorageRemoveOperation: AmplifyOperation<
     StorageRemoveRequest,
     String,
     StorageError
->, StorageRemoveOperation {
+>, StorageRemoveOperation, @unchecked Sendable {
     init(request: Request, resultListener: ResultListener? = nil) {
-        super.init(categoryType: .storage,
-                   eventName: HubPayload.EventName.Storage.remove,
-                   request: request,
-                   resultListener: resultListener)
+        super.init(
+            categoryType: .storage,
+            eventName: HubPayload.EventName.Storage.remove,
+            request: request,
+            resultListener: resultListener
+        )
     }
 
     func doMockDispatch() {
@@ -406,13 +421,15 @@ class MockDispatchingStorageUploadDataOperation: AmplifyInProcessReportingOperat
     Progress,
     String,
     StorageError
->, StorageUploadDataOperation {
+>, StorageUploadDataOperation, @unchecked Sendable {
     init(request: Request, progressListener: ProgressListener? = nil, resultListener: ResultListener? = nil) {
-        super.init(categoryType: .storage,
-                   eventName: HubPayload.EventName.Storage.uploadData,
-                   request: request,
-                   inProcessListener: progressListener,
-                   resultListener: resultListener)
+        super.init(
+            categoryType: .storage,
+            eventName: HubPayload.EventName.Storage.uploadData,
+            request: request,
+            inProcessListener: progressListener,
+            resultListener: resultListener
+        )
     }
 
     func doMockDispatch() {
@@ -430,13 +447,15 @@ class MockDispatchingStorageUploadFileOperation: AmplifyInProcessReportingOperat
     Progress,
     String,
     StorageError
->, StorageUploadFileOperation {
+>, StorageUploadFileOperation, @unchecked Sendable {
     init(request: Request, progressListener: ProgressListener? = nil, resultListener: ResultListener? = nil) {
-        super.init(categoryType: .storage,
-                   eventName: HubPayload.EventName.Storage.uploadFile,
-                   request: request,
-                   inProcessListener: progressListener,
-                   resultListener: resultListener)
+        super.init(
+            categoryType: .storage,
+            eventName: HubPayload.EventName.Storage.uploadFile,
+            request: request,
+            inProcessListener: progressListener,
+            resultListener: resultListener
+        )
     }
 
     func doMockDispatch() {
@@ -452,10 +471,12 @@ class NonListeningStorageListOperation: AmplifyOperation<
     StorageListRequest,
     StorageListResult,
     StorageError
->, StorageListOperation {
+>, StorageListOperation, @unchecked Sendable {
     init(request: Request) {
-        super.init(categoryType: .storage,
-                   eventName: HubPayload.EventName.Storage.downloadFile,
-                   request: request)
+        super.init(
+            categoryType: .storage,
+            eventName: HubPayload.EventName.Storage.downloadFile,
+            request: request
+        )
     }
 }

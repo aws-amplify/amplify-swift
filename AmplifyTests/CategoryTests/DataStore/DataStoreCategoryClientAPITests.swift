@@ -9,7 +9,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class DataStoreCategoryClientAPITests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreCategoryClientAPITests: XCTestCase, @unchecked Sendable {
     var mockAmplifyConfig: AmplifyConfiguration!
 
     override func setUp() async throws {
@@ -36,20 +38,22 @@ class DataStoreCategoryClientAPITests: XCTestCase {
             }
         }
 
-        let saveSuccess = asyncExpectation(description: "saved successful")
+        let saveSuccess = expectation(description: "saved successful")
         Task {
             _ = try await Amplify.DataStore.save(TestModel.make())
-            await saveSuccess.fulfill()
+            saveSuccess.fulfill()
         }
-        await waitForExpectations([saveSuccess], timeout: 0.5)
-        
-
-        await waitForExpectations(timeout: 0.5)
+        await fulfillment(
+            of: [saveSuccess, methodWasInvokedOnPlugin],
+            timeout: 1
+        )
     }
 
 }
 
-class TestModel: Model {
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
+// by a single test at a time.
+class TestModel: Model, @unchecked Sendable {
     static func make() -> TestModel {
         return TestModel(id: UUID().uuidString)
     }

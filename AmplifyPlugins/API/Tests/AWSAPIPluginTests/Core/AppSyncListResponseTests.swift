@@ -5,12 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import AmplifyTestCommon
+import XCTest
 @testable import Amplify
 @testable import AWSAPIPlugin
 
-class AppSyncListResponseTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AppSyncListResponseTests: XCTestCase, @unchecked Sendable {
 
     override func setUp() {
         ModelRegistry.register(modelType: Comment4.self)
@@ -36,9 +38,12 @@ class AppSyncListResponseTests: XCTestCase {
             ],
             "nextToken": "nextToken"
         ]
-        let listResponse = try AppSyncListResponse.initWithMetadata(type: Post4.self,
-                                                                    graphQLData: graphQLData,
-                                                                    apiName: "apiName")
+        let listResponse = try AppSyncListResponse.initWithMetadata(
+            type: Post4.self,
+            graphQLData: graphQLData,
+            apiName: "apiName",
+            authMode: nil
+        )
 
         XCTAssertEqual(listResponse.items.count, 2)
         XCTAssertEqual(listResponse.nextToken, "nextToken")
@@ -58,9 +63,12 @@ class AppSyncListResponseTests: XCTestCase {
                 ]
             ]
         ]
-        let listResponse = try AppSyncListResponse.initWithMetadata(type: Comment4.self,
-                                                                graphQLData: graphQLData,
-                                                                apiName: "apiName")
+        let listResponse = try AppSyncListResponse.initWithMetadata(
+            type: Comment4.self,
+            graphQLData: graphQLData,
+            apiName: "apiName",
+            authMode: nil
+        )
 
         XCTAssertEqual(listResponse.items.count, 2)
         XCTAssertNil(listResponse.nextToken)

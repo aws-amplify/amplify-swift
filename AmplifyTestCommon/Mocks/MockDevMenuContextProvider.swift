@@ -5,16 +5,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
 import Amplify
 import UIKit
 
 /// Mock class for presenting UI context to developer menu
+@MainActor
 class MockDevMenuContextProvider: DevMenuPresentationContextProvider {
 
     let uiWindow = UIWindow()
 
-    func devMenuPresentationContext() -> UIWindow {
+    nonisolated func devMenuPresentationContext() -> UIWindow {
         return uiWindow
     }
 }

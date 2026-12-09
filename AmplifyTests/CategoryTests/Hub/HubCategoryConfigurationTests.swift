@@ -10,7 +10,9 @@ import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class HubCategoryConfigurationTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class HubCategoryConfigurationTests: XCTestCase, @unchecked Sendable {
     override func setUp() async throws {
         await Amplify.reset()
     }
@@ -36,6 +38,18 @@ class HubCategoryConfigurationTests: XCTestCase {
         XCTAssertNotNil(try Amplify.Hub.getPlugin(for: "MockHubCategoryPlugin"))
     }
 
+    func testCanConfigureHubPluginWithAmplifyOutputs() throws {
+        let plugin = MockHubCategoryPlugin()
+        try Amplify.add(plugin: plugin)
+
+        let config = AmplifyOutputsData()
+
+        try Amplify.configure(config)
+
+        XCTAssertNotNil(Amplify.Hub)
+        XCTAssertNotNil(try Amplify.Hub.getPlugin(for: "MockHubCategoryPlugin"))
+    }
+
     func testCanResetHubPlugin() async throws {
         let plugin = MockHubCategoryPlugin()
         let resetWasInvoked = expectation(description: "reset() was invoked")
@@ -54,7 +68,50 @@ class HubCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         await Amplify.reset()
-        await waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [resetWasInvoked], timeout: 1.0)
+    }
+
+    /// Test that `Amplify.Hub` stays usable while `Amplify.reset()` runs
+    ///
+    /// - Given: A configured Logging plugin, which `Amplify.reset()` resets after Hub
+    /// - When:
+    ///    - `Amplify.reset()` resets the Logging plugin
+    /// - Then:
+    ///    - `Amplify.Hub` is configured, so work that outlives the reset can still dispatch to it
+    ///
+    func testReset_whileResettingLogging_hubIsConfigured() async throws {
+        let loggingPlugin = MockLoggingCategoryPlugin()
+        let hubWasConfigured = AtomicValue<Bool?>(initialValue: nil)
+        loggingPlugin.listeners.append { message in
+            if message == "reset" {
+                hubWasConfigured.set(Amplify.Hub.isConfigured)
+            }
+        }
+        try Amplify.add(plugin: loggingPlugin)
+        try Amplify.configure(AmplifyConfiguration(logging: LoggingCategoryConfiguration(
+            plugins: ["MockLoggingCategoryPlugin": true]
+        )))
+
+        await Amplify.reset()
+
+        XCTAssertEqual(hubWasConfigured.get(), true)
+    }
+
+    func testCanResetHubPluginFromAmplifyOutputs() async throws {
+        let plugin = MockHubCategoryPlugin()
+        let resetWasInvoked = expectation(description: "reset() was invoked")
+        plugin.listeners.append { message in
+            if message == "reset" {
+                resetWasInvoked.fulfill()
+            }
+        }
+        try Amplify.add(plugin: plugin)
+
+        let config = AmplifyOutputsData()
+
+        try Amplify.configure(config)
+        await Amplify.reset()
+        await fulfillment(of: [resetWasInvoked], timeout: 1.0)
     }
 
     func testResetRemovesAddedPlugin() async throws {
@@ -69,8 +126,10 @@ class HubCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         await Amplify.reset()
-        XCTAssertThrowsError(try Amplify.Hub.getPlugin(for: "MockHubCategoryPlugin"),
-                             "Getting a plugin after reset() should throw") { error in
+        XCTAssertThrowsError(
+            try Amplify.Hub.getPlugin(for: "MockHubCategoryPlugin"),
+            "Getting a plugin after reset() should throw"
+        ) { error in
                                 guard case HubError.configuration = error else {
                                     XCTFail("Expected PluginError.noSuchPlugin")
                                     return
@@ -100,7 +159,7 @@ class HubCategoryConfigurationTests: XCTestCase {
         XCTAssertNotNil(try Amplify.Hub.getPlugin(for: "MockSecondHubCategoryPlugin"))
     }
 
-    func testCanUseDefaultPluginIfOnlyOnePlugin() throws {
+    func testCanUseDefaultPluginIfOnlyOnePlugin() async throws {
         let plugin = MockHubCategoryPlugin()
         let methodInvokedOnDefaultPlugin = expectation(description: "test method invoked on default plugin")
         plugin.listeners.append { message in
@@ -117,8 +176,7 @@ class HubCategoryConfigurationTests: XCTestCase {
 
         let unsubscribeToken = UnsubscribeToken(channel: .storage, id: UUID())
         Amplify.Hub.removeListener(unsubscribeToken)
-
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [methodInvokedOnDefaultPlugin], timeout: 1)
     }
 
     func testPreconditionFailureInvokingWithMultiplePlugins() throws {
@@ -145,7 +203,7 @@ class HubCategoryConfigurationTests: XCTestCase {
         }
     }
 
-    func testCanUseSpecifiedPlugin() throws {
+    func testCanUseSpecifiedPlugin() async throws {
         let plugin1 = MockHubCategoryPlugin()
         let methodShouldNotBeInvokedOnDefaultPlugin =
             expectation(description: "test method should not be invoked on default plugin")
@@ -179,10 +237,10 @@ class HubCategoryConfigurationTests: XCTestCase {
         try Amplify.configure(amplifyConfig)
         let unsubscribeToken = UnsubscribeToken(channel: .storage, id: UUID())
         try Amplify.Hub.getPlugin(for: "MockSecondHubCategoryPlugin").removeListener(unsubscribeToken)
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [methodShouldBeInvokedOnSecondPlugin, methodShouldNotBeInvokedOnDefaultPlugin], timeout: 1)
     }
 
-    func testCanConfigurePluginDirectly() throws {
+    func testCanConfigurePluginDirectly() async throws {
         let plugin = MockHubCategoryPlugin()
         let configureShouldBeInvokedFromCategory =
             expectation(description: "Configure should be invoked by Amplify.configure()")
@@ -210,7 +268,7 @@ class HubCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
         try Amplify.Hub.getPlugin(for: "MockHubCategoryPlugin").configure(using: true)
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [configureShouldBeInvokedDirectly, configureShouldBeInvokedFromCategory], timeout: 1)
     }
 
     func testPreconditionFailureInvokingBeforeConfig() throws {
@@ -233,8 +291,10 @@ class HubCategoryConfigurationTests: XCTestCase {
         )
 
         try Amplify.Hub.configure(using: categoryConfig)
-        XCTAssertThrowsError(try Amplify.Hub.configure(using: categoryConfig),
-                             "configure() an already configured plugin should throw") { error in
+        XCTAssertThrowsError(
+            try Amplify.Hub.configure(using: categoryConfig),
+            "configure() an already configured plugin should throw"
+        ) { error in
                                 guard case ConfigurationError.amplifyAlreadyConfigured = error else {
                                     XCTFail("Expected ConfigurationError.amplifyAlreadyConfigured")
                                     return
@@ -265,7 +325,7 @@ class HubCategoryConfigurationTests: XCTestCase {
     /// - Then:
     ///    - I should see a log warning
     ///
-    func testWarnsOnMissingPlugin() throws {
+    func testWarnsOnMissingPlugin() async throws {
         let warningReceived = expectation(description: "Warning message received")
 
         let loggingPlugin = MockLoggingCategoryPlugin()
@@ -287,7 +347,7 @@ class HubCategoryConfigurationTests: XCTestCase {
 
         try Amplify.configure(amplifyConfig)
 
-        waitForExpectations(timeout: 0.1)
+        await fulfillment(of: [warningReceived], timeout: 0.1)
     }
 
 }

@@ -4,15 +4,19 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
+
 import  Foundation
 
+import AWSCognitoIdentity
+import AWSCognitoIdentityProvider
 import XCTest
 @testable import Amplify
 @testable import AWSCognitoAuthPlugin
-import AWSCognitoIdentity
-import AWSCognitoIdentityProvider
+@testable import InternalAWSCognitoAuth
 
-class AuthHubEventHandlerTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AuthHubEventHandlerTests: XCTestCase, @unchecked Sendable {
 
     let networkTimeout = TimeInterval(2)
     var plugin: AWSCognitoAuthPlugin!
@@ -29,8 +33,7 @@ class AuthHubEventHandlerTests: XCTestCase {
 
         configurePluginForSignInEvent()
 
-        let pluginOptions = AWSAuthSignInOptions(validationData: ["somekey": "somevalue"],
-                                                 metadata: ["somekey": "somevalue"])
+        let pluginOptions = AWSAuthSignInOptions(metadata: ["somekey": "somevalue"])
         let options = AuthSignInRequest.Options(pluginOptions: pluginOptions)
 
         let hubEventExpectation = expectation(description: "Should receive the hub event")
@@ -49,7 +52,10 @@ class AuthHubEventHandlerTests: XCTestCase {
             XCTFail("Received failure with error \(error)")
         }
 
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(
+            of: [hubEventExpectation],
+            timeout: networkTimeout
+        )
     }
 
     /// Test whether HubEvent emits a signOut event for mocked signOut operation
@@ -75,7 +81,10 @@ class AuthHubEventHandlerTests: XCTestCase {
         }
 
         _ = await plugin.signOut(options: nil)
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(
+            of: [hubEventExpectation],
+            timeout: networkTimeout
+        )
     }
 
     /// Test whether HubEvent emits a confirmSignedIn event for mocked signIn operation
@@ -106,7 +115,10 @@ class AuthHubEventHandlerTests: XCTestCase {
             XCTFail("Received failure with error \(error)")
         }
 
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(
+            of: [hubEventExpectation],
+            timeout: networkTimeout
+        )
     }
 
     /// Test whether HubEvent emits a deletedUser event for mocked delete user operation
@@ -137,7 +149,10 @@ class AuthHubEventHandlerTests: XCTestCase {
             XCTFail("Received failure with error \(error)")
         }
 
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(
+            of: [hubEventExpectation],
+            timeout: networkTimeout
+        )
     }
 
     /// Test whether HubEvent emits a sessionExpired event for mocked fetchSession operation with expired tokens
@@ -162,9 +177,13 @@ class AuthHubEventHandlerTests: XCTestCase {
             }
         }
         _ = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(
+            of: [hubEventExpectation],
+            timeout: networkTimeout
+        )
     }
 
+#if os(iOS) || os(macOS)
     /// Test whether HubEvent emits a mocked signedIn event for webUI signIn
     ///
     /// - Given: A listener to hub events
@@ -177,7 +196,7 @@ class AuthHubEventHandlerTests: XCTestCase {
     func testWebUISignedInHubEvent() async {
         let mockIdentityProvider = MockIdentityProvider()
 
-        let initialState = AuthState.configured(.signedOut(.init(lastKnownUserName: nil)), .configured)
+        let initialState = AuthState.configured(.signedOut(.init(lastKnownUserName: nil)), .configured, .notStarted)
 
         configurePlugin(initialState: initialState, userPoolFactory: mockIdentityProvider)
         let hubEventExpectation = expectation(description: "Should receive the hub event")
@@ -195,7 +214,7 @@ class AuthHubEventHandlerTests: XCTestCase {
         } catch {
             XCTFail("Received failure with error \(error)")
         }
-        wait(for: [hubEventExpectation], timeout: 10)
+        await fulfillment(of: [hubEventExpectation], timeout: 10)
     }
 
     /// Test whether HubEvent emits a mocked signedIn event for social provider signIn
@@ -210,7 +229,7 @@ class AuthHubEventHandlerTests: XCTestCase {
     func testSocialWebUISignedInHubEvent() async {
         let mockIdentityProvider = MockIdentityProvider()
 
-        let initialState = AuthState.configured(.signedOut(.init(lastKnownUserName: nil)), .configured)
+        let initialState = AuthState.configured(.signedOut(.init(lastKnownUserName: nil)), .configured, .notStarted)
 
         configurePlugin(initialState: initialState, userPoolFactory: mockIdentityProvider)
         let hubEventExpectation = expectation(description: "Should receive the hub event")
@@ -227,8 +246,9 @@ class AuthHubEventHandlerTests: XCTestCase {
         } catch {
             XCTFail("Received failure with error \(error)")
         }
-        wait(for: [hubEventExpectation], timeout: 10)
+        await fulfillment(of: [hubEventExpectation], timeout: 10)
     }
+#endif
 
     /// Test whether HubEvent emits a federatedToIdentityPool event for mocked federated operation
     ///
@@ -253,7 +273,10 @@ class AuthHubEventHandlerTests: XCTestCase {
         }
         _ = try await  plugin.federateToIdentityPool(withProviderToken: "someToken", for: .facebook)
 
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(
+            of: [hubEventExpectation],
+            timeout: networkTimeout
+        )
     }
 
     /// Test whether HubEvent emits a federationToIdentityPoolCleared event for mocked federated operation
@@ -281,31 +304,37 @@ class AuthHubEventHandlerTests: XCTestCase {
         _ = try await plugin.federateToIdentityPool(withProviderToken: "something", for: .facebook)
         try await plugin.clearFederationToIdentityPool()
 
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(
+            of: [hubEventExpectation],
+            timeout: networkTimeout
+        )
     }
 
     private func configurePluginForSignInEvent() {
         let mockIdentityProvider = MockIdentityProvider(mockInitiateAuthResponse: { _ in
-            InitiateAuthOutputResponse(
+            InitiateAuthOutput(
                 authenticationResult: .none,
                 challengeName: .passwordVerifier,
-                challengeParameters: InitiateAuthOutputResponse.validChalengeParams,
-                session: "someSession")
+                challengeParameters: InitiateAuthOutput.validChalengeParams,
+                session: "someSession"
+            )
         }, mockRespondToAuthChallengeResponse: { _ in
-            RespondToAuthChallengeOutputResponse(
+            RespondToAuthChallengeOutput(
                 authenticationResult: .init(
                     accessToken: Defaults.validAccessToken,
                     expiresIn: 300,
                     idToken: "idToken",
                     newDeviceMetadata: nil,
                     refreshToken: "refreshToken",
-                    tokenType: ""),
+                    tokenType: ""
+                ),
                 challengeName: .none,
                 challengeParameters: [:],
-                session: "session")
+                session: "session"
+            )
         })
 
-        let initialState = AuthState.configured(.signedOut(.init(lastKnownUserName: nil)), .configured)
+        let initialState = AuthState.configured(.signedOut(.init(lastKnownUserName: nil)), .configured, .notStarted)
 
         configurePlugin(initialState: initialState, userPoolFactory: mockIdentityProvider)
     }
@@ -313,10 +342,13 @@ class AuthHubEventHandlerTests: XCTestCase {
     private func configurePluginForConfirmSignInEvent() {
         let initialState = AuthState.configured(
             AuthenticationState.signingIn(.resolvingChallenge(
-                .waitingForAnswer(.testData, .apiBased(.userSRP)),
+                .waitingForAnswer(.testData(), .apiBased(.userSRP), .confirmSignInWithTOTPCode),
                 .smsMfa,
-                .apiBased(.userSRP))),
-            AuthorizationState.sessionEstablished(.testData))
+                .apiBased(.userSRP)
+            )),
+            AuthorizationState.sessionEstablished(.testData),
+            .notStarted
+        )
 
         let mockIdentityProvider = MockIdentityProvider(
             mockRespondToAuthChallengeResponse: { _ in
@@ -329,19 +361,23 @@ class AuthHubEventHandlerTests: XCTestCase {
     private func configurePluginForDeleteUserEvent() {
         let initialState = AuthState.configured(
             AuthenticationState.signedIn(
-                SignedInData(signedInDate: Date(),
-                             signInMethod: .apiBased(.userSRP),
-                             cognitoUserPoolTokens: AWSCognitoUserPoolTokens.testData)),
-            AuthorizationState.sessionEstablished(AmplifyCredentials.testData))
+                SignedInData(
+                    signedInDate: Date(),
+                    signInMethod: .apiBased(.userSRP),
+                    cognitoUserPoolTokens: EngineUserPoolTokens.testData
+                )),
+            AuthorizationState.sessionEstablished(AmplifyCredentials.testData),
+            .notStarted
+        )
 
         let mockIdentityProvider = MockIdentityProvider(
             mockRevokeTokenResponse: { _ in
-                try RevokeTokenOutputResponse(httpResponse: .init(body: .empty, statusCode: .ok))
+                RevokeTokenOutput()
             }, mockGlobalSignOutResponse: { _ in
-                try GlobalSignOutOutputResponse(httpResponse: .init(body: .empty, statusCode: .ok))
+                GlobalSignOutOutput()
             },
-            mockDeleteUserOutputResponse: { _ in
-                try DeleteUserOutputResponse(httpResponse: .init(body: .empty, statusCode: .ok))
+            mockDeleteUserOutput: { _ in
+                DeleteUserOutput()
             }
         )
 
@@ -351,17 +387,21 @@ class AuthHubEventHandlerTests: XCTestCase {
     private func configurePluginForSignOutEvent() {
         let initialState = AuthState.configured(
             AuthenticationState.signedIn(
-                SignedInData(signedInDate: Date(),
-                             signInMethod: .apiBased(.userSRP),
-                             cognitoUserPoolTokens: AWSCognitoUserPoolTokens.testData)),
-            AuthorizationState.sessionEstablished(AmplifyCredentials.testData))
+                SignedInData(
+                    signedInDate: Date(),
+                    signInMethod: .apiBased(.userSRP),
+                    cognitoUserPoolTokens: EngineUserPoolTokens.testData
+                )),
+            AuthorizationState.sessionEstablished(AmplifyCredentials.testData),
+            .notStarted
+        )
 
         let mockIdentityProvider = MockIdentityProvider(
             mockRevokeTokenResponse: { _ in
-                try RevokeTokenOutputResponse(httpResponse: .init(body: .empty, statusCode: .ok))
+                RevokeTokenOutput()
             },
             mockGlobalSignOutResponse: { _ in
-                try GlobalSignOutOutputResponse(httpResponse: .init(body: .empty, statusCode: .ok))
+                GlobalSignOutOutput()
             }
         )
 
@@ -371,7 +411,9 @@ class AuthHubEventHandlerTests: XCTestCase {
     private func configurePluginForFederationEvent() {
         let initialState = AuthState.configured(
             AuthenticationState.signedOut(.testData),
-            AuthorizationState.configured)
+            AuthorizationState.configured,
+            .notStarted
+        )
 
         let mockIdentityProvider = MockIdentityProvider()
 
@@ -381,7 +423,9 @@ class AuthHubEventHandlerTests: XCTestCase {
     private func configurePluginForClearedFederationEvent() {
         let initialState = AuthState.configured(
             AuthenticationState.federatedToIdentityPool,
-            AuthorizationState.sessionEstablished(AmplifyCredentials.testData))
+            AuthorizationState.sessionEstablished(AmplifyCredentials.testData),
+            .notStarted
+        )
 
         let mockIdentityProvider = MockIdentityProvider()
 
@@ -392,18 +436,19 @@ class AuthHubEventHandlerTests: XCTestCase {
         let initialState = AuthState.configured(
             AuthenticationState.signedIn(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testDataWithExpiredTokens))
+                AmplifyCredentials.testDataWithExpiredTokens),
+            .notStarted
+        )
 
         let mockIdentityProvider = MockIdentityProvider(
-            mockInitiateAuthResponse: { _ in
-                throw try InitiateAuthOutputError.notAuthorizedException(
-                    NotAuthorizedException.init(httpResponse: .init(body: .empty, statusCode: .ok)))
+            mockGetTokensFromRefreshTokenResponse: { _ in
+                throw AWSCognitoIdentityProvider.NotAuthorizedException()
             })
 
         configurePlugin(initialState: initialState, userPoolFactory: mockIdentityProvider)
     }
 
-    private func urlSessionMock() -> URLSession {
+    @Sendable private func urlSessionMock() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]
         return URLSession(configuration: configuration)
@@ -412,10 +457,12 @@ class AuthHubEventHandlerTests: XCTestCase {
     private func configurePlugin(initialState: AuthState, userPoolFactory: CognitoUserPoolBehavior) {
         plugin = AWSCognitoAuthPlugin()
 
-        let mockTokenResult = ["id_token": AWSCognitoUserPoolTokens.testData.idToken,
-                               "access_token": AWSCognitoUserPoolTokens.testData.accessToken,
-                               "refresh_token": AWSCognitoUserPoolTokens.testData.refreshToken,
-                               "expires_in": 10] as [String: Any]
+        let mockTokenResult = [
+            "id_token": EngineUserPoolTokens.testData.idToken,
+            "access_token": EngineUserPoolTokens.testData.accessToken,
+            "refresh_token": EngineUserPoolTokens.testData.refreshToken,
+            "expires_in": 10
+        ] as [String: Any]
         let mockJson = try! JSONSerialization.data(withJSONObject: mockTokenResult)
         let mockState = "someState"
         let mockProof = "someProof"
@@ -423,7 +470,8 @@ class AuthHubEventHandlerTests: XCTestCase {
             domain: "cognitodomain",
             scopes: ["name"],
             signInRedirectURI: "myapp://",
-            signOutRedirectURI: "myapp://"))
+            signOutRedirectURI: "myapp://"
+        ))
         let mockHostedUIResult: Result<[URLQueryItem], HostedUIError> = .success([
             .init(name: "state", value: mockState),
             .init(name: "code", value: mockProof)
@@ -432,45 +480,52 @@ class AuthHubEventHandlerTests: XCTestCase {
             return (HTTPURLResponse(), mockJson)
         }
 
-        func sessionFactory() -> HostedUISessionBehavior {
+        @Sendable func sessionFactory() -> HostedUISessionBehavior {
             MockHostedUISession(result: mockHostedUIResult)
         }
 
-        func mockRandomString() -> RandomStringBehavior {
+        @Sendable func mockRandomString() -> RandomStringBehavior {
             return MockRandomStringGenerator(mockString: mockState, mockUUID: mockState)
         }
 
-        let hostedUIEnv = BasicHostedUIEnvironment(configuration: hostedUIconfig,
-                                                   hostedUISessionFactory: sessionFactory,
-                                                   urlSessionFactory: urlSessionMock,
-                                                   randomStringFactory: mockRandomString)
+        let hostedUIEnv = BasicHostedUIEnvironment(
+            configuration: hostedUIconfig,
+            hostedUISessionFactory: sessionFactory,
+            urlSessionFactory: urlSessionMock,
+            randomStringFactory: mockRandomString
+        )
 
         let getId: MockIdentity.MockGetIdResponse = { _ in
             return .init(identityId: "mockIdentityId")
         }
 
         let getCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
-            let credentials = CognitoIdentityClientTypes.Credentials(accessKeyId: "accessKey",
-                                                                     expiration: Date(),
-                                                                     secretKey: "secret",
-                                                                     sessionToken: "session")
+            let credentials = CognitoIdentityClientTypes.Credentials(
+                accessKeyId: "accessKey",
+                expiration: Date(),
+                secretKey: "secret",
+                sessionToken: "session"
+            )
             return .init(credentials: credentials, identityId: "responseIdentityID")
         }
 
         let mockIdentity = MockIdentity(
             mockGetIdResponse: getId,
-            mockGetCredentialsResponse: getCredentials)
+            mockGetCredentialsResponse: getCredentials
+        )
 
         let environment = Defaults.makeDefaultAuthEnvironment(
             identityPoolFactory: { mockIdentity },
             userPoolFactory: { userPoolFactory },
-            hostedUIEnvironment: hostedUIEnv)
+            hostedUIEnvironment: hostedUIEnv
+        )
 
         let statemachine = Defaults.makeDefaultAuthStateMachine(
             initialState: initialState,
             identityPoolFactory: { mockIdentity },
             userPoolFactory: { userPoolFactory },
-            hostedUIEnvironment: hostedUIEnv)
+            hostedUIEnvironment: hostedUIEnv
+        )
 
         let authHandler = AuthHubEventHandler()
 
@@ -480,7 +535,9 @@ class AuthHubEventHandlerTests: XCTestCase {
             authStateMachine: statemachine,
             credentialStoreStateMachine: Defaults.makeDefaultCredentialStateMachine(),
             hubEventHandler: authHandler,
-            analyticsHandler: MockAnalyticsHandler())
+            analyticsHandler: MockAnalyticsHandler()
+        )
+        settleConfigureOperationOnTeardown(of: plugin)
     }
 
     override func tearDown() async throws {

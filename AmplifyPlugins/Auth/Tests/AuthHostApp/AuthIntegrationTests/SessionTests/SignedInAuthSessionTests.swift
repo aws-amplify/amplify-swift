@@ -5,12 +5,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
-@testable import Amplify
 import AWSCognitoAuthPlugin
 import AWSPluginsCore
+import XCTest
+@testable import Amplify
 
-class SignedInAuthSessionTests: AWSAuthBaseTest {
+class SignedInAuthSessionTests: AWSAuthBaseTest, @unchecked Sendable {
 
     override func setUp() async throws {
         try await super.setUp()
@@ -33,26 +33,33 @@ class SignedInAuthSessionTests: AWSAuthBaseTest {
     func testSuccessfulForceSessionFetch() async throws {
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
-        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(username: username, password: password,
-                                               email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
         XCTAssertTrue(didSucceed, "SignIn operation failed")
 
         let firstCognitoSession = try await AuthSessionHelper.getCurrentAmplifySession(
             for: self,
-            with: networkTimeout)
+            with: networkTimeout
+        )
 
         let secondCognitoSession = try await AuthSessionHelper.getCurrentAmplifySession(
             for: self,
-            with: networkTimeout)
+            with: networkTimeout
+        )
 
         let thirdCognitoSession = try await AuthSessionHelper.getCurrentAmplifySession(
             shouldForceRefresh: true,
             for: self,
-            with: networkTimeout)
+            with: networkTimeout
+        )
 
         let fourthCognitoSession = try await AuthSessionHelper.getCurrentAmplifySession(
             for: self,
-            with: networkTimeout)
+            with: networkTimeout
+        )
 
         // First 2 sessions should match
         XCTAssertEqual(firstCognitoSession, secondCognitoSession)
@@ -75,8 +82,11 @@ class SignedInAuthSessionTests: AWSAuthBaseTest {
     func testSuccessfulSessionFetch() async throws {
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
-        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(username: username, password: password,
-                                               email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
         XCTAssertTrue(didSucceed, "SignIn operation failed")
 
         let session = try await Amplify.Auth.fetchAuthSession()
@@ -92,11 +102,13 @@ class SignedInAuthSessionTests: AWSAuthBaseTest {
     ///    - I should get the signedin state as true but with token result as sessionExpired
     ///
     func testSessionExpired() async throws {
-        throw XCTSkip("TODO: fix this test. We need to find a way to mock credential store")
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
-        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(username: username, password: password,
-                                               email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
         XCTAssertTrue(didSucceed, "SignIn operation failed")
 
         let session = try await Amplify.Auth.fetchAuthSession()
@@ -107,16 +119,17 @@ class SignedInAuthSessionTests: AWSAuthBaseTest {
             XCTFail("Should not receive error \(error)")
         }
 
-        // Manually invalidate the tokens and then try to fetch the session.
-        AuthSessionHelper.invalidateSession(with: self.amplifyConfiguration)
+        // Manually invalidate the tokens, have the plugin load them from the keychain (it keeps the session
+        // in memory otherwise), and then try to fetch the session.
+        try invalidateStoredSession()
+        await reconfigureFromKeychain()
         let anotherSession = try await Amplify.Auth.fetchAuthSession()
         do {
             let authSession = anotherSession as? AuthCognitoTokensProvider
             _ = try authSession?.getCognitoTokens().get()
             XCTFail("Should not receive a valid token")
         } catch {
-            guard let authError = error as? AuthError,
-                  case .sessionExpired = authError else {
+            guard case .sessionExpired = error else {
                 XCTFail("Should receive a session expired error but received \(error)")
                 return
             }
@@ -132,11 +145,13 @@ class SignedInAuthSessionTests: AWSAuthBaseTest {
     ///    - I should get the signedin state as false but with token result as seignedOut
     ///
     func testSessionCleared() async throws {
-        throw XCTSkip("TODO: fix this test. We need to find a way to mock credential store")
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
-        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(username: username, password: password,
-                                               email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
         XCTAssertTrue(didSucceed, "SignIn operation failed")
 
         let session = try await Amplify.Auth.fetchAuthSession()
@@ -147,15 +162,16 @@ class SignedInAuthSessionTests: AWSAuthBaseTest {
             XCTFail("Should not receive error \(error)")
         }
 
+        // Clear the keychain and have the plugin load from it (it keeps the session in memory otherwise).
         AuthSessionHelper.clearSession()
+        await reconfigureFromKeychain()
         let anotherSession = try await Amplify.Auth.fetchAuthSession()
         do {
             let authSession = anotherSession as? AuthCognitoTokensProvider
             _ = try authSession?.getCognitoTokens().get()
             XCTFail("Should not receive a valid token")
         } catch {
-            guard let authError = error as? AuthError,
-                  case .signedOut = authError else {
+            guard case .signedOut = error else {
                 XCTFail("Should receive a session expired error but received \(error)")
                 return
             }
@@ -173,8 +189,11 @@ class SignedInAuthSessionTests: AWSAuthBaseTest {
     func testMultipleSuccessfulSessionFetch() async throws {
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
-        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(username: username, password: password,
-                                               email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
         XCTAssertTrue(didSucceed, "SignIn operation failed")
 
         let firstSession = try await Amplify.Auth.fetchAuthSession()
@@ -205,16 +224,17 @@ class SignedInAuthSessionTests: AWSAuthBaseTest {
 
         let identityIDExpectation = expectation(description: "Identity id should be fetched")
         identityIDExpectation.expectedFulfillmentCount = 100
-        for index in 1...100 {
+        for index in 1 ... 100 {
             Task {
 
                 // Randomly yield the task so that below execution of signOut happen
-                if index%6 == 0 {
+                if index % 6 == 0 {
                     await Task.yield()
                 }
                 let firstSession = try await Amplify.Auth.fetchAuthSession()
                 guard let cognitoSession = firstSession as? AWSAuthCognitoSession,
-                     let _ = try? cognitoSession.identityIdResult.get() else {
+                     let _ = try? cognitoSession.identityIdResult.get()
+                else {
                     XCTFail("Could not fetch Identity ID")
                     return
                 }
@@ -226,13 +246,50 @@ class SignedInAuthSessionTests: AWSAuthBaseTest {
         _ = await Amplify.Auth.signOut()
         let fetchSessionExptectation = expectation(description: "Session should be fetched")
         fetchSessionExptectation.expectedFulfillmentCount = 50
-        for _ in 1...50 {
+        for _ in 1 ... 50 {
             Task {
                 let firstSession = try await Amplify.Auth.fetchAuthSession()
                 XCTAssertFalse(firstSession.isSignedIn, "Session state should be signed out")
                 fetchSessionExptectation.fulfill()
             }
         }
-        await waitForExpectations(timeout: networkTimeout)
+
+        await fulfillment(
+            of: [identityIDExpectation, fetchSessionExptectation],
+            timeout: networkTimeout
+        )
+    }
+
+    /// Test if successful session is retrieved before and after a user sign in
+    ///
+    /// - Given: A signed out Amplify Auth Category
+    /// - When:
+    ///    - I call fetchAuthSession
+    /// - Then:
+    ///    - I get a signed out session
+    /// - After that When:
+    ///    - I sign in to the Auth Category
+    /// - Then:
+    ///    - I should receive a valid session in signed in state
+    /// - After that When:
+    ///    - I call fetchAuthSession
+    /// - Then:
+    ///    - I should receive a valid session in signed in state
+    func testSuccessfulSessionFetchAndSignIn() async throws {
+        let username = "integTest\(UUID().uuidString)"
+        let password = "P123@\(UUID().uuidString)"
+
+        var session = try await Amplify.Auth.fetchAuthSession()
+        XCTAssertFalse(session.isSignedIn, "Session state should be signed out")
+
+        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
+        XCTAssertTrue(didSucceed, "SignIn operation failed")
+
+        session = try await Amplify.Auth.fetchAuthSession()
+        XCTAssertTrue(session.isSignedIn, "Session state should be signed In")
     }
 }

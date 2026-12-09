@@ -5,11 +5,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AWSCognitoAuthPlugin
 import XCTest
 @testable import Amplify
-import AWSCognitoAuthPlugin
 
-class AuthDeleteUserTests: AWSAuthBaseTest {
+class AuthDeleteUserTests: AWSAuthBaseTest, @unchecked Sendable {
 
     override func setUp() async throws {
         try await super.setUp()
@@ -28,9 +28,11 @@ class AuthDeleteUserTests: AWSAuthBaseTest {
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
 
-        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(username: username,
-                                               password: password,
-                                               email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
         XCTAssertTrue(didSucceed, "SignIn operation failed")
 
         // Check if the auth session is signed in
@@ -48,15 +50,23 @@ class AuthDeleteUserTests: AWSAuthBaseTest {
         do {
             _ = try await AuthSignInHelper.signInUser(username: username, password: password)
             XCTFail("signIn after account deletion should fail")
+        } catch AuthError.notAuthorized {
+            // App clients with "Prevent user existence errors" enabled will return this.
+            // https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pool-managing-errors.html
+        } catch let error as AuthError {
+            switch error {
+            case .service(_, _, let underlying):
+                XCTAssert(
+                    [.userNotFound, .limitExceeded].contains(underlying as? AWSCognitoAuthError)
+                )
+            default:
+                XCTFail("""
+                Should produce .service error with underlyingError of .userNotFound || .limitExceed
+                Received: \(error)
+                """)
+            }
         } catch {
-            guard case AuthError.service(_, _, let underlyingError) = error else {
-                XCTFail("Should produce service error instead of \(String(describing: error))")
-                return
-            }
-            guard case .userNotFound = (underlyingError as? AWSCognitoAuthError) else {
-                XCTFail("Underlying error should be userNotFound instead of \(String(describing: error))")
-                return
-            }
+            XCTFail("Expected AuthError - received: \(error)")
         }
 
         // Check if the auth session is signed out

@@ -13,7 +13,8 @@ import Foundation
 // which will fail with error:
 // <>
 
-public class Project4aV2: Model {
+// `@unchecked Sendable`: test fixture class with `var` properties, driven by one test at a time.
+public class Project4aV2: Model, @unchecked Sendable {
   public let id: String
   public var name: String?
   public var team: Team4aV2?
@@ -21,23 +22,29 @@ public class Project4aV2: Model {
   public var updatedAt: Temporal.DateTime?
   public var project4aV2TeamId: String?
 
-    public convenience init(id: String = UUID().uuidString,
+    public convenience init(
+      id: String = UUID().uuidString,
       name: String? = nil,
       team: Team4aV2? = nil,
-      project4aV2TeamId: String? = nil) {
-    self.init(id: id,
+      project4aV2TeamId: String? = nil
+    ) {
+    self.init(
+      id: id,
       name: name,
       team: team,
       createdAt: nil,
       updatedAt: nil,
-      project4aV2TeamId: project4aV2TeamId)
+      project4aV2TeamId: project4aV2TeamId
+    )
   }
-  internal init(id: String = UUID().uuidString,
-      name: String? = nil,
-      team: Team4aV2? = nil,
-      createdAt: Temporal.DateTime? = nil,
-      updatedAt: Temporal.DateTime? = nil,
-      project4aV2TeamId: String? = nil) {
+  init(
+    id: String = UUID().uuidString,
+    name: String? = nil,
+    team: Team4aV2? = nil,
+    createdAt: Temporal.DateTime? = nil,
+    updatedAt: Temporal.DateTime? = nil,
+    project4aV2TeamId: String? = nil
+  ) {
       self.id = id
       self.name = name
       self.team = team

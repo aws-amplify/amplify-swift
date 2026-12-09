@@ -9,7 +9,10 @@ import Foundation
 
 import Amplify
 
-class MockHubCategoryPlugin: MessageReporter, HubCategoryPlugin {
+// `@unchecked Sendable` because the category plugin protocols now require `Sendable` (see
+// `Plugin`), and a `Sendable` class may not inherit from a non-`NSObject` superclass. These are
+// test doubles driven from a single test at a time.
+class MockHubCategoryPlugin: MessageReporter, HubCategoryPlugin, @unchecked Sendable {
     var key: String {
         return "MockHubCategoryPlugin"
     }
@@ -23,19 +26,23 @@ class MockHubCategoryPlugin: MessageReporter, HubCategoryPlugin {
     }
 
     func dispatch(to channel: HubChannel, payload: HubPayload) {
-        notify("dispatch")
+        notify("\(payload.eventName)")
     }
 
-    func listen(to channel: HubChannel,
-                eventName: HubPayloadEventName,
-                listener: @escaping HubListener) -> UnsubscribeToken {
+    func listen(
+        to channel: HubChannel,
+        eventName: HubPayloadEventName,
+        listener: @escaping HubListener
+    ) -> UnsubscribeToken {
         notify("listenEventName")
         return UnsubscribeToken(channel: channel, id: UUID())
     }
 
-    func listen(to channel: HubChannel,
-                isIncluded filter: HubFilter?,
-                listener: @escaping HubListener) -> UnsubscribeToken {
+    func listen(
+        to channel: HubChannel,
+        isIncluded filter: HubFilter?,
+        listener: @escaping HubListener
+    ) -> UnsubscribeToken {
         notify("listen")
         return UnsubscribeToken(channel: channel, id: UUID())
     }
@@ -45,7 +52,9 @@ class MockHubCategoryPlugin: MessageReporter, HubCategoryPlugin {
     }
 }
 
-class MockSecondHubCategoryPlugin: MockHubCategoryPlugin {
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double.
+
+class MockSecondHubCategoryPlugin: MockHubCategoryPlugin, @unchecked Sendable {
     override var key: String {
         return "MockSecondHubCategoryPlugin"
     }

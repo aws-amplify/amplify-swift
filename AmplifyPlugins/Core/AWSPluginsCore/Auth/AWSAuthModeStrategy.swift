@@ -5,8 +5,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import Combine
+import Foundation
 
 /// Represents different auth strategies supported by a client
 /// interfacing with an AppSync backend
@@ -42,6 +43,8 @@ public protocol AuthModeStrategy: AnyObject {
     init()
 
     func authTypesFor(schema: ModelSchema, operation: ModelOperation) async -> AWSAuthorizationTypeIterator
+
+    func authTypesFor(schema: ModelSchema, operations: [ModelOperation]) async -> AWSAuthorizationTypeIterator
 }
 
 /// AuthorizationType iterator with an extra `count` property used
@@ -54,28 +57,46 @@ public protocol AuthorizationTypeIterator {
     /// Total number of values
     var count: Int { get }
 
+    /// Whether iterator has next available `AuthorizationType` to return or not
+    var hasNext: Bool { get }
+
     /// Next available `AuthorizationType` or `nil` if exhausted
     mutating func next() -> AuthorizationType?
 }
 
 /// AuthorizationTypeIterator for values of type `AWSAuthorizationType`
-public struct AWSAuthorizationTypeIterator: AuthorizationTypeIterator {
-    public typealias AuthorizationType = AWSAuthorizationType
+public struct AWSAuthorizationTypeIterator: AuthorizationTypeIterator, Sequence, IteratorProtocol {
+    public typealias AuthorizationType = AmplifyAuthorizationType
 
-    private var values: IndexingIterator<[AWSAuthorizationType]>
+    private var values: IndexingIterator<[AmplifyAuthorizationType]>
     private var _count: Int
+    private var _position: Int
 
-    public init(withValues values: [AWSAuthorizationType]) {
+    public init(withValues values: [AmplifyAuthorizationType]) {
         self.values = values.makeIterator()
         self._count = values.count
+        self._position = 0
+    }
+
+    public init(withValues values: [AmplifyAuthorizationType], valuesOnEmpty defaults: [AmplifyAuthorizationType]) {
+        self.init(withValues: values.isEmpty ? defaults : values)
     }
 
     public var count: Int {
         _count
     }
 
-    public mutating func next() -> AWSAuthorizationType? {
-        values.next()
+    public var hasNext: Bool {
+        _position < _count
+    }
+
+    public mutating func next() -> AmplifyAuthorizationType? {
+        if let value = values.next() {
+            _position += 1
+            return value
+        }
+
+        return nil
     }
 }
 
@@ -87,11 +108,20 @@ public struct AWSAuthorizationTypeIterator: AuthorizationTypeIterator {
 /// registered as interceptor for the API
 public class AWSDefaultAuthModeStrategy: AuthModeStrategy {
     public weak var authDelegate: AuthModeStrategyDelegate?
-    required public init() {}
+    public required init() {}
 
-    public func authTypesFor(schema: ModelSchema,
-                             operation: ModelOperation) -> AWSAuthorizationTypeIterator {
-        return AWSAuthorizationTypeIterator(withValues: [])
+    public func authTypesFor(
+        schema: ModelSchema,
+        operation: ModelOperation
+    ) -> AWSAuthorizationTypeIterator {
+        return AWSAuthorizationTypeIterator(withValues: [.inferred])
+    }
+
+    public func authTypesFor(
+        schema: ModelSchema,
+        operations: [ModelOperation]
+    ) -> AWSAuthorizationTypeIterator {
+        return AWSAuthorizationTypeIterator(withValues: [.inferred])
     }
 }
 
@@ -103,23 +133,21 @@ public class AWSMultiAuthModeStrategy: AuthModeStrategy {
 
     private typealias AuthPriority = Int
 
-    required public init() {}
+    public required init() {}
 
     private static func defaultAuthTypeFor(authStrategy: AuthStrategy) -> AWSAuthorizationType {
-        var defaultAuthType: AWSAuthorizationType
         switch authStrategy {
         case .owner:
-            defaultAuthType = .amazonCognitoUserPools
+            return .amazonCognitoUserPools
         case .groups:
-            defaultAuthType = .amazonCognitoUserPools
+            return .amazonCognitoUserPools
         case .private:
-            defaultAuthType = .amazonCognitoUserPools
+            return .amazonCognitoUserPools
         case .public:
-            defaultAuthType = .apiKey
+            return .apiKey
         case .custom:
-            defaultAuthType = .function
+            return .function
         }
-        return defaultAuthType
     }
 
     /// Given an auth rule, returns the corresponding AWSAuthorizationType
@@ -173,7 +201,7 @@ public class AWSMultiAuthModeStrategy: AuthModeStrategy {
 
     /// A predicate used to sort Auth rules according to above priority rules
     /// Use provider priority to sort if rules have the same strategy
-    private static let comparator = { (rule1: AuthRule, rule2: AuthRule) -> Bool in
+    private static let comparator = { @Sendable (rule1: AuthRule, rule2: AuthRule) -> Bool in
         if let providerRule1 = rule1.provider,
            let providerRule2 = rule2.provider, rule1.allow == rule2.allow {
             return priorityOf(authRuleProvider: providerRule1) < priorityOf(authRuleProvider: providerRule2)
@@ -186,21 +214,43 @@ public class AWSMultiAuthModeStrategy: AuthModeStrategy {
     ///   - schema: model schema
     ///   - operation: model operation
     /// - Returns: an iterator for the applicable auth rules
-    public func authTypesFor(schema: ModelSchema,
-                             operation: ModelOperation) async -> AWSAuthorizationTypeIterator {
-        var applicableAuthRules = schema.authRules
-            .filter(modelOperation: operation)
+    public func authTypesFor(
+        schema: ModelSchema,
+        operation: ModelOperation
+    ) async -> AWSAuthorizationTypeIterator {
+        return await authTypesFor(schema: schema, operations: [operation])
+    }
+
+    /// Returns the union of authorization types for the provided schema for the given list of operations
+    /// - Parameters:
+    ///   - schema: model schema
+    ///   - operations: model operations
+    /// - Returns: an iterator for the applicable auth rules
+    public func authTypesFor(
+        schema: ModelSchema,
+        operations: [ModelOperation]
+    ) async -> AWSAuthorizationTypeIterator {
+        var sortedRules = operations
+            .flatMap { schema.authRules.filter(modelOperation: $0) }
+            .reduce(into: [AuthRule]()) { array, rule in
+                if !array.contains(rule) {
+                    array.append(rule)
+                }
+            }
             .sorted(by: AWSMultiAuthModeStrategy.comparator)
 
         // if there isn't a user signed in, returns only public or custom rules
-        if let authDelegate = authDelegate, await !authDelegate.isUserLoggedIn() {
-            applicableAuthRules = applicableAuthRules.filter { rule in
+        if let authDelegate, await !authDelegate.isUserLoggedIn() {
+            sortedRules = sortedRules.filter { rule in
                 return rule.allow == .public || rule.allow == .custom
             }
         }
-        let applicableAuthTypes = applicableAuthRules.map {
+
+        let applicableAuthTypes: [AmplifyAuthorizationType] = sortedRules.map {
             AWSMultiAuthModeStrategy.authTypeFor(authRule: $0)
-        }
-        return AWSAuthorizationTypeIterator(withValues: applicableAuthTypes)
+        }.map { .designated($0) }
+
+        return AWSAuthorizationTypeIterator(withValues: applicableAuthTypes, valuesOnEmpty: [.inferred])
     }
+
 }

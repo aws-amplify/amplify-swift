@@ -7,24 +7,25 @@
 
 import Foundation
 
+import AWSCognitoIdentityProvider
+import ClientRuntime
 import XCTest
 @testable import Amplify
 @testable import AWSCognitoAuthPlugin
-import AWSCognitoIdentityProvider
 
-class UserBehaviorChangePasswordTests: BasePluginTest {
+class UserBehaviorChangePasswordTests: BasePluginTest, @unchecked Sendable {
 
     /// Test a successful changePassword call
     ///
-    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successul response
+    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successful response
     /// - When:
     ///    - I invoke changePassword with old password and new password
     /// - Then:
     ///    - I should get a successful result
     ///
     func testSuccessfulChangePassword() async throws {
-        self.mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutputResponse: { _ in
-            return try! ChangePasswordOutputResponse(httpResponse: .init(body: .empty, statusCode: .ok))
+        mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutput: { _ in
+            return ChangePasswordOutput()
         })
         try await plugin.update(oldPassword: "old password", to: "new password")
     }
@@ -39,8 +40,10 @@ class UserBehaviorChangePasswordTests: BasePluginTest {
     ///
     func testChangePasswordWithInternalErrorException() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutputResponse: { _ in
-            throw ChangePasswordOutputError.internalErrorException(.init(message: "internal error exception"))
+        mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutput: { _ in
+            throw AWSCognitoIdentityProvider.InternalErrorException(
+                message: "internal error exception"
+            )
         })
         do {
             try await plugin.update(oldPassword: "old password", to: "new password")
@@ -65,8 +68,10 @@ class UserBehaviorChangePasswordTests: BasePluginTest {
     ///
     func testChangePasswordWithInvalidParameterException() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutputResponse: { _ in
-            throw ChangePasswordOutputError.invalidParameterException(.init(message: "invalid parameter exception"))
+        mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutput: { _ in
+            throw AWSCognitoIdentityProvider.InvalidParameterException(
+                message: "invalid parameter exception"
+            )
         })
         do {
             try await plugin.update(oldPassword: "old password", to: "new password")
@@ -95,8 +100,10 @@ class UserBehaviorChangePasswordTests: BasePluginTest {
     ///
     func testChangePasswordWithInvalidPasswordException() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutputResponse: { _ in
-            throw ChangePasswordOutputError.invalidPasswordException(.init(message: "invalid password exception"))
+        mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutput: { _ in
+            throw AWSCognitoIdentityProvider.InvalidPasswordException(
+                message: "invalid password exception"
+            )
         })
         do {
             try await plugin.update(oldPassword: "old password", to: "new password")
@@ -125,8 +132,8 @@ class UserBehaviorChangePasswordTests: BasePluginTest {
     ///
     func testChangePasswordWithLimitExceededException() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutputResponse: { _ in
-            throw ChangePasswordOutputError.limitExceededException(.init(message: "limit exceeded exception"))
+        mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutput: { _ in
+            throw AWSCognitoIdentityProvider.LimitExceededException()
         })
         do {
             try await plugin.update(oldPassword: "old password", to: "new password")
@@ -155,8 +162,10 @@ class UserBehaviorChangePasswordTests: BasePluginTest {
     ///
     func testChangePasswordWithNotAuthorizedException() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutputResponse: { _ in
-            throw ChangePasswordOutputError.notAuthorizedException(.init(message: "not authorized exception"))
+        mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutput: { _ in
+            throw AWSCognitoIdentityProvider.NotAuthorizedException(
+                message: "not authorized exception"
+            )
         })
         do {
             try await plugin.update(oldPassword: "old password", to: "new password")
@@ -181,8 +190,10 @@ class UserBehaviorChangePasswordTests: BasePluginTest {
     ///
     func testChangePasswordWithPasswordResetRequiredException() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutputResponse: { _ in
-            throw ChangePasswordOutputError.passwordResetRequiredException(.init(message: "password reset required exception"))
+        mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutput: { _ in
+            throw AWSCognitoIdentityProvider.PasswordResetRequiredException(
+                message: "password reset required exception"
+            )
         })
         do {
             try await plugin.update(oldPassword: "old password", to: "new password")
@@ -211,8 +222,10 @@ class UserBehaviorChangePasswordTests: BasePluginTest {
     ///
     func testChangePasswordWithResourceNotFoundException() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutputResponse: { _ in
-            throw ChangePasswordOutputError.resourceNotFoundException(.init(message: "resource not found exception"))
+        mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutput: { _ in
+            throw AWSCognitoIdentityProvider.ResourceNotFoundException(
+                message: "resource not found exception"
+            )
         })
         do {
             try await plugin.update(oldPassword: "old password", to: "new password")
@@ -241,8 +254,10 @@ class UserBehaviorChangePasswordTests: BasePluginTest {
     ///
     func testChangePasswordWithTooManyRequestsException() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutputResponse: { _ in
-            throw ChangePasswordOutputError.tooManyRequestsException(.init(message: "too many requests exception"))
+        mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutput: { _ in
+            throw AWSCognitoIdentityProvider.TooManyRequestsException(
+                message: "too many requests exception"
+            )
         })
         do {
             try await plugin.update(oldPassword: "old password", to: "new password")
@@ -271,8 +286,10 @@ class UserBehaviorChangePasswordTests: BasePluginTest {
     ///
     func testChangePasswordWithUserNotConfirmedException() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutputResponse: { _ in
-            throw ChangePasswordOutputError.userNotConfirmedException(.init(message: "user not confirmed exception"))
+        mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutput: { _ in
+            throw AWSCognitoIdentityProvider.UserNotConfirmedException(
+                message: "user not confirmed exception"
+            )
         })
         do {
             try await plugin.update(oldPassword: "old password", to: "new password")
@@ -301,8 +318,10 @@ class UserBehaviorChangePasswordTests: BasePluginTest {
     ///
     func testChangePasswordWithUserNotFoundException() async throws {
 
-        self.mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutputResponse: { _ in
-            throw ChangePasswordOutputError.userNotFoundException(.init(message: "user not found exception"))
+        mockIdentityProvider = MockIdentityProvider(mockChangePasswordOutput: { _ in
+            throw AWSCognitoIdentityProvider.UserNotFoundException(
+                message: "user not found exception"
+            )
         })
         do {
             try await plugin.update(oldPassword: "old password", to: "new password")

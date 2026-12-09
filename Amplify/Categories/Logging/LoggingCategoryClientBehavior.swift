@@ -15,9 +15,24 @@ public protocol LoggingCategoryClientBehavior {
 
     /// Returns a category-specific logger. Defaults to using `Amplify.Logging.logLevel`.
     func logger(forCategory category: String) -> Logger
+
+    /// enable plugin
+    func enable()
+
+    /// disable plugin
+    func disable()
+
+    /// adding namespace to match Android implementation
+    func logger(forNamespace namespace: String) -> Logger
+
+    /// new api to support category and namespace
+    func logger(forCategory category: String, forNamespace namespace: String) -> Logger
 }
 
-public protocol Logger {
+/// - Note: `Sendable` because loggers are captured by concurrent work throughout the
+///   library (task groups, detached tasks, actor bodies). Conformers are responsible for
+///   making their own state thread-safe.
+public protocol Logger: Sendable {
 
     /// The log level of the logger.
     var logLevel: LogLevel { get set }

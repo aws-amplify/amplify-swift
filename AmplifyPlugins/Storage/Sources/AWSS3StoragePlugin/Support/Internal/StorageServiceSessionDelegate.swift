@@ -7,15 +7,20 @@
 
 import Foundation
 
-import Amplify
+@preconcurrency import Amplify
 import AWSPluginsCore
 
 // MARK: - StorageServiceSessionDelegate -
 
-class StorageServiceSessionDelegate: NSObject {
+/// - Note: `@unchecked Sendable`: mutable state is established during setup and not written
+///   concurrently with reads.
+class StorageServiceSessionDelegate: NSObject, @unchecked Sendable {
     let identifier: String
     let logger: Logger
     weak var storageService: AWSS3StorageService?
+
+    private let stallTimerQueue = DispatchQueue(label: "com.amazon.aws.amplify.storage.stall-timer")
+    private var stallTimerWorkItems: [Int: DispatchWorkItem] = [:]
 
     init(identifier: String, logger: Logger = storageLogger) {
         self.identifier = identifier
@@ -31,8 +36,53 @@ class StorageServiceSessionDelegate: NSObject {
         }
     }
 
+    /// Start or reset progress stall timer for single upload. Call at upload start and from didSendBodyData.
+    func startProgressStallTimerIfNeeded(taskIdentifier: TaskIdentifier) {
+        resetProgressStallTimer(taskIdentifier: taskIdentifier)
+    }
+
+    /// Reset progress stall timer (cancel existing and schedule new). Call on every progress.
+    func resetProgressStallTimer(taskIdentifier: TaskIdentifier) {
+        guard let storageService,
+              let transferTask = storageService.findTask(taskIdentifier: taskIdentifier) else { return }
+        let interval = transferTask.resolvedProgressStallTimeoutSeconds(
+            storageConfiguration: storageService.storageConfiguration
+        )
+        guard interval > 0 else { return }
+        stallTimerQueue.async { [weak self] in
+            self?.stallTimerWorkItems[taskIdentifier]?.cancel()
+            let workItem = DispatchWorkItem { [weak self] in
+                self?.fireProgressStallTimeout(taskIdentifier: taskIdentifier)
+            }
+            self?.stallTimerWorkItems[taskIdentifier] = workItem
+            self?.stallTimerQueue.asyncAfter(deadline: .now() + interval, execute: workItem)
+        }
+    }
+
+    private func removeProgressStallTimer(taskIdentifier: TaskIdentifier) {
+        stallTimerQueue.async { [weak self] in
+            self?.stallTimerWorkItems[taskIdentifier]?.cancel()
+            self?.stallTimerWorkItems[taskIdentifier] = nil
+        }
+    }
+
+    private func fireProgressStallTimeout(taskIdentifier: TaskIdentifier) {
+        stallTimerQueue.async { [weak self] in
+            self?.stallTimerWorkItems[taskIdentifier] = nil
+        }
+        guard let storageService,
+              let transferTask = storageService.findTask(taskIdentifier: taskIdentifier) else { return }
+        guard case .upload = transferTask.transferType else { return }
+        removeProgressStallTimer(taskIdentifier: taskIdentifier)
+        let stallError = StorageError.unknown("Upload cancelled due to progress stall timeout.", nil)
+        transferTask.fail(error: stallError)
+        storageService.unregister(task: transferTask)
+        transferTask.sessionTask?.cancel()
+        logger.debug("Upload cancelled due to progress stall timeout: \(taskIdentifier)")
+    }
+
     private func findTransferTask(for taskIdentifier: TaskIdentifier) -> StorageTransferTask? {
-        guard let storageService = storageService,
+        guard let storageService,
               let transferTask = storageService.findTask(taskIdentifier: taskIdentifier) else {
                   logger.debug("Did not find transfer task: \(taskIdentifier)")
                   return nil
@@ -64,7 +114,7 @@ extension StorageServiceSessionDelegate: URLSessionDelegate {
     }
 
     func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
-        if let error = error {
+        if let error {
             logURLSessionActivity("Session did become invalid: \(identifier) [\(error)]", warning: true)
         } else {
             logURLSessionActivity("Session did become invalid: \(identifier)")
@@ -83,7 +133,7 @@ extension StorageServiceSessionDelegate: URLSessionDelegate {
 extension StorageServiceSessionDelegate: URLSessionTaskDelegate {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error = error {
+        if let error {
             let nsError = error as NSError
             if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled {
                 logURLSessionActivity("Session task cancelled: \(task.taskIdentifier)")
@@ -99,6 +149,12 @@ extension StorageServiceSessionDelegate: URLSessionTaskDelegate {
                         logURLSessionActivity("Session task cancellation reason: unknown(\(reason.intValue) :\(task.taskIdentifier)")
                     }
                 }
+                // Always invoke completion handler on cancel (fix: was returning without calling completion)
+                if let storageService, let transferTask = findTransferTask(for: task.taskIdentifier) {
+                    removeProgressStallTimer(taskIdentifier: task.taskIdentifier)
+                    transferTask.fail(error: error)
+                    storageService.unregister(task: transferTask)
+                }
                 return
             }
             logURLSessionActivity("Session task did complete with error: \(task.taskIdentifier) [\(error)]", warning: true)
@@ -106,11 +162,13 @@ extension StorageServiceSessionDelegate: URLSessionTaskDelegate {
             logURLSessionActivity("Session task did complete: \(task.taskIdentifier)")
         }
 
-        guard let storageService = storageService,
+        guard let storageService,
               let transferTask = findTransferTask(for: task.taskIdentifier) else {
                   logURLSessionActivity("Session task not handled: \(task.taskIdentifier)")
                   return
               }
+
+        removeProgressStallTimer(taskIdentifier: task.taskIdentifier)
 
         let response = StorageTransferResponse(task: task, error: error, transferTask: transferTask)
         if let responseError = response.responseError {
@@ -119,6 +177,18 @@ extension StorageServiceSessionDelegate: URLSessionTaskDelegate {
             logURLSessionActivity("Failed with error: \(responseError)", warning: true)
             if response.isErrorRetriable {
                 logURLSessionActivity("Task can be retried.")
+            }
+
+            // For multipart uploads, we need to handle the upload part failure when the session is not aborted
+            if case .multiPartUploadPart(let uploadId, let partNumber) = transferTask.transferType,
+               let multipartUploadSession = storageService.findMultipartUploadSession(uploadId: uploadId),
+               !multipartUploadSession.isAborted {
+                multipartUploadSession.handle(
+                    uploadPartEvent: .failed(
+                        partNumber: partNumber,
+                        error: responseError
+                    )
+                )
             }
             return
         }
@@ -133,7 +203,12 @@ extension StorageServiceSessionDelegate: URLSessionTaskDelegate {
             guard let eTag = task.eTag else {
                 let message = "Completed upload part does not include header value for ETAG: [\(partNumber), \(uploadId)]"
                 logURLSessionActivity(message, warning: true)
-                multipartUploadSession.handle(uploadPartEvent: .failed(partNumber: partNumber, error: StorageError.unknown("Upload for part number does not include value for eTag", nil)))
+                multipartUploadSession.handle(
+                    uploadPartEvent: .failed(
+                        partNumber: partNumber,
+                        error: StorageError.unknown("Upload for part number does not include value for eTag", nil)
+                    )
+                )
                 return
             }
 
@@ -153,9 +228,13 @@ extension StorageServiceSessionDelegate: URLSessionTaskDelegate {
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-        logURLSessionActivity("Session task update: [bytesSent: \(bytesSent)], [totalBytesSent: \(totalBytesSent)], [totalBytesExpectedToSend: \(totalBytesExpectedToSend)]")
+        logURLSessionActivity(
+            """
+            Session task update: [bytesSent: \(bytesSent)], [totalBytesSent: \(totalBytesSent)], [totalBytesExpectedToSend: \(totalBytesExpectedToSend)]
+            """
+        )
 
-        guard let storageService = storageService,
+        guard let storageService,
               let transferTask = findTransferTask(for: task.taskIdentifier) else { return }
 
         switch transferTask.transferType {
@@ -165,8 +244,16 @@ extension StorageServiceSessionDelegate: URLSessionTaskDelegate {
                 return
             }
 
-            multipartUploadSession.handle(uploadPartEvent: .progressUpdated(partNumber: partNumber, bytesTransferred: Int(bytesSent), taskIdentifier: task.taskIdentifier))
+            multipartUploadSession.handle(
+                uploadPartEvent: .progressUpdated(
+                    partNumber: partNumber,
+                    bytesTransferred: UInt64(bytesSent),
+                    taskIdentifier: task.taskIdentifier
+                )
+            )
+            resetProgressStallTimer(taskIdentifier: task.taskIdentifier)
         case .upload(let onEvent):
+            resetProgressStallTimer(taskIdentifier: task.taskIdentifier)
             let progress = Progress(totalUnitCount: totalBytesExpectedToSend)
             progress.completedUnitCount = totalBytesSent
             onEvent(.inProcess(progress))
@@ -183,7 +270,12 @@ extension StorageServiceSessionDelegate: URLSessionTaskDelegate {
 extension StorageServiceSessionDelegate: URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        logURLSessionActivity("Session download task [\(downloadTask.taskIdentifier)] did write [\(bytesWritten)], [totalBytesWritten \(totalBytesWritten)], [totalBytesExpectedToWrite: \(totalBytesExpectedToWrite)]")
+        logURLSessionActivity(
+            """
+            Session download task [\(downloadTask.taskIdentifier)] did write [\(bytesWritten)],
+            [totalBytesWritten \(totalBytesWritten)], [totalBytesExpectedToWrite: \(totalBytesExpectedToWrite)]
+            """
+        )
 
         guard let transferTask = findTransferTask(for: downloadTask.taskIdentifier) else { return }
 
@@ -195,7 +287,7 @@ extension StorageServiceSessionDelegate: URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         logURLSessionActivity("Session download task [\(downloadTask.taskIdentifier)] did finish downloading to \(location.path)")
 
-        guard let storageService = storageService,
+        guard let storageService,
               let transferTask = findTransferTask(for: downloadTask.taskIdentifier) else { return }
 
         let response = StorageTransferResponse(task: downloadTask, error: nil, transferTask: transferTask)

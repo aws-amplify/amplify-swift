@@ -8,10 +8,12 @@
 import XCTest
 @testable import Amplify
 
-class FoundationUtilsTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class FoundationUtilsTests: XCTestCase, @unchecked Sendable {
 
     func test_isEmpty_extensionPlaysNicelyWithStandardLib_Array() {
-        let notEmpty: [String] = ["Foo"]
+        let notEmpty = ["Foo"]
         XCTAssertFalse(notEmpty.isEmpty)
 
         let empty: [String] = []
@@ -19,7 +21,7 @@ class FoundationUtilsTests: XCTestCase {
     }
 
     func test_isEmpty_extensionPlaysNicelyWithStandardLib_Dict() {
-        let notEmpty: [String: Int] = ["Foo": 1]
+        let notEmpty = ["Foo": 1]
         XCTAssertFalse(notEmpty.isEmpty)
 
         let empty: [String: Int] = [:]
@@ -27,10 +29,10 @@ class FoundationUtilsTests: XCTestCase {
     }
 
     func test_isEmpty_String() {
-        let notEmpty: String = "Foo"
+        let notEmpty = "Foo"
         XCTAssertFalse(notEmpty.isEmpty)
 
-        let empty: String = ""
+        let empty = ""
         XCTAssert(empty.isEmpty)
 
         let notEmptyOptional: String? = "Foo"
@@ -44,7 +46,7 @@ class FoundationUtilsTests: XCTestCase {
     }
 
     func test_isEmpty_Array() {
-        let notEmpty: [String] = ["Foo"]
+        let notEmpty = ["Foo"]
         XCTAssertFalse(notEmpty.isEmpty)
 
         let empty: [String] = []
@@ -61,7 +63,7 @@ class FoundationUtilsTests: XCTestCase {
     }
 
     func test_isEmpty_Dict() {
-        let notEmpty: [String: Int] = ["Foo": 1]
+        let notEmpty = ["Foo": 1]
         XCTAssertFalse(notEmpty.isEmpty)
 
         let empty: [String: Int] = [:]

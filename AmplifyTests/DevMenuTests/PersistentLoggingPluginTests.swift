@@ -5,18 +5,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#if canImport(UIKit)
+#if os(iOS) && !os(visionOS)
 import XCTest
 @testable import Amplify
 @testable import AmplifyTestCommon
 
-class PersistentLoggingPluginTests: XCTestCase {
+@MainActor
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class PersistentLoggingPluginTests: XCTestCase, @unchecked Sendable {
 
     let provider = MockDevMenuContextProvider()
 
     override func setUp() async throws {
         do {
-            await Amplify.enableDevMenu(contextProvider: provider)
+            Amplify.enableDevMenu(contextProvider: provider)
 
             /// After await Amplify.reset() is called in teardown(), Amplify.configure() doesn't
             /// initialize the plugin for LoggingCategory . This doesn't call Amplify.getLoggingCategoryPlugin()

@@ -5,13 +5,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import Foundation
 
 class ConfigurationHelper {
 
     static func retrieveAmplifyConfiguration(forResource: String) throws -> AmplifyConfiguration {
-
         let data = try retrieve(forResource: forResource)
         return try Self.decodeAmplifyConfiguration(from: data)
     }
@@ -43,12 +42,14 @@ class ConfigurationHelper {
                         "AppClientId": userPooldAppClientID,
                         "Region": region
                     ]
-                ]]]
+                ]
+            ]
+        ]
         )
         return AmplifyConfiguration(auth: authConfiguration)
     }
 
-    private static func retrieve(forResource: String) throws -> Data {
+    static func retrieve(forResource: String) throws -> Data {
         guard let path = Bundle(for: self).path(forResource: forResource, ofType: "json") else {
             throw ConfigurationError.bundlePathError(
                 "Could not retrieve configuration file: \(forResource)")

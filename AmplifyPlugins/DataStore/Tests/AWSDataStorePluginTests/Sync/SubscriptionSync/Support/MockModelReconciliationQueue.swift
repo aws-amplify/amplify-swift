@@ -5,16 +5,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Combine
+import Foundation
 
 @testable import Amplify
 @testable import AmplifyTestCommon
-@testable import AWSPluginsCore
 @testable import AWSDataStorePlugin
-class MockModelReconciliationQueue: ModelReconciliationQueue {
+@testable import AWSPluginsCore
 
-    public static var mockModelReconciliationQueues: [String: MockModelReconciliationQueue] = [:]
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. The only shared mutable
+// state is the static registry below, which is an `AtomicDictionary`.
+
+class MockModelReconciliationQueue: ModelReconciliationQueue, @unchecked Sendable {
+
+    /// `AtomicDictionary` rather than `nonisolated(unsafe) static var`: `init` registers each instance
+    /// here, and the reconciliation-queue factory builds one per model schema, so several inits can run
+    /// concurrently and mutate the same `Dictionary`. "XCTest runs one test at a time" does not cover
+    /// that, because the concurrency is within a single test.
+    static let mockModelReconciliationQueues = AtomicDictionary<String, MockModelReconciliationQueue>()
 
     private let modelSchema: ModelSchema
     let modelReconciliationQueueSubject: PassthroughSubject<ModelReconciliationQueueEvent, DataStoreError>
@@ -22,14 +30,16 @@ class MockModelReconciliationQueue: ModelReconciliationQueue {
         return modelReconciliationQueueSubject.eraseToAnyPublisher()
     }
 
-    init(modelSchema: ModelSchema,
-         storageAdapter: StorageEngineAdapter?,
-         api: APICategoryGraphQLBehavior,
-         reconcileAndSaveQueue: ReconcileAndSaveOperationQueue,
-         modelPredicate: QueryPredicate?,
-         auth: AuthCategoryBehavior?,
-         authModeStrategy: AuthModeStrategy,
-         incomingSubscriptionEvents: IncomingSubscriptionEventPublisher? = nil) {
+    init(
+        modelSchema: ModelSchema,
+        storageAdapter: StorageEngineAdapter?,
+        api: APICategoryGraphQLBehavior,
+        reconcileAndSaveQueue: ReconcileAndSaveOperationQueue,
+        modelPredicate: QueryPredicate?,
+        auth: AuthCategoryBehavior?,
+        authModeStrategy: AuthModeStrategy,
+        incomingSubscriptionEvents: IncomingSubscriptionEventPublisher? = nil
+    ) {
         self.modelReconciliationQueueSubject = PassthroughSubject<ModelReconciliationQueueEvent, DataStoreError>()
         self.modelSchema = modelSchema
         MockModelReconciliationQueue.mockModelReconciliationQueues[modelSchema.name] = self
@@ -51,6 +61,6 @@ class MockModelReconciliationQueue: ModelReconciliationQueue {
     }
 
     static func reset() {
-        MockModelReconciliationQueue.mockModelReconciliationQueues = [:]
+        MockModelReconciliationQueue.mockModelReconciliationQueues.removeAll()
     }
 }

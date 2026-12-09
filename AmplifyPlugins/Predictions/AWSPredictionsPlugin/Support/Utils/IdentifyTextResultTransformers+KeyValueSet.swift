@@ -5,15 +5,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
 import AWSTextract
+import Foundation
 
 extension IdentifyTextResultTransformers {
 
-    static func processKeyValues(keyValueBlocks: [AWSTextractBlock],
-                                 blockMap: [String: AWSTextractBlock]) -> [BoundedKeyValue] {
-        var keyValues =  [BoundedKeyValue]()
+    static func processKeyValues(
+        keyValueBlocks: [TextractClientTypes.Block],
+        blockMap: [String: TextractClientTypes.Block]
+    ) -> [Predictions.BoundedKeyValue] {
+        var keyValues =  [Predictions.BoundedKeyValue]()
         for keyValueBlock in keyValueBlocks {
             if let keyValue = processKeyValue(keyValueBlock, blockMap: blockMap) {
                 keyValues.append(keyValue)
@@ -22,11 +24,14 @@ extension IdentifyTextResultTransformers {
         return keyValues
     }
 
-    static func processKeyValue(_ keyBlock: AWSTextractBlock,
-                                blockMap: [String: AWSTextractBlock]) -> BoundedKeyValue? {
+    static func processKeyValue(
+        _ keyBlock: TextractClientTypes.Block,
+        blockMap: [String: TextractClientTypes.Block]
+    ) -> Predictions.BoundedKeyValue? {
         guard keyBlock.blockType == .keyValueSet,
-            keyBlock.entityTypes?.contains("KEY") ?? false,
-            let relationships = keyBlock.relationships else {
+              keyBlock.entityTypes?.contains(.key) ?? false,
+            let relationships = keyBlock.relationships
+        else {
             return nil
         }
 
@@ -39,7 +44,7 @@ extension IdentifyTextResultTransformers {
                 continue
             }
 
-            switch keyBlockRelationship.types {
+            switch keyBlockRelationship.type {
             case .child:
                 keyText = processChildOfKeyValueSet(ids: ids, blockMap: blockMap)
             case .value:
@@ -51,28 +56,33 @@ extension IdentifyTextResultTransformers {
             }
         }
 
-        guard let boundingBox = processBoundingBox(keyBlock.geometry?.boundingBox) else {
+        guard let boundingBox = IdentifyResultTransformers.processBoundingBox(keyBlock.geometry?.boundingBox) else {
             return nil
         }
 
-        guard let polygon = processPolygon(keyBlock.geometry?.polygon) else {
+        guard let polygon = IdentifyResultTransformers.processPolygon(keyBlock.geometry?.polygon) else {
             return nil
         }
 
-        return BoundedKeyValue(key: keyText,
-                               value: valueText,
-                               isSelected: valueSelected,
-                               boundingBox: boundingBox,
-                               polygon: polygon)
+        return Predictions.BoundedKeyValue(
+            key: keyText,
+            value: valueText,
+            isSelected: valueSelected,
+            boundingBox: boundingBox,
+            polygon: polygon
+        )
     }
 
-    static func processChildOfKeyValueSet(ids: [String],
-                                          blockMap: [String: AWSTextractBlock]) -> String {
+    static func processChildOfKeyValueSet(
+        ids: [String],
+        blockMap: [String: TextractClientTypes.Block]
+    ) -> String {
         var keyText = ""
         for keyId in ids {
             guard let keyBlock = blockMap[keyId],
                 let text = keyBlock.text,
-                case .word = keyBlock.blockType else {
+                case .word = keyBlock.blockType
+            else {
                 continue
             }
             keyText += text + " "
@@ -81,15 +91,18 @@ extension IdentifyTextResultTransformers {
     }
 
     // swiftlint:disable cyclomatic_complexity
-    static func processValueOfKeyValueSet(ids: [String],
-                                          blockMap: [String: AWSTextractBlock]) -> (String, Bool) {
+    static func processValueOfKeyValueSet(
+        ids: [String],
+        blockMap: [String: TextractClientTypes.Block]
+    ) -> (String, Bool) {
         var valueText = ""
         var isSelected = false
         var selectionItemFound = false
 
         for valueId in ids {
             guard let valueBlock = blockMap[valueId],
-                let valueBlockRelations = valueBlock.relationships else {
+                let valueBlockRelations = valueBlock.relationships
+            else {
                 continue
             }
 

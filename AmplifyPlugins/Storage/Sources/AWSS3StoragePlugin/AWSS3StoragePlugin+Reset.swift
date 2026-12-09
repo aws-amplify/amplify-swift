@@ -5,23 +5,34 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
 import AWSPluginsCore
+import Foundation
 
-extension AWSS3StoragePlugin {
+public extension AWSS3StoragePlugin {
 
     /// Resets the state of the plugin.
     ///
     /// Calls the reset methods on the storage service and authentication service to clean up resources. Setting the
     /// storage service, authentication service, and queue to nil to allow deallocation.
-    public func reset() {
-        if storageService != nil {
-            storageService.reset()
-            storageService = nil
+    ///
+    /// - Tag: AWSS3StoragePlugin.reset
+    func reset() async {
+        if defaultBucket != nil {
+            defaultBucket = nil
         }
-        if authService != nil {
+
+        storageServicesLock.execute {
+            for storageService in storageServicesByBucket.values {
+                storageService.reset()
+            }
+            storageServicesByBucket.removeAll()
+            // Under the lock, so storageService(for:) can't create a service once the services are gone.
             authService = nil
+        }
+
+        if additionalBucketsByName != nil {
+            additionalBucketsByName = nil
         }
 
         if queue != nil {

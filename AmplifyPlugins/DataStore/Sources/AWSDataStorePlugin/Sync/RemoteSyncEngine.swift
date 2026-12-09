@@ -6,11 +6,14 @@
 //
 
 import Amplify
+import AWSPluginsCore
 import Combine
 import Foundation
-import AWSPluginsCore
 
-class RemoteSyncEngine: RemoteSyncEngineBehavior {
+// swiftlint:disable type_body_length file_length
+/// - Note: `final` and `@unchecked Sendable`: this is a state machine whose mutable state is
+///   only touched from its own serial queue.
+final class RemoteSyncEngine: RemoteSyncEngineBehavior, @unchecked Sendable {
 
     weak var storageAdapter: StorageEngineAdapter?
 
@@ -20,7 +23,7 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
     private var authModeStrategy: AuthModeStrategy
 
     // Assigned at `start`
-    weak var api: APICategoryGraphQLBehaviorExtended?
+    weak var api: APICategoryGraphQLBehavior?
     weak var auth: AuthCategoryBehavior?
 
     // Assigned and released inside `performInitialQueries`, but we maintain a reference so we can `reset`
@@ -60,19 +63,29 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
     let requestRetryablePolicy: RequestRetryablePolicy
     var currentAttemptNumber: Int
 
+    /// How long subscriptions get to connect before startup restarts
+    static let defaultSubscriptionSetupTimeout: TimeInterval = 60
+    let subscriptionSetupTimeout: TimeInterval
+    private var subscriptionSetupTimer: Task<Void, Never>?
+    /// Bumped when a startup begins and on every cleanup, so work left from an earlier startup can tell it is stale
+    private let startupGeneration = AtomicValue(initialValue: 0)
+
     var finishedCompletionBlock: DataStoreCallback<Void>?
 
     /// Initializes the CloudSyncEngine with the specified storageAdapter as the provider for persistence of
     /// MutationEvents, sync metadata, and conflict resolution metadata. Immediately initializes the incoming mutation
     /// queue so it can begin accepting incoming mutations from DataStore.
-    convenience init(storageAdapter: StorageEngineAdapter,
-                     dataStoreConfiguration: DataStoreConfiguration,
-                     outgoingMutationQueue: OutgoingMutationQueueBehavior? = nil,
-                     initialSyncOrchestratorFactory: InitialSyncOrchestratorFactory? = nil,
-                     reconciliationQueueFactory: IncomingEventReconciliationQueueFactory? = nil,
-                     stateMachine: StateMachine<State, Action>? = nil,
-                     networkReachabilityPublisher: AnyPublisher<ReachabilityUpdate, Never>? = nil,
-                     requestRetryablePolicy: RequestRetryablePolicy? = nil) throws {
+    convenience init(
+        storageAdapter: StorageEngineAdapter,
+        dataStoreConfiguration: DataStoreConfiguration,
+        outgoingMutationQueue: OutgoingMutationQueueBehavior? = nil,
+        initialSyncOrchestratorFactory: InitialSyncOrchestratorFactory? = nil,
+        reconciliationQueueFactory: IncomingEventReconciliationQueueFactory? = nil,
+        stateMachine: StateMachine<State, Action>? = nil,
+        networkReachabilityPublisher: AnyPublisher<ReachabilityUpdate, Never>? = nil,
+        requestRetryablePolicy: RequestRetryablePolicy? = nil,
+        subscriptionSetupTimeout: TimeInterval = RemoteSyncEngine.defaultSubscriptionSetupTimeout
+    ) throws {
 
         let mutationDatabaseAdapter = try AWSMutationDatabaseAdapter(storageAdapter: storageAdapter)
         let awsMutationEventPublisher = AWSMutationEventPublisher(eventSource: mutationDatabaseAdapter)
@@ -81,46 +94,56 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
         let resolvedAuthStrategy: AuthModeStrategy = dataStoreConfiguration.authModeStrategyType.resolveStrategy()
 
         let outgoingMutationQueue = outgoingMutationQueue ??
-            OutgoingMutationQueue(storageAdapter: storageAdapter,
-                                  dataStoreConfiguration: dataStoreConfiguration,
-                                  authModeStrategy: resolvedAuthStrategy)
-
+            OutgoingMutationQueue(
+                storageAdapter: storageAdapter,
+                dataStoreConfiguration: dataStoreConfiguration,
+                authModeStrategy: resolvedAuthStrategy
+            )
+        // swiftlint:disable line_length
         let reconciliationQueueFactory = reconciliationQueueFactory ??
-            AWSIncomingEventReconciliationQueue.init(modelSchemas:api:storageAdapter:syncExpressions:auth:authModeStrategy:modelReconciliationQueueFactory:)
-
+        AWSIncomingEventReconciliationQueue.init(modelSchemas:api:storageAdapter:syncExpressions:auth:authModeStrategy:modelReconciliationQueueFactory:disableSubscriptions:)
+        // swiftlint:enable line_length
         let initialSyncOrchestratorFactory = initialSyncOrchestratorFactory ??
             AWSInitialSyncOrchestrator.init(dataStoreConfiguration:authModeStrategy:api:reconciliationQueue:storageAdapter:)
 
         let resolver = RemoteSyncEngine.Resolver.resolve(currentState:action:)
-        let stateMachine = stateMachine ?? StateMachine(initialState: .notStarted,
-                                                        resolver: resolver)
+        let stateMachine = stateMachine ?? StateMachine(
+            initialState: .notStarted,
+            resolver: resolver
+        )
 
         let requestRetryablePolicy = requestRetryablePolicy ?? RequestRetryablePolicy()
 
-        self.init(storageAdapter: storageAdapter,
-                  dataStoreConfiguration: dataStoreConfiguration,
-                  authModeStrategy: resolvedAuthStrategy,
-                  outgoingMutationQueue: outgoingMutationQueue,
-                  mutationEventIngester: mutationDatabaseAdapter,
-                  mutationEventPublisher: awsMutationEventPublisher,
-                  initialSyncOrchestratorFactory: initialSyncOrchestratorFactory,
-                  reconciliationQueueFactory: reconciliationQueueFactory,
-                  stateMachine: stateMachine,
-                  networkReachabilityPublisher: networkReachabilityPublisher,
-                  requestRetryablePolicy: requestRetryablePolicy)
+        self.init(
+            storageAdapter: storageAdapter,
+            dataStoreConfiguration: dataStoreConfiguration,
+            authModeStrategy: resolvedAuthStrategy,
+            outgoingMutationQueue: outgoingMutationQueue,
+            mutationEventIngester: mutationDatabaseAdapter,
+            mutationEventPublisher: awsMutationEventPublisher,
+            initialSyncOrchestratorFactory: initialSyncOrchestratorFactory,
+            reconciliationQueueFactory: reconciliationQueueFactory,
+            stateMachine: stateMachine,
+            networkReachabilityPublisher: networkReachabilityPublisher,
+            requestRetryablePolicy: requestRetryablePolicy,
+            subscriptionSetupTimeout: subscriptionSetupTimeout
+        )
     }
 
-    init(storageAdapter: StorageEngineAdapter,
-         dataStoreConfiguration: DataStoreConfiguration,
-         authModeStrategy: AuthModeStrategy,
-         outgoingMutationQueue: OutgoingMutationQueueBehavior,
-         mutationEventIngester: MutationEventIngester,
-         mutationEventPublisher: MutationEventPublisher,
-         initialSyncOrchestratorFactory: @escaping InitialSyncOrchestratorFactory,
-         reconciliationQueueFactory: @escaping IncomingEventReconciliationQueueFactory,
-         stateMachine: StateMachine<State, Action>,
-         networkReachabilityPublisher: AnyPublisher<ReachabilityUpdate, Never>?,
-         requestRetryablePolicy: RequestRetryablePolicy) {
+    init(
+        storageAdapter: StorageEngineAdapter,
+        dataStoreConfiguration: DataStoreConfiguration,
+        authModeStrategy: AuthModeStrategy,
+        outgoingMutationQueue: OutgoingMutationQueueBehavior,
+        mutationEventIngester: MutationEventIngester,
+        mutationEventPublisher: MutationEventPublisher,
+        initialSyncOrchestratorFactory: @escaping InitialSyncOrchestratorFactory,
+        reconciliationQueueFactory: @escaping IncomingEventReconciliationQueueFactory,
+        stateMachine: StateMachine<State, Action>,
+        networkReachabilityPublisher: AnyPublisher<ReachabilityUpdate, Never>?,
+        requestRetryablePolicy: RequestRetryablePolicy,
+        subscriptionSetupTimeout: TimeInterval = RemoteSyncEngine.defaultSubscriptionSetupTimeout
+    ) {
         self.storageAdapter = storageAdapter
         self.dataStoreConfiguration = dataStoreConfiguration
         self.authModeStrategy = authModeStrategy
@@ -132,6 +155,7 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
         self.remoteSyncTopicPublisher = PassthroughSubject<RemoteSyncEngineEvent, DataStoreError>()
         self.networkReachabilityPublisher = networkReachabilityPublisher
         self.requestRetryablePolicy = requestRetryablePolicy
+        self.subscriptionSetupTimeout = subscriptionSetupTimeout
 
         self.currentAttemptNumber = 1
 
@@ -139,11 +163,11 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
         self.stateMachineSink = self.stateMachine
             .$state
             .sink { [weak self] newState in
-                guard let self = self else {
+                guard let self else {
                     return
                 }
-                self.log.verbose("New state: \(newState)")
-                self.taskQueue.async {
+                log.verbose("New state: \(newState)")
+                taskQueue.async {
                     await self.respond(to: newState)
                 }
         }
@@ -156,10 +180,18 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
     private func respond(to newState: State) async {
         log.verbose("\(#function): \(newState)")
 
+        // A state an error or a stop has already replaced must not act, or its next action would land in cleanup
+        let currentState = stateMachine.currentState
+        guard newState.displayName == currentState.displayName else {
+            log.verbose("\(#function): skipping \(newState.displayName), now \(currentState.displayName)")
+            return
+        }
+
         switch newState {
         case .notStarted:
             break
         case .pausingSubscriptions:
+            _ = startupGeneration.increment()
             pauseSubscriptions()
         case .pausingMutationQueue:
             pauseMutations()
@@ -172,31 +204,28 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
         case .activatingCloudSubscriptions:
             activateCloudSubscriptions()
         case .activatingMutationQueue(let api, let mutationEventPublisher, let reconciliationQueue):
-            startMutationQueue(api: api,
-                               mutationEventPublisher: mutationEventPublisher,
-                               reconciliationQueue: reconciliationQueue)
+            startMutationQueue(
+                api: api,
+                mutationEventPublisher: mutationEventPublisher,
+                reconciliationQueue: reconciliationQueue
+            )
         case .notifyingSyncStarted:
             notifySyncStarted()
-
         case .syncEngineActive:
             log.debug("RemoteSyncEngine SyncEngineActive")
-
         case .cleaningUp(let error):
             cleanup(error: error)
-
         case .cleaningUpForTermination:
             cleanupForTermination()
-
         case .schedulingRestart(let error):
             scheduleRestartOrTerminate(error: error)
-
         case .terminate:
             terminate()
         }
     }
     // swiftlint:enable cyclomatic_complexity
 
-    func start(api: APICategoryGraphQLBehaviorExtended, auth: AuthCategoryBehavior?) {
+    func start(api: APICategoryGraphQLBehavior, auth: AuthCategoryBehavior?) {
         guard storageAdapter != nil else {
             log.error(error: DataStoreError.nilStorageAdapter())
             remoteSyncTopicPublisher.send(completion: .failure(DataStoreError.nilStorageAdapter()))
@@ -229,6 +258,13 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
         stateMachine.notify(action: .finished)
     }
 
+    func isSyncing() -> Bool {
+        if case .notStarted = stateMachine.state {
+            return false
+        }
+        return true
+    }
+
     func terminate() {
         remoteSyncTopicPublisher.send(completion: .finished)
         cleanup()
@@ -238,7 +274,7 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
         }
     }
 
-    func submit(_ mutationEvent: MutationEvent, completion: @escaping (Result<MutationEvent, DataStoreError>)->Void) {
+    func submit(_ mutationEvent: MutationEvent, completion: @escaping @Sendable (Result<MutationEvent, DataStoreError>) -> Void) {
         mutationEventIngester.submit(mutationEvent: mutationEvent, completion: completion)
     }
 
@@ -271,18 +307,24 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
             }
         }
     }
-    
-    private func initializeSubscriptions(api: APICategoryGraphQLBehaviorExtended,
-                                         storageAdapter: StorageEngineAdapter) async {
+
+    private func initializeSubscriptions(
+        api: APICategoryGraphQLBehavior,
+        storageAdapter: StorageEngineAdapter
+    ) async {
         log.debug("[InitializeSubscription] \(#function)")
+        startSubscriptionSetupTimer()
         let syncableModelSchemas = ModelRegistry.modelSchemas.filter { $0.isSyncable }
-        reconciliationQueue = await reconciliationQueueFactory(syncableModelSchemas,
-                                                               api,
-                                                               storageAdapter,
-                                                               dataStoreConfiguration.syncExpressions,
-                                                               auth,
-                                                               authModeStrategy,
-                                                               nil)
+        reconciliationQueue = await reconciliationQueueFactory(
+            syncableModelSchemas,
+            api,
+            storageAdapter,
+            dataStoreConfiguration.syncExpressions,
+            auth,
+            authModeStrategy,
+            nil,
+            dataStoreConfiguration.disableSubscriptions
+        )
         reconciliationQueueSink = reconciliationQueue?
             .publisher
             .sink(
@@ -294,17 +336,21 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
     private func performInitialSync() {
         log.debug("[InitializeSubscription.6] \(#function)")
 
-        let initialSyncOrchestrator = initialSyncOrchestratorFactory(dataStoreConfiguration,
-                                                                     authModeStrategy,
-                                                                     api,
-                                                                     reconciliationQueue,
-                                                                     storageAdapter)
+        let initialSyncOrchestrator = initialSyncOrchestratorFactory(
+            dataStoreConfiguration,
+            authModeStrategy,
+            api,
+            reconciliationQueue,
+            storageAdapter
+        )
 
         // Hold a reference so we can `reset` while initial sync is in process
         self.initialSyncOrchestrator = initialSyncOrchestrator
 
-        syncEventEmitter = SyncEventEmitter(initialSyncOrchestrator: initialSyncOrchestrator,
-                                            reconciliationQueue: reconciliationQueue)
+        syncEventEmitter = SyncEventEmitter(
+            initialSyncOrchestrator: initialSyncOrchestrator,
+            reconciliationQueue: reconciliationQueue
+        )
 
         syncEventEmitterSink = syncEventEmitter?
             .publisher
@@ -320,32 +366,69 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
                 receiveValue: { [weak self] in self?.onReceive(receiveValue: $0) }
             )
 
+        let generation = startupGeneration.get()
         initialSyncOrchestrator.sync { [weak self] result in
-            guard let self = self else {
+            guard let self else {
                 return
             }
 
+            // Cleanup cancels this sync, but a result already on its way can still arrive after it
+            guard startupGeneration.get() == generation else {
+                log.verbose("Dropping the result of an initial sync from an earlier startup")
+                return
+            }
+            let isCurrent: (State) -> Bool = { state in
+                guard case .performingInitialSync = state else {
+                    return false
+                }
+                return self.startupGeneration.get() == generation
+            }
+
             if case .failure(let dataStoreError) = result {
-                self.log.error(dataStoreError.errorDescription)
-                self.log.error(dataStoreError.recoverySuggestion)
+                log.error(dataStoreError.errorDescription)
+                log.error(dataStoreError.recoverySuggestion)
                 if let underlyingError = dataStoreError.underlyingError {
-                    self.log.error("\(underlyingError)")
+                    log.error("\(underlyingError)")
                 }
 
-                self.stateMachine.notify(action: .errored(dataStoreError))
+                stateMachine.notify(action: .errored(dataStoreError), if: isCurrent)
             } else {
-                self.log.info("Successfully finished sync")
+                log.info("Successfully finished sync")
 
-                self.remoteSyncTopicPublisher.send(.performedInitialSync)
-                self.stateMachine.notify(action: .performedInitialSync)
+                remoteSyncTopicPublisher.send(.performedInitialSync)
+                stateMachine.notify(action: .performedInitialSync, if: isCurrent)
             }
-            self.initialSyncOrchestrator = nil
+        }
+    }
+
+    /// Restarts startup when subscriptions neither connect nor fail in time, which would otherwise hold sync forever
+    private func startSubscriptionSetupTimer() {
+        let generation = startupGeneration.get()
+        let timeout = subscriptionSetupTimeout
+        subscriptionSetupTimer?.cancel()
+        subscriptionSetupTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+            guard !Task.isCancelled, let self else {
+                return
+            }
+            let timedOut = DataStoreError.sync(
+                "Timed out establishing subscriptions",
+                "DataStore restarts sync to try again.",
+                URLError(.timedOut)
+            )
+            stateMachine.notify(action: .errored(timedOut), if: { state in
+                guard self.startupGeneration.get() == generation, case .initializingSubscriptions = state else {
+                    return false
+                }
+                self.log.error("Subscriptions did not connect within \(timeout) seconds, restarting sync")
+                return true
+            })
         }
     }
 
     private func activateCloudSubscriptions() {
         log.debug(#function)
-        guard let reconciliationQueue = reconciliationQueue else {
+        guard let reconciliationQueue else {
             let error = DataStoreError.internalOperation("reconciliationQueue is unexpectedly `nil`", "", nil)
             stateMachine.notify(action: .errored(error))
             return
@@ -354,13 +437,17 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
         reconciliationQueue.start()
     }
 
-    private func startMutationQueue(api: APICategoryGraphQLBehaviorExtended,
-                                    mutationEventPublisher: MutationEventPublisher,
-                                    reconciliationQueue: IncomingEventReconciliationQueue?) {
+    private func startMutationQueue(
+        api: APICategoryGraphQLBehavior,
+        mutationEventPublisher: MutationEventPublisher,
+        reconciliationQueue: IncomingEventReconciliationQueue?
+    ) {
         log.debug(#function)
-        outgoingMutationQueue.startSyncingToCloud(api: api,
-                                                  mutationEventPublisher: mutationEventPublisher,
-                                                  reconciliationQueue: reconciliationQueue)
+        outgoingMutationQueue.startSyncingToCloud(
+            api: api,
+            mutationEventPublisher: mutationEventPublisher,
+            reconciliationQueue: reconciliationQueue
+        )
 
         remoteSyncTopicPublisher.send(.mutationQueueStarted)
         stateMachine.notify(action: .activatedMutationQueue)
@@ -387,8 +474,10 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
     private func notifySyncStarted() {
         resetCurrentAttemptNumber()
         log.verbose("[Lifecycle event 5]: syncStarted")
-        Amplify.Hub.dispatch(to: .dataStore,
-                             payload: HubPayload(eventName: HubPayload.EventName.DataStore.syncStarted))
+        Amplify.Hub.dispatch(
+            to: .dataStore,
+            payload: HubPayload(eventName: HubPayload.EventName.DataStore.syncStarted)
+        )
 
         remoteSyncTopicPublisher.send(.syncStarted)
         stateMachine.notify(action: .notifiedSyncStarted)
@@ -396,13 +485,21 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
 
     private func onReceiveNetworkStatus(networkStatus: ReachabilityUpdate) {
         let networkStatusEvent = NetworkStatusEvent(active: networkStatus.isOnline)
-        let networkStatusEventPayload = HubPayload(eventName: HubPayload.EventName.DataStore.networkStatus,
-                                                   data: networkStatusEvent)
+        let networkStatusEventPayload = HubPayload(
+            eventName: HubPayload.EventName.DataStore.networkStatus,
+            data: networkStatusEvent
+        )
         Amplify.Hub.dispatch(to: .dataStore, payload: networkStatusEventPayload)
     }
 
     /// Must be invoked from workQueue (as during a `respond` call)
     func cleanup() {
+        _ = startupGeneration.increment()
+        subscriptionSetupTimer?.cancel()
+        subscriptionSetupTimer = nil
+        // Left running, it would drop its remaining pages and still save lastSync, so they'd never sync
+        initialSyncOrchestrator?.cancel()
+        initialSyncOrchestrator = nil
         reconciliationQueue?.cancel()
         reconciliationQueue = nil
         reconciliationQueueSink = nil
@@ -412,7 +509,14 @@ class RemoteSyncEngine: RemoteSyncEngineBehavior {
     }
 }
 
-extension RemoteSyncEngine: DefaultLogger { }
+extension RemoteSyncEngine: DefaultLogger {
+    static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.dataStore.displayName, forNamespace: String(describing: self))
+    }
+    var log: Logger {
+        Self.log
+    }
+}
 
 extension RemoteSyncEngine: Resettable {
     func reset() async {
@@ -428,8 +532,9 @@ extension RemoteSyncEngine: Resettable {
             if let resettable = child.value as? Resettable {
                 log.verbose("Resetting \(label)")
                 await resettable.reset()
-                self.log.verbose("Resetting \(label): finished")
+                log.verbose("Resetting \(label): finished")
             }
         }
     }
 }
+// swiftlint:enable type_body_length file_length

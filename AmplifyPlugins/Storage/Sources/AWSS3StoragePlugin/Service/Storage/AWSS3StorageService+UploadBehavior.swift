@@ -5,69 +5,83 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import Foundation
 
 extension AWSS3StorageService {
 
-    func upload(serviceKey: String,
-                uploadSource: UploadSource,
-                contentType: String?,
-                metadata: [String: String]?,
-                onEvent: @escaping StorageServiceUploadEventHandler) {
+    func upload(
+        serviceKey: String,
+        uploadSource: UploadSource,
+        contentType: String?,
+        metadata: [String: String]?,
+        accelerate: Bool?,
+        progressStallTimeoutSeconds: TimeInterval,
+        onEvent: @escaping StorageServiceUploadEventHandler
+    ) {
         let fail: (Error) -> Void = { error in
             let storageError = StorageError(error: error)
             onEvent(.failed(storageError))
         }
 
-        guard attempt(try validateParameters(bucket: bucket, key: serviceKey, accelerationModeEnabled: false), fail: fail) else { return }
+        guard try attempt(validateParameters(bucket: bucket, key: serviceKey, accelerationModeEnabled: false), fail: fail) else { return }
 
         Task {
-            let transferTask = createTransferTask(transferType: .upload(onEvent: onEvent),
-                                                  bucket: bucket,
-                                                  key: serviceKey)
+            let transferTask = createTransferTask(
+                transferType: .upload(onEvent: onEvent),
+                bucket: bucket,
+                key: serviceKey,
+                progressStallTimeoutSeconds: progressStallTimeoutSeconds
+            )
             let uploadFileURL: URL
-            guard let uploadFile = attempt(try uploadSource.getFile(), fail: fail) else { return }
+            guard let uploadFile = try attempt(uploadSource.getFile(), fail: fail) else { return }
             uploadFileURL = uploadFile.fileURL
 
             let contentType = contentType ?? "application/octet-stream"
 
             do {
-                let preSignedURL = try await preSignedURLBuilder.getPreSignedURL(key: serviceKey,
-                                                                                 signingOperation: .putObject,
-                                                                                 expires: nil)
-                startUpload(preSignedURL: preSignedURL,
-                            fileURL: uploadFileURL,
-                            contentType: contentType,
-                            transferTask: transferTask)
+                let preSignedURL = try await preSignedURLBuilder.getPreSignedURL(
+                    key: serviceKey,
+                    signingOperation: .putObject,
+                    metadata: metadata,
+                    accelerate: accelerate,
+                    expires: nil
+                )
+                await startUpload(
+                    preSignedURL: preSignedURL,
+                    fileURL: uploadFileURL,
+                    contentType: contentType,
+                    transferTask: transferTask
+                )
             } catch {
                 onEvent(.failed(StorageError.unknown("Failed to get pre-signed URL", nil)))
             }
         }
     }
 
-    func startUpload(preSignedURL: URL,
-                     fileURL: URL,
-                     contentType: String,
-                     transferTask: StorageTransferTask,
-                     startTransfer: Bool = true) {
+    func startUpload(
+        preSignedURL: URL,
+        fileURL: URL,
+        contentType: String,
+        transferTask: StorageTransferTask,
+        startTransfer: Bool = true
+    ) async {
         guard case .upload = transferTask.transferType else {
             fatalError("Transfer type must be upload")
         }
         var request = URLRequest(url: preSignedURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.httpMethod = "PUT"
+        request.networkServiceType = .responsiveData
 
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-
-        /*
-        let userAgent = AWSServiceConfiguration.baseUserAgent()
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-         */
+        await request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
         request.setHTTPRequestHeaders(transferTask: transferTask)
 
+        urlRequestDelegate?.willSend(request: request)
         let uploadTask = urlSession.uploadTask(with: request, fromFile: fileURL)
+        urlRequestDelegate?.didSend(request: request)
         transferTask.sessionTask = uploadTask
 
         // log task identifier?
@@ -75,6 +89,8 @@ extension AWSS3StorageService {
 
         // register task so it can be accessed in URLSession delegate functions
         register(task: transferTask)
+
+        (urlSession.delegate as? StorageServiceSessionDelegate)?.startProgressStallTimerIfNeeded(taskIdentifier: uploadTask.taskIdentifier)
 
         if startTransfer {
             transferTask.resume()

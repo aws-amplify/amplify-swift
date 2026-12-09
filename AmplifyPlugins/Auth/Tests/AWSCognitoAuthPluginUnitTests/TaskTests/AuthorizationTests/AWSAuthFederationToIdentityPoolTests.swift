@@ -7,15 +7,16 @@
 
 import Foundation
 
+import AWSCognitoIdentity
+import AWSPluginsCore
 import XCTest
 @testable import Amplify
 @testable import AWSCognitoAuthPlugin
-import AWSCognitoIdentity
-import AWSPluginsCore
+@testable import InternalAWSCognitoAuth
 
 // swiftlint:disable file_length
 // swiftlint:disable type_body_length
-class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
+class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests, @unchecked Sendable {
 
     /// Test federated to identity pool
     ///
@@ -37,7 +38,8 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             accessKeyId: "accessKey",
             expiration: Date(),
             secretKey: "secretAccessKey",
-            sessionToken: "sessionKey")
+            sessionToken: "sessionKey"
+        )
 
         let getId: MockIdentity.MockGetIdResponse = { input in
 
@@ -68,24 +70,37 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             AuthState.configured(
                 AuthenticationState.signedOut(.testData),
                 AuthorizationState.sessionEstablished(
-                    AmplifyCredentials.testDataIdentityPoolWithExpiredTokens)),
+                    AmplifyCredentials.testDataIdentityPoolWithExpiredTokens),
+                .notStarted
+            ),
             AuthState.configured(
                 AuthenticationState.notConfigured,
                 AuthorizationState.sessionEstablished(
-                    AmplifyCredentials.testDataIdentityPoolWithExpiredTokens)),
+                    AmplifyCredentials.testDataIdentityPoolWithExpiredTokens),
+                .notStarted
+            ),
             AuthState.configured(
                 AuthenticationState.federatedToIdentityPool,
                 AuthorizationState.sessionEstablished(
-                    AmplifyCredentials.testDataWithExpiredAWSCredentials)),
+                    AmplifyCredentials.testDataWithExpiredAWSCredentials),
+                .notStarted
+            ),
             AuthState.configured(
                 AuthenticationState.notConfigured,
-                AuthorizationState.configured),
+                AuthorizationState.configured,
+                .notStarted
+            ),
             AuthState.configured(
                 AuthenticationState.error(.testData),
-                AuthorizationState.configured),
+                AuthorizationState.configured,
+                .notStarted
+            ),
             AuthState.configured(
                 AuthenticationState.signedOut(.testData),
-                AuthorizationState.error(.sessionExpired))
+                AuthorizationState.error(.sessionExpired(
+                    error: NotAuthorizedException(message: "message"))),
+                .notStarted
+            )
         ]
 
         for initialState in statesToTest {
@@ -93,9 +108,11 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
                 identityPool: {
                     MockIdentity(
                         mockGetIdResponse: getId,
-                        mockGetCredentialsResponse: getCredentials)
+                        mockGetCredentialsResponse: getCredentials
+                    )
                 },
-                initialState: initialState)
+                initialState: initialState
+            )
             do {
                 let federatedResult = try await plugin.federateToIdentityPool(withProviderToken: authenticationToken, for: provider)
                 XCTAssertNotNil(federatedResult)
@@ -129,7 +146,8 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             accessKeyId: "accessKey",
             expiration: Date(),
             secretKey: "secret",
-            sessionToken: "session")
+            sessionToken: "session"
+        )
 
         let getId: MockIdentity.MockGetIdResponse = { input in
 
@@ -159,14 +177,18 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
         let initialState = AuthState.configured(
             AuthenticationState.signedOut(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testDataIdentityPoolWithExpiredTokens))
+                AmplifyCredentials.testDataIdentityPoolWithExpiredTokens),
+            .notStarted
+        )
         let plugin = configurePluginWith(
             identityPool: {
                 MockIdentity(
                     mockGetIdResponse: getId,
-                    mockGetCredentialsResponse: getCredentials)
+                    mockGetCredentialsResponse: getCredentials
+                )
             },
-            initialState: initialState)
+            initialState: initialState
+        )
 
         do {
             let federatedResult = try await plugin.federateToIdentityPool(withProviderToken: authenticationToken, for: provider)
@@ -219,10 +241,14 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
         let statesToTest = [
             AuthState.configured(
                 AuthenticationState.signedOut(.testData),
-                AuthorizationState.notConfigured),
+                AuthorizationState.notConfigured,
+                .notStarted
+            ),
             AuthState.configured(
                 AuthenticationState.signedIn(.testData),
-                AuthorizationState.configured)
+                AuthorizationState.configured,
+                .notStarted
+            )
         ]
 
         for initialState in statesToTest {
@@ -230,9 +256,11 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
                 identityPool: {
                     MockIdentity(
                         mockGetIdResponse: getId,
-                        mockGetCredentialsResponse: getCredentials)
+                        mockGetCredentialsResponse: getCredentials
+                    )
                 },
-                initialState: initialState)
+                initialState: initialState
+            )
             do {
                 _ = try await plugin.federateToIdentityPool(withProviderToken: authenticationToken, for: provider)
                 XCTFail("Should not succeed")
@@ -255,16 +283,18 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
     ///
     func testClearFederationToIdentityPoolWithInitialErrorState() async throws {
 
-        var shouldThrowError = false
+        // Read from a `@Sendable` mock closure, so it cannot be a captured `var`.
+        let shouldThrowError = TestBox(false)
         let credentials = CognitoIdentityClientTypes.Credentials(
             accessKeyId: "accessKey",
             expiration: Date(),
             secretKey: "secret",
-            sessionToken: "session")
+            sessionToken: "session"
+        )
 
         let getId: MockIdentity.MockGetIdResponse = { _ in
-            if shouldThrowError {
-                throw GetIdOutputError.internalErrorException(.init())
+            if shouldThrowError.get() {
+                throw AWSCognitoIdentity.InternalErrorException()
             } else {
                 return .init(identityId: "mockIdentityId")
             }
@@ -278,23 +308,29 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             identityPool: {
                 MockIdentity(
                     mockGetIdResponse: getId,
-                    mockGetCredentialsResponse: getCredentials)
+                    mockGetCredentialsResponse: getCredentials
+                )
             },
             initialState: AuthState.configured(
                 AuthenticationState.error(.testData),
-                AuthorizationState.error(.invalidState(message: ""))))
+                AuthorizationState.error(.invalidState(message: "")),
+                .notStarted
+            )
+        )
         do {
             // Should setup the plugin with a token
-            shouldThrowError = false
+            shouldThrowError.set(false)
             _ = try await plugin.federateToIdentityPool(
                 withProviderToken: "someToken",
-                for: .facebook)
+                for: .facebook
+            )
 
             // Push the AuthState to an error state
-            shouldThrowError = true
+            shouldThrowError.set(true)
             _ = try? await plugin.federateToIdentityPool(
                 withProviderToken: "someToken",
-                for: .facebook)
+                for: .facebook
+            )
 
             // Should still be able to clear credentials
             try await plugin.clearFederationToIdentityPool()
@@ -317,7 +353,8 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             accessKeyId: "accessKey",
             expiration: Date(),
             secretKey: "secret",
-            sessionToken: "session")
+            sessionToken: "session"
+        )
 
         let getId: MockIdentity.MockGetIdResponse = { _ in
             return .init(identityId: "mockIdentityId")
@@ -333,10 +370,15 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
                 AuthorizationState.sessionEstablished(.identityPoolWithFederation(
                     federatedToken: .testData,
                     identityID: "identityId",
-                    credentials: .testData))),
+                    credentials: .testData
+                )),
+                .notStarted
+            ),
             AuthState.configured(
                 AuthenticationState.error(.testData),
-                AuthorizationState.error(.invalidState(message: "")))
+                AuthorizationState.error(.invalidState(message: "")),
+                .notStarted
+            )
         ]
 
         for initialState in statesToTest {
@@ -344,13 +386,16 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
                 identityPool: {
                     MockIdentity(
                         mockGetIdResponse: getId,
-                        mockGetCredentialsResponse: getCredentials)
+                        mockGetCredentialsResponse: getCredentials
+                    )
                 },
-                initialState: initialState)
+                initialState: initialState
+            )
             do {
                 _ = try await plugin.federateToIdentityPool(
                     withProviderToken: "someToken",
-                    for: .facebook)
+                    for: .facebook
+                )
                 try await plugin.clearFederationToIdentityPool()
             } catch {
                 XCTFail("Received failure with error \(error)")
@@ -381,13 +426,18 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
         let statesToTest = [
             AuthState.configured(
                 AuthenticationState.federatedToIdentityPool,
-                AuthorizationState.configured),
+                AuthorizationState.configured,
+                .notStarted
+            ),
             AuthState.configured(
                 AuthenticationState.configured,
                 AuthorizationState.sessionEstablished(.identityPoolWithFederation(
                     federatedToken: .testData,
                     identityID: "identityId",
-                    credentials: .testData)))
+                    credentials: .testData
+                )),
+                .notStarted
+            )
         ]
 
         for initialState in statesToTest {
@@ -395,9 +445,11 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
                 identityPool: {
                     MockIdentity(
                         mockGetIdResponse: getId,
-                        mockGetCredentialsResponse: getCredentials)
+                        mockGetCredentialsResponse: getCredentials
+                    )
                 },
-                initialState: initialState)
+                initialState: initialState
+            )
             do {
                 try await plugin.clearFederationToIdentityPool()
                 XCTFail("Should not succeed")
@@ -432,7 +484,8 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             accessKeyId: "accessKey",
             expiration: Date(),
             secretKey: "secretAccessKey",
-            sessionToken: "sessionKey")
+            sessionToken: "sessionKey"
+        )
 
         let cognitoAPIExpectation = expectation(description: "Cognito API gets called")
         cognitoAPIExpectation.expectedFulfillmentCount = 1
@@ -463,15 +516,20 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
                 .identityPoolWithFederation(
                     federatedToken: federatedToken,
                     identityID: mockIdentityId,
-                    credentials: .expiredTestData)))
+                    credentials: .expiredTestData
+                )),
+            .notStarted
+        )
 
         let plugin = configurePluginWith(
             identityPool: {
                 MockIdentity(
                     mockGetIdResponse: getId,
-                    mockGetCredentialsResponse: getCredentials)
+                    mockGetCredentialsResponse: getCredentials
+                )
             },
-            initialState: initialState)
+            initialState: initialState
+        )
         do {
             let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
             XCTAssertTrue(session.isSignedIn)
@@ -488,20 +546,17 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
 
             do {
                 _ = try (session as? AuthCognitoTokensProvider)?.getCognitoTokens().get()
-            }
-            catch let error as AuthError {
+            } catch {
                 guard case .invalidState = error else {
                     XCTFail("Should throw Auth Error with invalid state \(error)")
                     return
                 }
-            } catch {
-                XCTFail("Should throw Auth Error \(error)")
             }
 
         } catch {
             XCTFail("Received failure with error \(error)")
         }
-        wait(for: [cognitoAPIExpectation], timeout: apiTimeout)
+        await fulfillment(of: [cognitoAPIExpectation], timeout: apiTimeout)
     }
 
     /// Test fetchAuthSession when federated to identity pool with valid credentials
@@ -525,7 +580,8 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             accessKeyId: "accessKey",
             expiration: Date(),
             secretKey: "secretAccessKey",
-            sessionToken: "sessionKey")
+            sessionToken: "sessionKey"
+        )
 
         let getId: MockIdentity.MockGetIdResponse = { _ in
             XCTFail("Get ID should not get called")
@@ -543,15 +599,20 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
                 .identityPoolWithFederation(
                     federatedToken: federatedToken,
                     identityID: mockIdentityId,
-                    credentials: .testData)))
+                    credentials: .testData
+                )),
+            .notStarted
+        )
 
         let plugin = configurePluginWith(
             identityPool: {
                 MockIdentity(
                     mockGetIdResponse: getId,
-                    mockGetCredentialsResponse: getCredentials)
+                    mockGetCredentialsResponse: getCredentials
+                )
             },
-            initialState: initialState)
+            initialState: initialState
+        )
         do {
             let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
             XCTAssertTrue(session.isSignedIn)
@@ -567,14 +628,11 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
 
             do {
                 _ = try (session as? AuthCognitoTokensProvider)?.getCognitoTokens().get()
-            }
-            catch let error as AuthError {
+            } catch {
                 guard case .invalidState = error else {
                     XCTFail("Should throw Auth Error with invalid state \(error)")
                     return
                 }
-            } catch {
-                XCTFail("Should throw Auth Error \(error)")
             }
         } catch {
             XCTFail("Received failure with error \(error)")
@@ -603,7 +661,8 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             accessKeyId: "accessKey",
             expiration: Date(),
             secretKey: "secretKey",
-            sessionToken: "sessionKey")
+            sessionToken: "sessionKey"
+        )
 
         let cognitoAPIExpectation = expectation(description: "Cognito API gets called")
         cognitoAPIExpectation.expectedFulfillmentCount = 1
@@ -634,15 +693,20 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
                 .identityPoolWithFederation(
                     federatedToken: federatedToken,
                     identityID: mockIdentityId,
-                    credentials: .expiredTestData)))
+                    credentials: .expiredTestData
+                )),
+            .notStarted
+        )
 
         let plugin = configurePluginWith(
             identityPool: {
                 MockIdentity(
                     mockGetIdResponse: getId,
-                    mockGetCredentialsResponse: getCredentials)
+                    mockGetCredentialsResponse: getCredentials
+                )
             },
-            initialState: initialState)
+            initialState: initialState
+        )
 
         do {
             let session = try await plugin.fetchAuthSession(options: .forceRefresh())
@@ -659,19 +723,16 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
 
             do {
                 _ = try (session as? AuthCognitoTokensProvider)?.getCognitoTokens().get()
-            }
-            catch let error as AuthError {
+            } catch {
                 guard case .invalidState = error else {
                     XCTFail("Should throw Auth Error with invalid state \(error)")
                     return
                 }
-            } catch {
-                XCTFail("Should throw Auth Error \(error)")
             }
         } catch {
             XCTFail("Received failure with error \(error)")
         }
-        wait(for: [cognitoAPIExpectation], timeout: apiTimeout)
+        await fulfillment(of: [cognitoAPIExpectation], timeout: apiTimeout)
     }
 
     /// Test federated to identity pool with developer provided identity Id
@@ -694,7 +755,8 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             accessKeyId: "accessKey",
             expiration: Date(),
             secretKey: "secretKey",
-            sessionToken: "sessionKey")
+            sessionToken: "sessionKey"
+        )
 
         let getId: MockIdentity.MockGetIdResponse = { _ in
             XCTFail("Get ID should not get called")
@@ -718,18 +780,26 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             AuthState.configured(
                 AuthenticationState.signedOut(.testData),
                 AuthorizationState.sessionEstablished(
-                    AmplifyCredentials.testDataIdentityPoolWithExpiredTokens)),
+                    AmplifyCredentials.testDataIdentityPoolWithExpiredTokens),
+                .notStarted
+            ),
             AuthState.configured(
                 AuthenticationState.notConfigured,
                 AuthorizationState.sessionEstablished(
-                    AmplifyCredentials.testDataIdentityPoolWithExpiredTokens)),
+                    AmplifyCredentials.testDataIdentityPoolWithExpiredTokens),
+                .notStarted
+            ),
             AuthState.configured(
                 AuthenticationState.federatedToIdentityPool,
                 AuthorizationState.sessionEstablished(
-                    AmplifyCredentials.testDataWithExpiredAWSCredentials)),
+                    AmplifyCredentials.testDataWithExpiredAWSCredentials),
+                .notStarted
+            ),
             AuthState.configured(
                 AuthenticationState.notConfigured,
-                AuthorizationState.configured)
+                AuthorizationState.configured,
+                .notStarted
+            )
         ]
 
         for initialState in statesToTest {
@@ -737,14 +807,17 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
                 identityPool: {
                     MockIdentity(
                         mockGetIdResponse: getId,
-                        mockGetCredentialsResponse: getCredentials)
+                        mockGetCredentialsResponse: getCredentials
+                    )
                 },
-                initialState: initialState)
+                initialState: initialState
+            )
             do {
                 let federatedResult = try await plugin.federateToIdentityPool(
                     withProviderToken: authenticationToken,
                     for: provider,
-                    options: .init(developerProvidedIdentityID: mockIdentityId))
+                    options: .init(developerProvidedIdentityID: mockIdentityId)
+                )
                 XCTAssertNotNil(federatedResult)
                 XCTAssertEqual(federatedResult.credentials.sessionToken, credentials.sessionToken)
                 XCTAssertEqual(federatedResult.credentials.accessKeyId, credentials.accessKeyId)
@@ -769,7 +842,9 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
     ///
     func testFederateToIdentityPoolWhenGetIdErrorsOut() async throws {
 
-        var shouldThrowError: Bool = false
+        // Read from a `@Sendable` mock closure, so it cannot be a captured `var`.
+
+        let shouldThrowError = TestBox(false)
 
         let provider = AuthProvider.facebook
         let authenticationToken = "authenticationToken"
@@ -779,15 +854,16 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             accessKeyId: "accessKey",
             expiration: Date(),
             secretKey: "secretAccessKey",
-            sessionToken: "sessionKey")
+            sessionToken: "sessionKey"
+        )
 
         let getId: MockIdentity.MockGetIdResponse = { input in
             return .init(identityId: mockIdentityId)
         }
 
         let getCredentials: MockIdentity.MockGetCredentialsResponse = { input in
-            if shouldThrowError {
-                throw GetCredentialsForIdentityOutputError.internalErrorException(.init())
+            if shouldThrowError.get() {
+                throw AWSCognitoIdentity.InvalidParameterException()
             } else {
                 return .init(credentials: credentials, identityId: mockIdentityId)
             }
@@ -796,17 +872,21 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
         let initialState = AuthState.configured(
             AuthenticationState.signedOut(.testData),
             AuthorizationState.sessionEstablished(
-                AmplifyCredentials.testDataIdentityPoolWithExpiredTokens))
+                AmplifyCredentials.testDataIdentityPoolWithExpiredTokens),
+            .notStarted
+        )
 
         let plugin = configurePluginWith(
             identityPool: {
                 MockIdentity(
                     mockGetIdResponse: getId,
-                    mockGetCredentialsResponse: getCredentials)
+                    mockGetCredentialsResponse: getCredentials
+                )
             },
-            initialState: initialState)
+            initialState: initialState
+        )
 
-        shouldThrowError = true
+        shouldThrowError.set(true)
         do {
             _ = try await plugin.federateToIdentityPool(withProviderToken: authenticationToken, for: provider)
         } catch let error as AuthError {
@@ -818,7 +898,7 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             XCTFail("Test should throw Auth Error")
         }
 
-        shouldThrowError = false
+        shouldThrowError.set(false)
         do {
             let federatedResult = try await plugin.federateToIdentityPool(withProviderToken: authenticationToken, for: provider)
             XCTAssertNotNil(federatedResult)
@@ -848,23 +928,26 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
 
         let mockIdentityId = "mockIdentityId"
 
-        var shouldThrowError: Bool = false
+        // Read from a `@Sendable` mock closure, so it cannot be a captured `var`.
+
+        let shouldThrowError = TestBox(false)
 
         let federatedToken: FederatedToken = .testData
         let credentials = CognitoIdentityClientTypes.Credentials(
             accessKeyId: "accessKey",
             expiration: Date(),
             secretKey: "secretAccessKey",
-            sessionToken: "sessionKey")
+            sessionToken: "sessionKey"
+        )
 
         let getId: MockIdentity.MockGetIdResponse = { _ in
             XCTFail("GetId should not be called")
-            throw GetIdOutputError.internalErrorException(.init())
+            throw AWSCognitoIdentity.InternalErrorException()
         }
 
         let getCredentials: MockIdentity.MockGetCredentialsResponse = { _ in
-            if shouldThrowError {
-                throw GetCredentialsForIdentityOutputError.internalErrorException(.init())
+            if shouldThrowError.get() {
+                throw AWSCognitoIdentity.InternalErrorException()
             } else {
                 return .init(credentials: credentials, identityId: mockIdentityId)
             }
@@ -876,18 +959,23 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
                 .identityPoolWithFederation(
                     federatedToken: federatedToken,
                     identityID: mockIdentityId,
-                    credentials: .expiredTestData)))
+                    credentials: .expiredTestData
+                )),
+            .notStarted
+        )
 
         let plugin = configurePluginWith(
             identityPool: {
                 MockIdentity(
                     mockGetIdResponse: getId,
-                    mockGetCredentialsResponse: getCredentials)
+                    mockGetCredentialsResponse: getCredentials
+                )
             },
-            initialState: initialState)
+            initialState: initialState
+        )
 
 
-        shouldThrowError = true
+        shouldThrowError.set(true)
         do {
             let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
             XCTAssertFalse(session.isSignedIn)
@@ -904,7 +992,7 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             XCTFail("Received failure with error \(error)")
         }
 
-        shouldThrowError = false
+        shouldThrowError.set(false)
         do {
             let session = try await plugin.fetchAuthSession(options: AuthFetchSessionRequest.Options())
             XCTAssertTrue(session.isSignedIn)
@@ -924,6 +1012,6 @@ class AWSAuthFederationToIdentityPoolTests: BaseAuthorizationTests {
             XCTFail("Received failure with error \(error)")
         }
     }
-    
+
 
 }

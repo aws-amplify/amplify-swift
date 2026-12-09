@@ -6,9 +6,13 @@
 //
 
 import XCTest
-@testable import AWSAPIPlugin
 @testable import Amplify
+@testable import AWSAPIPlugin
+#if os(watchOS)
+@testable import APIWatchApp
+#else
 @testable import APIHostApp
+#endif
 
 /*
  (Many-to-many) Using two one-to-many connections, an @key, and a joining @model, you can create a many-to-many
@@ -40,7 +44,9 @@ import XCTest
  ```
  See https://docs.amplify.aws/cli/graphql-transformer/connection for more details.
  */
-class GraphQLConnectionScenario5Tests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLConnectionScenario5Tests: XCTestCase, @unchecked Sendable {
 
     override func setUp() {
         do {
@@ -65,11 +71,11 @@ class GraphQLConnectionScenario5Tests: XCTestCase {
     }
 
     func testListPostEditorByPost() async throws {
-        guard let post = try await createPost(title: "title") else {
+        guard let post = try await createPost(title: "title".withUUID) else {
             XCTFail("Could not create post")
             return
         }
-        guard let user = try await createUser(username: "username") else {
+        guard let user = try await createUser(username: "username".withUUID) else {
             XCTFail("Could not create user")
             return
         }
@@ -88,11 +94,11 @@ class GraphQLConnectionScenario5Tests: XCTestCase {
     }
 
     func testListPostEditorByUser() async throws {
-        guard let post = try await createPost(title: "title") else {
+        guard let post = try await createPost(title: "title".withUUID) else {
             XCTFail("Could not create post")
             return
         }
-        guard let user = try await createUser(username: "username") else {
+        guard let user = try await createUser(username: "username".withUUID) else {
             XCTFail("Could not create user")
             return
         }
@@ -114,11 +120,11 @@ class GraphQLConnectionScenario5Tests: XCTestCase {
     // Get the post and fetch the PostEditors for that post
     // The Posteditor contains the user which is connected the post
     func testGetPostThenFetchPostEditorsToRetrieveUser() async throws {
-        guard let post = try await createPost(title: "title") else {
+        guard let post = try await createPost(title: "title".withUUID) else {
             XCTFail("Could not create post")
             return
         }
-        guard let user = try await createUser(username: "username") else {
+        guard let user = try await createUser(username: "username".withUUID) else {
             XCTFail("Could not create user")
             return
         }
@@ -148,7 +154,7 @@ class GraphQLConnectionScenario5Tests: XCTestCase {
         case .failure(let response):
             XCTFail("Failed with: \(response)")
         }
-        wait(for: [getPostCompleted, fetchPostEditorCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [getPostCompleted, fetchPostEditorCompleted], timeout: TestCommonConstants.networkTimeout)
         guard var subsequentResults = results else {
             XCTFail("Could not get first results")
             return
@@ -173,11 +179,12 @@ class GraphQLConnectionScenario5Tests: XCTestCase {
     // Get the user and fetch the PostEditors for that user
     // The PostEditors should contain the two posts `post1` and `post2`
     func testGetUserThenFetchPostEditorsToRetrievePosts() async throws {
-        guard let post1 = try await createPost(title: "title") else {
+        let postTitle = "title".withUUID
+        guard let post1 = try await createPost(title: postTitle) else {
             XCTFail("Could not create post")
             return
         }
-        guard let post2 = try await createPost(title: "title") else {
+        guard let post2 = try await createPost(title: postTitle) else {
             XCTFail("Could not create post")
             return
         }
@@ -215,7 +222,7 @@ class GraphQLConnectionScenario5Tests: XCTestCase {
         case .failure(let response):
             XCTFail("Failed with: \(response)")
         }
-        wait(for: [getUserCompleted, fetchPostEditorCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [getUserCompleted, fetchPostEditorCompleted], timeout: TestCommonConstants.networkTimeout)
 
         guard var subsequentResults = results else {
             XCTFail("Could not get first results")
@@ -229,10 +236,10 @@ class GraphQLConnectionScenario5Tests: XCTestCase {
             resultsArray.append(contentsOf: subsequentResults)
         }
         XCTAssertEqual(resultsArray.count, 2)
-        XCTAssertTrue(resultsArray.contains(where: { (postEditor) -> Bool in
+        XCTAssertTrue(resultsArray.contains(where: { postEditor -> Bool in
             postEditor.post.id == post1.id
         }))
-        XCTAssertTrue(resultsArray.contains(where: { (postEditor) -> Bool in
+        XCTAssertTrue(resultsArray.contains(where: { postEditor -> Bool in
             postEditor.post.id == post2.id
         }))
     }

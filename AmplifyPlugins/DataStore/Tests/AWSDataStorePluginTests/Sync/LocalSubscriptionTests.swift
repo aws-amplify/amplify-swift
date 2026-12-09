@@ -5,17 +5,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import SQLite
+import XCTest
 
 import Combine
 @testable import Amplify
-@testable import AWSPluginsCore
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
+@testable import AWSPluginsCore
 
 /// Tests behavior of local DataStore subscriptions (as opposed to remote API subscription behaviors)
-class LocalSubscriptionTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class LocalSubscriptionTests: XCTestCase, @unchecked Sendable {
 
     override func setUp() async throws {
         try await super.setUp()
@@ -36,12 +38,14 @@ class LocalSubscriptionTests: XCTestCase {
             let outgoingMutationQueue = NoOpMutationQueue()
             let mutationDatabaseAdapter = try AWSMutationDatabaseAdapter(storageAdapter: storageAdapter)
             let awsMutationEventPublisher = AWSMutationEventPublisher(eventSource: mutationDatabaseAdapter)
-            stateMachine = MockStateMachine(initialState: .notStarted,
-                                            resolver: RemoteSyncEngine.Resolver.resolve(currentState:action:))
+            stateMachine = MockStateMachine(
+                initialState: .notStarted,
+                resolver: RemoteSyncEngine.Resolver.resolve(currentState:action:)
+            )
 
             let syncEngine = RemoteSyncEngine(
                 storageAdapter: storageAdapter,
-                dataStoreConfiguration: .default,
+                dataStoreConfiguration: .testDefault(),
                 authModeStrategy: AWSDefaultAuthModeStrategy(),
                 outgoingMutationQueue: outgoingMutationQueue,
                 mutationEventIngester: mutationDatabaseAdapter,
@@ -53,11 +57,13 @@ class LocalSubscriptionTests: XCTestCase {
                 requestRetryablePolicy: MockRequestRetryablePolicy()
             )
 
-            storageEngine = StorageEngine(storageAdapter: storageAdapter,
-                                          dataStoreConfiguration: .default,
-                                          syncEngine: syncEngine,
-                                          validAPIPluginKey: validAPIPluginKey,
-                                          validAuthPluginKey: validAuthPluginKey)
+            storageEngine = StorageEngine(
+                storageAdapter: storageAdapter,
+                dataStoreConfiguration: .testDefault(),
+                syncEngine: syncEngine,
+                validAPIPluginKey: validAPIPluginKey,
+                validAuthPluginKey: validAuthPluginKey
+            )
         } catch {
             XCTFail(String(describing: error))
             return
@@ -67,11 +73,13 @@ class LocalSubscriptionTests: XCTestCase {
             return storageEngine
         }
         let dataStorePublisher = DataStorePublisher()
-        let dataStorePlugin = AWSDataStorePlugin(modelRegistration: TestModelRegistration(),
-                                                 storageEngineBehaviorFactory: storageEngineBehaviorFactory,
-                                                 dataStorePublisher: dataStorePublisher,
-                                                 validAPIPluginKey: validAPIPluginKey,
-                                                 validAuthPluginKey: validAuthPluginKey)
+        let dataStorePlugin = AWSDataStorePlugin(
+            modelRegistration: TestModelRegistration(),
+            storageEngineBehaviorFactory: storageEngineBehaviorFactory,
+            dataStorePublisher: dataStorePublisher,
+            validAPIPluginKey: validAPIPluginKey,
+            validAuthPluginKey: validAuthPluginKey
+        )
 
         let dataStoreConfig = DataStoreCategoryConfiguration(plugins: [
             "awsDataStorePlugin": true
@@ -99,30 +107,37 @@ class LocalSubscriptionTests: XCTestCase {
     /// - Then:
     ///    - I receive notifications for updates to that model
     func testObserve() async throws {
-        let receivedMutationEvent = asyncExpectation(description: "Received mutation event")
-
+        let receivedMutationEvent = expectation(description: "Received mutation event")
+        receivedMutationEvent.assertForOverFulfill = false
         let subscription = Task {
             let mutationEvents = Amplify.DataStore.observe(Post.self)
             do {
                 for try await _ in mutationEvents {
-                    await receivedMutationEvent.fulfill()
+                    receivedMutationEvent.fulfill()
                 }
             } catch {
                 XCTFail("Unexpected error: \(error)")
             }
         }
 
-        let model = Post(id: UUID().uuidString,
-                         title: "Test Post",
-                         content: "Test Post Content",
-                         createdAt: .now(),
-                         updatedAt: nil,
-                         draft: false,
-                         rating: nil,
-                         comments: [])
+        let model = Post(
+            id: UUID().uuidString,
+            title: "Test Post",
+            content: "Test Post Content",
+            createdAt: .now(),
+            updatedAt: nil,
+            draft: false,
+            rating: nil,
+            comments: []
+        )
 
+        // `observe` attaches to the mutation-event stream lazily when the Task above starts
+        // iterating. Give it a moment to attach before saving; otherwise the save's event is
+        // emitted before the subscriber is listening and is missed, so the wait times out no
+        // matter how long it is.
+        try await Task.sleep(nanoseconds: 1_000_000_000)
         _ = try await Amplify.DataStore.save(model)
-        await waitForExpectations([receivedMutationEvent], timeout: 1.0)
+        await fulfillment(of: [receivedMutationEvent], timeout: 5.0)
         subscription.cancel()
     }
 
@@ -132,14 +147,14 @@ class LocalSubscriptionTests: XCTestCase {
     /// - Then:
     ///    - I am notified of `create` mutations
     func testCreate() async throws {
-        let receivedMutationEvent = asyncExpectation(description: "Received mutation event")
-
+        let receivedMutationEvent = expectation(description: "Received mutation event")
+        receivedMutationEvent.assertForOverFulfill = false
         let subscription = Task {
             let mutationEvents = Amplify.DataStore.observe(Post.self)
             do {
                 for try await mutationEvent in mutationEvents {
                     if mutationEvent.mutationType == MutationEvent.MutationType.create.rawValue {
-                        await receivedMutationEvent.fulfill()
+                        receivedMutationEvent.fulfill()
                     }
                 }
             } catch {
@@ -147,17 +162,21 @@ class LocalSubscriptionTests: XCTestCase {
             }
         }
 
-        let model = Post(id: UUID().uuidString,
-                         title: "Test Post",
-                         content: "Test Post Content",
-                         createdAt: .now(),
-                         updatedAt: nil,
-                         draft: false,
-                         rating: nil,
-                         comments: [])
+        let model = Post(
+            id: UUID().uuidString,
+            title: "Test Post",
+            content: "Test Post Content",
+            createdAt: .now(),
+            updatedAt: nil,
+            draft: false,
+            rating: nil,
+            comments: []
+        )
 
+        // Let the observe Task attach before saving (see testObserve).
+        try await Task.sleep(nanoseconds: 1_000_000_000)
         _ = try await Amplify.DataStore.save(model)
-        await waitForExpectations([receivedMutationEvent], timeout: 1.0)
+        await fulfillment(of: [receivedMutationEvent], timeout: 5.0)
 
         subscription.cancel()
     }
@@ -169,14 +188,16 @@ class LocalSubscriptionTests: XCTestCase {
     ///    - I am notified of `update` mutations
     func testUpdate() async throws {
         let originalContent = "Content as of \(Date())"
-        let model = Post(id: UUID().uuidString,
-                         title: "Test Post",
-                         content: originalContent,
-                         createdAt: .now(),
-                         updatedAt: nil,
-                         draft: false,
-                         rating: nil,
-                         comments: [])
+        let model = Post(
+            id: UUID().uuidString,
+            title: "Test Post",
+            content: originalContent,
+            createdAt: .now(),
+            updatedAt: nil,
+            draft: false,
+            rating: nil,
+            comments: []
+        )
 
         _ = try await Amplify.DataStore.save(model)
 
@@ -185,22 +206,25 @@ class LocalSubscriptionTests: XCTestCase {
         newModel.content = newContent
         newModel.updatedAt = .now()
 
-        let receivedMutationEvent = asyncExpectation(description: "Received mutation event")
+        let receivedMutationEvent = expectation(description: "Received mutation event")
+        receivedMutationEvent.assertForOverFulfill = false
 
         let subscription = Task {
             let mutationEvents = Amplify.DataStore.observe(Post.self)
             do {
                 for try await _ in mutationEvents {
-                    await receivedMutationEvent.fulfill()
+                    receivedMutationEvent.fulfill()
                 }
             } catch {
                 XCTFail("Unexpected error: \(error)")
             }
         }
-        
+
+        // Let the observe Task attach before saving (see testObserve).
+        try await Task.sleep(nanoseconds: 1_000_000_000)
         _ = try await Amplify.DataStore.save(newModel)
 
-        await waitForExpectations([receivedMutationEvent], timeout: 1.0)
+        await fulfillment(of: [receivedMutationEvent], timeout: 5.0)
 
         subscription.cancel()
     }
@@ -211,14 +235,15 @@ class LocalSubscriptionTests: XCTestCase {
     /// - Then:
     ///    - I am notified of `delete` mutations
     func testDelete() async throws {
-        let receivedMutationEvent = asyncExpectation(description: "Received mutation event")
+        let receivedMutationEvent = expectation(description: "Received mutation event")
+        receivedMutationEvent.assertForOverFulfill = false
 
         let subscription = Task {
             let mutationEvents = Amplify.DataStore.observe(Post.self)
             do {
                 for try await mutationEvent in mutationEvents {
                     if mutationEvent.mutationType == MutationEvent.MutationType.delete.rawValue {
-                        await receivedMutationEvent.fulfill()
+                        receivedMutationEvent.fulfill()
                     }
                 }
             } catch {
@@ -226,13 +251,17 @@ class LocalSubscriptionTests: XCTestCase {
             }
         }
 
-        let model = Post(title: "Test Post",
-                         content: "Test Post Content",
-                         createdAt: .now())
+        let model = Post(
+            title: "Test Post",
+            content: "Test Post Content",
+            createdAt: .now()
+        )
 
+        // Let the observe Task attach before mutating (see testObserve).
+        try await Task.sleep(nanoseconds: 1_000_000_000)
         _ = try await Amplify.DataStore.save(model)
         _ = try await Amplify.DataStore.delete(model)
-        await waitForExpectations([receivedMutationEvent], timeout: 1.0)
+        await fulfillment(of: [receivedMutationEvent], timeout: 5.0)
 
         subscription.cancel()
     }

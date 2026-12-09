@@ -7,13 +7,16 @@
 
 import XCTest
 
-@testable import Amplify
-@testable import AWSAPIPlugin
+@testable @preconcurrency import Amplify
 @testable import AmplifyTestCommon
+@testable import AWSAPIPlugin
+@testable import AWSAPIPlugin
 
-class RESTCombineTests: OperationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class RESTCombineTests: OperationTestBase, @unchecked Sendable {
 
-    func testGetSucceeds() throws {
+    func testGetSucceeds() async throws {
         let sentData = Data([0x00, 0x01, 0x02, 0x03])
         try setUpPluginForSingleResponse(sending: sentData, for: .graphQL)
 
@@ -23,7 +26,7 @@ class RESTCombineTests: OperationTestBase {
         let receivedFinish = expectation(description: "Received finished")
         let receivedFailure = expectation(description: "Received failed")
         receivedFailure.isInverted = true
-        
+
         let sink = Amplify.Publisher.create {
             try await self.apiPlugin.get(request: request)
         }.sink(receiveCompletion: { completion in
@@ -38,11 +41,11 @@ class RESTCombineTests: OperationTestBase {
             receivedValue.fulfill()
         })
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(of: [receivedValue, receivedFinish, receivedFailure], timeout: 0.05)
         sink.cancel()
     }
 
-    func testGetFails() throws {
+    func testGetFails() async throws {
         let sentData = Data([0x00, 0x01, 0x02, 0x03])
         try setUpPluginForSingleError(for: .graphQL)
 
@@ -68,7 +71,7 @@ class RESTCombineTests: OperationTestBase {
                 receivedValue.fulfill()
             })
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(of: [receivedValue, receivedFinish, receivedFailure], timeout: 0.05)
         sink.cancel()
     }
 }

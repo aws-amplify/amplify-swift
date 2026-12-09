@@ -33,19 +33,21 @@ public actor AsyncExpectation {
     public var isFulfilled: Bool {
         state == .fulfilled
     }
-    
+
     public func setShouldTrigger(_ shouldTrigger: Bool) {
-        self.isInverted = !shouldTrigger
-    }
-    
-    public func setExpectedFulfillmentCount(_ count: Int) {
-        self.expectedFulfillmentCount = count
+        isInverted = !shouldTrigger
     }
 
-    public init(description: String,
-                isInverted: Bool = false,
-                expectedFulfillmentCount: Int = 1) {
-        expectationDescription = description
+    public func setExpectedFulfillmentCount(_ count: Int) {
+        expectedFulfillmentCount = count
+    }
+
+    public init(
+        description: String,
+        isInverted: Bool = false,
+        expectedFulfillmentCount: Int = 1
+    ) {
+        self.expectationDescription = description
         self.isInverted = isInverted
         self.expectedFulfillmentCount = expectedFulfillmentCount
     }
@@ -73,7 +75,7 @@ public actor AsyncExpectation {
         }
     }
 
-    internal nonisolated func wait() async throws {
+    nonisolated func wait() async throws {
         try await withTaskCancellationHandler {
             try await handleWait()
         } onCancel: {
@@ -83,8 +85,10 @@ public actor AsyncExpectation {
         }
     }
 
-    internal func timeOut(file: StaticString = #filePath,
-                          line: UInt = #line) async {
+    func timeOut(
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
         if isInverted {
             state = .timedOut
         } else if state != .fulfilled {

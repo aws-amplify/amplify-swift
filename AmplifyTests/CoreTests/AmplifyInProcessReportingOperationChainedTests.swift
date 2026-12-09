@@ -6,16 +6,18 @@
 //
 
 #if canImport(Combine)
-import XCTest
 import Combine
+import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
 
 // swiftlint:disable:next type_name
-class AmplifyInProcessReportingOperationChainedTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AmplifyInProcessReportingOperationChainedTests: XCTestCase, @unchecked Sendable {
 
-    func testChainedResultPublishersSucceed() {
+    func testChainedResultPublishersSucceed() async {
         let makeSuccessResponder: (Int) -> MockPublisherInProcessOperation.Responder = { value in
             let successResponder: MockPublisherInProcessOperation.Responder = { operation in
                 operation.dispatch(result: .success(value))
@@ -57,11 +59,18 @@ class AmplifyInProcessReportingOperationChainedTests: XCTestCase {
         mockOp1.main()
         mockOp2.main()
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(
+            of: [
+                receivedValue,
+                receivedFailure,
+                receivedFinished
+            ],
+            timeout: 0.05
+        )
         sink.cancel()
     }
 
-    func testChainedResultPublishersFail() {
+    func testChainedResultPublishersFail() async {
         let makeSuccessResponder: (Int) -> MockPublisherInProcessOperation.Responder = { value in
             let successResponder: MockPublisherInProcessOperation.Responder = { operation in
                 operation.dispatch(result: .success(value))
@@ -87,7 +96,7 @@ class AmplifyInProcessReportingOperationChainedTests: XCTestCase {
         let sink = Publishers.Zip(
             mockOp1.internalResultPublisher,
             mockOp2.internalResultPublisher
-        ).flatMap { (_, _) -> AnyPublisher<Int, APIError> in
+        ).flatMap { _, _ -> AnyPublisher<Int, APIError> in
             let mockOp = MockPublisherInProcessOperation(responder: failureResponder)
             mockOp.main()
             return mockOp.internalResultPublisher
@@ -109,11 +118,18 @@ class AmplifyInProcessReportingOperationChainedTests: XCTestCase {
         mockOp1.main()
         mockOp2.main()
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(
+            of: [
+                receivedValue,
+                receivedFailure,
+                receivedFinished
+            ],
+            timeout: 0.05
+        )
         sink.cancel()
     }
 
-    func testChainedResultPublishersCancel() {
+    func testChainedResultPublishersCancel() async {
         let makeSuccessResponder: (Int) -> MockPublisherInProcessOperation.Responder = { value in
             let successResponder: MockPublisherInProcessOperation.Responder = { operation in
                 operation.dispatch(result: .success(value))
@@ -156,7 +172,14 @@ class AmplifyInProcessReportingOperationChainedTests: XCTestCase {
         mockOp1.main()
         mockOp2.main()
 
-        waitForExpectations(timeout: 0.05)
+        await fulfillment(
+            of: [
+                receivedValue,
+                receivedFailure,
+                receivedFinished
+            ],
+            timeout: 0.05
+        )
         sink.cancel()
     }
 

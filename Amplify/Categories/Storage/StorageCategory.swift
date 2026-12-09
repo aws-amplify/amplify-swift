@@ -7,7 +7,9 @@
 
 /// AWS Amplify Storage module provides a simple mechanism for managing user content for your app in public, protected
 /// or private storage buckets.
-final public class StorageCategory: Category {
+///
+/// - Tag: StorageCategory
+public final class StorageCategory: Category {
     public let categoryType = CategoryType.storage
 
     var plugins = [PluginKey: StorageCategoryPlugin]()
@@ -52,8 +54,10 @@ final public class StorageCategory: Category {
         let key = plugin.key
         guard !key.isEmpty else {
             let pluginDescription = String(describing: plugin)
-            let error = StorageError.configuration("Plugin \(pluginDescription) has an empty `key`.",
-                "Set the `key` property for \(String(describing: plugin))")
+            let error = StorageError.configuration(
+                "Plugin \(pluginDescription) has an empty `key`.",
+                "Set the `key` property for \(String(describing: plugin))"
+            )
             throw error
         }
 
@@ -76,8 +80,10 @@ final public class StorageCategory: Category {
     public func getPlugin(for key: PluginKey) throws -> StorageCategoryPlugin {
         guard let plugin = plugins[key] else {
             let keys = plugins.keys.joined(separator: ", ")
-            let error = StorageError.configuration("No plugin has been added for '\(key)'.",
-                "Either add a plugin for '\(key)', or use one of the known keys: \(keys)")
+            let error = StorageError.configuration(
+                "No plugin has been added for '\(key)'.",
+                "Either add a plugin for '\(key)', or use one of the known keys: \(keys)"
+            )
             throw error
         }
         return plugin
@@ -91,4 +97,13 @@ final public class StorageCategory: Category {
         plugins.removeValue(forKey: key)
     }
 
+}
+
+extension StorageCategory: DefaultLogger {
+    public static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.storage.displayName, forNamespace: String(describing: self))
+    }
+    public var log: Logger {
+        Self.log
+    }
 }

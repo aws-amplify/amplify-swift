@@ -11,9 +11,11 @@ import AWSCognitoIdentity
 import AWSCognitoIdentityProvider
 import AWSPluginsCore
 import ClientRuntime
+import InternalAmplifyKeychain
 
 @testable import Amplify
 @testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
 struct MockedAuthCognitoPluginHelper {
 
@@ -24,7 +26,7 @@ struct MockedAuthCognitoPluginHelper {
 
     func createPlugin() -> AWSCognitoAuthPlugin {
 
-        let authResolver = AuthState.Resolver().eraseToAnyResolver()
+        let authResolver = AuthState.Resolver(logger: AmplifyEngineLogRouter()).eraseToAnyResolver()
         let authEnvironment = makeAuthEnvironment(authConfiguration: authConfiguration)
 
         let credentialStoreResolver = CredentialStoreState.Resolver().eraseToAnyResolver()
@@ -33,11 +35,13 @@ struct MockedAuthCognitoPluginHelper {
         let authStateMachine = StateMachine(
             resolver: authResolver,
             environment: authEnvironment,
-            initialState: initialAuthState)
+            initialState: initialAuthState
+        )
 
         let credentialStoreMachine = StateMachine(
             resolver: credentialStoreResolver,
-            environment: credentialEnvironment)
+            environment: credentialEnvironment
+        )
 
         let plugin = AWSCognitoAuthPlugin()
 
@@ -47,7 +51,8 @@ struct MockedAuthCognitoPluginHelper {
             authStateMachine: authStateMachine,
             credentialStoreStateMachine: credentialStoreMachine,
             hubEventHandler: MockAuthHubEventBehavior(),
-            analyticsHandler: MockAnalyticsHandler())
+            analyticsHandler: MockAnalyticsHandler()
+        )
 
         return plugin
     }
@@ -57,7 +62,7 @@ struct MockedAuthCognitoPluginHelper {
     private func makeUserPool() throws -> CognitoUserPoolBehavior {
         switch authConfiguration {
         case .userPools, .userPoolsAndIdentityPools:
-            return self.mockIdentityProvider
+            return mockIdentityProvider
         default:
             fatalError()
         }
@@ -99,7 +104,7 @@ struct MockedAuthCognitoPluginHelper {
         MockAmplifyStore()
     }
 
-    private func makeLegacyKeychainStore(service: String) -> KeychainStoreBehavior {
+    private func makeLegacyKeychainStore(service: String) -> any KeychainItemStoreBehavior {
         MockKeychainStoreBehavior(data: "mockedData")
     }
 
@@ -109,8 +114,6 @@ struct MockedAuthCognitoPluginHelper {
 
 
     private func makeAuthEnvironment(authConfiguration: AuthConfiguration) -> AuthEnvironment {
-
-        let log = Amplify.Logging.logger(forCategory: "awsCognitoAuthPluginTest")
 
         switch authConfiguration {
         case .userPools(let userPoolConfigurationData):
@@ -124,7 +127,8 @@ struct MockedAuthCognitoPluginHelper {
                 authenticationEnvironment: authenticationEnvironment,
                 authorizationEnvironment: nil,
                 credentialsClient: makeCredentialStoreClient(),
-                logger: log)
+                logger: AmplifyEngineLogRouter()
+            )
 
         case .identityPools(let identityPoolConfigurationData):
             let authorizationEnvironment = authorizationEnvironment(
@@ -136,10 +140,13 @@ struct MockedAuthCognitoPluginHelper {
                 authenticationEnvironment: nil,
                 authorizationEnvironment: authorizationEnvironment,
                 credentialsClient: makeCredentialStoreClient(),
-                logger: log)
+                logger: AmplifyEngineLogRouter()
+            )
 
-        case .userPoolsAndIdentityPools(let userPoolConfigurationData,
-                                        let identityPoolConfigurationData):
+        case .userPoolsAndIdentityPools(
+            let userPoolConfigurationData,
+            let identityPoolConfigurationData
+        ):
             let authenticationEnvironment = authenticationEnvironment(
                 userPoolConfigData: userPoolConfigurationData)
             let authorizationEnvironment = authorizationEnvironment(
@@ -151,51 +158,60 @@ struct MockedAuthCognitoPluginHelper {
                 authenticationEnvironment: authenticationEnvironment,
                 authorizationEnvironment: authorizationEnvironment,
                 credentialsClient: makeCredentialStoreClient(),
-                logger: log)
+                logger: AmplifyEngineLogRouter()
+            )
         }
     }
 
     private func authenticationEnvironment(userPoolConfigData: UserPoolConfigurationData) -> AuthenticationEnvironment {
 
-        let srpAuthEnvironment = BasicSRPAuthEnvironment(userPoolConfiguration: userPoolConfigData,
-                                                         cognitoUserPoolFactory: makeUserPool)
+        let srpAuthEnvironment = BasicSRPAuthEnvironment(
+            userPoolConfiguration: userPoolConfigData,
+            cognitoUserPoolFactory: makeUserPool
+        )
         let srpSignInEnvironment = BasicSRPSignInEnvironment(srpAuthEnvironment: srpAuthEnvironment)
         let userPoolEnvironment = BasicUserPoolEnvironment(
             userPoolConfiguration: userPoolConfigData,
             cognitoUserPoolFactory: makeUserPool,
             cognitoUserPoolASFFactory: makeCognitoASF,
-            cognitoUserPoolAnalyticsHandlerFactory: makeUserPoolAnalytics)
+            cognitoUserPoolAnalyticsHandlerFactory: makeUserPoolAnalytics
+        )
         let hostedUIEnvironment = hostedUIEnvironment(userPoolConfigData)
-        return BasicAuthenticationEnvironment(srpSignInEnvironment: srpSignInEnvironment,
-                                              userPoolEnvironment: userPoolEnvironment,
-                                              hostedUIEnvironment: hostedUIEnvironment)
+        return BasicAuthenticationEnvironment(
+            srpSignInEnvironment: srpSignInEnvironment,
+            userPoolEnvironment: userPoolEnvironment,
+            hostedUIEnvironment: hostedUIEnvironment
+        )
     }
 
     private func hostedUIEnvironment(_ configuration: UserPoolConfigurationData) -> HostedUIEnvironment? {
         guard let hostedUIConfig = configuration.hostedUIConfig else {
             return nil
         }
-        return BasicHostedUIEnvironment(configuration: hostedUIConfig,
-                                        hostedUISessionFactory: makeHostedUISession,
-                                        urlSessionFactory: makeURLSession,
-                                        randomStringFactory: makeRandomString)
+        return BasicHostedUIEnvironment(
+            configuration: hostedUIConfig,
+            hostedUISessionFactory: makeHostedUISession,
+            urlSessionFactory: makeURLSession,
+            randomStringFactory: makeRandomString
+        )
     }
 
     private func authorizationEnvironment(
         identityPoolConfigData: IdentityPoolConfigurationData) -> BasicAuthorizationEnvironment {
-            BasicAuthorizationEnvironment(identityPoolConfiguration: identityPoolConfigData,
-                                          cognitoIdentityFactory: makeIdentityClient)
+            BasicAuthorizationEnvironment(
+                identityPoolConfiguration: identityPoolConfigData,
+                cognitoIdentityFactory: makeIdentityClient
+            )
         }
 
     private func credentialStoreEnvironment(authConfiguration: AuthConfiguration) -> CredentialEnvironment {
-        let log = Amplify.Logging.logger(forCategory: "awsCognitoAuthPluginTest")
         return CredentialEnvironment(
             authConfiguration: authConfiguration,
             credentialStoreEnvironment: BasicCredentialStoreEnvironment(
                 amplifyCredentialStoreFactory: makeCredentialStore,
                 legacyKeychainStoreFactory: makeLegacyKeychainStore(service:)
             ),
-            logger: log
+            logger: AmplifyEngineLogRouter()
         )
     }
 

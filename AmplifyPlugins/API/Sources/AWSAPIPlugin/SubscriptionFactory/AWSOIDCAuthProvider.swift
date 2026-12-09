@@ -5,13 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import AWSPluginsCore
-import AppSyncRealTimeClient
+import Foundation
 
-class AWSOIDCAuthProvider: OIDCAuthProviderAsync {
+/// - Note: `final` and `Sendable` so `getLatestAuthToken` can be passed as a `@Sendable` closure
+///   to `AuthTokenInterceptor`.
+final class AWSOIDCAuthProvider: Sendable {
 
-    var authService: AWSAuthServiceBehavior
+    let authService: AWSAuthServiceBehavior
 
     init(authService: AWSAuthServiceBehavior) {
         self.authService = authService

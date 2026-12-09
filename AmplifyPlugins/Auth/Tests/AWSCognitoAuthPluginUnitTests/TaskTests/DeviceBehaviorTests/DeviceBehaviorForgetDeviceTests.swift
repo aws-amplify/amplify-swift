@@ -7,26 +7,27 @@
 
 import Foundation
 
-import XCTest
-import AWSCognitoIdentityProvider
 import Amplify
+import AWSCognitoIdentityProvider
+import ClientRuntime
+import XCTest
 @testable import AWSCognitoAuthPlugin
 @testable import AWSPluginsTestCommon
 
-class DeviceBehaviorForgetDeviceTests: BasePluginTest {
+class DeviceBehaviorForgetDeviceTests: BasePluginTest, @unchecked Sendable {
 
     override func setUp() {
         super.setUp()
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                try ForgetDeviceOutputResponse(httpResponse: MockHttpResponse.ok)
+                ForgetDeviceOutput()
             }
         )
     }
 
     /// Test a successful forgetDevice call
     ///
-    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successull response
+    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successful response
     /// - When:
     ///    - I invoke forgetDevice
     /// - Then:
@@ -38,7 +39,7 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
     /// Test a successful forgetDevice call
     ///
-    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successul response
+    /// - Given: an auth plugin with mocked service. Mocked service calls should mock a successful response
     /// - When:
     ///    - I invoke forgetDevice with an AWSAuthDevice
     /// - Then:
@@ -46,12 +47,14 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
     ///
     func testSuccessfulForgetDevice() async throws {
 
-        let awsAuthDevice = AWSAuthDevice(id: "authDeviceID",
-                                          name: "name",
-                                          attributes: nil,
-                                          createdDate: nil,
-                                          lastAuthenticatedDate: nil,
-                                          lastModifiedDate: nil)
+        let awsAuthDevice = AWSAuthDevice(
+            id: "authDeviceID",
+            name: "name",
+            attributes: nil,
+            createdDate: nil,
+            lastAuthenticatedDate: nil,
+            lastModifiedDate: nil
+        )
         try await plugin.forgetDevice(awsAuthDevice, options: AuthForgetDeviceRequest.Options())
     }
 
@@ -71,7 +74,9 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.internalErrorException(InternalErrorException(message: "internal error"))
+                throw AWSCognitoIdentityProvider.InternalErrorException(
+                    message: "internal error"
+                )
             }
         )
 
@@ -100,15 +105,19 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.internalErrorException(InternalErrorException(message: "internal error"))
+                throw AWSCognitoIdentityProvider.InternalErrorException(
+                    message: "internal error"
+                )
             }
         )
-        let awsAuthDevice = AWSAuthDevice(id: "authDeviceID",
-                                          name: "name",
-                                          attributes: nil,
-                                          createdDate: nil,
-                                          lastAuthenticatedDate: nil,
-                                          lastModifiedDate: nil)
+        let awsAuthDevice = AWSAuthDevice(
+            id: "authDeviceID",
+            name: "name",
+            attributes: nil,
+            createdDate: nil,
+            lastAuthenticatedDate: nil,
+            lastModifiedDate: nil
+        )
         do {
             try await plugin.forgetDevice(awsAuthDevice, options: AuthForgetDeviceRequest.Options())
             XCTFail("Should return an error")
@@ -134,7 +143,7 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.invalidParameterException(InvalidParameterException(message: "invalid parameter"))
+                throw AWSCognitoIdentityProvider.InvalidParameterException()
             }
         )
         do {
@@ -142,7 +151,8 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
             XCTFail("Should return an error if the result from service is invalid")
         } catch {
             guard case AuthError.service(_, _, let underlyingError) = error,
-                  case .invalidParameter = (underlyingError as? AWSCognitoAuthError) else {
+                  case .invalidParameter = (underlyingError as? AWSCognitoAuthError)
+            else {
                 XCTFail("Underlying error should be invalidParameter \(error)")
                 return
             }
@@ -163,21 +173,26 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.invalidParameterException(InvalidParameterException(message: "invalid parameter"))
+                throw AWSCognitoIdentityProvider.InvalidParameterException(
+                    message: "invalid parameter"
+                )
             }
         )
-        let awsAuthDevice = AWSAuthDevice(id: "authDeviceID",
-                                          name: "name",
-                                          attributes: nil,
-                                          createdDate: nil,
-                                          lastAuthenticatedDate: nil,
-                                          lastModifiedDate: nil)
+        let awsAuthDevice = AWSAuthDevice(
+            id: "authDeviceID",
+            name: "name",
+            attributes: nil,
+            createdDate: nil,
+            lastAuthenticatedDate: nil,
+            lastModifiedDate: nil
+        )
         do {
             try await plugin.forgetDevice(awsAuthDevice, options: AuthForgetDeviceRequest.Options())
             XCTFail("Should return an error if the result from service is invalid")
         } catch {
             guard case AuthError.service(_, _, let underlyingError) = error,
-                  case .invalidParameter = (underlyingError as? AWSCognitoAuthError) else {
+                  case .invalidParameter = (underlyingError as? AWSCognitoAuthError)
+            else {
                 XCTFail("Underlying error should be invalidParameter \(error)")
                 return
             }
@@ -198,7 +213,9 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.invalidUserPoolConfigurationException(InvalidUserPoolConfigurationException(message: "invalid user pool configuration"))
+                throw AWSCognitoIdentityProvider.InvalidUserPoolConfigurationException(
+                    message: "invalid user pool configuration"
+                )
             }
         )
         do {
@@ -226,15 +243,19 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.invalidUserPoolConfigurationException(InvalidUserPoolConfigurationException(message: "invalid user pool configuration"))
+                throw AWSCognitoIdentityProvider.InvalidUserPoolConfigurationException(
+                    message: "invalid user pool configuration"
+                )
             }
         )
-        let awsAuthDevice = AWSAuthDevice(id: "authDeviceID",
-                                          name: "name",
-                                          attributes: nil,
-                                          createdDate: nil,
-                                          lastAuthenticatedDate: nil,
-                                          lastModifiedDate: nil)
+        let awsAuthDevice = AWSAuthDevice(
+            id: "authDeviceID",
+            name: "name",
+            attributes: nil,
+            createdDate: nil,
+            lastAuthenticatedDate: nil,
+            lastModifiedDate: nil
+        )
         do {
             try await plugin.forgetDevice(awsAuthDevice, options: AuthForgetDeviceRequest.Options())
             XCTFail("Should return an error if the result from service is invalid")
@@ -260,7 +281,9 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.notAuthorizedException(NotAuthorizedException(message: "not authorized"))
+                throw AWSCognitoIdentityProvider.NotAuthorizedException(
+                    message: "not authorized"
+                )
             }
         )
         do {
@@ -288,15 +311,19 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.notAuthorizedException(NotAuthorizedException(message: "not authorized"))
+                throw AWSCognitoIdentityProvider.NotAuthorizedException(
+                    message: "not authorized"
+                )
             }
         )
-        let awsAuthDevice = AWSAuthDevice(id: "authDeviceID",
-                                          name: "name",
-                                          attributes: nil,
-                                          createdDate: nil,
-                                          lastAuthenticatedDate: nil,
-                                          lastModifiedDate: nil)
+        let awsAuthDevice = AWSAuthDevice(
+            id: "authDeviceID",
+            name: "name",
+            attributes: nil,
+            createdDate: nil,
+            lastAuthenticatedDate: nil,
+            lastModifiedDate: nil
+        )
         do {
             try await plugin.forgetDevice(awsAuthDevice, options: AuthForgetDeviceRequest.Options())
             XCTFail("Should return an error if the result from service is invalid")
@@ -322,7 +349,9 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.passwordResetRequiredException(PasswordResetRequiredException(message: "password reset required"))
+                throw AWSCognitoIdentityProvider.PasswordResetRequiredException(
+                    message: "password reset required"
+                )
             }
         )
         do {
@@ -354,15 +383,19 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.passwordResetRequiredException(PasswordResetRequiredException(message: "password reset required"))
+                throw AWSCognitoIdentityProvider.PasswordResetRequiredException(
+                    message: "password reset required"
+                )
             }
         )
-        let awsAuthDevice = AWSAuthDevice(id: "authDeviceID",
-                                          name: "name",
-                                          attributes: nil,
-                                          createdDate: nil,
-                                          lastAuthenticatedDate: nil,
-                                          lastModifiedDate: nil)
+        let awsAuthDevice = AWSAuthDevice(
+            id: "authDeviceID",
+            name: "name",
+            attributes: nil,
+            createdDate: nil,
+            lastAuthenticatedDate: nil,
+            lastModifiedDate: nil
+        )
         do {
             try await plugin.forgetDevice(awsAuthDevice, options: AuthForgetDeviceRequest.Options())
             XCTFail("Should return an error if the result from service is invalid")
@@ -392,7 +425,9 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.resourceNotFoundException(ResourceNotFoundException(message: "resource not found"))
+                throw AWSCognitoIdentityProvider.ResourceNotFoundException(
+                    message: "resource not found"
+                )
             }
         )
         do {
@@ -424,15 +459,19 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.resourceNotFoundException(ResourceNotFoundException(message: "resource not found"))
+                throw AWSCognitoIdentityProvider.ResourceNotFoundException(
+                    message: "resource not found"
+                )
             }
         )
-        let awsAuthDevice = AWSAuthDevice(id: "authDeviceID",
-                                          name: "name",
-                                          attributes: nil,
-                                          createdDate: nil,
-                                          lastAuthenticatedDate: nil,
-                                          lastModifiedDate: nil)
+        let awsAuthDevice = AWSAuthDevice(
+            id: "authDeviceID",
+            name: "name",
+            attributes: nil,
+            createdDate: nil,
+            lastAuthenticatedDate: nil,
+            lastModifiedDate: nil
+        )
         do {
             try await plugin.forgetDevice(awsAuthDevice, options: AuthForgetDeviceRequest.Options())
             XCTFail("Should return an error if the result from service is invalid")
@@ -462,7 +501,9 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.tooManyRequestsException(TooManyRequestsException(message: "too many requests"))
+                throw AWSCognitoIdentityProvider.TooManyRequestsException(
+                    message: "too many requests"
+                )
             }
         )
         do {
@@ -494,15 +535,19 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.tooManyRequestsException(TooManyRequestsException(message: "too many requests"))
+                throw AWSCognitoIdentityProvider.TooManyRequestsException(
+                    message: "too many requests"
+                )
             }
         )
-        let awsAuthDevice = AWSAuthDevice(id: "authDeviceID",
-                                          name: "name",
-                                          attributes: nil,
-                                          createdDate: nil,
-                                          lastAuthenticatedDate: nil,
-                                          lastModifiedDate: nil)
+        let awsAuthDevice = AWSAuthDevice(
+            id: "authDeviceID",
+            name: "name",
+            attributes: nil,
+            createdDate: nil,
+            lastAuthenticatedDate: nil,
+            lastModifiedDate: nil
+        )
         do {
             try await plugin.forgetDevice(awsAuthDevice, options: AuthForgetDeviceRequest.Options())
             XCTFail("Should return an error if the result from service is invalid")
@@ -532,7 +577,9 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.userNotConfirmedException(UserNotConfirmedException(message: "user not confirmed"))
+                throw AWSCognitoIdentityProvider.UserNotConfirmedException(
+                    message: "user not confirmed"
+                )
             }
         )
         do {
@@ -564,15 +611,19 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.userNotConfirmedException(UserNotConfirmedException(message: "user not confirmed"))
+                throw AWSCognitoIdentityProvider.UserNotConfirmedException(
+                    message: "user not confirmed"
+                )
             }
         )
-        let awsAuthDevice = AWSAuthDevice(id: "authDeviceID",
-                                          name: "name",
-                                          attributes: nil,
-                                          createdDate: nil,
-                                          lastAuthenticatedDate: nil,
-                                          lastModifiedDate: nil)
+        let awsAuthDevice = AWSAuthDevice(
+            id: "authDeviceID",
+            name: "name",
+            attributes: nil,
+            createdDate: nil,
+            lastAuthenticatedDate: nil,
+            lastModifiedDate: nil
+        )
         do {
             try await plugin.forgetDevice(awsAuthDevice, options: AuthForgetDeviceRequest.Options())
             XCTFail("Should return an error if the result from service is invalid")
@@ -602,7 +653,9 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.userNotFoundException(UserNotFoundException(message: "user not found"))
+                throw AWSCognitoIdentityProvider.UserNotFoundException(
+                    message: "user not found"
+                )
             }
         )
         do {
@@ -634,15 +687,19 @@ class DeviceBehaviorForgetDeviceTests: BasePluginTest {
 
         mockIdentityProvider = MockIdentityProvider(
             mockForgetDeviceResponse: { _ in
-                throw ForgetDeviceOutputError.userNotFoundException(UserNotFoundException(message: "user not found"))
+                throw AWSCognitoIdentityProvider.UserNotFoundException(
+                    message: "user not found"
+                )
             }
         )
-        let awsAuthDevice = AWSAuthDevice(id: "authDeviceID",
-                                          name: "name",
-                                          attributes: nil,
-                                          createdDate: nil,
-                                          lastAuthenticatedDate: nil,
-                                          lastModifiedDate: nil)
+        let awsAuthDevice = AWSAuthDevice(
+            id: "authDeviceID",
+            name: "name",
+            attributes: nil,
+            createdDate: nil,
+            lastAuthenticatedDate: nil,
+            lastModifiedDate: nil
+        )
         do {
             try await plugin.forgetDevice(awsAuthDevice, options: AuthForgetDeviceRequest.Options())
             XCTFail("Should return an error if the result from service is invalid")

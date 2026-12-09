@@ -11,235 +11,194 @@ import XCTest
 import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSAPIPlugin
-@_implementationOnly import AmplifyAsyncTesting
-import AppSyncRealTimeClient
 
-class GraphQLSubscribeCombineTests: OperationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class GraphQLSubscribeCombineTests: OperationTestBase, @unchecked Sendable {
 
     var sink: AnyCancellable?
-    
-    // Setup expectations
-    var onSubscribeInvoked: AsyncExpectation!
-    var receivedCompletionSuccess: AsyncExpectation!
-    var receivedCompletionFailure: AsyncExpectation!
-    
-    // Subscription state expectations
-    var receivedStateValueConnecting: AsyncExpectation!
-    var receivedStateValueConnected: AsyncExpectation!
-    var receivedStateValueDisconnected: AsyncExpectation!
+    var mockAppSyncRealTimeClient: MockAppSyncRealTimeClient?
 
-    // Subscription item expectations
-    var receivedDataValueSuccess: AsyncExpectation!
-    var receivedDataValueError: AsyncExpectation!
+    /// Thread-safely collects sink events until completion or the wait timeout.
+    private final class EventCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private var connecting = false
+        private var connected = false
+        private var disconnected = false
+        private var successes: [JSONValue] = []
+        private var errorCount = 0
+        private var finished = false
+        private var failed = false
 
-    // Handles to the subscription item and event handler used to make mock calls into the
-    // subscription system
-    var subscriptionItem: SubscriptionItem!
-    var subscriptionEventHandler: SubscriptionEventHandler!
+        func recordConnecting() { lock.withLock { connecting = true } }
+        func recordConnected() { lock.withLock { connected = true } }
+        func recordDisconnected() { lock.withLock { disconnected = true } }
+        func recordSuccess(_ value: JSONValue) { lock.withLock { successes.append(value) } }
+        func recordError() { lock.withLock { errorCount += 1 } }
 
-    var connectionStateSink: AnyCancellable?
-    var subscriptionDataSink: AnyCancellable?
+        func complete(failed: Bool) {
+            lock.withLock { if failed { self.failed = true } else { finished = true } }
+        }
+
+        /// Bounded so a missing terminal event fails the test instead of hanging the shard.
+        func waitUntilComplete(
+            timeout: TimeInterval = 10,
+            file: StaticString = #filePath,
+            line: UInt = #line
+        ) async {
+            let deadline = Date().addingTimeInterval(timeout)
+            while !lock.withLock({ finished || failed }) {
+                if Date() >= deadline {
+                    XCTFail("Timed out waiting for subscription completion", file: file, line: line)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+
+        var result: (connecting: Bool, connected: Bool, disconnected: Bool, successes: [JSONValue], errorCount: Int, finished: Bool, failed: Bool) {
+            lock.withLock { (connecting, connected, disconnected, successes, errorCount, finished, failed) }
+        }
+    }
 
     override func setUp() async throws {
         try await super.setUp()
-
-        onSubscribeInvoked = asyncExpectation(description: "onSubscribeInvoked")
-
-        receivedCompletionSuccess = asyncExpectation(description: "receivedStateCompletionSuccess")
-        receivedCompletionFailure = asyncExpectation(description: "receivedStateCompletionFailure")
-        receivedStateValueConnecting = asyncExpectation(description: "receivedStateValueConnecting")
-        receivedStateValueConnected = asyncExpectation(description: "receivedStateValueConnected")
-        receivedStateValueDisconnected = asyncExpectation(description: "receivedStateValueDisconnected")
-
-        receivedDataValueSuccess = asyncExpectation(description: "receivedDataValueSuccess")
-        receivedDataValueError = asyncExpectation(description: "receivedDataValueError")
-
         try setUpMocksAndSubscriptionItems()
     }
 
-    func waitForSubscriptionExpectations() async {
-        await waitForExpectations([receivedCompletionSuccess,
-                                   receivedCompletionFailure,
-                                   receivedStateValueConnecting,
-                                   receivedStateValueConnected,
-                                   receivedStateValueDisconnected,
-                                   receivedDataValueSuccess,
-                                   receivedDataValueError], timeout: 0.05)
+    override func tearDown() async throws {
+        sink?.cancel()
+        sink = nil
+        mockAppSyncRealTimeClient = nil
+        try await super.tearDown()
     }
-    
+
     func testHappyPath() async throws {
-        await receivedCompletionSuccess.setShouldTrigger(true)
-        await receivedCompletionFailure.setShouldTrigger(false)
-        await receivedStateValueConnecting.setShouldTrigger(true)
-        await receivedStateValueConnected.setShouldTrigger(true)
-        await receivedStateValueDisconnected.setShouldTrigger(true)
-
-        await receivedDataValueSuccess.setShouldTrigger(true)
-        await receivedDataValueError.setShouldTrigger(false)
-
         let testJSON: JSONValue = ["foo": true]
-        let testData = #"{"data": {"foo": true}}"# .data(using: .utf8)!
+        let testData: JSONValue = ["data": ["foo": true]]
+        let collector = EventCollector()
+        subscribe(expecting: testJSON, collector: collector)
 
-        try await subscribe(expecting: testJSON)
-        await waitForExpectations([onSubscribeInvoked], timeout: 0.05)
+        try await mockAppSyncRealTimeClient?.waitForSubscirbing()
+        try await mockAppSyncRealTimeClient?.waitForSubscirbed()
+        mockAppSyncRealTimeClient?.triggerEvent(.data(testData))
+        mockAppSyncRealTimeClient?.triggerEvent(.unsubscribed)
 
-        subscriptionEventHandler(.connection(.connecting), subscriptionItem)
-        subscriptionEventHandler(.connection(.connected), subscriptionItem)
-        subscriptionEventHandler(.data(testData), subscriptionItem)
-        subscriptionEventHandler(.connection(.disconnected), subscriptionItem)
-
-        await waitForSubscriptionExpectations()
+        await collector.waitUntilComplete()
+        let result = collector.result
+        XCTAssertTrue(result.connecting)
+        XCTAssertTrue(result.connected)
+        XCTAssertTrue(result.disconnected)
+        XCTAssertEqual(result.successes, [testJSON])
+        XCTAssertEqual(result.errorCount, 0)
+        XCTAssertTrue(result.finished)
+        XCTAssertFalse(result.failed)
     }
 
     func testConnectionWithNoData() async throws {
-        await receivedCompletionSuccess.setShouldTrigger(true)
-        await receivedCompletionFailure.setShouldTrigger(false)
-        await receivedStateValueConnecting.setShouldTrigger(true)
-        await receivedStateValueConnected.setShouldTrigger(true)
-        await receivedStateValueDisconnected.setShouldTrigger(true)
+        let collector = EventCollector()
+        subscribe(collector: collector)
 
-        await receivedDataValueSuccess.setShouldTrigger(false)
-        await receivedDataValueError.setShouldTrigger(false)
+        try await mockAppSyncRealTimeClient?.waitForSubscirbing()
+        try await mockAppSyncRealTimeClient?.waitForSubscirbed()
+        mockAppSyncRealTimeClient?.triggerEvent(.unsubscribed)
 
-        try await subscribe()
-        await waitForExpectations([onSubscribeInvoked], timeout: 0.05)
-
-        subscriptionEventHandler(.connection(.connecting), subscriptionItem)
-        subscriptionEventHandler(.connection(.connected), subscriptionItem)
-        subscriptionEventHandler(.connection(.disconnected), subscriptionItem)
-
-        await waitForSubscriptionExpectations()
+        await collector.waitUntilComplete()
+        let result = collector.result
+        XCTAssertTrue(result.connecting)
+        XCTAssertTrue(result.connected)
+        XCTAssertTrue(result.disconnected)
+        XCTAssertTrue(result.successes.isEmpty)
+        XCTAssertEqual(result.errorCount, 0)
+        XCTAssertTrue(result.finished)
+        XCTAssertFalse(result.failed)
     }
 
     func testConnectionError() async throws {
-        await receivedCompletionSuccess.setShouldTrigger(false)
-        await receivedCompletionFailure.setShouldTrigger(true)
-        await receivedStateValueConnecting.setShouldTrigger(true)
-        await receivedStateValueConnected.setShouldTrigger(false)
-        await receivedStateValueDisconnected.setShouldTrigger(false)
+        let collector = EventCollector()
+        subscribe(collector: collector)
 
-        await receivedDataValueSuccess.setShouldTrigger(false)
-        await receivedDataValueError.setShouldTrigger(false)
+        try await mockAppSyncRealTimeClient?.waitForSubscirbing()
+        mockAppSyncRealTimeClient?.triggerEvent(.error(["Error"]))
 
-        try await subscribe()
-        await waitForExpectations([onSubscribeInvoked], timeout: 0.05)
-
-        subscriptionEventHandler(.connection(.connecting), subscriptionItem)
-        subscriptionEventHandler(.failed("Error"), subscriptionItem)
-
-        await waitForSubscriptionExpectations()
-    }
-
-    func testDecodingError() async throws {
-        let testData = #"{"data": {"foo": true}, "errors": []}"# .data(using: .utf8)!
-        await receivedCompletionSuccess.setShouldTrigger(true)
-        await receivedCompletionFailure.setShouldTrigger(false)
-        await receivedStateValueConnecting.setShouldTrigger(true)
-        await receivedStateValueConnected.setShouldTrigger(true)
-        await receivedStateValueDisconnected.setShouldTrigger(true)
-
-        await receivedDataValueSuccess.setShouldTrigger(false)
-        await receivedDataValueError.setShouldTrigger(true)
-
-        try await subscribe()
-        await waitForExpectations([onSubscribeInvoked], timeout: 0.05)
-
-        subscriptionEventHandler(.connection(.connecting), subscriptionItem)
-        subscriptionEventHandler(.connection(.connected), subscriptionItem)
-        subscriptionEventHandler(.data(testData), subscriptionItem)
-        subscriptionEventHandler(.connection(.disconnected), subscriptionItem)
-
-        await waitForSubscriptionExpectations()
+        await collector.waitUntilComplete()
+        let result = collector.result
+        XCTAssertTrue(result.connecting)
+        XCTAssertFalse(result.connected)
+        XCTAssertFalse(result.disconnected)
+        XCTAssertTrue(result.successes.isEmpty)
+        XCTAssertEqual(result.errorCount, 0)
+        XCTAssertFalse(result.finished)
+        XCTAssertTrue(result.failed)
     }
 
     func testMultipleSuccessValues() async throws {
         let testJSON: JSONValue = ["foo": true]
-        let testData = #"{"data": {"foo": true}}"# .data(using: .utf8)!
-        await receivedCompletionSuccess.setShouldTrigger(true)
-        await receivedCompletionFailure.setShouldTrigger(false)
-        await receivedStateValueConnecting.setShouldTrigger(true)
-        await receivedStateValueConnected.setShouldTrigger(true)
-        await receivedStateValueDisconnected.setShouldTrigger(true)
+        let testData: JSONValue = ["data": ["foo": true]]
+        let collector = EventCollector()
+        subscribe(expecting: testJSON, collector: collector)
 
-        await receivedDataValueSuccess.setShouldTrigger(true)
-        await receivedDataValueSuccess.setExpectedFulfillmentCount(2)
-        await receivedDataValueError.setShouldTrigger(false)
+        try await mockAppSyncRealTimeClient?.waitForSubscirbing()
+        try await mockAppSyncRealTimeClient?.waitForSubscirbed()
+        mockAppSyncRealTimeClient?.triggerEvent(.data(testData))
+        mockAppSyncRealTimeClient?.triggerEvent(.data(testData))
+        mockAppSyncRealTimeClient?.triggerEvent(.unsubscribed)
 
-        try await subscribe(expecting: testJSON)
-        await waitForExpectations([onSubscribeInvoked], timeout: 0.05)
-
-        subscriptionEventHandler(.connection(.connecting), subscriptionItem)
-        subscriptionEventHandler(.connection(.connected), subscriptionItem)
-        subscriptionEventHandler(.data(testData), subscriptionItem)
-        subscriptionEventHandler(.data(testData), subscriptionItem)
-        subscriptionEventHandler(.connection(.disconnected), subscriptionItem)
-
-        await waitForSubscriptionExpectations()
+        await collector.waitUntilComplete()
+        let result = collector.result
+        XCTAssertTrue(result.connecting)
+        XCTAssertTrue(result.connected)
+        XCTAssertTrue(result.disconnected)
+        XCTAssertEqual(result.successes, [testJSON, testJSON])
+        XCTAssertEqual(result.errorCount, 0)
+        XCTAssertTrue(result.finished)
+        XCTAssertFalse(result.failed)
     }
 
     func testMixedSuccessAndErrorValues() async throws {
-        let successfulTestData = #"{"data": {"foo": true}}"# .data(using: .utf8)!
-        let invalidTestData = #"{"data": {"foo": true}, "errors": []}"# .data(using: .utf8)!
-        await receivedCompletionSuccess.setShouldTrigger(true)
-        await receivedCompletionFailure.setShouldTrigger(false)
-        await receivedStateValueConnecting.setShouldTrigger(true)
-        await receivedStateValueConnected.setShouldTrigger(true)
-        await receivedStateValueDisconnected.setShouldTrigger(true)
+        let successfulTestData: JSONValue = ["data": ["foo": true]]
+        let invalidTestData: JSONValue = [
+            "data": ["foo": true],
+            "errors": []
+        ]
+        let collector = EventCollector()
+        subscribe(collector: collector)
 
-        await receivedDataValueSuccess.setShouldTrigger(true)
-        await receivedDataValueSuccess.setExpectedFulfillmentCount(2)
-        await receivedDataValueError.setShouldTrigger(true)
+        try await mockAppSyncRealTimeClient?.waitForSubscirbing()
+        try await mockAppSyncRealTimeClient?.waitForSubscirbed()
+        mockAppSyncRealTimeClient?.triggerEvent(.data(successfulTestData))
+        mockAppSyncRealTimeClient?.triggerEvent(.data(invalidTestData))
+        mockAppSyncRealTimeClient?.triggerEvent(.data(successfulTestData))
+        mockAppSyncRealTimeClient?.triggerEvent(.unsubscribed)
 
-        try await subscribe()
-        await waitForExpectations([onSubscribeInvoked], timeout: 0.05)
-
-        subscriptionEventHandler(.connection(.connecting), subscriptionItem)
-        subscriptionEventHandler(.connection(.connected), subscriptionItem)
-        subscriptionEventHandler(.data(successfulTestData), subscriptionItem)
-        subscriptionEventHandler(.data(invalidTestData), subscriptionItem)
-        subscriptionEventHandler(.data(successfulTestData), subscriptionItem)
-        subscriptionEventHandler(.connection(.disconnected), subscriptionItem)
-
-        await waitForSubscriptionExpectations()
+        await collector.waitUntilComplete()
+        let result = collector.result
+        XCTAssertTrue(result.connecting)
+        XCTAssertTrue(result.connected)
+        XCTAssertTrue(result.disconnected)
+        XCTAssertEqual(result.successes.count, 2)
+        XCTAssertEqual(result.errorCount, 1)
+        XCTAssertTrue(result.finished)
+        XCTAssertFalse(result.failed)
     }
 
     // MARK: - Utilities
 
-    /// Sets up test with a mock subscription connection handler that populates
-    /// self.subscriptionItem and self.subscriptionEventHandler, then fulfills
-    /// self.onSubscribeInvoked
     func setUpMocksAndSubscriptionItems() throws {
-        let onSubscribe: MockSubscriptionConnection.OnSubscribe = {
-            requestString, variables, eventHandler in
-            let item = SubscriptionItem(
-                requestString: requestString,
-                variables: variables,
-                eventHandler: eventHandler
-            )
-
-            self.subscriptionItem = item
-            self.subscriptionEventHandler = eventHandler
-            Task { await self.onSubscribeInvoked.fulfill() }
-            return item
+        let mockAppSyncRealTimeClient = MockAppSyncRealTimeClient()
+        self.mockAppSyncRealTimeClient = mockAppSyncRealTimeClient
+        try setUpPluginForSubscriptionResponse { _, _, _, _, _ in
+            mockAppSyncRealTimeClient
         }
-
-        let onGetOrCreateConnection: MockSubscriptionConnectionFactory.OnGetOrCreateConnection = { _, _, _, _, _  in
-            MockSubscriptionConnection(onSubscribe: onSubscribe, onUnsubscribe: { _ in })
-        }
-
-        try setUpPluginForSubscriptionResponse(onGetOrCreateConnection: onGetOrCreateConnection)
     }
 
-    /// Calls `Amplify.API.subscribe` with a request made from a generic document, and returns
-    /// the operation created from that subscription. If `expectedValue` is not nil, also asserts
-    /// that the received value is equal to the expected value
-    func subscribe(
-        expecting expectedValue: JSONValue? = nil
-    ) async throws {
-        let testDocument = "subscribe { subscribeTodos { id name description }}"
-
+    /// Starts a subscription, routing its Combine events into `collector`.
+    private func subscribe(
+        expecting expectedValue: JSONValue? = nil,
+        collector: EventCollector
+    ) {
         let request = GraphQLRequest(
-            document: testDocument,
+            document: "subscribe { subscribeTodos { id name description }}",
             variables: nil,
             responseType: JSONValue.self
         )
@@ -247,33 +206,32 @@ class GraphQLSubscribeCombineTests: OperationTestBase {
         sink = Amplify.Publisher.create(subscription).sink { completion in
             switch completion {
             case .failure:
-                Task { await self.receivedCompletionFailure.fulfill() }
+                collector.complete(failed: true)
             case .finished:
-                Task { await self.receivedCompletionSuccess.fulfill() }
+                collector.complete(failed: false)
             }
         } receiveValue: { subscriptionEvent in
             switch subscriptionEvent {
             case .connection(let connectionState):
                 switch connectionState {
                 case .connecting:
-                    Task { await self.receivedStateValueConnecting.fulfill() }
+                    collector.recordConnecting()
                 case .connected:
-                    Task { await self.receivedStateValueConnected.fulfill() }
+                    collector.recordConnected()
                 case .disconnected:
-                    Task { await self.receivedStateValueDisconnected.fulfill() }
+                    collector.recordDisconnected()
                 }
             case .data(let result):
                 switch result {
                 case .success(let actualValue):
-                    if let expectedValue = expectedValue {
+                    if let expectedValue {
                         XCTAssertEqual(actualValue, expectedValue)
                     }
-                    Task { await self.receivedDataValueSuccess.fulfill() }
+                    collector.recordSuccess(actualValue)
                 case .failure:
-                    Task { await self.receivedDataValueError.fulfill() }
+                    collector.recordError()
                 }
             }
         }
     }
-
 }

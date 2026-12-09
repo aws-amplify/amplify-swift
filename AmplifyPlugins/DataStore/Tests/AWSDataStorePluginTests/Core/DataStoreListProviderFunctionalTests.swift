@@ -12,12 +12,14 @@ import XCTest
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
 
-class DataStoreListProviderFunctionalTests: BaseDataStoreTests {
+class DataStoreListProviderFunctionalTests: BaseDataStoreTests, @unchecked Sendable {
 
     func testDataStoreListProviderWithAssociationDataShouldLoad() async throws {
         let postId = preparePost4DataForTest()
-        let provider = DataStoreListProvider<Comment4>(metadata: .init(dataStoreAssociatedIdentifiers: [postId],
-                                                                       dataStoreAssociatedFields: ["post"]))
+        let provider = DataStoreListProvider<Comment4>(metadata: .init(
+            dataStoreAssociatedIdentifiers: [postId],
+            dataStoreAssociatedFields: ["post"]
+        ))
         guard case .notLoaded = provider.loadedState else {
             XCTFail("Should not be loaded")
             return

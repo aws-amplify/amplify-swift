@@ -6,8 +6,9 @@
 //
 
 import Amplify
-import Foundation
 import AWSPluginsCore
+import Foundation
+import InternalAmplifyCredentials
 
 // Convenience typealias
 typealias APIEndpointName = String
@@ -17,11 +18,13 @@ public struct AWSAPICategoryPluginConfiguration {
     private var interceptors: [APIEndpointName: AWSAPIEndpointInterceptors]
 
     private var apiAuthProviderFactory: APIAuthProviderFactory?
-    private var authService: AWSAuthServiceBehavior?
+    private var authService: AWSAuthCredentialsProviderBehavior?
 
-    init(jsonValue: JSONValue,
-         apiAuthProviderFactory: APIAuthProviderFactory,
-         authService: AWSAuthServiceBehavior) throws {
+    init(
+        jsonValue: JSONValue,
+        apiAuthProviderFactory: APIAuthProviderFactory,
+        authService: AWSAuthCredentialsProviderBehavior
+    ) throws {
         guard case .object(let config) = jsonValue else {
             throw PluginError.pluginConfigurationError(
                 "Could not cast incoming configuration to a JSONValue `.object`",
@@ -34,17 +37,59 @@ public struct AWSAPICategoryPluginConfiguration {
             )
         }
 
-        let endpoints = try AWSAPICategoryPluginConfiguration.endpointsFromConfig(config: config,
-                                                                                  apiAuthProviderFactory: apiAuthProviderFactory,
-                                                                                  authService: authService)
-        let interceptors = try AWSAPICategoryPluginConfiguration.makeInterceptors(forEndpoints: endpoints,
-                                                                                  apiAuthProviderFactory: apiAuthProviderFactory,
-                                                                                  authService: authService)
+        let endpoints = try AWSAPICategoryPluginConfiguration.endpointsFromConfig(
+            config: config,
+            apiAuthProviderFactory: apiAuthProviderFactory,
+            authService: authService
+        )
+        let interceptors = try AWSAPICategoryPluginConfiguration.makeInterceptors(
+            forEndpoints: endpoints,
+            apiAuthProviderFactory: apiAuthProviderFactory,
+            authService: authService
+        )
 
-        self.init(endpoints: endpoints,
-                  interceptors: interceptors,
-                  apiAuthProviderFactory: apiAuthProviderFactory,
-                  authService: authService)
+        self.init(
+            endpoints: endpoints,
+            interceptors: interceptors,
+            apiAuthProviderFactory: apiAuthProviderFactory,
+            authService: authService
+        )
+
+    }
+
+    init(
+        configuration: AmplifyOutputsData,
+        apiAuthProviderFactory: APIAuthProviderFactory,
+        authService: AWSAuthCredentialsProviderBehavior
+    ) throws {
+
+        guard let data = configuration.data else {
+            throw PluginError.pluginConfigurationError(
+                "Missing `data` category in the configuration.",
+                """
+                The specified configuration does not contain `data` category. Review the configuration and ensure it \
+                contains the expected values.
+                """
+            )
+        }
+
+        let endpoints = try AWSAPICategoryPluginConfiguration.endpointsFromConfig(
+            config: data,
+            apiAuthProviderFactory: apiAuthProviderFactory,
+            authService: authService
+        )
+        let interceptors = try AWSAPICategoryPluginConfiguration.makeInterceptors(
+            forEndpoints: endpoints,
+            apiAuthProviderFactory: apiAuthProviderFactory,
+            authService: authService
+        )
+
+        self.init(
+            endpoints: endpoints,
+            interceptors: interceptors,
+            apiAuthProviderFactory: apiAuthProviderFactory,
+            authService: authService
+        )
 
     }
 
@@ -52,8 +97,10 @@ public struct AWSAPICategoryPluginConfiguration {
     /// - Parameters:
     ///   - endpoints: dictionary of EndpointConfig whose keys are the API endpoint name
     ///   - interceptors: dictionary of AWSAPIEndpointInterceptors whose keys are the API endpoint name
-    internal init(endpoints: [APIEndpointName: EndpointConfig],
-                  interceptors: [APIEndpointName: AWSAPIEndpointInterceptors] = [:]) {
+    init(
+        endpoints: [APIEndpointName: EndpointConfig],
+        interceptors: [APIEndpointName: AWSAPIEndpointInterceptors] = [:]
+    ) {
         self.endpoints = endpoints
         self.interceptors = interceptors
     }
@@ -62,21 +109,25 @@ public struct AWSAPICategoryPluginConfiguration {
     /// - Parameters:
     ///   - endpoints: dictionary of EndpointConfig whose keys are the API endpoint name
     ///   - interceptors: dictionary of AWSAPIEndpointInterceptors whose keys are the API endpoint name
-    internal init(endpoints: [APIEndpointName: EndpointConfig],
-                  interceptors: [APIEndpointName: AWSAPIEndpointInterceptors] = [:],
-                  apiAuthProviderFactory: APIAuthProviderFactory,
-                  authService: AWSAuthServiceBehavior) {
+    init(
+        endpoints: [APIEndpointName: EndpointConfig],
+        interceptors: [APIEndpointName: AWSAPIEndpointInterceptors] = [:],
+        apiAuthProviderFactory: APIAuthProviderFactory,
+        authService: AWSAuthCredentialsProviderBehavior
+    ) {
         self.endpoints = endpoints
         self.interceptors = interceptors
         self.apiAuthProviderFactory = apiAuthProviderFactory
         self.authService = authService
     }
 
-    /// Registers an interceptor for the provided API endpoint
+    /// Registers an customer interceptor for the provided API endpoint
     /// - Parameter interceptor: operation interceptor used to decorate API requests
     /// - Parameter toEndpoint: API endpoint name
-    mutating func addInterceptor(_ interceptor: URLRequestInterceptor,
-                                 toEndpoint apiName: APIEndpointName) {
+    mutating func addInterceptor(
+        _ interceptor: URLRequestInterceptor,
+        toEndpoint apiName: APIEndpointName
+    ) {
         guard interceptors[apiName] != nil else {
             log.error("No interceptors configuration found for \(apiName)")
             return
@@ -86,20 +137,16 @@ public struct AWSAPICategoryPluginConfiguration {
 
     /// Returns all the interceptors registered for `apiName` API endpoint
     /// - Parameter apiName: API endpoint name
-    /// - Returns: request interceptors
-    internal func interceptorsForEndpoint(named apiName: APIEndpointName) -> [URLRequestInterceptor] {
-        guard let interceptorsConfig = interceptors[apiName] else {
-            return []
-        }
-        return interceptorsConfig.interceptors
+    /// - Returns: Optional AWSAPIEndpointInterceptors for the apiName
+    func interceptorsForEndpoint(named apiName: APIEndpointName) -> AWSAPIEndpointInterceptors? {
+        return interceptors[apiName]
     }
 
-    /// Returns interceptors for the provided endpointConfig
+    /// Returns the interceptors for the provided endpointConfig
     /// - Parameters:
     ///   - endpointConfig: endpoint configuration
-    /// - Throws: PluginConfigurationError in case of failure building an instance of AWSAuthorizationConfiguration
-    /// - Returns: An array of URLRequestInterceptor
-    internal func interceptorsForEndpoint(withConfig endpointConfig: EndpointConfig) throws -> [URLRequestInterceptor] {
+    /// - Returns: Optional AWSAPIEndpointInterceptors for the endpointConfig
+    func interceptorsForEndpoint(withConfig endpointConfig: EndpointConfig) -> AWSAPIEndpointInterceptors? {
         return interceptorsForEndpoint(named: endpointConfig.name)
     }
 
@@ -108,30 +155,36 @@ public struct AWSAPICategoryPluginConfiguration {
     ///   - endpointConfig: endpoint configuration
     ///   - authType: overrides the registered auth interceptor
     /// - Throws: PluginConfigurationError in case of failure building an instance of AWSAuthorizationConfiguration
-    /// - Returns: An array of URLRequestInterceptor
-    internal func interceptorsForEndpoint(withConfig endpointConfig: EndpointConfig,
-                                          authType: AWSAuthorizationType) throws -> [URLRequestInterceptor] {
+    /// - Returns: Optional AWSAPIEndpointInterceptors for the endpointConfig and authType
+    func interceptorsForEndpoint(
+        withConfig endpointConfig: EndpointConfig,
+        authType: AWSAuthorizationType
+    ) throws -> AWSAPIEndpointInterceptors? {
 
-        guard let apiAuthProviderFactory = self.apiAuthProviderFactory else {
+        guard let apiAuthProviderFactory else {
             return interceptorsForEndpoint(named: endpointConfig.name)
         }
 
-        var config = AWSAPIEndpointInterceptors(endpointName: endpointConfig.name,
-                                                apiAuthProviderFactory: apiAuthProviderFactory,
-                                                authService: authService)
-        let authConfiguration = try AWSAuthorizationConfiguration.makeConfiguration(authType: authType,
-                                                                       region: endpointConfig.region,
-                                                                       apiKey: endpointConfig.apiKey)
-        try config.addAuthInterceptorsToEndpoint(endpointType: endpointConfig.endpointType,
-                                                 authConfiguration: authConfiguration)
+        var config = AWSAPIEndpointInterceptors(
+            endpointName: endpointConfig.name,
+            apiAuthProviderFactory: apiAuthProviderFactory,
+            authService: authService
+        )
+        let authConfiguration = try AWSAuthorizationConfiguration.makeConfiguration(
+            authType: authType,
+            region: endpointConfig.region,
+            apiKey: endpointConfig.apiKey
+        )
+        try config.addAuthInterceptorsToEndpoint(
+            endpointType: endpointConfig.endpointType,
+            authConfiguration: authConfiguration
+        )
 
         // retrieve current interceptors and replace auth interceptor
-        let currentInterceptors = interceptorsForEndpoint(named: endpointConfig.name).filter {
-            !isAuthInterceptor($0)
-        }
-        config.interceptors.append(contentsOf: currentInterceptors)
+        let currentInterceptors = interceptorsForEndpoint(named: endpointConfig.name)
+        config.interceptors.append(contentsOf: currentInterceptors?.interceptors ?? [])
 
-        return config.interceptors
+        return config
     }
 
     // MARK: Private
@@ -154,13 +207,32 @@ public struct AWSAPICategoryPluginConfiguration {
 
         for (key, jsonValue) in config {
             let name = key
-            let endpointConfig = try EndpointConfig(name: name,
-                                                    jsonValue: jsonValue,
-                                                    apiAuthProviderFactory: apiAuthProviderFactory,
-                                                    authService: authService)
+            let endpointConfig = try EndpointConfig(
+                name: name,
+                jsonValue: jsonValue,
+                apiAuthProviderFactory: apiAuthProviderFactory,
+                authService: authService
+            )
             endpoints[name] = endpointConfig
         }
 
+        return endpoints
+    }
+
+    private static func endpointsFromConfig(
+        config: AmplifyOutputsData.DataCategory,
+        apiAuthProviderFactory: APIAuthProviderFactory,
+        authService: AWSAuthServiceBehavior
+    ) throws -> [APIEndpointName: EndpointConfig] {
+        var endpoints = [APIEndpointName: EndpointConfig]()
+        let name = AWSAPIPlugin.defaultGraphQLAPI
+        let endpointConfig = try EndpointConfig(
+            name: name,
+            config: config,
+            apiAuthProviderFactory: apiAuthProviderFactory,
+            authService: authService
+        )
+        endpoints[name] = endpointConfig
         return endpoints
     }
 
@@ -172,16 +244,22 @@ public struct AWSAPICategoryPluginConfiguration {
     ///   - authService: authService
     /// - Throws:
     /// - Returns: dictionary of AWSAPIEndpointInterceptors indexed by API endpoint name
-    private static func makeInterceptors(forEndpoints endpoints: [APIEndpointName: EndpointConfig],
-                                         apiAuthProviderFactory: APIAuthProviderFactory,
-                                         authService: AWSAuthServiceBehavior) throws -> [APIEndpointName: AWSAPIEndpointInterceptors] {
+    private static func makeInterceptors(
+        forEndpoints endpoints: [APIEndpointName: EndpointConfig],
+        apiAuthProviderFactory: APIAuthProviderFactory,
+        authService: AWSAuthCredentialsProviderBehavior
+    ) throws -> [APIEndpointName: AWSAPIEndpointInterceptors] {
         var interceptors: [APIEndpointName: AWSAPIEndpointInterceptors] = [:]
         for (name, config) in endpoints {
-            var interceptorsConfig = AWSAPIEndpointInterceptors(endpointName: name,
-                               apiAuthProviderFactory: apiAuthProviderFactory,
-                               authService: authService)
-            try interceptorsConfig.addAuthInterceptorsToEndpoint(endpointType: config.endpointType,
-                                                                 authConfiguration: config.authorizationConfiguration)
+            var interceptorsConfig = AWSAPIEndpointInterceptors(
+                endpointName: name,
+                apiAuthProviderFactory: apiAuthProviderFactory,
+                authService: authService
+            )
+            try interceptorsConfig.addAuthInterceptorsToEndpoint(
+                endpointType: config.endpointType,
+                authConfiguration: config.authorizationConfiguration
+            )
             interceptors[name] = interceptorsConfig
         }
 
@@ -190,4 +268,11 @@ public struct AWSAPICategoryPluginConfiguration {
 }
 
 // MARK: AWSAPICategoryPluginConfiguration + DefaultLogger
-extension AWSAPICategoryPluginConfiguration: DefaultLogger {}
+extension AWSAPICategoryPluginConfiguration: DefaultLogger {
+    public static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.api.displayName, forNamespace: String(describing: self))
+    }
+    public var log: Logger {
+        Self.log
+    }
+}

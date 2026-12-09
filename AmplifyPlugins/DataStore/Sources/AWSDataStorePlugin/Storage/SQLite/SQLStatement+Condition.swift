@@ -18,9 +18,11 @@ typealias SQLPredicate = (String, [Binding?])
 ///   - modelSchema: the model schema of the `Model`
 ///   - predicate: the query predicate
 /// - Returns: a tuple containing the SQL string and the associated values
-private func translateQueryPredicate(from modelSchema: ModelSchema,
-                                     predicate: QueryPredicate,
-                                     namespace: Substring? = nil) -> SQLPredicate {
+private func translateQueryPredicate(
+    from modelSchema: ModelSchema,
+    predicate: QueryPredicate,
+    namespace: Substring? = nil
+) -> SQLPredicate {
     var sql: [String] = []
     var bindings: [Binding?] = []
     let indentPrefix = "  "
@@ -31,9 +33,9 @@ private func translateQueryPredicate(from modelSchema: ModelSchema,
         if let operation = pred as? QueryPredicateOperation {
             let column = resolveColumn(operation)
             if predicateIndex == 0 {
-                sql.append("\(indent)\(column) \(operation.operator.sqlOperation)")
+                sql.append("\(indent)\(operation.operator.sqlOperation(column: column))")
             } else {
-                sql.append("\(indent)\(groupType.rawValue) \(column) \(operation.operator.sqlOperation)")
+                sql.append("\(indent)\(groupType.rawValue) \(operation.operator.sqlOperation(column: column))")
             }
 
             bindings.append(contentsOf: operation.operator.bindings)
@@ -66,19 +68,76 @@ private func translateQueryPredicate(from modelSchema: ModelSchema,
 
     func resolveColumn(_ operation: QueryPredicateOperation) -> String {
         let modelField = modelSchema.field(withName: operation.field)
-        if let namespace = namespace, let modelField = modelField {
+        if let namespace, let modelField {
             return modelField.columnName(forNamespace: String(namespace))
-        } else if let modelField = modelField {
+        } else if let modelField {
             return modelField.columnName()
-        } else if let namespace = namespace {
+        } else if let namespace {
             return String(namespace).quoted() + "." + operation.field.quoted()
         }
         return operation.field.quoted()
     }
 
+    func optimizeQueryPredicateGroup(_ predicate: QueryPredicate) -> QueryPredicate {
+        func rewritePredicate(_ predicate: QueryPredicate) -> QueryPredicate {
+            if let operation = predicate as? QueryPredicateOperation {
+                switch operation.operator {
+                case .attributeExists(let bool):
+                    return QueryPredicateOperation(
+                        field: operation.field,
+                        operator: bool ? .notEqual(nil) : .equals(nil)
+                    )
+                default:
+                    return operation
+                }
+            } else if let group = predicate as? QueryPredicateGroup {
+                return optimizeQueryPredicateGroup(group)
+            }
+
+            return predicate
+        }
+
+        func removeDuplicatePredicate(_ predicates: [QueryPredicate]) -> [QueryPredicate] {
+            var result = [QueryPredicate]()
+            for predicate in predicates {
+                let hasSameExpression = result.reduce(false) {
+                    if $0 { return $0 }
+                    switch ($1, predicate) {
+                    case let (lhs as QueryPredicateOperation, rhs as QueryPredicateOperation):
+                        return lhs == rhs
+                    case let (lhs as QueryPredicateGroup, rhs as QueryPredicateGroup):
+                        return lhs == rhs
+                    default:
+                        return false
+                    }
+                }
+
+                if !hasSameExpression {
+                    result.append(predicate)
+                }
+            }
+            return result
+        }
+
+        switch predicate {
+        case let predicate as QueryPredicateGroup:
+            let optimizedPredicates = removeDuplicatePredicate(predicate.predicates.reduce([]) {
+                $0 + [rewritePredicate($1)]
+            })
+
+            if optimizedPredicates.count == 1 {
+                return optimizedPredicates.first!
+            } else {
+                return QueryPredicateGroup(type: predicate.type, predicates: optimizedPredicates)
+            }
+        default:
+            return predicate
+        }
+    }
+
     // the very first `and` is always prepended, using -1 for if statement checking
     // the very first `and` is to connect `where` clause with translated QueryPredicate
-    translate(predicate, predicateIndex: -1, groupType: .and)
+    translate(optimizeQueryPredicateGroup(predicate), predicateIndex: -1, groupType: .and)
     return (sql.joined(separator: "\n"), bindings)
 }
 
@@ -93,9 +152,11 @@ struct ConditionStatement: SQLStatement {
     init(modelSchema: ModelSchema, predicate: QueryPredicate, namespace: Substring? = nil) {
         self.modelSchema = modelSchema
 
-        let (sql, variables) = translateQueryPredicate(from: modelSchema,
-                                                       predicate: predicate,
-                                                       namespace: namespace)
+        let (sql, variables) = translateQueryPredicate(
+            from: modelSchema,
+            predicate: predicate,
+            namespace: namespace
+        )
         self.stringValue = sql
         self.variables = variables
     }

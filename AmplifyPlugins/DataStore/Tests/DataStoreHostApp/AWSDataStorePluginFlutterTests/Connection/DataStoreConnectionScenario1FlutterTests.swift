@@ -4,9 +4,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
+
 import XCTest
 @testable import Amplify
-@testable import AmplifyTestCommon
+@testable import DataStoreHostApp
 @testable import AWSDataStorePlugin
 
 /*
@@ -25,17 +26,23 @@ import XCTest
  See https://docs.amplify.aws/cli/graphql-transformer/connection for more details
  */
 
-class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTestBase, @unchecked Sendable {
 
-    func testSaveTeamAndProjectSyncToCloud() throws {
-        try startAmplifyAndWaitForSync()
+    func testSaveTeamAndProjectSyncToCloud() async throws {
+        try await startAmplifyAndWaitForSync()
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
         let team = try TeamWrapper(name: "team1")
         let project = try Project1Wrapper(team: team.model)
         let syncedTeamReceived = expectation(description: "received team from sync path")
         let syncProjectReceived = expectation(description: "received project from sync path")
-        let hubListener = Amplify.Hub.listen(to: .dataStore,
-                                             eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
+        let hubListener = Amplify.Hub.listen(
+            to: .dataStore,
+            eventName: HubPayload.EventName.DataStore.syncReceived
+        ) { [teamModel = team.model, projectModel = project.model] payload in
+            let team = TeamWrapper(model: teamModel)
+            let project = Project1Wrapper(model: projectModel)
             guard let mutationEvent = payload.data as? MutationEvent else {
                 XCTFail("Could not cast payload to mutation event")
                 return
@@ -49,7 +56,7 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 syncProjectReceived.fulfill()
             }
         }
-        guard try HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
+        guard try await HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
             XCTFail("Listener not registered for hub")
             return
         }
@@ -62,7 +69,7 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [saveTeamCompleted, syncedTeamReceived], timeout: networkTimeout)
+        await fulfillment(of: [saveTeamCompleted, syncedTeamReceived], timeout: networkTimeout)
         let saveProjectCompleted = expectation(description: "save project completed")
         plugin.save(project.model, modelSchema: Project1.schema) { result in
             switch result {
@@ -72,7 +79,7 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [saveProjectCompleted, syncProjectReceived], timeout: networkTimeout)
+        await fulfillment(of: [saveProjectCompleted, syncProjectReceived], timeout: networkTimeout)
         let queriedProjectCompleted = expectation(description: "query project completed")
         plugin.query(FlutterSerializedModel.self, modelSchema: Project1.schema, where: Project1.keys.id.eq(project.model.id)) { result in
             switch result {
@@ -91,11 +98,11 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [queriedProjectCompleted], timeout: networkTimeout)
+        await fulfillment(of: [queriedProjectCompleted], timeout: networkTimeout)
     }
 
-    func testUpdateProjectWithAnotherTeam() throws {
-        try startAmplifyAndWaitForSync()
+    func testUpdateProjectWithAnotherTeam() async throws {
+        try await startAmplifyAndWaitForSync()
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
         let team = try TeamWrapper(name: "name1")
         let anotherTeam = try TeamWrapper(name: "name1")
@@ -103,18 +110,21 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
         let expectedUpdatedProject = project.copy() as! Project1Wrapper
         try expectedUpdatedProject.setTeam(team: anotherTeam.model)
         let syncUpdatedProjectReceived = expectation(description: "received updated project from sync path")
-        let hubListener = Amplify.Hub.listen(to: .dataStore,
-                                             eventName: HubPayload.EventName.DataStore.syncReceived) { payload in
+        let hubListener = Amplify.Hub.listen(
+            to: .dataStore,
+            eventName: HubPayload.EventName.DataStore.syncReceived
+        ) { [expectedUpdatedProjectModel = expectedUpdatedProject.model] payload in
+            let expectedUpdatedProject = Project1Wrapper(model: expectedUpdatedProjectModel)
             guard let mutationEvent = payload.data as? MutationEvent else {
                 XCTFail("Could not cast payload to mutation event")
                 return
             }
-            if let syncedUpdatedProject = try? mutationEvent.modelId as String,
+            if let syncedUpdatedProject = mutationEvent.modelId as String?,
                expectedUpdatedProject.idString() == syncedUpdatedProject {
                 syncUpdatedProjectReceived.fulfill()
             }
         }
-        guard try HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
+        guard try await HubListenerTestUtilities.waitForListener(with: hubListener, timeout: 5.0) else {
             XCTFail("Listener not registered for hub")
             return
         }
@@ -127,7 +137,7 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [saveTeamCompleted], timeout: networkTimeout)
+        await fulfillment(of: [saveTeamCompleted], timeout: networkTimeout)
         let saveAnotherTeamCompleted = expectation(description: "save team completed")
         plugin.save(anotherTeam.model, modelSchema: Team1.schema) { result in
             switch result {
@@ -137,7 +147,7 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [saveAnotherTeamCompleted], timeout: networkTimeout)
+        await fulfillment(of: [saveAnotherTeamCompleted], timeout: networkTimeout)
         let saveProjectCompleted = expectation(description: "save project completed")
         plugin.save(project.model, modelSchema: Project1.schema) { result in
             switch result {
@@ -147,7 +157,7 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [saveProjectCompleted], timeout: networkTimeout)
+        await fulfillment(of: [saveProjectCompleted], timeout: networkTimeout)
         let updateProjectCompleted = expectation(description: "save project completed")
         try project.setTeam(team: anotherTeam.model)
         plugin.save(project.model, modelSchema: Project1.schema) { result in
@@ -158,7 +168,7 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [updateProjectCompleted], timeout: networkTimeout)
+        await fulfillment(of: [updateProjectCompleted], timeout: networkTimeout)
         let queriedProjectCompleted = expectation(description: "query project completed")
         plugin.query(FlutterSerializedModel.self, modelSchema: Project1.schema, where: Project1.keys.id.eq(project.model.id)) { result in
             switch result {
@@ -175,14 +185,15 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [queriedProjectCompleted, syncUpdatedProjectReceived], timeout: networkTimeout)
+        await fulfillment(of: [queriedProjectCompleted, syncUpdatedProjectReceived], timeout: networkTimeout)
     }
 
-    func testDeleteAndGetProject() throws {
-        try startAmplifyAndWaitForSync()
+    func testDeleteAndGetProject() async throws {
+        try await startAmplifyAndWaitForSync()
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
-        guard let team = try saveTeam(name: "name"),
-              let project = try saveProject(team: team) else {
+        guard let team = try await saveTeam(name: "name"),
+              let project = try await saveProject(team: team)
+        else {
             XCTFail("Could not save team and project")
             return
         }
@@ -195,7 +206,7 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("\(error)")
             }
         }
-        wait(for: [deleteProjectSuccessful], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [deleteProjectSuccessful], timeout: TestCommonConstants.networkTimeout)
         let getProjectAfterDeleteCompleted = expectation(description: "get project after deleted complete")
         plugin.query(FlutterSerializedModel.self, modelSchema: Project1.schema, where: Project1.keys.id.eq(project.model.id)) { result in
             switch result {
@@ -206,14 +217,15 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("\(error)")
             }
         }
-        wait(for: [getProjectAfterDeleteCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [getProjectAfterDeleteCompleted], timeout: TestCommonConstants.networkTimeout)
     }
 
-    func testDeleteWithValidCondition() throws {
-        try startAmplifyAndWaitForSync()
+    func testDeleteWithValidCondition() async throws {
+        try await startAmplifyAndWaitForSync()
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
-        guard let team = try saveTeam(name: "name"),
-              let project = try saveProject(team: team) else {
+        guard let team = try await saveTeam(name: "name"),
+              let project = try await saveProject(team: team)
+        else {
             XCTFail("Could not save team and project")
             return
         }
@@ -225,7 +237,7 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
         if queriedProjectExpect1!.count == 1 {
             queriedProjectExpect1Successful.fulfill()
         }
-        wait(for: [queriedProjectExpect1Successful], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [queriedProjectExpect1Successful], timeout: TestCommonConstants.networkTimeout)
         let deleteProjectSuccessful = expectation(description: "delete project")
         plugin.delete(project.model, modelSchema: Project1.schema, where: Project1.keys.id.eq(project.idString())) { result in
             switch result {
@@ -235,22 +247,23 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("\(error)")
             }
         }
-        wait(for: [deleteProjectSuccessful], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [deleteProjectSuccessful], timeout: TestCommonConstants.networkTimeout)
         let getProjectAfterDeleteCompleted = expectation(description: "get project after deleted complete")
         let queriedProjectExpect0 = queryProject(id: project.model.id)
         XCTAssertNotNil(queriedProjectExpect0)
         XCTAssertEqual(0, queriedProjectExpect0!.count)
-        if queriedProjectExpect0!.count == 0 {
+        if queriedProjectExpect0!.isEmpty {
             getProjectAfterDeleteCompleted.fulfill()
         }
-        wait(for: [getProjectAfterDeleteCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [getProjectAfterDeleteCompleted], timeout: TestCommonConstants.networkTimeout)
     }
 
-    func testDeleteWithInvalidCondition() throws {
-        try startAmplifyAndWaitForSync()
+    func testDeleteWithInvalidCondition() async throws {
+        try await startAmplifyAndWaitForSync()
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
-        guard let team = try saveTeam(name: "name"),
-              let project = try saveProject(team: team) else {
+        guard let team = try await saveTeam(name: "name"),
+              let project = try await saveProject(team: team)
+        else {
             XCTFail("Could not save team and project")
             return
         }
@@ -262,7 +275,7 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
         if queriedProjectExpect1!.count == 1 {
             queriedProjectExpect1Successful.fulfill()
         }
-        wait(for: [queriedProjectExpect1Successful], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [queriedProjectExpect1Successful], timeout: TestCommonConstants.networkTimeout)
         let deleteProjectFailed = expectation(description: "delete project")
         plugin.delete(project.model, modelSchema: Project1.schema, where: Project1.keys.id.eq("invalid")) { result in
             switch result {
@@ -276,7 +289,7 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 deleteProjectFailed.fulfill()
             }
         }
-        wait(for: [deleteProjectFailed], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [deleteProjectFailed], timeout: TestCommonConstants.networkTimeout)
         let getProjectAfterDeleteCompleted = expectation(description: "get project after deleted complete")
         let queriedProjectExpectUnDeleted = queryProject(id: project.model.id)
         XCTAssertNotNil(queriedProjectExpectUnDeleted)
@@ -285,17 +298,17 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
         if queriedProjectExpectUnDeleted!.count == 1 {
             getProjectAfterDeleteCompleted.fulfill()
         }
-        wait(for: [getProjectAfterDeleteCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [getProjectAfterDeleteCompleted], timeout: TestCommonConstants.networkTimeout)
     }
 
-    func testListProjectsByTeamID() throws {
-        try startAmplifyAndWaitForSync()
+    func testListProjectsByTeamID() async throws {
+        try await startAmplifyAndWaitForSync()
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
-        guard let team = try saveTeam(name: "name") else {
+        guard let team = try await saveTeam(name: "name") else {
             XCTFail("Could not save team")
             return
         }
-        guard let project = try saveProject(team: team) else {
+        guard let project = try await saveProject(team: team) else {
             XCTFail("Could not save project")
             return
         }
@@ -312,55 +325,57 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
                 XCTFail("\(error)")
             }
         }
-        wait(for: [listProjectByTeamIDCompleted], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [listProjectByTeamIDCompleted], timeout: TestCommonConstants.networkTimeout)
     }
 
-    func saveTeam(name: String) throws -> TeamWrapper? {
+    func saveTeam(name: String) async throws -> TeamWrapper? {
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
         let team = try TeamWrapper(name: name)
-        var result: FlutterSerializedModel?
+        let result = AtomicValue<FlutterSerializedModel?>(initialValue: nil)
         let completeInvoked = expectation(description: "request completed")
         plugin.save(team.model, modelSchema: Team1.schema) { event in
             switch event {
             case .success(let team):
-                result = team
+                result.set(team)
                 completeInvoked.fulfill()
             case .failure(let error):
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+        await fulfillment(of: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
 
-        return TeamWrapper(model: result!)
+        return TeamWrapper(model: result.get()!)
     }
 
-    func saveProject(name: String = "project",
-                     team: TeamWrapper) throws -> Project1Wrapper? {
+    func saveProject(
+        name: String = "project",
+        team: TeamWrapper
+    ) async throws -> Project1Wrapper? {
         let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
         let project = try Project1Wrapper(name: name, team: team.model)
-        var result: FlutterSerializedModel?
+        let result = AtomicValue<FlutterSerializedModel?>(initialValue: nil)
         let completeInvoked = expectation(description: "request completed")
         plugin.save(project.model, modelSchema: Project1.schema) { event in
             switch event {
             case .success(let project):
-                result = project
+                result.set(project)
                 completeInvoked.fulfill()
             case .failure(let error):
                 XCTFail("failed \(error)")
             }
         }
-        wait(for: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
-        return Project1Wrapper(model: result!)
+        await fulfillment(of: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+        return Project1Wrapper(model: result.get()!)
     }
 
     func queryProject(id: String) -> [FlutterSerializedModel]? {
-        var queryResults: [FlutterSerializedModel]?
+        let queryResults = AtomicValue<[FlutterSerializedModel]?>(initialValue: nil)
         do {
             let plugin: AWSDataStorePlugin = try Amplify.DataStore.getPlugin(for: "awsDataStorePlugin") as! AWSDataStorePlugin
             plugin.query(FlutterSerializedModel.self, modelSchema: Project1.schema, where: Project1.keys.id.eq(id)) { result in
                 switch result {
                 case .success(let queriedProject):
-                    queryResults = queriedProject
+                    queryResults.set(queriedProject)
                 case .failure(let error):
                     XCTFail("\(error)")
                 }
@@ -368,6 +383,6 @@ class DataStoreConnectionScenario1FlutterTests: SyncEngineFlutterIntegrationTest
         } catch {
             XCTFail("failed \(error)")
         }
-        return queryResults
+        return queryResults.get()
     }
 }

@@ -6,7 +6,9 @@
 //
 
 /// Behavior of the API category related to GraphQL operations
-public protocol APICategoryGraphQLBehavior: AnyObject {
+/// - Note: `Sendable` because the implementing plugin is `Sendable` (see `Plugin`) and DataStore
+///   holds this behavior across task boundaries throughout the sync engine.
+public protocol APICategoryGraphQLBehavior: AnyObject, Sendable {
 
     // MARK: - Request-based GraphQL Operations
 
@@ -18,7 +20,7 @@ public protocol APICategoryGraphQLBehavior: AnyObject {
     ///   - listener: The event listener for the operation
     /// - Returns: The AmplifyOperation being enqueued
     func query<R: Decodable>(request: GraphQLRequest<R>) async throws -> GraphQLTask<R>.Success
-    
+
     /// Perform a GraphQL mutate operation against a previously configured API. This operation
     /// will be asynchronous, with the callback accessible both locally and via the Hub.
     ///
@@ -35,6 +37,8 @@ public protocol APICategoryGraphQLBehavior: AnyObject {
     ///   - request: The GraphQL request containing apiName, document, variables, and responseType
     ///   - valueListener: Invoked when the GraphQL subscription receives a new value from the service
     ///   - completionListener: Invoked when the subscription has terminated
-    /// - Returns: The AmplifyInProcessReportingOperation being enqueued    
-    func subscribe<R: Decodable>(request: GraphQLRequest<R>) -> AmplifyAsyncThrowingSequence<GraphQLSubscriptionEvent<R>>
+    /// - Returns: The AmplifyInProcessReportingOperation being enqueued
+    func subscribe<R: Decodable>(
+        request: GraphQLRequest<R>
+    ) -> AmplifyAsyncThrowingSequence<GraphQLSubscriptionEvent<R>>
 }

@@ -6,10 +6,12 @@
 //
 
 import XCTest
-import Amplify
+@testable import Amplify
 @testable import AWSS3StoragePlugin
 
-class AWSS3StorageUploadDataRequestTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AWSS3StorageUploadDataRequestTests: XCTestCase, @unchecked Sendable {
 
     let testTargetIdentityId = "TestTargetIdentityId"
     let testKey = "TestKey"
@@ -19,10 +21,12 @@ class AWSS3StorageUploadDataRequestTests: XCTestCase {
     let testMetadata: [String: String] = [:]
 
     func testValidateSuccess() {
-        let options = StorageUploadDataRequest.Options(accessLevel: .protected,
-                                                    metadata: testMetadata,
-                                                    contentType: testContentType,
-                                                    pluginOptions: testPluginOptions)
+        let options = StorageUploadDataRequest.Options(
+            accessLevel: .protected,
+            metadata: testMetadata,
+            contentType: testContentType,
+            pluginOptions: testPluginOptions
+        )
         let request = StorageUploadDataRequest(key: testKey, data: testData, options: options)
 
         let storageErrorOptional = request.validate()
@@ -31,10 +35,12 @@ class AWSS3StorageUploadDataRequestTests: XCTestCase {
     }
 
     func testValidateEmptyKeyError() {
-        let options = StorageUploadDataRequest.Options(accessLevel: .protected,
-                                                    metadata: testMetadata,
-                                                    contentType: testContentType,
-                                                    pluginOptions: testPluginOptions)
+        let options = StorageUploadDataRequest.Options(
+            accessLevel: .protected,
+            metadata: testMetadata,
+            contentType: testContentType,
+            pluginOptions: testPluginOptions
+        )
         let request = StorageUploadDataRequest(key: "", data: testData, options: options)
 
         let storageErrorOptional = request.validate()
@@ -55,10 +61,12 @@ class AWSS3StorageUploadDataRequestTests: XCTestCase {
     }
 
     func testValidateEmptyContentTypeError() {
-        let options = StorageUploadDataRequest.Options(accessLevel: .protected,
-                                                    metadata: testMetadata,
-                                                    contentType: "",
-                                                    pluginOptions: testPluginOptions)
+        let options = StorageUploadDataRequest.Options(
+            accessLevel: .protected,
+            metadata: testMetadata,
+            contentType: "",
+            pluginOptions: testPluginOptions
+        )
         let request = StorageUploadDataRequest(key: testKey, data: testData, options: options)
 
         let storageErrorOptional = request.validate()
@@ -80,10 +88,12 @@ class AWSS3StorageUploadDataRequestTests: XCTestCase {
 
     func testValidateMetadataKeyIsInvalid() {
         let metadata = ["InvalidKeyNotLowerCase": "someValue"]
-        let options = StorageUploadDataRequest.Options(accessLevel: .protected,
-                                                    metadata: metadata,
-                                                    contentType: testContentType,
-                                                    pluginOptions: testPluginOptions)
+        let options = StorageUploadDataRequest.Options(
+            accessLevel: .protected,
+            metadata: metadata,
+            contentType: testContentType,
+            pluginOptions: testPluginOptions
+        )
         let request = StorageUploadDataRequest(key: testKey, data: testData, options: options)
 
         let storageErrorOptional = request.validate()
@@ -101,6 +111,24 @@ class AWSS3StorageUploadDataRequestTests: XCTestCase {
         XCTAssertEqual(field, StorageErrorConstants.metadataKeysInvalid.field)
         XCTAssertEqual(description, StorageErrorConstants.metadataKeysInvalid.errorDescription)
         XCTAssertEqual(recovery, StorageErrorConstants.metadataKeysInvalid.recoverySuggestion)
+    }
+
+    /// Given: StorageUploadDataRequest with an invalid StringStoragePath
+    /// When: Request validation is executed
+    /// Then: There is no error returned even though the storage path is invalid
+    /// There is no error because the path validation is done at operation execution time and not part of the request
+    func testValidateWithStoragePath() {
+        let path = StringStoragePath(resolve: {_ in "my/path"})
+        let options = StorageUploadDataRequest.Options(
+            metadata: testMetadata,
+            contentType: testContentType,
+            pluginOptions: testPluginOptions
+        )
+        let request = StorageUploadDataRequest(path: path, data: testData, options: options)
+
+        let storageErrorOptional = request.validate()
+
+        XCTAssertNil(storageErrorOptional)
     }
 
     // TODO: testValidateMetadataValuesTooLarge

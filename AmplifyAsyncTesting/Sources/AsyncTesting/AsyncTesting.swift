@@ -10,19 +10,28 @@ import XCTest
 
 public enum AsyncTesting {
 
-    public static func expectation(description: String,
-                                   isInverted: Bool = false,
-                                   expectedFulfillmentCount: Int = 1) -> AsyncExpectation {
-        AsyncExpectation(description: description,
-                         isInverted: isInverted,
-                         expectedFulfillmentCount: expectedFulfillmentCount)
+    public static func expectation(
+        description: String,
+        isInverted: Bool = false,
+        expectedFulfillmentCount: Int = 1
+    ) -> AsyncExpectation {
+        AsyncExpectation(
+            description: description,
+            isInverted: isInverted,
+            expectedFulfillmentCount: expectedFulfillmentCount
+        )
     }
 
-    @MainActor
-    public static func waitForExpectations(_ expectations: [AsyncExpectation],
-                                           timeout: Double = 1.0,
-                                           file: StaticString = #filePath,
-                                           line: UInt = #line) async {
+    // Deliberately not `@MainActor`: every expectation access below is an awaited
+    // call into the `AsyncExpectation` actor, so this needs no main-actor isolation.
+    // Requiring it would force callers to send a non-Sendable `XCTestCase` across an
+    // isolation boundary, which is an error in the Swift 6 language mode.
+    public static func waitForExpectations(
+        _ expectations: [AsyncExpectation],
+        timeout: Double = 1.0,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
         guard !expectations.isEmpty else { return }
 
         // check if all expectations are already satisfied and skip sleeping

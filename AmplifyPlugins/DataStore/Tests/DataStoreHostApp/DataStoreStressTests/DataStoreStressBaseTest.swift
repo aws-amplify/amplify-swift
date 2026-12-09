@@ -7,44 +7,60 @@
 
 import XCTest
 
+import AWSAPIPlugin
 import AWSPluginsCore
 import Combine
-import AWSAPIPlugin
 
 @testable import Amplify
 @testable import AWSDataStorePlugin
 @testable import DataStoreHostApp
 
-class DataStoreStressBaseTest: XCTestCase {
- 
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreStressBaseTest: XCTestCase, @unchecked Sendable {
+
     static let amplifyConfigurationFile = "testconfiguration/AWSAmplifyStressTests-amplifyconfiguration"
     let concurrencyLimit = 50
     let networkTimeout = TimeInterval(180)
-    
+
     func setUp(withModels models: AmplifyModelRegistration, logLevel: LogLevel = .error) async {
-        
-        continueAfterFailure = false
+
+        // With `false`, an async failure runs tearDown alongside the abandoned test body, then exits the process.
+        continueAfterFailure = true
         Amplify.Logging.logLevel = logLevel
-        
+
         do {
             let amplifyConfig = try TestConfigHelper.retrieveAmplifyConfiguration(forResource: Self.amplifyConfigurationFile)
             try Amplify.add(plugin: AWSDataStorePlugin(modelRegistration: models, configuration: .custom(syncMaxRecords: 100)))
-            try Amplify.add(plugin: AWSAPIPlugin(modelRegistration: models))
+            try Amplify.add(plugin: AWSAPIPlugin(modelRegistration: models, sessionFactory: AmplifyURLSessionFactory()))
             try Amplify.configure(amplifyConfig)
         } catch {
             XCTFail(String(describing: error))
             return
         }
     }
-    
+
     override func tearDown() async throws {
+        // Let in-flight sync work unwind before `Amplify.reset()`, as SyncEngineIntegrationTestBase does.
+        var teardownError: Error?
+        do {
+            try await stopDataStore()
+            try await clearDataStore()
+        } catch {
+            teardownError = error
+        }
+        try? await Task.sleep(seconds: 1)
+        // Reset even if stop or clear threw, so the next test can configure Amplify.
         await Amplify.reset()
+        if let teardownError {
+            throw teardownError
+        }
     }
-    
+
     func stopDataStore() async throws {
         try await Amplify.DataStore.stop()
     }
-    
+
     func clearDataStore() async throws {
         try await Amplify.DataStore.clear()
     }
@@ -61,8 +77,10 @@ class DataStoreStressBaseTest: XCTestCase {
         let eventReceived = expectation(description: "DataStore \(eventName) event")
 
         var token: UnsubscribeToken!
-        token = Amplify.Hub.listen(to: .dataStore,
-                                   eventName: eventName) { _ in
+        token = Amplify.Hub.listen(
+            to: .dataStore,
+            eventName: eventName
+        ) { _ in
             eventReceived.fulfill()
             Amplify.Hub.removeListener(token)
         }
@@ -74,6 +92,6 @@ class DataStoreStressBaseTest: XCTestCase {
 
         try await Amplify.DataStore.start()
 
-        await waitForExpectations(timeout: networkTimeout)
+        await fulfillment(of: [eventReceived], timeout: networkTimeout)
     }
 }

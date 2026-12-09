@@ -5,16 +5,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
-import Foundation
 import AWSPluginsCore
+import Foundation
+import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSAPIPlugin
 @testable import AWSPluginsTestCommon
 
-class AWSAPICategoryPluginReachabilityTests: XCTestCase {
+class AWSAPICategoryPluginReachabilityTests: XCTestCase, @unchecked Sendable {
 
     var apiPlugin: AWSAPIPlugin!
 
@@ -31,12 +31,12 @@ class AWSAPICategoryPluginReachabilityTests: XCTestCase {
     func testReachabilityReturnsGraphQLAPI() throws {
         let graphQLAPI = "graphQLAPI"
         do {
-            let endpointConfig = [graphQLAPI: try getEndpointConfig(apiName: graphQLAPI, endpointType: .graphQL)]
+            let endpointConfig = try [graphQLAPI: getEndpointConfig(apiName: graphQLAPI, endpointType: .graphQL)]
             let pluginConfig = AWSAPICategoryPluginConfiguration(endpoints: endpointConfig)
             let dependencies = AWSAPIPlugin.ConfigurationDependencies(
                 pluginConfig: pluginConfig,
                 authService: MockAWSAuthService(),
-                subscriptionConnectionFactory: AWSSubscriptionConnectionFactory(),
+                appSyncRealTimeClientFactory: AppSyncRealTimeClientFactory(),
                 logLevel: .error
             )
             apiPlugin.configure(using: dependencies)
@@ -58,13 +58,15 @@ class AWSAPICategoryPluginReachabilityTests: XCTestCase {
         let graphQLAPI = "graphQLAPI"
         let restAPI = "restAPI"
         do {
-            let endpointConfig = [graphQLAPI: try getEndpointConfig(apiName: graphQLAPI, endpointType: .graphQL),
-                                  restAPI: try getEndpointConfig(apiName: restAPI, endpointType: .rest)]
+            let endpointConfig = try [
+                graphQLAPI: getEndpointConfig(apiName: graphQLAPI, endpointType: .graphQL),
+                restAPI: getEndpointConfig(apiName: restAPI, endpointType: .rest)
+            ]
             let pluginConfig = AWSAPICategoryPluginConfiguration(endpoints: endpointConfig)
             let dependencies = AWSAPIPlugin.ConfigurationDependencies(
                 pluginConfig: pluginConfig,
                 authService: MockAWSAuthService(),
-                subscriptionConnectionFactory: AWSSubscriptionConnectionFactory(),
+                appSyncRealTimeClientFactory: AppSyncRealTimeClientFactory(),
                 logLevel: .error
             )
             apiPlugin.configure(using: dependencies)
@@ -82,17 +84,19 @@ class AWSAPICategoryPluginReachabilityTests: XCTestCase {
         XCTAssertEqual(reachability.key, graphQLAPI)
     }
 
-    func testReachabilityConcurrentPerform() throws {
+    func testReachabilityConcurrentPerform() async throws {
         let graphQLAPI = "graphQLAPI"
         let restAPI = "restAPI"
         do {
-            let endpointConfig = [graphQLAPI: try getEndpointConfig(apiName: graphQLAPI, endpointType: .graphQL),
-                                  restAPI: try getEndpointConfig(apiName: restAPI, endpointType: .rest)]
+            let endpointConfig = try [
+                graphQLAPI: getEndpointConfig(apiName: graphQLAPI, endpointType: .graphQL),
+                restAPI: getEndpointConfig(apiName: restAPI, endpointType: .rest)
+            ]
             let pluginConfig = AWSAPICategoryPluginConfiguration(endpoints: endpointConfig)
             let dependencies = AWSAPIPlugin.ConfigurationDependencies(
                 pluginConfig: pluginConfig,
                 authService: MockAWSAuthService(),
-                subscriptionConnectionFactory: AWSSubscriptionConnectionFactory(),
+                appSyncRealTimeClientFactory: AppSyncRealTimeClientFactory(),
                 logLevel: .error
             )
             apiPlugin.configure(using: dependencies)
@@ -114,7 +118,7 @@ class AWSAPICategoryPluginReachabilityTests: XCTestCase {
             concurrentPerformCompleted.fulfill()
 
         }
-        wait(for: [concurrentPerformCompleted], timeout: 1)
+        await fulfillment(of: [concurrentPerformCompleted], timeout: 1)
         XCTAssertEqual(apiPlugin.reachabilityMap.count, 2)
     }
 
@@ -128,6 +132,7 @@ class AWSAPICategoryPluginReachabilityTests: XCTestCase {
             region: nil,
             authorizationType: AWSAuthorizationType.none,
             endpointType: endpointType,
-            apiAuthProviderFactory: APIAuthProviderFactory())
+            apiAuthProviderFactory: APIAuthProviderFactory()
+        )
     }
 }

@@ -8,9 +8,11 @@
 import Amplify
 import AWSPluginsCore
 import Foundation
+import InternalAmplifyCredentials
 
 struct APIKeyURLRequestInterceptor: URLRequestInterceptor {
 
+    private let userAgent = AmplifyAWSServiceConfiguration.userAgentLib
     let apiKeyProvider: APIKeyProvider
 
     init(apiKeyProvider: APIKeyProvider) {
@@ -20,10 +22,8 @@ struct APIKeyURLRequestInterceptor: URLRequestInterceptor {
     func intercept(_ request: URLRequest) -> URLRequest {
         var modifiedRequest = request
         let apiKey = apiKeyProvider.getAPIKey()
-        modifiedRequest.addValue(apiKey,
-                                 forHTTPHeaderField: URLRequestConstants.Header.xApiKey)
-        modifiedRequest.setValue(AWSAPIPluginsCore.baseUserAgent(),
-                                 forHTTPHeaderField: URLRequestConstants.Header.userAgent)
+        modifiedRequest.addValue(apiKey, forHTTPHeaderField: URLRequestConstants.Header.xApiKey)
+        modifiedRequest.setValue(userAgent, forHTTPHeaderField: URLRequestConstants.Header.userAgent)
 
         return modifiedRequest
     }

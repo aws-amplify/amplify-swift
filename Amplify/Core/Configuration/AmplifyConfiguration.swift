@@ -7,7 +7,11 @@
 
 import Foundation
 
-/// Configures the Amplify system with sub-configurations for each supported category
+/// Represents Amplify's configuration for all categories intended to be used in an application.
+///
+/// See: [Amplify.configure](x-source-tag://Amplify.configure)
+///
+/// - Tag: AmplifyConfiguration
 public struct AmplifyConfiguration: Codable {
     enum CodingKeys: String, CodingKey {
         case analytics
@@ -17,6 +21,7 @@ public struct AmplifyConfiguration: Codable {
         case geo
         case hub
         case logging
+        case notifications
         case predictions
         case storage
     }
@@ -42,21 +47,28 @@ public struct AmplifyConfiguration: Codable {
     /// Configurations for the Amplify Logging category
     let logging: LoggingCategoryConfiguration?
 
+    /// Configurations for the Amplify Notifications category
+    let notifications: NotificationsCategoryConfiguration?
+
     /// Configurations for the Amplify Predictions category
     let predictions: PredictionsCategoryConfiguration?
 
     /// Configurations for the Amplify Storage category
     let storage: StorageCategoryConfiguration?
 
-    public init(analytics: AnalyticsCategoryConfiguration? = nil,
-                api: APICategoryConfiguration? = nil,
-                auth: AuthCategoryConfiguration? = nil,
-                dataStore: DataStoreCategoryConfiguration? = nil,
-                geo: GeoCategoryConfiguration? = nil,
-                hub: HubCategoryConfiguration? = nil,
-                logging: LoggingCategoryConfiguration? = nil,
-                predictions: PredictionsCategoryConfiguration? = nil,
-                storage: StorageCategoryConfiguration? = nil) {
+    /// - Tag: Amplify.init
+    public init(
+        analytics: AnalyticsCategoryConfiguration? = nil,
+        api: APICategoryConfiguration? = nil,
+        auth: AuthCategoryConfiguration? = nil,
+        dataStore: DataStoreCategoryConfiguration? = nil,
+        geo: GeoCategoryConfiguration? = nil,
+        hub: HubCategoryConfiguration? = nil,
+        logging: LoggingCategoryConfiguration? = nil,
+        notifications: NotificationsCategoryConfiguration? = nil,
+        predictions: PredictionsCategoryConfiguration? = nil,
+        storage: StorageCategoryConfiguration? = nil
+    ) {
         self.analytics = analytics
         self.api = api
         self.auth = auth
@@ -64,11 +76,14 @@ public struct AmplifyConfiguration: Codable {
         self.geo = geo
         self.hub = hub
         self.logging = logging
+        self.notifications = notifications
         self.predictions = predictions
         self.storage = storage
     }
 
     /// Initialize `AmplifyConfiguration` by loading it from a URL representing the configuration file.
+    ///
+    /// - Tag: Amplify.configureWithConfigurationFile
     public init(configurationFile url: URL) throws {
         self = try AmplifyConfiguration.loadAmplifyConfiguration(from: url)
     }
@@ -94,6 +109,8 @@ extension Amplify {
     /// event to each Amplify Hub channel. After this point, plugins may invoke calls on other Amplify categories.
     ///
     /// - Parameter configuration: The AmplifyConfiguration for specified Categories
+    ///
+    /// - Tag: Amplify.configure
     public static func configure(_ configuration: AmplifyConfiguration? = nil) throws {
         log.info("Configuring")
         log.debug("Configuration: \(String(describing: configuration))")
@@ -120,9 +137,12 @@ extension Amplify {
             }
         }
 
-        // Always configure Logging, Hub and Auth first, so they are available to other categories.
+        // Always configure logging first since Auth dependings on logging
+        try configure(CategoryType.logging.category, using: resolvedConfiguration)
+
+        // Always configure Hub and Auth next, so they are available to other categories.
         // Auth is a special case for other plugins which depend on using Auth when being configured themselves.
-        let manuallyConfiguredCategories = [CategoryType.logging, .hub, .auth]
+        let manuallyConfiguredCategories = [CategoryType.hub, .auth]
         for categoryType in manuallyConfiguredCategories {
             try configure(categoryType.category, using: resolvedConfiguration)
         }
@@ -141,6 +161,8 @@ extension Amplify {
                 try configure(Geo, using: resolvedConfiguration)
             case .predictions:
                 try configure(Predictions, using: resolvedConfiguration)
+            case .pushNotifications:
+                try configure(Notifications.Push, using: resolvedConfiguration)
             case .storage:
                 try configure(Storage, using: resolvedConfiguration)
             case .hub, .logging, .auth:
@@ -155,9 +177,12 @@ extension Amplify {
 
     /// Notifies all hub channels that Amplify is configured, in case any plugins need to be notified of the end of the
     /// configuration phase (e.g., to set up cross-channel dependencies)
-    private static func notifyAllHubChannels() {
+    static func notifyAllHubChannels() {
         let payload = HubPayload(eventName: HubPayload.EventName.Amplify.configured)
         for channel in HubChannel.amplifyChannels {
+#if canImport(Combine)
+            Hub.subject(for: channel).send(payload)
+#endif
             Hub.plugins.values.forEach { $0.dispatch(to: channel, payload: payload) }
         }
     }
@@ -190,7 +215,7 @@ extension Amplify {
     }
 
     //// Indicates is the runtime is for SwiftUI Previews
-    private static var isRunningForSwiftUIPreviews: Bool {
+    static var isRunningForSwiftUIPreviews: Bool {
         ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != nil
     }
 

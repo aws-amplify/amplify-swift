@@ -12,7 +12,7 @@ public struct AuthSignUpResult {
     /// Indicate whether the signUp flow is completed.
     public var isSignUpComplete: Bool {
         switch nextStep {
-        case .done:
+        case .completeAutoSignIn, .done:
             return true
         default:
             return false
@@ -23,7 +23,15 @@ public struct AuthSignUpResult {
     ///
     public let nextStep: AuthSignUpStep
 
-    public init(_ nextStep: AuthSignUpStep) {
+    public let userID: String?
+
+    public init(
+        _ nextStep: AuthSignUpStep,
+        userID: String? = nil
+    ) {
         self.nextStep = nextStep
+        self.userID = userID
     }
 }
+
+extension AuthSignUpResult: Sendable { }

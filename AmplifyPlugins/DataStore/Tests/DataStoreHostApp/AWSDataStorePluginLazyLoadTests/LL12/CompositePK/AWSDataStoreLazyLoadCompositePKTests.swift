@@ -5,31 +5,31 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Combine
+import Foundation
 import XCTest
 
-@testable import Amplify
 import AWSPluginsCore
+@testable import Amplify
 
-class AWSDataStoreLazyLoadCompositePKTests: AWSDataStoreLazyLoadBaseTest {
-    
+class AWSDataStoreLazyLoadCompositePKTests: AWSDataStoreLazyLoadBaseTest, @unchecked Sendable {
+
     func testStart() async throws {
         await setup(withModels: CompositePKModels())
         try await startAndWaitForReady()
     }
-    
+
     func testSaveCompositePKParent() async throws {
         await setup(withModels: CompositePKModels())
         let parent = initParent()
-        try await saveAndWaitForSync(parent)
+        try await createAndWaitForSync(parent)
     }
 }
 
 extension AWSDataStoreLazyLoadCompositePKTests {
-    
+
     struct CompositePKModels: AmplifyModelRegistration {
-        public let version: String = "version"
+        let version: String = "version"
         func registerModels(registry: ModelRegistry.Type) {
             ModelRegistry.register(modelType: CompositePKParent.self)
             ModelRegistry.register(modelType: CompositePKChild.self)
@@ -38,9 +38,11 @@ extension AWSDataStoreLazyLoadCompositePKTests {
             ModelRegistry.register(modelType: ChildSansBelongsTo.self)
         }
     }
-    
+
     func initParent() -> CompositePKParent {
-        CompositePKParent(customId: UUID().uuidString,
-                          content: "content")
+        CompositePKParent(
+            customId: UUID().uuidString,
+            content: UUID().uuidString
+        )
     }
 }

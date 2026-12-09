@@ -5,11 +5,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Amplify
 import XCTest
 @testable import AWSCognitoAuthPlugin
-import Amplify
+import InternalAWSCognitoAuth
 
-class EndpointResolving_ValidationStepTestCase: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class EndpointResolving_ValidationStepTestCase: XCTestCase, @unchecked Sendable {
     // MARK: EndpointResolving.ValidationStep.schemeIsEmpty()
     /// Given: A String representation of a URL.
     /// When: That String doesn't contain a scheme.
@@ -43,7 +46,7 @@ class EndpointResolving_ValidationStepTestCase: XCTestCase {
                 try EndpointResolving.ValidationStep.schemeIsEmpty()
                     .validate(invalidInput),
                 "",
-                AuthError.validateConfigurationError
+                EngineAuthError.validateConfigurationError
             )
         }
     }
@@ -69,7 +72,7 @@ class EndpointResolving_ValidationStepTestCase: XCTestCase {
             try EndpointResolving.ValidationStep.validURL()
                 .validate(invalidInput),
             "",
-            AuthError.validateConfigurationError
+            EngineAuthError.validateConfigurationError
         )
     }
 
@@ -98,7 +101,7 @@ class EndpointResolving_ValidationStepTestCase: XCTestCase {
             try EndpointResolving.ValidationStep.pathIsEmpty()
                 .validate((components, invalidInput)),
             "",
-            AuthError.validateConfigurationError
+            EngineAuthError.validateConfigurationError
         )
     }
 }

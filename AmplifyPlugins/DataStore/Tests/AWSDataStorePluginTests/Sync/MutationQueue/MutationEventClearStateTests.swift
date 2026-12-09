@@ -10,10 +10,12 @@ import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
-@testable import AWSPluginsCore
 @testable import AWSDataStorePlugin
+@testable import AWSPluginsCore
 
-class MutationEventClearStateTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class MutationEventClearStateTests: XCTestCase, @unchecked Sendable {
     var mockStorageAdapter: MockSQLiteStorageEngineAdapter!
     var mutationEventClearState: MutationEventClearState!
 
@@ -29,10 +31,12 @@ class MutationEventClearStateTests: XCTestCase {
 
         let queryResponder = QueryModelTypePredicateResponder<MutationEvent> { _, _ in
                 queryExpectation.fulfill()
-                var mutationEvent = MutationEvent(modelId: "1111-22",
-                                                  modelName: "Post",
-                                                  json: "{}",
-                                                  mutationType: .create)
+                var mutationEvent = MutationEvent(
+                    modelId: "1111-22",
+                    modelName: "Post",
+                    json: "{}",
+                    mutationType: .create
+                )
                 mutationEvent.inProcess = true
                 return .success([mutationEvent])
         }
@@ -49,8 +53,13 @@ class MutationEventClearStateTests: XCTestCase {
         mutationEventClearState.clearStateOutgoingMutations {
             completionExpectation.fulfill()
         }
-        wait(for: [queryExpectation,
-                   saveExpectation,
-                   completionExpectation], timeout: 1.0)
+        wait(
+            for: [
+                queryExpectation,
+                saveExpectation,
+                completionExpectation
+            ],
+            timeout: 1.0
+        )
     }
 }

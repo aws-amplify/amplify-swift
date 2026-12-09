@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AWSCognitoAuthPlugin
 import XCTest
 @testable import Amplify
-import AWSCognitoAuthPlugin
 
-class AuthStressBaseTest: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class AuthStressBaseTest: XCTestCase, @unchecked Sendable {
 
     let networkTimeout = TimeInterval(5)
 
@@ -20,13 +22,13 @@ class AuthStressBaseTest: XCTestCase {
     let credentialsFile = "testconfiguration/AWSAmplifyStressTests-credentials"
 
     var amplifyConfiguration: AmplifyConfiguration!
-    
+
     override func setUp() async throws {
         try await super.setUp()
         initializeAmplify()
         _ = await Amplify.Auth.signOut()
     }
-    
+
     override func tearDown() async throws {
         try await super.tearDown()
         await Amplify.reset()
@@ -80,7 +82,9 @@ class AuthStressBaseTest: XCTestCase {
                             "AppClientId": userPooldAppClientID,
                             "Region": region
                         ]
-                    ]]]
+                    ]
+                ]
+            ]
             )
             let configuration = AmplifyConfiguration(auth: authConfiguration)
             let authPlugin = AWSCognitoAuthPlugin()

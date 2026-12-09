@@ -5,14 +5,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Foundation
 import XCTest
 
 @testable import Amplify
 @testable import AmplifyTestCommon
 @testable import AWSDataStorePlugin
-@testable import AWSPluginsCore
+@testable @preconcurrency import AWSPluginsCore
 
-class InitialSyncOrchestratorTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class InitialSyncOrchestratorTests: XCTestCase, @unchecked Sendable {
 
     override class func setUp() {
         Amplify.Logging.logLevel = .info
@@ -26,28 +29,28 @@ class InitialSyncOrchestratorTests: XCTestCase {
     func testInvokesCompletionCallback() async throws {
         ModelRegistry.reset()
         PostCommentModelRegistration().registerModels(registry: ModelRegistry.self)
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { _, listener in
-            let startedAt = Int(Date().timeIntervalSince1970)
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { _ in
+            let startedAt = Int64(Date().timeIntervalSince1970)
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: startedAt)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = MockSQLiteStorageEngineAdapter()
         storageAdapter.returnOnQueryModelSyncMetadata(nil)
 
         let reconciliationQueue = MockReconciliationQueue()
 
-        let orchestrator: AWSInitialSyncOrchestrator =
-        AWSInitialSyncOrchestrator(dataStoreConfiguration: .default,
-                                   authModeStrategy: AWSDefaultAuthModeStrategy(),
-                                   api: apiPlugin,
-                                   reconciliationQueue: reconciliationQueue,
-                                   storageAdapter: storageAdapter)
+        let orchestrator =
+        AWSInitialSyncOrchestrator(
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy(),
+            api: apiPlugin,
+            reconciliationQueue: reconciliationQueue,
+            storageAdapter: storageAdapter
+        )
 
         let syncCallbackReceived = expectation(description: "Sync callback received, sync operation is complete")
         let syncQueriesStartedReceived = expectation(description: "syncQueriesStarted received")
@@ -96,7 +99,16 @@ class InitialSyncOrchestratorTests: XCTestCase {
             syncCallbackReceived.fulfill()
         }
 
-        await waitForExpectations(timeout: 1)
+        await fulfillment(
+            of: [
+                syncCallbackReceived,
+                syncQueriesStartedReceived,
+                syncStartedReceived,
+                finishedReceived,
+                completionFinishedReceived
+            ],
+            timeout: 1
+        )
         XCTAssertEqual(orchestrator.syncOperationQueue.maxConcurrentOperationCount, 1)
         Amplify.Hub.removeListener(hubListener)
         sink.cancel()
@@ -110,35 +122,33 @@ class InitialSyncOrchestratorTests: XCTestCase {
     func testFinishWithAPIError() async throws {
         ModelRegistry.reset()
         PostCommentModelRegistration().registerModels(registry: ModelRegistry.self)
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { request, listener in
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { request in
             if request.document.contains("SyncPosts") {
-                let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult =
-                    .failure(APIError.operationError("", "", nil))
-                listener?(event)
+                throw APIError.operationError("", "", nil)
             } else if request.document.contains("SyncComments") {
-                let startedAt = Int(Date().timeIntervalSince1970)
+                let startedAt = Int64(Date().timeIntervalSince1970)
                 let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: startedAt)
-                let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-                listener?(event)
+                return .success(list)
             }
-
-            return nil
+            return .failure(.unknown("", "", nil))
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = MockSQLiteStorageEngineAdapter()
         storageAdapter.returnOnQueryModelSyncMetadata(nil)
 
         let reconciliationQueue = MockReconciliationQueue()
 
-        let orchestrator: AWSInitialSyncOrchestrator =
-        AWSInitialSyncOrchestrator(dataStoreConfiguration: .default,
-                                   authModeStrategy: AWSDefaultAuthModeStrategy(),
-                                   api: apiPlugin,
-                                   reconciliationQueue: reconciliationQueue,
-                                   storageAdapter: storageAdapter)
+        let orchestrator =
+        AWSInitialSyncOrchestrator(
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy(),
+            api: apiPlugin,
+            reconciliationQueue: reconciliationQueue,
+            storageAdapter: storageAdapter
+        )
 
         let syncCallbackReceived = expectation(description: "Sync callback received, sync operation is complete")
         let syncQueriesStartedReceived = expectation(description: "syncQueriesStarted received")
@@ -195,7 +205,16 @@ class InitialSyncOrchestratorTests: XCTestCase {
             syncCallbackReceived.fulfill()
         }
 
-        await waitForExpectations(timeout: 1)
+        await fulfillment(
+            of: [
+                syncCallbackReceived,
+                syncQueriesStartedReceived,
+                syncStartedReceived,
+                finishedReceived,
+                failureCompletionReceived
+            ],
+            timeout: 1
+        )
         XCTAssertEqual(orchestrator.syncOperationQueue.maxConcurrentOperationCount, 1)
         Amplify.Hub.removeListener(hubListener)
         sink.cancel()
@@ -206,7 +225,7 @@ class InitialSyncOrchestratorTests: XCTestCase {
     ///    - The orchestrator starts up
     /// - Then:
     ///    - It performs a sync query for each registered model with concurrency set to count of models
-    func testInvokesCompletionCallback_ModelWithNoAssociations() throws {
+    func testInvokesCompletionCallback_ModelWithNoAssociations() async throws {
         ModelRegistry.reset()
         struct TestModelsWithNoAssociations: AmplifyModelRegistration {
             func registerModels(registry: ModelRegistry.Type) {
@@ -219,27 +238,27 @@ class InitialSyncOrchestratorTests: XCTestCase {
         }
         TestModelsWithNoAssociations().registerModels(registry: ModelRegistry.self)
 
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { _, listener in
-            let startedAt = Int(Date().timeIntervalSince1970)
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { _ in
+            let startedAt = Int64(Date().timeIntervalSince1970)
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: startedAt)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = MockSQLiteStorageEngineAdapter()
         storageAdapter.returnOnQueryModelSyncMetadata(nil)
 
         let reconciliationQueue = MockReconciliationQueue()
 
-        let orchestrator = AWSInitialSyncOrchestrator(dataStoreConfiguration: .default,
-                                                      authModeStrategy: AWSDefaultAuthModeStrategy(),
-                                                      api: apiPlugin,
-                                                      reconciliationQueue: reconciliationQueue,
-                                                      storageAdapter: storageAdapter)
+        let orchestrator = AWSInitialSyncOrchestrator(
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy(),
+            api: apiPlugin,
+            reconciliationQueue: reconciliationQueue,
+            storageAdapter: storageAdapter
+        )
         let syncCallbackReceived = expectation(description: "Sync callback received, sync operation is complete")
         let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
         syncStartedReceived.expectedFulfillmentCount = 2
@@ -247,8 +266,9 @@ class InitialSyncOrchestratorTests: XCTestCase {
         finishedReceived.expectedFulfillmentCount = 2
         let sink = orchestrator
             .publisher
-            .sink(receiveCompletion: { _ in },
-                  receiveValue: { value in
+            .sink(
+                receiveCompletion: { _ in },
+                receiveValue: { value in
                     switch value {
                     case .started:
                         syncStartedReceived.fulfill()
@@ -257,13 +277,14 @@ class InitialSyncOrchestratorTests: XCTestCase {
                     default:
                         break
                     }
-                  })
+                  }
+            )
 
         orchestrator.sync { _ in
             syncCallbackReceived.fulfill()
         }
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, finishedReceived, syncCallbackReceived], timeout: 1)
         XCTAssertEqual(orchestrator.syncOperationQueue.maxConcurrentOperationCount, 2)
         sink.cancel()
     }
@@ -273,12 +294,12 @@ class InitialSyncOrchestratorTests: XCTestCase {
     ///    - The orchestrator starts up
     /// - Then:
     ///    - It queries models in dependency order, from "parent" to "child"
-    func testShouldQueryModelsInDependencyOrder() {
+    func testShouldQueryModelsInDependencyOrder() async {
         ModelRegistry.reset()
         PostCommentModelRegistration().registerModels(registry: ModelRegistry.self)
         let postWasQueried = expectation(description: "Post was queried")
         let commentWasQueried = expectation(description: "Comment was queried")
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { request, listener in
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { request in
             if request.document.hasPrefix("query SyncPosts") {
                 postWasQueried.fulfill()
             }
@@ -287,27 +308,27 @@ class InitialSyncOrchestratorTests: XCTestCase {
                 commentWasQueried.fulfill()
             }
 
-            let startedAt = Int(Date().timeIntervalSince1970)
+            let startedAt = Int64(Date().timeIntervalSince1970)
             let list = PaginatedList<AnyModel>(items: [], nextToken: nil, startedAt: startedAt)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = MockSQLiteStorageEngineAdapter()
         storageAdapter.returnOnQueryModelSyncMetadata(nil)
 
         let reconciliationQueue = MockReconciliationQueue()
 
-        let orchestrator: AWSInitialSyncOrchestrator =
-            AWSInitialSyncOrchestrator(dataStoreConfiguration: .default,
-                                       authModeStrategy: AWSDefaultAuthModeStrategy(),
-                                       api: apiPlugin,
-                                       reconciliationQueue: reconciliationQueue,
-                                       storageAdapter: storageAdapter)
+        let orchestrator =
+            AWSInitialSyncOrchestrator(
+                dataStoreConfiguration: .testDefault(),
+                authModeStrategy: AWSDefaultAuthModeStrategy(),
+                api: apiPlugin,
+                reconciliationQueue: reconciliationQueue,
+                storageAdapter: storageAdapter
+            )
 
         let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
         syncStartedReceived.expectedFulfillmentCount = 2
@@ -315,8 +336,9 @@ class InitialSyncOrchestratorTests: XCTestCase {
         finishedReceived.expectedFulfillmentCount = 2
         let sink = orchestrator
             .publisher
-            .sink(receiveCompletion: { _ in },
-                  receiveValue: { value in
+            .sink(
+                receiveCompletion: { _ in },
+                receiveValue: { value in
                     switch value {
                     case .started:
                         syncStartedReceived.fulfill()
@@ -325,11 +347,12 @@ class InitialSyncOrchestratorTests: XCTestCase {
                     default:
                         break
                     }
-                  })
+                  }
+            )
 
         orchestrator.sync { _ in }
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, finishedReceived, postWasQueried, commentWasQueried], timeout: 1)
         XCTAssertEqual(orchestrator.syncOperationQueue.maxConcurrentOperationCount, 1)
         sink.cancel()
     }
@@ -340,7 +363,7 @@ class InitialSyncOrchestratorTests: XCTestCase {
     /// - Then:
     ///    - It queries models in dependency order, from "parent" to "child", even if parent data is returned in
     ///      multiple pages
-    func testShouldQueryModelsInDependencyOrderWithPaginatedResults() {
+    func testShouldQueryModelsInDependencyOrderWithPaginatedResults() async {
         ModelRegistry.reset()
         PostCommentModelRegistration().registerModels(registry: ModelRegistry.self)
         let pageCount = 50
@@ -352,7 +375,7 @@ class InitialSyncOrchestratorTests: XCTestCase {
 
         var nextTokens = Array(repeating: "token", count: pageCount - 1)
 
-        let responder = QueryRequestListenerResponder<PaginatedList<AnyModel>> { request, listener in
+        let responder = QueryRequestResponder<PaginatedList<AnyModel>> { request in
             if request.document.hasPrefix("query SyncPosts") {
                 postWasQueried.fulfill()
             }
@@ -361,28 +384,28 @@ class InitialSyncOrchestratorTests: XCTestCase {
                 commentWasQueried.fulfill()
             }
 
-            let startedAt = Int(Date().timeIntervalSince1970)
+            let startedAt = Int64(Date().timeIntervalSince1970)
             let nextToken = nextTokens.isEmpty ? nil : nextTokens.removeFirst()
             let list = PaginatedList<AnyModel>(items: [], nextToken: nextToken, startedAt: startedAt)
-            let event: GraphQLOperation<PaginatedList<AnyModel>>.OperationResult = .success(.success(list))
-            listener?(event)
-            return nil
+            return .success(list)
         }
 
         let apiPlugin = MockAPICategoryPlugin()
-        apiPlugin.responders[.queryRequestListener] = responder
+        apiPlugin.responders[.queryRequestResponse] = responder
 
         let storageAdapter = MockSQLiteStorageEngineAdapter()
         storageAdapter.returnOnQueryModelSyncMetadata(nil)
 
         let reconciliationQueue = MockReconciliationQueue()
 
-        let orchestrator: AWSInitialSyncOrchestrator =
-            AWSInitialSyncOrchestrator(dataStoreConfiguration: .default,
-                                       authModeStrategy: AWSDefaultAuthModeStrategy(),
-                                       api: apiPlugin,
-                                       reconciliationQueue: reconciliationQueue,
-                                       storageAdapter: storageAdapter)
+        let orchestrator =
+            AWSInitialSyncOrchestrator(
+                dataStoreConfiguration: .testDefault(),
+                authModeStrategy: AWSDefaultAuthModeStrategy(),
+                api: apiPlugin,
+                reconciliationQueue: reconciliationQueue,
+                storageAdapter: storageAdapter
+            )
 
         let syncStartedReceived = expectation(description: "Sync started received, sync operation started")
         syncStartedReceived.expectedFulfillmentCount = 2
@@ -390,8 +413,9 @@ class InitialSyncOrchestratorTests: XCTestCase {
         finishedReceived.expectedFulfillmentCount = 2
         let sink = orchestrator
             .publisher
-            .sink(receiveCompletion: { _ in },
-                  receiveValue: { value in
+            .sink(
+                receiveCompletion: { _ in },
+                receiveValue: { value in
                     switch value {
                     case .started:
                         syncStartedReceived.fulfill()
@@ -400,13 +424,65 @@ class InitialSyncOrchestratorTests: XCTestCase {
                     default:
                         break
                     }
-                  })
+                  }
+            )
 
         orchestrator.sync { _ in }
 
-        waitForExpectations(timeout: 1)
+        await fulfillment(of: [syncStartedReceived, finishedReceived, postWasQueried, commentWasQueried], timeout: 1)
         XCTAssertEqual(orchestrator.syncOperationQueue.maxConcurrentOperationCount, 1)
         sink.cancel()
     }
 
+    /// - Given:
+    ///     An InitialSyncOrchestrator with a model dependency graph
+    /// - When:
+    ///     isUnauthorized() is called with an API Error with status code 401, 403 or "Unauthorized" description
+    ///     and return false for other cases
+    /// - Then:
+    ///    - It should return true for unauthorized cases and false for other cases
+    func testIsUnauthorized() {
+        let apiPlugin = MockAPICategoryPlugin()
+        let storageAdapter = MockSQLiteStorageEngineAdapter()
+        let reconciliationQueue = MockReconciliationQueue()
+
+        let orchestrator =
+        AWSInitialSyncOrchestrator(
+            dataStoreConfiguration: .testDefault(),
+            authModeStrategy: AWSDefaultAuthModeStrategy(),
+            api: apiPlugin,
+            reconciliationQueue: reconciliationQueue,
+            storageAdapter: storageAdapter
+        )
+
+        let error1 = DataStoreError.api(APIError.httpStatusError(401, HTTPURLResponse(
+            url: URL(string: "https://aws.amazon.com")!,
+            statusCode: 401,
+            httpVersion: nil,
+            headerFields: nil
+        )!))
+        XCTAssertTrue(orchestrator.isUnauthorizedError(DataStoreError.sync("", "", error1)))
+
+        let error2 = DataStoreError.api(APIError.httpStatusError(403, HTTPURLResponse(
+            url: URL(string: "https://aws.amazon.com")!,
+            statusCode: 403,
+            httpVersion: nil,
+            headerFields: nil
+        )!))
+        XCTAssertTrue(orchestrator.isUnauthorizedError(DataStoreError.sync("", "", error2)))
+
+        let error3 = DataStoreError.api(APIError.httpStatusError(404, HTTPURLResponse(
+            url: URL(string: "https://aws.amazon.com")!,
+            statusCode: 404,
+            httpVersion: nil,
+            headerFields: nil
+        )!))
+        XCTAssertFalse(orchestrator.isUnauthorizedError(DataStoreError.sync("", "", error3)))
+
+        let error4 = DataStoreError.api(APIError.operationError("Unauthorized error", "", nil))
+        XCTAssertTrue(orchestrator.isUnauthorizedError(DataStoreError.sync("", "", error4)))
+
+        let error5 = DataStoreError.api(APIError.operationError("An error occurred", "", nil))
+        XCTAssertFalse(orchestrator.isUnauthorizedError(DataStoreError.sync("", "", error5)))
+    }
 }

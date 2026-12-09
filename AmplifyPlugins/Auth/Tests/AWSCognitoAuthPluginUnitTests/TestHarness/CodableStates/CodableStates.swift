@@ -5,19 +5,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-@testable import AWSCognitoAuthPlugin
-import AWSCognitoIdentityProvider
-import Foundation
-import AWSPluginsCore
 import Amplify
+import AWSCognitoIdentityProvider
+import AWSPluginsCore
+import Foundation
+@testable import AWSCognitoAuthPlugin
+@testable import InternalAWSCognitoAuth
 
 extension DeviceMetadata {
 
-    public init(from decoder: Decoder) throws {
+    init(from decoder: Decoder) throws {
         self = .noData
     }
 
-    public func encode(to encoder: Encoder) throws {
+    func encode(to encoder: Encoder) throws {
         fatalError()
     }
 }
@@ -107,7 +108,7 @@ extension FetchAuthSessionState: Codable {
 
 extension AuthorizationError: Codable {
     public init(from decoder: Decoder) throws {
-        self = .sessionExpired
+        self = .sessionExpired(error: NotAuthorizedException(message: "message"))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -160,6 +161,9 @@ extension SignInError: Codable {
         case .hostedUI(_):
             fatalError("service error decoding not supported")
         case .service(_):
+            fatalError("service error decoding not supported")
+        case .webAuthn(_):
+            //TODO: Fix the decoding if needed, or throw fatalError
             fatalError("service error decoding not supported")
         case .unknown(message: let message):
             try container.encode(message, forKey: .unknown)
@@ -226,7 +230,7 @@ extension FetchSessionError: Codable {
 }
 
 
-extension KeychainStoreError: Codable {
+extension EngineCredentialStoreError: Codable {
     public init(from decoder: Decoder) throws {
         self = .unknown("", nil)
     }

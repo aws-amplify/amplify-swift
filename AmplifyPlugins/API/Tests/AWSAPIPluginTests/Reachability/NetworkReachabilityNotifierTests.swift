@@ -5,13 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Combine
 import Foundation
 import XCTest
-import Combine
 @testable import Amplify
 @testable import AWSAPIPlugin
 
-class NetworkReachabilityNotifierTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class NetworkReachabilityNotifierTests: XCTestCase, @unchecked Sendable {
     var notification: Notification!
     var notifier: NetworkReachabilityNotifier!
 
@@ -28,13 +30,13 @@ class NetworkReachabilityNotifierTests: XCTestCase {
         MockReachability.iConnection = .wifi
     }
 
-    func testWifiConnectivity() {
+    func testWifiConnectivity() async {
         MockReachability.iConnection = .wifi
         let expect = expectation(description: ".sink receives values")
         var values = [Bool]()
         let cancellable = notifier.publisher.sink(receiveCompletion: { _ in
             XCTFail("Not expecting any error")
-        }, receiveValue: { (value: ReachabilityUpdate) -> Void in
+        }, receiveValue: { (value: ReachabilityUpdate) in
             values.append(value.isOnline)
             if values.count == 2 {
                 XCTAssertFalse(values[0])
@@ -45,17 +47,17 @@ class NetworkReachabilityNotifierTests: XCTestCase {
         notification = Notification.init(name: .reachabilityChanged)
         NotificationCenter.default.post(notification)
 
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [expect], timeout: 1)
         cancellable.cancel()
     }
 
-    func testCellularConnectivity() {
+    func testCellularConnectivity() async {
         MockReachability.iConnection = .wifi
         let expect = expectation(description: ".sink receives values")
         var values = [Bool]()
         let cancellable = notifier.publisher.sink(receiveCompletion: { _ in
             XCTFail("Not expecting any error")
-        }, receiveValue: { (value: ReachabilityUpdate) -> Void in
+        }, receiveValue: { (value: ReachabilityUpdate) in
             values.append(value.isOnline)
             if values.count == 2 {
                 XCTAssertFalse(values[0])
@@ -67,17 +69,17 @@ class NetworkReachabilityNotifierTests: XCTestCase {
         notification = Notification.init(name: .reachabilityChanged)
         NotificationCenter.default.post(notification)
 
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [expect], timeout: 1)
         cancellable.cancel()
     }
 
-    func testNoConnectivity() {
+    func testNoConnectivity() async {
         MockReachability.iConnection = .unavailable
         let expect = expectation(description: ".sink receives values")
         var values = [Bool]()
         let cancellable = notifier.publisher.sink(receiveCompletion: { _ in
             XCTFail("Not expecting any error")
-        }, receiveValue: { (value: ReachabilityUpdate) -> Void in
+        }, receiveValue: { (value: ReachabilityUpdate) in
             values.append(value.isOnline)
             if values.count == 2 {
                 XCTAssertFalse(values[0])
@@ -89,27 +91,27 @@ class NetworkReachabilityNotifierTests: XCTestCase {
         notification = Notification.init(name: .reachabilityChanged)
         NotificationCenter.default.post(notification)
 
-        waitForExpectations(timeout: 1.0)
+        await fulfillment(of: [expect], timeout: 1)
         cancellable.cancel()
     }
 
-    func testWifiConnectivity_publisherGoesOutOfScope() {
+    func testWifiConnectivity_publisherGoesOutOfScope() async {
         MockReachability.iConnection = .wifi
         let defaultValueExpect = expectation(description: ".sink receives default value")
         let completeExpect = expectation(description: ".sink receives completion")
         let cancellable = notifier.publisher.sink(receiveCompletion: { _ in
             completeExpect.fulfill()
-        }, receiveValue: { (value: ReachabilityUpdate) -> Void in
+        }, receiveValue: { (value: ReachabilityUpdate) in
             XCTAssertFalse(value.isOnline)
             defaultValueExpect.fulfill()
         })
 
-        wait(for: [defaultValueExpect], timeout: 1.0)
+        await fulfillment(of: [defaultValueExpect], timeout: 1.0)
         notifier = nil
         notification = Notification.init(name: .reachabilityChanged)
         NotificationCenter.default.post(notification)
 
-        wait(for: [completeExpect], timeout: 1.0)
+        await fulfillment(of: [completeExpect], timeout: 1.0)
         cancellable.cancel()
     }
 }

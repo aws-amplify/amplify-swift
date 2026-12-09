@@ -14,13 +14,17 @@ import XCTest
 @testable import AWSDataStorePlugin
 @testable import AWSPluginsCore
 
-class MutationEventQueryTests: BaseDataStoreTests {
+/// - Note: `@unchecked Sendable` so the test body can be captured by the `@Sendable` completion
+
+///   closures the production API now takes. `XCTestCase` is not `Sendable`, and each test runs alone.
+
+final class MutationEventQueryTests: BaseDataStoreTests, @unchecked Sendable {
 
     func testQueryPendingMutation_EmptyResult() {
         let querySuccess = expectation(description: "query mutation events success")
-        let modelIds = [UUID().uuidString, UUID().uuidString]
+        let mutationEvents = [generateRandomMutationEvent(), generateRandomMutationEvent()]
 
-        MutationEvent.pendingMutationEvents(for: modelIds, storageAdapter: storageAdapter) { result in
+        MutationEvent.pendingMutationEvents(forMutationEvents: mutationEvents, storageAdapter: storageAdapter) { result in
             switch result {
             case .success(let mutationEvents):
                 XCTAssertTrue(mutationEvents.isEmpty)
@@ -33,19 +37,17 @@ class MutationEventQueryTests: BaseDataStoreTests {
     }
 
     func testQueryPendingMutationEvent() {
-        let mutationEvent = MutationEvent(id: UUID().uuidString,
-                                          modelId: UUID().uuidString,
-                                          modelName: Post.modelName,
-                                          json: "",
-                                          mutationType: .create)
+        let mutationEvent = generateRandomMutationEvent()
 
         let querySuccess = expectation(description: "query for pending mutation events")
 
         storageAdapter.save(mutationEvent) { result in
             switch result {
             case .success:
-                MutationEvent.pendingMutationEvents(for: mutationEvent.modelId,
-                                                    storageAdapter: self.storageAdapter) { result in
+                MutationEvent.pendingMutationEvents(
+                    forMutationEvent: mutationEvent,
+                    storageAdapter: self.storageAdapter
+                ) { result in
                     switch result {
                     case .success(let mutationEvents):
                         XCTAssertEqual(mutationEvents.count, 1)
@@ -60,17 +62,9 @@ class MutationEventQueryTests: BaseDataStoreTests {
         wait(for: [querySuccess], timeout: 1)
     }
 
-    func testQueryPendingMutationEventsForModelIds() {
-        let mutationEvent1 = MutationEvent(id: UUID().uuidString,
-                                           modelId: UUID().uuidString,
-                                           modelName: Post.modelName,
-                                           json: "",
-                                           mutationType: .create)
-        let mutationEvent2 = MutationEvent(id: UUID().uuidString,
-                                           modelId: UUID().uuidString,
-                                           modelName: Post.modelName,
-                                           json: "",
-                                           mutationType: .create)
+    func testQueryPendingMutationEventsForModelIds() async {
+        let mutationEvent1 = generateRandomMutationEvent()
+        let mutationEvent2 = generateRandomMutationEvent()
 
         let saveMutationEvent1 = expectation(description: "save mutationEvent1 success")
         storageAdapter.save(mutationEvent1) { result in
@@ -80,7 +74,7 @@ class MutationEventQueryTests: BaseDataStoreTests {
             }
             saveMutationEvent1.fulfill()
         }
-        wait(for: [saveMutationEvent1], timeout: 1)
+        await fulfillment(of: [saveMutationEvent1], timeout: 1)
 
         let saveMutationEvent2 = expectation(description: "save mutationEvent1 success")
         storageAdapter.save(mutationEvent2) { result in
@@ -90,14 +84,16 @@ class MutationEventQueryTests: BaseDataStoreTests {
             }
             saveMutationEvent2.fulfill()
         }
-        wait(for: [saveMutationEvent2], timeout: 1)
+        await fulfillment(of: [saveMutationEvent2], timeout: 1)
 
         let querySuccess = expectation(description: "query for metadata success")
-        var modelIds = [mutationEvent1.modelId]
-        modelIds.append(contentsOf: (1 ... 999).map { _ in UUID().uuidString })
-        modelIds.append(mutationEvent2.modelId)
-        MutationEvent.pendingMutationEvents(for: modelIds,
-                                            storageAdapter: storageAdapter) { result in
+        var mutationEvents = [mutationEvent1]
+        mutationEvents.append(contentsOf: (1 ... 999).map { _ in generateRandomMutationEvent() })
+        mutationEvents.append(mutationEvent2)
+        MutationEvent.pendingMutationEvents(
+            forMutationEvents: mutationEvents,
+            storageAdapter: storageAdapter
+        ) { result in
             switch result {
             case .success(let mutationEvents):
                 XCTAssertEqual(mutationEvents.count, 2)
@@ -106,6 +102,16 @@ class MutationEventQueryTests: BaseDataStoreTests {
             }
         }
 
-        wait(for: [querySuccess], timeout: 1)
+        await fulfillment(of: [querySuccess], timeout: 5)
+    }
+
+    private func generateRandomMutationEvent() -> MutationEvent {
+        MutationEvent(
+            id: UUID().uuidString,
+            modelId: UUID().uuidString,
+            modelName: Post.modelName,
+            json: "",
+            mutationType: .create
+        )
     }
 }

@@ -5,13 +5,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
 import Amplify
+import AWSCognitoIdentityProvider
 import AWSPluginsCore
 import ClientRuntime
-import AWSCognitoIdentityProvider
+import Foundation
+import InternalAWSCognitoAuth
 
-class AWSAuthResendSignUpCodeTask: AuthResendSignUpCodeTask, DefaultLogger {
+/// - Note: `final` and `@unchecked Sendable`: the task is constructed, run once, and discarded.
+final class AWSAuthResendSignUpCodeTask: AuthResendSignUpCodeTask, DefaultLogger, @unchecked Sendable {
     private let request: AuthResendSignUpCodeRequest
     private let environment: AuthEnvironment
     private let authConfiguration: AuthConfiguration
@@ -27,7 +29,6 @@ class AWSAuthResendSignUpCodeTask: AuthResendSignUpCodeTask, DefaultLogger {
     }
 
     func execute() async throws -> AuthCodeDeliveryDetails {
-        log.verbose("Starting execution")
         if let validationError = request.hasError() {
             throw validationError
         }
@@ -36,13 +37,10 @@ class AWSAuthResendSignUpCodeTask: AuthResendSignUpCodeTask, DefaultLogger {
             let details = try await resendSignUpCode()
             log.verbose("Received result")
             return details
-        } catch let error as ResendConfirmationCodeOutputError {
-            throw error.authError
-        } catch let error as SdkError<ResendConfirmationCodeOutputError> {
-            throw error.authError
-        } catch let error as AuthError {
-            throw error
-        } catch let error {
+        } catch {
+            if let authError = AuthError(converting: error) {
+                throw authError
+            }
             throw AuthError.unknown("Unable to execute auth task", error)
         }
     }
@@ -65,15 +63,17 @@ class AWSAuthResendSignUpCodeTask: AuthResendSignUpCodeTask, DefaultLogger {
 
         let asfDeviceId = try await CognitoUserPoolASF.asfDeviceID(
             for: request.username,
-            credentialStoreClient: environment.credentialsClient)
-        let encodedData = CognitoUserPoolASF.encodedContext(
+            credentialStoreClient: environment.credentialsClient
+        )
+        let encodedData = await CognitoUserPoolASF.encodedContext(
             username: request.username,
             asfDeviceId: asfDeviceId,
             asfClient: environment.cognitoUserPoolASFFactory(),
-            userPoolConfiguration: userPoolConfigurationData)
+            userPoolConfiguration: userPoolConfigurationData
+        )
         let userContextData = CognitoIdentityProviderClientTypes.UserContextDataType(
             encodedData: encodedData)
-        let analyticsMetadata = userPoolEnvironment
+        let analyticsMetadata = await userPoolEnvironment
             .cognitoUserPoolAnalyticsHandlerFactory()
             .analyticsMetadata()
         let secretHash = ClientSecretHelper.calculateSecretHash(
@@ -86,7 +86,8 @@ class AWSAuthResendSignUpCodeTask: AuthResendSignUpCodeTask, DefaultLogger {
             clientMetadata: clientMetaData,
             secretHash: secretHash,
             userContextData: userContextData,
-            username: request.username)
+            username: request.username
+        )
 
         let result = try await userPoolService.resendConfirmationCode(input: input)
 
@@ -97,4 +98,5 @@ class AWSAuthResendSignUpCodeTask: AuthResendSignUpCodeTask, DefaultLogger {
 
         return deliveryDetails
     }
+
 }

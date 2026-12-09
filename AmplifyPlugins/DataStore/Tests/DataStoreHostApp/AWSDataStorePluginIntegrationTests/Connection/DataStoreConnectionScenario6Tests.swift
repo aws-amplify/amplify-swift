@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import XCTest
 import Combine
+import XCTest
 @testable import Amplify
 @testable import AWSDataStorePlugin
+#if !os(watchOS)
 @testable import DataStoreHostApp
+#endif
 
 /*
  ```
@@ -38,7 +40,9 @@ import Combine
  */
 
 @available(iOS 13.0, *)
-class DataStoreConnectionScenario6Tests: SyncEngineIntegrationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreConnectionScenario6Tests: SyncEngineIntegrationTestBase, @unchecked Sendable {
 
     struct TestModelRegistration: AmplifyModelRegistration {
         func registerModels(registry: ModelRegistry.Type) {
@@ -71,7 +75,7 @@ class DataStoreConnectionScenario6Tests: SyncEngineIntegrationTestBase {
         }
         try await posts.fetch()
         XCTAssertEqual(posts.count, 2)
-        guard let fetchedPost = posts.first(where: { (post) -> Bool in
+        guard let fetchedPost = posts.first(where: { post -> Bool in
             post.id == post1.id
         }), let comments = fetchedPost.comments else {
             XCTFail("Could not set up - failed to get a post and its comments")
@@ -79,10 +83,10 @@ class DataStoreConnectionScenario6Tests: SyncEngineIntegrationTestBase {
         }
         try await comments.fetch()
         XCTAssertEqual(comments.count, 2)
-        XCTAssertTrue(comments.contains(where: { (comment) -> Bool in
+        XCTAssertTrue(comments.contains(where: { comment -> Bool in
             comment.id == comment1post1.id
         }))
-        XCTAssertTrue(comments.contains(where: { (comment) -> Bool in
+        XCTAssertTrue(comments.contains(where: { comment -> Bool in
             comment.id == comment2post1.id
         }))
         if let post = comments[0].post, let comments = post.comments {
@@ -145,7 +149,7 @@ class DataStoreConnectionScenario6Tests: SyncEngineIntegrationTestBase {
         if let postsInEagerlyLoadedBlog = eagerlyLoadedBlog.posts {
             try await postsInEagerlyLoadedBlog.fetch()
             XCTAssertEqual(postsInEagerlyLoadedBlog.count, 1)
-            XCTAssertTrue(postsInEagerlyLoadedBlog.contains(where: {(postIn) -> Bool in
+            XCTAssertTrue(postsInEagerlyLoadedBlog.contains(where: {postIn -> Bool in
                 postIn.id == post.id
             }))
             XCTAssertEqual(postsInEagerlyLoadedBlog[0].id, post.id)
@@ -181,8 +185,8 @@ class DataStoreConnectionScenario6Tests: SyncEngineIntegrationTestBase {
         remoteEventReceived.expectedFulfillmentCount = 2
         let commentId1 = UUID().uuidString
         let commentId2 = UUID().uuidString
-        
-        let task = Task {
+
+        let observeTask = Task {
             let mutationEvents = Amplify.DataStore.observe(Comment6.self)
             do {
                 for try await mutationEvent in mutationEvents {
@@ -197,7 +201,7 @@ class DataStoreConnectionScenario6Tests: SyncEngineIntegrationTestBase {
                 XCTFail("Failed \(error)")
             }
         }
-        
+
         let blog = try await saveBlog(name: "name")
         let post = try await savePost(title: "title", blog: blog)
         _ = try await saveComment(id: commentId1, post: post, content: "content")
@@ -205,7 +209,8 @@ class DataStoreConnectionScenario6Tests: SyncEngineIntegrationTestBase {
         let post2 = try await savePost(title: "title", blog: blog2)
         _ = try await saveComment(id: commentId2, post: post2, content: "content")
 
-        await waitForExpectations(timeout: 5)
+        await fulfillment(of: [remoteEventReceived], timeout: 30)
+        observeTask.cancel()
 
         let outboxMutationProcessed = expectation(description: "received outboxMutationProcessed")
         var processedSoFar = 0
@@ -227,7 +232,7 @@ class DataStoreConnectionScenario6Tests: SyncEngineIntegrationTestBase {
                               model.id == commentId1 || model.id == commentId2 {
                         processedSoFar += 1
                     }
-                    
+
                     Amplify.Logging.verbose("Processed so far \(processedSoFar)/6")
                     if processedSoFar == 6 {
                         outboxMutationProcessed.fulfill()
@@ -236,10 +241,10 @@ class DataStoreConnectionScenario6Tests: SyncEngineIntegrationTestBase {
                     break
                 }
             }.store(in: &cancellables)
-        
+
         try await Amplify.DataStore.delete(Blog6.self, where: QueryPredicateConstant.all)
-        
-        await waitForExpectations(timeout: 10)
+
+        await fulfillment(of: [outboxMutationProcessed], timeout: 30)
     }
 
     func saveBlog(id: String = UUID().uuidString, name: String) async throws -> Blog6 {

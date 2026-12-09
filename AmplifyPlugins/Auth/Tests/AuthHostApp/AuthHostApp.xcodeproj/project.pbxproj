@@ -7,13 +7,52 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		21CFD7C62C7524570071C70F /* AppSyncSignerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21CFD7C52C7524570071C70F /* AppSyncSignerTests.swift */; };
+		21F762A52BD6B1AA0048845A /* AuthSessionHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5B727B61F0F006CCEC7 /* AuthSessionHelper.swift */; };
+		21F762A62BD6B1AA0048845A /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFEA828E747B80000C36A /* AsyncTesting.swift */; };
+		21F762A72BD6B1AA0048845A /* AuthSRPSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5BE27B61F1D006CCEC7 /* AuthSRPSignInTests.swift */; };
+		21F762A82BD6B1AA0048845A /* AuthForgetDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9737C74F2880BFD600DA0D2B /* AuthForgetDeviceTests.swift */; };
+		21F762A92BD6B1AA0048845A /* AuthConfirmSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43C26C827BC9D54003F3BF7 /* AuthConfirmSignUpTests.swift */; };
+		21F762AA2BD6B1AA0048845A /* MFAPreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48916F3B2A42333E00E3E1B1 /* MFAPreferenceTests.swift */; };
+		21F762AB2BD6B1AA0048845A /* AuthSignOutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5BD27B61F1D006CCEC7 /* AuthSignOutTests.swift */; };
+		21F762AC2BD6B1AA0048845A /* AuthFetchDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97B370C42878DA5A00F1C088 /* AuthFetchDeviceTests.swift */; };
+		21F762AD2BD6B1AA0048845A /* TOTPSetupWhenUnauthenticatedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 483B0D332A42BB1400A1196B /* TOTPSetupWhenUnauthenticatedTests.swift */; };
+		21F762AE2BD6B1AA0048845A /* AsyncExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFEA928E747B80000C36A /* AsyncExpectation.swift */; };
+		21F762AF2BD6B1AA0048845A /* GetCurrentUserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48E3AB3028E52590004EE395 /* GetCurrentUserTests.swift */; };
+		21F762B02BD6B1AA0048845A /* TOTPHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48916F392A412CEE00E3E1B1 /* TOTPHelper.swift */; };
+		21F762B12BD6B1AA0048845A /* AWSAuthBaseTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5AF27B61EAA006CCEC7 /* AWSAuthBaseTest.swift */; };
+		21F762B22BD6B1AA0048845A /* SignedOutAuthSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5BC27B61F1D006CCEC7 /* SignedOutAuthSessionTests.swift */; };
+		21F762B32BD6B1AA0048845A /* AuthSignInHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5B827B61F0F006CCEC7 /* AuthSignInHelper.swift */; };
+		21F762B42BD6B1AA0048845A /* FederatedSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4834D7C028B0770800DD564B /* FederatedSessionTests.swift */; };
+		21F762B52BD6B1AA0048845A /* AuthCustomSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4821B2F328737130000EC1D7 /* AuthCustomSignInTests.swift */; };
+		21F762B62BD6B1AA0048845A /* AuthEventIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 484EDEB127F4FFBE000284B4 /* AuthEventIntegrationTests.swift */; };
+		21F762B72BD6B1AA0048845A /* AuthEnvironmentHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 484834BD27B6FD9B00649D11 /* AuthEnvironmentHelper.swift */; };
+		21F762B82BD6B1AA0048845A /* TOTPSetupWhenAuthenticatedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48916F372A412B2800E3E1B1 /* TOTPSetupWhenAuthenticatedTests.swift */; };
+		21F762B92BD6B1AA0048845A /* CredentialStoreConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 484834BB27B6ED8700649D11 /* CredentialStoreConfigurationTests.swift */; };
+		21F762BA2BD6B1AA0048845A /* AuthRememberDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9737C74D287E208400DA0D2B /* AuthRememberDeviceTests.swift */; };
+		21F762BB2BD6B1AA0048845A /* XCTestCase+AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFEAA28E747B80000C36A /* XCTestCase+AsyncTesting.swift */; };
+		21F762BC2BD6B1AA0048845A /* AuthResendSignUpCodeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43C26C927BC9D54003F3BF7 /* AuthResendSignUpCodeTests.swift */; };
+		21F762BD2BD6B1AA0048845A /* AuthResetPasswordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97829200286B802E000DE190 /* AuthResetPasswordTests.swift */; };
+		21F762BE2BD6B1AA0048845A /* AuthUserAttributesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485105A92840513C002D6FC8 /* AuthUserAttributesTests.swift */; };
+		21F762BF2BD6B1AA0048845A /* MFASignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48599D492A429893009DE21C /* MFASignInTests.swift */; };
+		21F762C02BD6B1AA0048845A /* SignedInAuthSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5BB27B61F1D006CCEC7 /* SignedInAuthSessionTests.swift */; };
+		21F762C12BD6B1AA0048845A /* AuthSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43C26C727BC9D54003F3BF7 /* AuthSignUpTests.swift */; };
+		21F762C22BD6B1AA0048845A /* AuthConfirmResetPasswordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97829202286E41FA000DE190 /* AuthConfirmResetPasswordTests.swift */; };
+		21F762C32BD6B1AA0048845A /* AuthDeleteUserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4821B2F1286B5F74000EC1D7 /* AuthDeleteUserTests.swift */; };
+		21F762C62BD6B1AA0048845A /* README.md in Resources */ = {isa = PBXBuildFile; fileRef = 485CB5AE27B61EAA006CCEC7 /* README.md */; };
+		3ECC1FC593B6E582A1A88856 /* DeviceKeyPersistenceIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF106AB62BCE2F9D62D3CB0 /* DeviceKeyPersistenceIntegrationTests.swift */; };
 		4821B2F2286B5F74000EC1D7 /* AuthDeleteUserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4821B2F1286B5F74000EC1D7 /* AuthDeleteUserTests.swift */; };
 		4821B2F428737130000EC1D7 /* AuthCustomSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4821B2F328737130000EC1D7 /* AuthCustomSignInTests.swift */; };
 		4834D7C128B0770800DD564B /* FederatedSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4834D7C028B0770800DD564B /* FederatedSessionTests.swift */; };
+		483B0D342A42BB1400A1196B /* TOTPSetupWhenUnauthenticatedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 483B0D332A42BB1400A1196B /* TOTPSetupWhenUnauthenticatedTests.swift */; };
 		484834BC27B6ED8800649D11 /* CredentialStoreConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 484834BB27B6ED8700649D11 /* CredentialStoreConfigurationTests.swift */; };
+		5AFE00000000000000000011 /* RealKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AFE00000000000000000001 /* RealKeychain.swift */; };
+		5AFE00000000000000000012 /* ScopedWipeRealKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AFE00000000000000000002 /* ScopedWipeRealKeychainTests.swift */; };
+		5AFE00000000000000000013 /* CredentialStoreTransitionRealKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AFE00000000000000000003 /* CredentialStoreTransitionRealKeychainTests.swift */; };
 		484834BE27B6FD9B00649D11 /* AuthEnvironmentHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 484834BD27B6FD9B00649D11 /* AuthEnvironmentHelper.swift */; };
 		484EDEB227F4FFBE000284B4 /* AuthEventIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 484EDEB127F4FFBE000284B4 /* AuthEventIntegrationTests.swift */; };
 		485105AA2840513C002D6FC8 /* AuthUserAttributesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485105A92840513C002D6FC8 /* AuthUserAttributesTests.swift */; };
+		48599D4A2A429893009DE21C /* MFASignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48599D492A429893009DE21C /* MFASignInTests.swift */; };
 		485CB53E27B614CE006CCEC7 /* AuthHostAppApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB53D27B614CE006CCEC7 /* AuthHostAppApp.swift */; };
 		485CB54027B614CE006CCEC7 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB53F27B614CE006CCEC7 /* ContentView.swift */; };
 		485CB54227B614CF006CCEC7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 485CB54127B614CF006CCEC7 /* Assets.xcassets */; };
@@ -26,7 +65,64 @@
 		485CB5C027B61F1E006CCEC7 /* SignedOutAuthSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5BC27B61F1D006CCEC7 /* SignedOutAuthSessionTests.swift */; };
 		485CB5C127B61F1E006CCEC7 /* AuthSignOutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5BD27B61F1D006CCEC7 /* AuthSignOutTests.swift */; };
 		485CB5C227B61F1E006CCEC7 /* AuthSRPSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5BE27B61F1D006CCEC7 /* AuthSRPSignInTests.swift */; };
+		486D622F2CF23FA6001FD075 /* PasswordlessSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979D8A572CE283CA00E9B28F /* PasswordlessSignUpTests.swift */; };
+		486D62302CF23FA6001FD075 /* PasswordlessConfirmSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979D8A592CE283DD00E9B28F /* PasswordlessConfirmSignUpTests.swift */; };
+		486D62312CF23FA6001FD075 /* PasswordlessAutoSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979D8A5B2CE283E900E9B28F /* PasswordlessAutoSignInTests.swift */; };
+		486D62322CF23FA6001FD075 /* PasswordlessAutoSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979D8A5B2CE283E900E9B28F /* PasswordlessAutoSignInTests.swift */; };
+		486D62332CF23FA6001FD075 /* PasswordlessConfirmSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979D8A592CE283DD00E9B28F /* PasswordlessConfirmSignUpTests.swift */; };
+		486D62342CF23FA6001FD075 /* PasswordlessSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979D8A572CE283CA00E9B28F /* PasswordlessSignUpTests.swift */; };
+		487C40232CACF303009CF221 /* EmailMFAWithAllMFATypesRequiredTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 487C40222CACF2FD009CF221 /* EmailMFAWithAllMFATypesRequiredTests.swift */; };
+		487C40242CACF303009CF221 /* EmailMFAWithAllMFATypesRequiredTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 487C40222CACF2FD009CF221 /* EmailMFAWithAllMFATypesRequiredTests.swift */; };
+		487C40252CACF303009CF221 /* EmailMFAWithAllMFATypesRequiredTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 487C40222CACF2FD009CF221 /* EmailMFAWithAllMFATypesRequiredTests.swift */; };
+		487C40382CACFD50009CF221 /* AWSAPIPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = 487C40372CACFD50009CF221 /* AWSAPIPlugin */; };
+		487C403F2CADE8DA009CF221 /* EmailMFAOnlyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 487C403E2CADE88F009CF221 /* EmailMFAOnlyTests.swift */; };
+		487C40402CADE8DA009CF221 /* EmailMFAOnlyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 487C403E2CADE88F009CF221 /* EmailMFAOnlyTests.swift */; };
+		487C40412CADE8DA009CF221 /* EmailMFAOnlyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 487C403E2CADE88F009CF221 /* EmailMFAOnlyTests.swift */; };
+		487C40432CAE2905009CF221 /* AWSAPIPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = 487C40422CAE2905009CF221 /* AWSAPIPlugin */; };
+		48916F382A412B2800E3E1B1 /* TOTPSetupWhenAuthenticatedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48916F372A412B2800E3E1B1 /* TOTPSetupWhenAuthenticatedTests.swift */; };
+		48916F3A2A412CEE00E3E1B1 /* TOTPHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48916F392A412CEE00E3E1B1 /* TOTPHelper.swift */; };
+		48916F3C2A42333E00E3E1B1 /* MFAPreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48916F3B2A42333E00E3E1B1 /* MFAPreferenceTests.swift */; };
+		48BCE8922A5456460012C3CD /* TOTPSetupWhenAuthenticatedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48916F372A412B2800E3E1B1 /* TOTPSetupWhenAuthenticatedTests.swift */; };
+		48BCE8932A54564C0012C3CD /* TOTPSetupWhenUnauthenticatedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 483B0D332A42BB1400A1196B /* TOTPSetupWhenUnauthenticatedTests.swift */; };
+		48BCE8942A54564C0012C3CD /* MFASignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48599D492A429893009DE21C /* MFASignInTests.swift */; };
+		48BCE8952A54564C0012C3CD /* MFAPreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48916F3B2A42333E00E3E1B1 /* MFAPreferenceTests.swift */; };
+		48BCE8962A5456600012C3CD /* TOTPHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48916F392A412CEE00E3E1B1 /* TOTPHelper.swift */; };
+		48DEF59A2CDB1FF500BDB995 /* PasswordlessSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48DEF5992CDB1FF500BDB995 /* PasswordlessSignInTests.swift */; };
+		48DEF59B2CDB1FF500BDB995 /* PasswordlessSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48DEF5992CDB1FF500BDB995 /* PasswordlessSignInTests.swift */; };
+		48DEF59C2CDB1FF500BDB995 /* PasswordlessSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48DEF5992CDB1FF500BDB995 /* PasswordlessSignInTests.swift */; };
 		48E3AB3128E52590004EE395 /* GetCurrentUserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48E3AB3028E52590004EE395 /* GetCurrentUserTests.swift */; };
+		4BF81384CA84205BCBC3A1DE /* DeviceKeyPersistenceIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF106AB62BCE2F9D62D3CB0 /* DeviceKeyPersistenceIntegrationTests.swift */; };
+		681B76952A3CB8DA004B59D9 /* AuthHostAppApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB53D27B614CE006CCEC7 /* AuthHostAppApp.swift */; };
+		681B76962A3CB8DD004B59D9 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB53F27B614CE006CCEC7 /* ContentView.swift */; };
+		681B769A2A3CBA97004B59D9 /* Amplify in Frameworks */ = {isa = PBXBuildFile; productRef = 681B76992A3CBA97004B59D9 /* Amplify */; };
+		681B769C2A3CBA97004B59D9 /* AWSCognitoAuthPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = 681B769B2A3CBA97004B59D9 /* AWSCognitoAuthPlugin */; };
+		681B76A32A3CBBAE004B59D9 /* AuthSessionHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5B727B61F0F006CCEC7 /* AuthSessionHelper.swift */; };
+		681B76A42A3CBBAE004B59D9 /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFEA828E747B80000C36A /* AsyncTesting.swift */; };
+		681B76A52A3CBBAE004B59D9 /* AuthSRPSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5BE27B61F1D006CCEC7 /* AuthSRPSignInTests.swift */; };
+		681B76A62A3CBBAE004B59D9 /* AuthForgetDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9737C74F2880BFD600DA0D2B /* AuthForgetDeviceTests.swift */; };
+		681B76A72A3CBBAE004B59D9 /* AuthConfirmSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43C26C827BC9D54003F3BF7 /* AuthConfirmSignUpTests.swift */; };
+		681B76A82A3CBBAE004B59D9 /* AuthSignOutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5BD27B61F1D006CCEC7 /* AuthSignOutTests.swift */; };
+		681B76A92A3CBBAE004B59D9 /* AuthFetchDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97B370C42878DA5A00F1C088 /* AuthFetchDeviceTests.swift */; };
+		681B76AA2A3CBBAE004B59D9 /* AsyncExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFEA928E747B80000C36A /* AsyncExpectation.swift */; };
+		681B76AB2A3CBBAE004B59D9 /* GetCurrentUserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48E3AB3028E52590004EE395 /* GetCurrentUserTests.swift */; };
+		681B76AC2A3CBBAE004B59D9 /* AWSAuthBaseTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5AF27B61EAA006CCEC7 /* AWSAuthBaseTest.swift */; };
+		681B76AD2A3CBBAE004B59D9 /* SignedOutAuthSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5BC27B61F1D006CCEC7 /* SignedOutAuthSessionTests.swift */; };
+		681B76AE2A3CBBAE004B59D9 /* AuthSignInHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5B827B61F0F006CCEC7 /* AuthSignInHelper.swift */; };
+		681B76AF2A3CBBAE004B59D9 /* FederatedSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4834D7C028B0770800DD564B /* FederatedSessionTests.swift */; };
+		681B76B02A3CBBAE004B59D9 /* AuthCustomSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4821B2F328737130000EC1D7 /* AuthCustomSignInTests.swift */; };
+		681B76B12A3CBBAE004B59D9 /* AuthEventIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 484EDEB127F4FFBE000284B4 /* AuthEventIntegrationTests.swift */; };
+		681B76B22A3CBBAE004B59D9 /* AuthEnvironmentHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 484834BD27B6FD9B00649D11 /* AuthEnvironmentHelper.swift */; };
+		681B76B32A3CBBAE004B59D9 /* CredentialStoreConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 484834BB27B6ED8700649D11 /* CredentialStoreConfigurationTests.swift */; };
+		681B76B42A3CBBAE004B59D9 /* AuthRememberDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9737C74D287E208400DA0D2B /* AuthRememberDeviceTests.swift */; };
+		681B76B52A3CBBAE004B59D9 /* XCTestCase+AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFEAA28E747B80000C36A /* XCTestCase+AsyncTesting.swift */; };
+		681B76B62A3CBBAE004B59D9 /* AuthResendSignUpCodeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43C26C927BC9D54003F3BF7 /* AuthResendSignUpCodeTests.swift */; };
+		681B76B72A3CBBAE004B59D9 /* AuthResetPasswordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97829200286B802E000DE190 /* AuthResetPasswordTests.swift */; };
+		681B76B82A3CBBAE004B59D9 /* AuthUserAttributesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485105A92840513C002D6FC8 /* AuthUserAttributesTests.swift */; };
+		681B76B92A3CBBAE004B59D9 /* SignedInAuthSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5BB27B61F1D006CCEC7 /* SignedInAuthSessionTests.swift */; };
+		681B76BA2A3CBBAE004B59D9 /* AuthSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43C26C727BC9D54003F3BF7 /* AuthSignUpTests.swift */; };
+		681B76BB2A3CBBAE004B59D9 /* AuthConfirmResetPasswordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97829202286E41FA000DE190 /* AuthConfirmResetPasswordTests.swift */; };
+		681B76BC2A3CBBAE004B59D9 /* AuthDeleteUserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4821B2F1286B5F74000EC1D7 /* AuthDeleteUserTests.swift */; };
+		681B76BF2A3CBBAE004B59D9 /* README.md in Resources */ = {isa = PBXBuildFile; fileRef = 485CB5AE27B61EAA006CCEC7 /* README.md */; };
 		681DFEAB28E747B80000C36A /* AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFEA828E747B80000C36A /* AsyncTesting.swift */; };
 		681DFEAC28E747B80000C36A /* AsyncExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFEA928E747B80000C36A /* AsyncExpectation.swift */; };
 		681DFEAD28E747B80000C36A /* XCTestCase+AsyncTesting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681DFEAA28E747B80000C36A /* XCTestCase+AsyncTesting.swift */; };
@@ -42,21 +138,54 @@
 		97914B51295509AB002000EA /* README.md in Resources */ = {isa = PBXBuildFile; fileRef = 97914AF6295503D4002000EA /* README.md */; };
 		97914B5629552D2B002000EA /* AuthSessionHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5B727B61F0F006CCEC7 /* AuthSessionHelper.swift */; };
 		97914B5729552D2B002000EA /* AuthSignInHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485CB5B827B61F0F006CCEC7 /* AuthSignInHelper.swift */; };
+		979D8A582CE283CA00E9B28F /* PasswordlessSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979D8A572CE283CA00E9B28F /* PasswordlessSignUpTests.swift */; };
+		979D8A5A2CE283DD00E9B28F /* PasswordlessConfirmSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979D8A592CE283DD00E9B28F /* PasswordlessConfirmSignUpTests.swift */; };
+		979D8A5C2CE283E900E9B28F /* PasswordlessAutoSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979D8A5B2CE283E900E9B28F /* PasswordlessAutoSignInTests.swift */; };
 		97B370C52878DA5A00F1C088 /* AuthFetchDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97B370C42878DA5A00F1C088 /* AuthFetchDeviceTests.swift */; };
 		B43C26CA27BC9D54003F3BF7 /* AuthSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43C26C727BC9D54003F3BF7 /* AuthSignUpTests.swift */; };
 		B43C26CB27BC9D54003F3BF7 /* AuthConfirmSignUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43C26C827BC9D54003F3BF7 /* AuthConfirmSignUpTests.swift */; };
 		B43C26CC27BC9D54003F3BF7 /* AuthResendSignUpCodeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43C26C927BC9D54003F3BF7 /* AuthResendSignUpCodeTests.swift */; };
 		B4B9F45828F47C0A004F346F /* Amplify in Frameworks */ = {isa = PBXBuildFile; productRef = B4B9F45728F47C0A004F346F /* Amplify */; };
 		B4B9F45A28F47C0A004F346F /* AWSCognitoAuthPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = B4B9F45928F47C0A004F346F /* AWSCognitoAuthPlugin */; };
+		E9B56799769C60EAA3B3F1B7 /* DeviceKeyPersistenceIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF106AB62BCE2F9D62D3CB0 /* DeviceKeyPersistenceIntegrationTests.swift */; };
+		EA3EEAF12FAA492B0011EF4D /* DeviceAliasTokenRefreshIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA3EEAF02FAA492B0011EF4D /* DeviceAliasTokenRefreshIntegrationTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		21F762A12BD6B1AA0048845A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 485CB53227B614CE006CCEC7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 681B767F2A3CB86B004B59D9;
+			remoteInfo = AuthWatchApp;
+		};
+		21F762A32BD6B1AA0048845A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 485CB53227B614CE006CCEC7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 485CB53927B614CE006CCEC7;
+			remoteInfo = AuthHostApp;
+		};
 		485CB5A327B61E04006CCEC7 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 485CB53227B614CE006CCEC7 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 485CB53927B614CE006CCEC7;
 			remoteInfo = AuthHostApp;
+		};
+		681B76972A3CBA8C004B59D9 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 485CB53227B614CE006CCEC7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 681B767F2A3CB86B004B59D9;
+			remoteInfo = AuthWatchApp;
+		};
+		681B769F2A3CBBAE004B59D9 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 485CB53227B614CE006CCEC7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 681B767F2A3CB86B004B59D9;
+			remoteInfo = AuthWatchApp;
 		};
 		97914B2829550988002000EA /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -68,13 +197,22 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		0DF106AB62BCE2F9D62D3CB0 /* DeviceKeyPersistenceIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceKeyPersistenceIntegrationTests.swift; sourceTree = "<group>"; };
+		21CFD7C52C7524570071C70F /* AppSyncSignerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSyncSignerTests.swift; sourceTree = "<group>"; };
+		21F762CB2BD6B1AA0048845A /* AuthGen2IntegrationTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AuthGen2IntegrationTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		21F762CC2BD6B1CD0048845A /* AuthGen2IntegrationTests.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = AuthGen2IntegrationTests.xctestplan; sourceTree = "<group>"; };
 		4821B2F1286B5F74000EC1D7 /* AuthDeleteUserTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AuthDeleteUserTests.swift; sourceTree = "<group>"; };
 		4821B2F328737130000EC1D7 /* AuthCustomSignInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthCustomSignInTests.swift; sourceTree = "<group>"; };
 		4834D7C028B0770800DD564B /* FederatedSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FederatedSessionTests.swift; sourceTree = "<group>"; };
+		483B0D332A42BB1400A1196B /* TOTPSetupWhenUnauthenticatedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TOTPSetupWhenUnauthenticatedTests.swift; sourceTree = "<group>"; };
 		484834BB27B6ED8700649D11 /* CredentialStoreConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStoreConfigurationTests.swift; sourceTree = "<group>"; };
+		5AFE00000000000000000001 /* RealKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealKeychain.swift; sourceTree = "<group>"; };
+		5AFE00000000000000000002 /* ScopedWipeRealKeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScopedWipeRealKeychainTests.swift; sourceTree = "<group>"; };
+		5AFE00000000000000000003 /* CredentialStoreTransitionRealKeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStoreTransitionRealKeychainTests.swift; sourceTree = "<group>"; };
 		484834BD27B6FD9B00649D11 /* AuthEnvironmentHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthEnvironmentHelper.swift; sourceTree = "<group>"; };
 		484EDEB127F4FFBE000284B4 /* AuthEventIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthEventIntegrationTests.swift; sourceTree = "<group>"; };
 		485105A92840513C002D6FC8 /* AuthUserAttributesTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AuthUserAttributesTests.swift; sourceTree = "<group>"; };
+		48599D492A429893009DE21C /* MFASignInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFASignInTests.swift; sourceTree = "<group>"; };
 		485CB53A27B614CE006CCEC7 /* AuthHostApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AuthHostApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		485CB53D27B614CE006CCEC7 /* AuthHostAppApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthHostAppApp.swift; sourceTree = "<group>"; };
 		485CB53F27B614CE006CCEC7 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -89,7 +227,15 @@
 		485CB5BC27B61F1D006CCEC7 /* SignedOutAuthSessionTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SignedOutAuthSessionTests.swift; sourceTree = "<group>"; };
 		485CB5BD27B61F1D006CCEC7 /* AuthSignOutTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AuthSignOutTests.swift; sourceTree = "<group>"; };
 		485CB5BE27B61F1D006CCEC7 /* AuthSRPSignInTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AuthSRPSignInTests.swift; sourceTree = "<group>"; };
+		487C40222CACF2FD009CF221 /* EmailMFAWithAllMFATypesRequiredTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailMFAWithAllMFATypesRequiredTests.swift; sourceTree = "<group>"; };
+		487C403E2CADE88F009CF221 /* EmailMFAOnlyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailMFAOnlyTests.swift; sourceTree = "<group>"; };
+		48916F372A412B2800E3E1B1 /* TOTPSetupWhenAuthenticatedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TOTPSetupWhenAuthenticatedTests.swift; sourceTree = "<group>"; };
+		48916F392A412CEE00E3E1B1 /* TOTPHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TOTPHelper.swift; sourceTree = "<group>"; };
+		48916F3B2A42333E00E3E1B1 /* MFAPreferenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAPreferenceTests.swift; sourceTree = "<group>"; };
+		48DEF5992CDB1FF500BDB995 /* PasswordlessSignInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordlessSignInTests.swift; sourceTree = "<group>"; };
 		48E3AB3028E52590004EE395 /* GetCurrentUserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GetCurrentUserTests.swift; sourceTree = "<group>"; };
+		681B76802A3CB86B004B59D9 /* AuthWatchApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AuthWatchApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		681B76C42A3CBBAE004B59D9 /* AuthIntegrationTestsWatch.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AuthIntegrationTestsWatch.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		681DFEA828E747B80000C36A /* AsyncTesting.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AsyncTesting.swift; sourceTree = "<group>"; };
 		681DFEA928E747B80000C36A /* AsyncExpectation.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AsyncExpectation.swift; sourceTree = "<group>"; };
 		681DFEAA28E747B80000C36A /* XCTestCase+AsyncTesting.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "XCTestCase+AsyncTesting.swift"; sourceTree = "<group>"; };
@@ -101,24 +247,55 @@
 		97914AD72954FE0A002000EA /* AuthStressTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthStressTests.swift; sourceTree = "<group>"; };
 		97914AF6295503D4002000EA /* README.md */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		97914B4B29550988002000EA /* AuthStressTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AuthStressTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		979D8A572CE283CA00E9B28F /* PasswordlessSignUpTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordlessSignUpTests.swift; sourceTree = "<group>"; };
+		979D8A592CE283DD00E9B28F /* PasswordlessConfirmSignUpTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordlessConfirmSignUpTests.swift; sourceTree = "<group>"; };
+		979D8A5B2CE283E900E9B28F /* PasswordlessAutoSignInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordlessAutoSignInTests.swift; sourceTree = "<group>"; };
 		97B370C42878DA5A00F1C088 /* AuthFetchDeviceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthFetchDeviceTests.swift; sourceTree = "<group>"; };
 		B43C26C727BC9D54003F3BF7 /* AuthSignUpTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AuthSignUpTests.swift; sourceTree = "<group>"; };
 		B43C26C827BC9D54003F3BF7 /* AuthConfirmSignUpTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AuthConfirmSignUpTests.swift; sourceTree = "<group>"; };
 		B43C26C927BC9D54003F3BF7 /* AuthResendSignUpCodeTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AuthResendSignUpCodeTests.swift; sourceTree = "<group>"; };
 		B4B9F45628F47B7B004F346F /* amplify-ios */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "amplify-ios"; path = ../../../..; sourceTree = "<group>"; };
+		E2A7D1732C5D76CB00B06999 /* AuthHostApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AuthHostApp.entitlements; sourceTree = "<group>"; };
+		E2A7D1742C5D774200B06999 /* AuthWatchApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AuthWatchApp.entitlements; sourceTree = "<group>"; };
+		EA3EEAF02FAA492B0011EF4D /* DeviceAliasTokenRefreshIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceAliasTokenRefreshIntegrationTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		21F762C42BD6B1AA0048845A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		485CB53727B614CE006CCEC7 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				487C40382CACFD50009CF221 /* AWSAPIPlugin in Frameworks */,
 				B4B9F45828F47C0A004F346F /* Amplify in Frameworks */,
 				B4B9F45A28F47C0A004F346F /* AWSCognitoAuthPlugin in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		485CB59C27B61E04006CCEC7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B767D2A3CB86B004B59D9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				487C40432CAE2905009CF221 /* AWSAPIPlugin in Frameworks */,
+				681B769A2A3CBA97004B59D9 /* Amplify in Frameworks */,
+				681B769C2A3CBA97004B59D9 /* AWSCognitoAuthPlugin in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B76BD2A3CBBAE004B59D9 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -135,6 +312,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		21CFD7C42C75243B0071C70F /* AppSyncSignerTests */ = {
+			isa = PBXGroup;
+			children = (
+				21CFD7C52C7524570071C70F /* AppSyncSignerTests.swift */,
+			);
+			path = AppSyncSignerTests;
+			sourceTree = "<group>";
+		};
 		4821B2F0286B5F74000EC1D7 /* AuthDeleteUserTests */ = {
 			isa = PBXGroup;
 			children = (
@@ -147,6 +332,9 @@
 			isa = PBXGroup;
 			children = (
 				484834BB27B6ED8700649D11 /* CredentialStoreConfigurationTests.swift */,
+				5AFE00000000000000000001 /* RealKeychain.swift */,
+				5AFE00000000000000000002 /* ScopedWipeRealKeychainTests.swift */,
+				5AFE00000000000000000003 /* CredentialStoreTransitionRealKeychainTests.swift */,
 			);
 			path = CredentialStore;
 			sourceTree = "<group>";
@@ -170,6 +358,7 @@
 		485CB53127B614CE006CCEC7 = {
 			isa = PBXGroup;
 			children = (
+				E2A7D1742C5D774200B06999 /* AuthWatchApp.entitlements */,
 				485CB5C627B62C5C006CCEC7 /* Packages */,
 				485CB53C27B614CE006CCEC7 /* AuthHostApp */,
 				485CB5A027B61E04006CCEC7 /* AuthIntegrationTests */,
@@ -185,6 +374,9 @@
 				485CB53A27B614CE006CCEC7 /* AuthHostApp.app */,
 				485CB59F27B61E04006CCEC7 /* AuthIntegrationTests.xctest */,
 				97914B4B29550988002000EA /* AuthStressTests.xctest */,
+				681B76802A3CB86B004B59D9 /* AuthWatchApp.app */,
+				681B76C42A3CBBAE004B59D9 /* AuthIntegrationTestsWatch.xctest */,
+				21F762CB2BD6B1AA0048845A /* AuthGen2IntegrationTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -192,6 +384,7 @@
 		485CB53C27B614CE006CCEC7 /* AuthHostApp */ = {
 			isa = PBXGroup;
 			children = (
+				E2A7D1732C5D76CB00B06999 /* AuthHostApp.entitlements */,
 				681DFEA728E747B80000C36A /* AsyncTesting */,
 				485CB53D27B614CE006CCEC7 /* AuthHostAppApp.swift */,
 				485CB53F27B614CE006CCEC7 /* ContentView.swift */,
@@ -219,6 +412,10 @@
 		485CB5A027B61E04006CCEC7 /* AuthIntegrationTests */ = {
 			isa = PBXGroup;
 			children = (
+				979D8A552CE2838600E9B28F /* PasswordlessTests */,
+				21CFD7C42C75243B0071C70F /* AppSyncSignerTests */,
+				21F762CC2BD6B1CD0048845A /* AuthGen2IntegrationTests.xctestplan */,
+				48916F362A412AF800E3E1B1 /* MFATests */,
 				97B370C32878DA3500F1C088 /* DeviceTests */,
 				4821B2F0286B5F74000EC1D7 /* AuthDeleteUserTests */,
 				485105A82840510B002D6FC8 /* AuthUserAttributesTests */,
@@ -242,6 +439,7 @@
 				485CB5B727B61F0F006CCEC7 /* AuthSessionHelper.swift */,
 				485CB5B827B61F0F006CCEC7 /* AuthSignInHelper.swift */,
 				484834BD27B6FD9B00649D11 /* AuthEnvironmentHelper.swift */,
+				48916F392A412CEE00E3E1B1 /* TOTPHelper.swift */,
 			);
 			path = Helpers;
 			sourceTree = "<group>";
@@ -282,6 +480,27 @@
 			name = Packages;
 			sourceTree = "<group>";
 		};
+		487C403D2CADBC37009CF221 /* EmailMFATests */ = {
+			isa = PBXGroup;
+			children = (
+				487C403E2CADE88F009CF221 /* EmailMFAOnlyTests.swift */,
+				487C40222CACF2FD009CF221 /* EmailMFAWithAllMFATypesRequiredTests.swift */,
+			);
+			path = EmailMFATests;
+			sourceTree = "<group>";
+		};
+		48916F362A412AF800E3E1B1 /* MFATests */ = {
+			isa = PBXGroup;
+			children = (
+				487C403D2CADBC37009CF221 /* EmailMFATests */,
+				48916F372A412B2800E3E1B1 /* TOTPSetupWhenAuthenticatedTests.swift */,
+				48916F3B2A42333E00E3E1B1 /* MFAPreferenceTests.swift */,
+				48599D492A429893009DE21C /* MFASignInTests.swift */,
+				483B0D332A42BB1400A1196B /* TOTPSetupWhenUnauthenticatedTests.swift */,
+			);
+			path = MFATests;
+			sourceTree = "<group>";
+		};
 		681DFEA728E747B80000C36A /* AsyncTesting */ = {
 			isa = PBXGroup;
 			children = (
@@ -312,12 +531,25 @@
 			path = AuthStressTests;
 			sourceTree = "<group>";
 		};
+		979D8A552CE2838600E9B28F /* PasswordlessTests */ = {
+			isa = PBXGroup;
+			children = (
+				979D8A572CE283CA00E9B28F /* PasswordlessSignUpTests.swift */,
+				979D8A592CE283DD00E9B28F /* PasswordlessConfirmSignUpTests.swift */,
+				979D8A5B2CE283E900E9B28F /* PasswordlessAutoSignInTests.swift */,
+				48DEF5992CDB1FF500BDB995 /* PasswordlessSignInTests.swift */,
+			);
+			path = PasswordlessTests;
+			sourceTree = "<group>";
+		};
 		97B370C32878DA3500F1C088 /* DeviceTests */ = {
 			isa = PBXGroup;
 			children = (
+				EA3EEAF02FAA492B0011EF4D /* DeviceAliasTokenRefreshIntegrationTests.swift */,
 				97B370C42878DA5A00F1C088 /* AuthFetchDeviceTests.swift */,
 				9737C74D287E208400DA0D2B /* AuthRememberDeviceTests.swift */,
 				9737C74F2880BFD600DA0D2B /* AuthForgetDeviceTests.swift */,
+				0DF106AB62BCE2F9D62D3CB0 /* DeviceKeyPersistenceIntegrationTests.swift */,
 			);
 			path = DeviceTests;
 			sourceTree = "<group>";
@@ -335,6 +567,27 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		21F7629F2BD6B1AA0048845A /* AuthGen2IntegrationTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 21F762C82BD6B1AA0048845A /* Build configuration list for PBXNativeTarget "AuthGen2IntegrationTests" */;
+			buildPhases = (
+				21F762A42BD6B1AA0048845A /* Sources */,
+				21F762C42BD6B1AA0048845A /* Frameworks */,
+				21F762C52BD6B1AA0048845A /* Resources */,
+				21F762C72BD6B1AA0048845A /* Copy Configuration folder */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				21F762A22BD6B1AA0048845A /* PBXTargetDependency */,
+			);
+			name = AuthGen2IntegrationTests;
+			packageProductDependencies = (
+			);
+			productName = AuthIntegrationTests;
+			productReference = 21F762CB2BD6B1AA0048845A /* AuthGen2IntegrationTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		485CB53927B614CE006CCEC7 /* AuthHostApp */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 485CB55E27B614CF006CCEC7 /* Build configuration list for PBXNativeTarget "AuthHostApp" */;
@@ -351,6 +604,7 @@
 			packageProductDependencies = (
 				B4B9F45728F47C0A004F346F /* Amplify */,
 				B4B9F45928F47C0A004F346F /* AWSCognitoAuthPlugin */,
+				487C40372CACFD50009CF221 /* AWSAPIPlugin */,
 			);
 			productName = AuthHostApp;
 			productReference = 485CB53A27B614CE006CCEC7 /* AuthHostApp.app */;
@@ -375,6 +629,49 @@
 			);
 			productName = AuthIntegrationTests;
 			productReference = 485CB59F27B61E04006CCEC7 /* AuthIntegrationTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		681B767F2A3CB86B004B59D9 /* AuthWatchApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 681B76932A3CB86C004B59D9 /* Build configuration list for PBXNativeTarget "AuthWatchApp" */;
+			buildPhases = (
+				681B767C2A3CB86B004B59D9 /* Sources */,
+				681B767D2A3CB86B004B59D9 /* Frameworks */,
+				681B767E2A3CB86B004B59D9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AuthWatchApp;
+			packageProductDependencies = (
+				681B76992A3CBA97004B59D9 /* Amplify */,
+				681B769B2A3CBA97004B59D9 /* AWSCognitoAuthPlugin */,
+				487C40422CAE2905009CF221 /* AWSAPIPlugin */,
+			);
+			productName = "AuthWatchApp Watch App";
+			productReference = 681B76802A3CB86B004B59D9 /* AuthWatchApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		681B769D2A3CBBAE004B59D9 /* AuthIntegrationTestsWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 681B76C12A3CBBAE004B59D9 /* Build configuration list for PBXNativeTarget "AuthIntegrationTestsWatch" */;
+			buildPhases = (
+				681B76A22A3CBBAE004B59D9 /* Sources */,
+				681B76BD2A3CBBAE004B59D9 /* Frameworks */,
+				681B76BE2A3CBBAE004B59D9 /* Resources */,
+				681B76C02A3CBBAE004B59D9 /* Copy Configuration folder */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				681B769E2A3CBBAE004B59D9 /* PBXTargetDependency */,
+			);
+			name = AuthIntegrationTestsWatch;
+			packageProductDependencies = (
+			);
+			productName = AuthIntegrationTests;
+			productReference = 681B76C42A3CBBAE004B59D9 /* AuthIntegrationTestsWatch.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
 		97914B2629550988002000EA /* AuthStressTests */ = {
@@ -405,7 +702,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 1400;
+				LastSwiftUpdateCheck = 1430;
 				LastUpgradeCheck = 1320;
 				TargetAttributes = {
 					485CB53927B614CE006CCEC7 = {
@@ -414,6 +711,12 @@
 					485CB59E27B61E04006CCEC7 = {
 						CreatedOnToolsVersion = 13.2.1;
 						TestTargetID = 485CB53927B614CE006CCEC7;
+					};
+					681B767F2A3CB86B004B59D9 = {
+						CreatedOnToolsVersion = 14.3;
+					};
+					681B769D2A3CBBAE004B59D9 = {
+						TestTargetID = 681B767F2A3CB86B004B59D9;
 					};
 				};
 			};
@@ -433,11 +736,22 @@
 				485CB53927B614CE006CCEC7 /* AuthHostApp */,
 				485CB59E27B61E04006CCEC7 /* AuthIntegrationTests */,
 				97914B2629550988002000EA /* AuthStressTests */,
+				681B767F2A3CB86B004B59D9 /* AuthWatchApp */,
+				681B769D2A3CBBAE004B59D9 /* AuthIntegrationTestsWatch */,
+				21F7629F2BD6B1AA0048845A /* AuthGen2IntegrationTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		21F762C52BD6B1AA0048845A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				21F762C62BD6B1AA0048845A /* README.md in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		485CB53827B614CE006CCEC7 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -455,6 +769,21 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		681B767E2A3CB86B004B59D9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B76BE2A3CBBAE004B59D9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				681B76BF2A3CBBAE004B59D9 /* README.md in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		97914B4529550988002000EA /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -466,8 +795,9 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		97914B4729550988002000EA /* Copy Configuration folder */ = {
+		21F762C72BD6B1AA0048845A /* Copy Configuration folder */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -482,10 +812,49 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "TEMP_FILE=$HOME/.aws-amplify/amplify-ios/testconfiguration/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n      \nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n      \ncp -r $TEMP_FILE $DEST_PATH\n";
+			shellScript = "# COGNITO_CLIENT_INTEG_DIR, when set, names the directory to copy instead of ~/.aws-amplify/amplify-ios/testconfiguration\n# (AmplifyClients/AmplifyCognitoClient/Tests/IntegrationTests/README.md). Unset, as on CI, nothing changes.\nTEMP_FILE=${COGNITO_CLIENT_INTEG_DIR:-$HOME/.aws-amplify/amplify-ios/testconfiguration}/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n      \nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n      \ncp -r $TEMP_FILE $DEST_PATH\n";
+		};
+		681B76C02A3CBBAE004B59D9 /* Copy Configuration folder */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Configuration folder";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# COGNITO_CLIENT_INTEG_DIR, when set, names the directory to copy instead of ~/.aws-amplify/amplify-ios/testconfiguration\n# (AmplifyClients/AmplifyCognitoClient/Tests/IntegrationTests/README.md). Unset, as on CI, nothing changes.\nTEMP_FILE=${COGNITO_CLIENT_INTEG_DIR:-$HOME/.aws-amplify/amplify-ios/testconfiguration}/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n      \nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n      \ncp -r $TEMP_FILE $DEST_PATH\n";
+		};
+		97914B4729550988002000EA /* Copy Configuration folder */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Configuration folder";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# COGNITO_CLIENT_INTEG_DIR, when set, names the directory to copy instead of ~/.aws-amplify/amplify-ios/testconfiguration\n# (AmplifyClients/AmplifyCognitoClient/Tests/IntegrationTests/README.md). Unset, as on CI, nothing changes.\nTEMP_FILE=${COGNITO_CLIENT_INTEG_DIR:-$HOME/.aws-amplify/amplify-ios/testconfiguration}/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n      \nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n      \ncp -r $TEMP_FILE $DEST_PATH\n";
 		};
 		B4EBE94027BD417F0005AE5C /* Copy Configuration folder */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -500,11 +869,57 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "TEMP_FILE=$HOME/.aws-amplify/amplify-ios/testconfiguration/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n      \nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n      \ncp -r $TEMP_FILE $DEST_PATH\n";
+			shellScript = "# COGNITO_CLIENT_INTEG_DIR, when set, names the directory to copy instead of ~/.aws-amplify/amplify-ios/testconfiguration\n# (AmplifyClients/AmplifyCognitoClient/Tests/IntegrationTests/README.md). Unset, as on CI, nothing changes.\nTEMP_FILE=${COGNITO_CLIENT_INTEG_DIR:-$HOME/.aws-amplify/amplify-ios/testconfiguration}/.\nDEST_PATH=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/testconfiguration/\"\n\nif [[ ! -d $TEMP_FILE ]] ; then\n    echo \"${TEMP_FILE} does not exist. Using empty configuration.\"\n    exit 0\nfi\n      \nif [[ -f $DEST_PATH ]] ; then\n    rm $DEST_PATH\nfi\n      \ncp -r $TEMP_FILE $DEST_PATH\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		21F762A42BD6B1AA0048845A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				21F762A52BD6B1AA0048845A /* AuthSessionHelper.swift in Sources */,
+				486D62322CF23FA6001FD075 /* PasswordlessAutoSignInTests.swift in Sources */,
+				486D62332CF23FA6001FD075 /* PasswordlessConfirmSignUpTests.swift in Sources */,
+				486D62342CF23FA6001FD075 /* PasswordlessSignUpTests.swift in Sources */,
+				21F762A62BD6B1AA0048845A /* AsyncTesting.swift in Sources */,
+				21F762A72BD6B1AA0048845A /* AuthSRPSignInTests.swift in Sources */,
+				21F762A82BD6B1AA0048845A /* AuthForgetDeviceTests.swift in Sources */,
+				21F762A92BD6B1AA0048845A /* AuthConfirmSignUpTests.swift in Sources */,
+				21F762AA2BD6B1AA0048845A /* MFAPreferenceTests.swift in Sources */,
+				21F762AB2BD6B1AA0048845A /* AuthSignOutTests.swift in Sources */,
+				21F762AC2BD6B1AA0048845A /* AuthFetchDeviceTests.swift in Sources */,
+				21F762AD2BD6B1AA0048845A /* TOTPSetupWhenUnauthenticatedTests.swift in Sources */,
+				21F762AE2BD6B1AA0048845A /* AsyncExpectation.swift in Sources */,
+				EA3EEAF12FAA492B0011EF4D /* DeviceAliasTokenRefreshIntegrationTests.swift in Sources */,
+				21F762AF2BD6B1AA0048845A /* GetCurrentUserTests.swift in Sources */,
+				21F762B02BD6B1AA0048845A /* TOTPHelper.swift in Sources */,
+				21F762B12BD6B1AA0048845A /* AWSAuthBaseTest.swift in Sources */,
+				21F762B22BD6B1AA0048845A /* SignedOutAuthSessionTests.swift in Sources */,
+				21F762B32BD6B1AA0048845A /* AuthSignInHelper.swift in Sources */,
+				21F762B42BD6B1AA0048845A /* FederatedSessionTests.swift in Sources */,
+				487C40402CADE8DA009CF221 /* EmailMFAOnlyTests.swift in Sources */,
+				21F762B52BD6B1AA0048845A /* AuthCustomSignInTests.swift in Sources */,
+				21F762B62BD6B1AA0048845A /* AuthEventIntegrationTests.swift in Sources */,
+				21F762B72BD6B1AA0048845A /* AuthEnvironmentHelper.swift in Sources */,
+				21F762B82BD6B1AA0048845A /* TOTPSetupWhenAuthenticatedTests.swift in Sources */,
+				21F762B92BD6B1AA0048845A /* CredentialStoreConfigurationTests.swift in Sources */,
+				21F762BA2BD6B1AA0048845A /* AuthRememberDeviceTests.swift in Sources */,
+				E9B56799769C60EAA3B3F1B7 /* DeviceKeyPersistenceIntegrationTests.swift in Sources */,
+				21F762BB2BD6B1AA0048845A /* XCTestCase+AsyncTesting.swift in Sources */,
+				21F762BC2BD6B1AA0048845A /* AuthResendSignUpCodeTests.swift in Sources */,
+				21F762BD2BD6B1AA0048845A /* AuthResetPasswordTests.swift in Sources */,
+				21F762BE2BD6B1AA0048845A /* AuthUserAttributesTests.swift in Sources */,
+				21F762BF2BD6B1AA0048845A /* MFASignInTests.swift in Sources */,
+				48DEF59B2CDB1FF500BDB995 /* PasswordlessSignInTests.swift in Sources */,
+				21F762C02BD6B1AA0048845A /* SignedInAuthSessionTests.swift in Sources */,
+				21F762C12BD6B1AA0048845A /* AuthSignUpTests.swift in Sources */,
+				487C40252CACF303009CF221 /* EmailMFAWithAllMFATypesRequiredTests.swift in Sources */,
+				21F762C22BD6B1AA0048845A /* AuthConfirmResetPasswordTests.swift in Sources */,
+				21F762C32BD6B1AA0048845A /* AuthDeleteUserTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		485CB53627B614CE006CCEC7 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -518,32 +933,102 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				979D8A5C2CE283E900E9B28F /* PasswordlessAutoSignInTests.swift in Sources */,
 				485CB5B927B61F10006CCEC7 /* AuthSessionHelper.swift in Sources */,
+				487C403F2CADE8DA009CF221 /* EmailMFAOnlyTests.swift in Sources */,
 				681DFEAB28E747B80000C36A /* AsyncTesting.swift in Sources */,
 				485CB5C227B61F1E006CCEC7 /* AuthSRPSignInTests.swift in Sources */,
+				48DEF59A2CDB1FF500BDB995 /* PasswordlessSignInTests.swift in Sources */,
 				9737C7502880BFD600DA0D2B /* AuthForgetDeviceTests.swift in Sources */,
 				B43C26CB27BC9D54003F3BF7 /* AuthConfirmSignUpTests.swift in Sources */,
+				48916F3C2A42333E00E3E1B1 /* MFAPreferenceTests.swift in Sources */,
 				485CB5C127B61F1E006CCEC7 /* AuthSignOutTests.swift in Sources */,
 				97B370C52878DA5A00F1C088 /* AuthFetchDeviceTests.swift in Sources */,
+				483B0D342A42BB1400A1196B /* TOTPSetupWhenUnauthenticatedTests.swift in Sources */,
 				681DFEAC28E747B80000C36A /* AsyncExpectation.swift in Sources */,
 				48E3AB3128E52590004EE395 /* GetCurrentUserTests.swift in Sources */,
+				48916F3A2A412CEE00E3E1B1 /* TOTPHelper.swift in Sources */,
+				21CFD7C62C7524570071C70F /* AppSyncSignerTests.swift in Sources */,
+				487C40232CACF303009CF221 /* EmailMFAWithAllMFATypesRequiredTests.swift in Sources */,
 				485CB5B127B61EAC006CCEC7 /* AWSAuthBaseTest.swift in Sources */,
 				485CB5C027B61F1E006CCEC7 /* SignedOutAuthSessionTests.swift in Sources */,
 				485CB5BA27B61F10006CCEC7 /* AuthSignInHelper.swift in Sources */,
 				4834D7C128B0770800DD564B /* FederatedSessionTests.swift in Sources */,
+				979D8A5A2CE283DD00E9B28F /* PasswordlessConfirmSignUpTests.swift in Sources */,
 				4821B2F428737130000EC1D7 /* AuthCustomSignInTests.swift in Sources */,
 				484EDEB227F4FFBE000284B4 /* AuthEventIntegrationTests.swift in Sources */,
 				484834BE27B6FD9B00649D11 /* AuthEnvironmentHelper.swift in Sources */,
+				979D8A582CE283CA00E9B28F /* PasswordlessSignUpTests.swift in Sources */,
+				48916F382A412B2800E3E1B1 /* TOTPSetupWhenAuthenticatedTests.swift in Sources */,
 				484834BC27B6ED8800649D11 /* CredentialStoreConfigurationTests.swift in Sources */,
+				5AFE00000000000000000011 /* RealKeychain.swift in Sources */,
+				5AFE00000000000000000012 /* ScopedWipeRealKeychainTests.swift in Sources */,
+				5AFE00000000000000000013 /* CredentialStoreTransitionRealKeychainTests.swift in Sources */,
 				9737C74E287E208400DA0D2B /* AuthRememberDeviceTests.swift in Sources */,
+				3ECC1FC593B6E582A1A88856 /* DeviceKeyPersistenceIntegrationTests.swift in Sources */,
 				681DFEAD28E747B80000C36A /* XCTestCase+AsyncTesting.swift in Sources */,
 				B43C26CC27BC9D54003F3BF7 /* AuthResendSignUpCodeTests.swift in Sources */,
 				97829201286B802E000DE190 /* AuthResetPasswordTests.swift in Sources */,
 				485105AA2840513C002D6FC8 /* AuthUserAttributesTests.swift in Sources */,
+				48599D4A2A429893009DE21C /* MFASignInTests.swift in Sources */,
 				485CB5BF27B61F1E006CCEC7 /* SignedInAuthSessionTests.swift in Sources */,
 				B43C26CA27BC9D54003F3BF7 /* AuthSignUpTests.swift in Sources */,
 				97829203286E41FA000DE190 /* AuthConfirmResetPasswordTests.swift in Sources */,
 				4821B2F2286B5F74000EC1D7 /* AuthDeleteUserTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B767C2A3CB86B004B59D9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				681B76962A3CB8DD004B59D9 /* ContentView.swift in Sources */,
+				681B76952A3CB8DA004B59D9 /* AuthHostAppApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		681B76A22A3CBBAE004B59D9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				681B76A32A3CBBAE004B59D9 /* AuthSessionHelper.swift in Sources */,
+				681B76A42A3CBBAE004B59D9 /* AsyncTesting.swift in Sources */,
+				681B76A52A3CBBAE004B59D9 /* AuthSRPSignInTests.swift in Sources */,
+				681B76A62A3CBBAE004B59D9 /* AuthForgetDeviceTests.swift in Sources */,
+				681B76A72A3CBBAE004B59D9 /* AuthConfirmSignUpTests.swift in Sources */,
+				681B76A82A3CBBAE004B59D9 /* AuthSignOutTests.swift in Sources */,
+				681B76A92A3CBBAE004B59D9 /* AuthFetchDeviceTests.swift in Sources */,
+				48BCE8922A5456460012C3CD /* TOTPSetupWhenAuthenticatedTests.swift in Sources */,
+				48BCE8962A5456600012C3CD /* TOTPHelper.swift in Sources */,
+				486D622F2CF23FA6001FD075 /* PasswordlessSignUpTests.swift in Sources */,
+				486D62302CF23FA6001FD075 /* PasswordlessConfirmSignUpTests.swift in Sources */,
+				486D62312CF23FA6001FD075 /* PasswordlessAutoSignInTests.swift in Sources */,
+				681B76AA2A3CBBAE004B59D9 /* AsyncExpectation.swift in Sources */,
+				48BCE8932A54564C0012C3CD /* TOTPSetupWhenUnauthenticatedTests.swift in Sources */,
+				681B76AB2A3CBBAE004B59D9 /* GetCurrentUserTests.swift in Sources */,
+				48BCE8952A54564C0012C3CD /* MFAPreferenceTests.swift in Sources */,
+				681B76AC2A3CBBAE004B59D9 /* AWSAuthBaseTest.swift in Sources */,
+				681B76AD2A3CBBAE004B59D9 /* SignedOutAuthSessionTests.swift in Sources */,
+				681B76AE2A3CBBAE004B59D9 /* AuthSignInHelper.swift in Sources */,
+				487C40412CADE8DA009CF221 /* EmailMFAOnlyTests.swift in Sources */,
+				681B76AF2A3CBBAE004B59D9 /* FederatedSessionTests.swift in Sources */,
+				681B76B02A3CBBAE004B59D9 /* AuthCustomSignInTests.swift in Sources */,
+				681B76B12A3CBBAE004B59D9 /* AuthEventIntegrationTests.swift in Sources */,
+				681B76B22A3CBBAE004B59D9 /* AuthEnvironmentHelper.swift in Sources */,
+				681B76B32A3CBBAE004B59D9 /* CredentialStoreConfigurationTests.swift in Sources */,
+				681B76B42A3CBBAE004B59D9 /* AuthRememberDeviceTests.swift in Sources */,
+				4BF81384CA84205BCBC3A1DE /* DeviceKeyPersistenceIntegrationTests.swift in Sources */,
+				681B76B52A3CBBAE004B59D9 /* XCTestCase+AsyncTesting.swift in Sources */,
+				681B76B62A3CBBAE004B59D9 /* AuthResendSignUpCodeTests.swift in Sources */,
+				681B76B72A3CBBAE004B59D9 /* AuthResetPasswordTests.swift in Sources */,
+				681B76B82A3CBBAE004B59D9 /* AuthUserAttributesTests.swift in Sources */,
+				681B76B92A3CBBAE004B59D9 /* SignedInAuthSessionTests.swift in Sources */,
+				48DEF59C2CDB1FF500BDB995 /* PasswordlessSignInTests.swift in Sources */,
+				681B76BA2A3CBBAE004B59D9 /* AuthSignUpTests.swift in Sources */,
+				681B76BB2A3CBBAE004B59D9 /* AuthConfirmResetPasswordTests.swift in Sources */,
+				487C40242CACF303009CF221 /* EmailMFAWithAllMFATypesRequiredTests.swift in Sources */,
+				48BCE8942A54564C0012C3CD /* MFASignInTests.swift in Sources */,
+				681B76BC2A3CBBAE004B59D9 /* AuthDeleteUserTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -564,10 +1049,30 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		21F762A02BD6B1AA0048845A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 681B767F2A3CB86B004B59D9 /* AuthWatchApp */;
+			targetProxy = 21F762A12BD6B1AA0048845A /* PBXContainerItemProxy */;
+		};
+		21F762A22BD6B1AA0048845A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 485CB53927B614CE006CCEC7 /* AuthHostApp */;
+			targetProxy = 21F762A32BD6B1AA0048845A /* PBXContainerItemProxy */;
+		};
 		485CB5A427B61E04006CCEC7 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 485CB53927B614CE006CCEC7 /* AuthHostApp */;
 			targetProxy = 485CB5A327B61E04006CCEC7 /* PBXContainerItemProxy */;
+		};
+		681B76982A3CBA8C004B59D9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 681B767F2A3CB86B004B59D9 /* AuthWatchApp */;
+			targetProxy = 681B76972A3CBA8C004B59D9 /* PBXContainerItemProxy */;
+		};
+		681B769E2A3CBBAE004B59D9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 681B767F2A3CB86B004B59D9 /* AuthWatchApp */;
+			targetProxy = 681B769F2A3CBBAE004B59D9 /* PBXContainerItemProxy */;
 		};
 		97914B2729550988002000EA /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -577,6 +1082,50 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		21F762C92BD6B1AA0048845A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 94KV3E626L;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.auth.AuthIntegrationTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator watchos watchsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2,3,4";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuthHostApp.app/AuthHostApp";
+				"TEST_HOST[sdk=watchsimulator*]" = "$(BUILT_PRODUCTS_DIR)/AuthWatchApp.app/AuthWatchApp";
+			};
+			name = Debug;
+		};
+		21F762CA2BD6B1AA0048845A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 94KV3E626L;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.auth.AuthIntegrationTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator watchos watchsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2,3,4";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuthHostApp.app/AuthHostApp";
+				"TEST_HOST[sdk=watchsimulator*]" = "$(BUILT_PRODUCTS_DIR)/AuthWatchApp.app/AuthWatchApp";
+			};
+			name = Release;
+		};
 		485CB55C27B614CF006CCEC7 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -698,6 +1247,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = AuthHostApp/AuthHostApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "\"AuthHostApp/Preview Content\"";
@@ -717,9 +1267,13 @@
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.auth.AuthHostApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 			};
 			name = Debug;
 		};
@@ -728,6 +1282,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = AuthHostApp/AuthHostApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "\"AuthHostApp/Preview Content\"";
@@ -747,9 +1302,13 @@
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.auth.AuthHostApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 			};
 			name = Release;
 		};
@@ -764,10 +1323,15 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.auth.AuthIntegrationTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator watchos watchsimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,4,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuthHostApp.app/AuthHostApp";
+				"TEST_HOST[sdk=watchsimulator*]" = "$(BUILT_PRODUCTS_DIR)/AuthWatchApp.app/AuthWatchApp";
 			};
 			name = Debug;
 		};
@@ -782,10 +1346,133 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.auth.AuthIntegrationTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator watchos watchsimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,4,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuthHostApp.app/AuthHostApp";
+				"TEST_HOST[sdk=watchsimulator*]" = "$(BUILT_PRODUCTS_DIR)/AuthWatchApp.app/AuthWatchApp";
+			};
+			name = Release;
+		};
+		681B76912A3CB86C004B59D9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_ENTITLEMENTS = AuthWatchApp.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_ASSET_PATHS = "";
+				DEVELOPMENT_TEAM = W3DRXD72QU;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = AuthWatchApp;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKWatchOnly = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.amazon.aws.amplify.swift.AuthWatchApp.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 9.4;
+			};
+			name = Debug;
+		};
+		681B76922A3CB86C004B59D9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_ENTITLEMENTS = AuthWatchApp.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_ASSET_PATHS = "";
+				DEVELOPMENT_TEAM = W3DRXD72QU;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = AuthWatchApp;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKWatchOnly = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.amazon.aws.amplify.swift.AuthWatchApp.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 9.4;
+			};
+			name = Release;
+		};
+		681B76C22A3CBBAE004B59D9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = IntegTests;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@loader_path/Frameworks",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.auth.AuthIntegrationTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuthWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AuthWatchApp";
+			};
+			name = Debug;
+		};
+		681B76C32A3CBBAE004B59D9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = IntegTests;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@loader_path/Frameworks",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.auth.AuthIntegrationTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuthWatchApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AuthWatchApp";
 			};
 			name = Release;
 		};
@@ -800,9 +1487,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.auth.AuthIntegrationTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuthHostApp.app/AuthHostApp";
 			};
 			name = Debug;
@@ -818,9 +1509,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aws.amplify.auth.AuthIntegrationTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1,2,3,7";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuthHostApp.app/AuthHostApp";
 			};
 			name = Release;
@@ -828,6 +1523,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		21F762C82BD6B1AA0048845A /* Build configuration list for PBXNativeTarget "AuthGen2IntegrationTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				21F762C92BD6B1AA0048845A /* Debug */,
+				21F762CA2BD6B1AA0048845A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		485CB53527B614CE006CCEC7 /* Build configuration list for PBXProject "AuthHostApp" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -855,6 +1559,24 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		681B76932A3CB86C004B59D9 /* Build configuration list for PBXNativeTarget "AuthWatchApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				681B76912A3CB86C004B59D9 /* Debug */,
+				681B76922A3CB86C004B59D9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		681B76C12A3CBBAE004B59D9 /* Build configuration list for PBXNativeTarget "AuthIntegrationTestsWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				681B76C22A3CBBAE004B59D9 /* Debug */,
+				681B76C32A3CBBAE004B59D9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		97914B4829550988002000EA /* Build configuration list for PBXNativeTarget "AuthStressTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -867,6 +1589,22 @@
 /* End XCConfigurationList section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		487C40372CACFD50009CF221 /* AWSAPIPlugin */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AWSAPIPlugin;
+		};
+		487C40422CAE2905009CF221 /* AWSAPIPlugin */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AWSAPIPlugin;
+		};
+		681B76992A3CBA97004B59D9 /* Amplify */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Amplify;
+		};
+		681B769B2A3CBA97004B59D9 /* AWSCognitoAuthPlugin */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AWSCognitoAuthPlugin;
+		};
 		B4B9F45728F47C0A004F346F /* Amplify */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Amplify;

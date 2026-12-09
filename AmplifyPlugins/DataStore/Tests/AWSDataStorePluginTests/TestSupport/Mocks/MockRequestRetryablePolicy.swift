@@ -9,10 +9,14 @@ import Foundation
 
 @testable import Amplify
 @testable import AmplifyTestCommon
-@testable import AWSPluginsCore
 @testable import AWSDataStorePlugin
+@testable import AWSPluginsCore
 
-class MockRequestRetryablePolicy: RequestRetryablePolicy {
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
+
+// by a single test at a time.
+
+class MockRequestRetryablePolicy: RequestRetryablePolicy, @unchecked Sendable {
 
     var responseQueue: [RequestRetryAdvice] = []
     var onRetryRequestAdvice: ((URLError?, HTTPURLResponse?, Int) -> Void)?
@@ -25,11 +29,13 @@ class MockRequestRetryablePolicy: RequestRetryablePolicy {
         self.onRetryRequestAdvice = onRetryRequestAdvice
     }
 
-    override func retryRequestAdvice(urlError: URLError?,
-                                     httpURLResponse: HTTPURLResponse?,
-                                     attemptNumber: Int) -> RequestRetryAdvice {
+    override func retryRequestAdvice(
+        urlError: URLError?,
+        httpURLResponse: HTTPURLResponse?,
+        attemptNumber: Int
+    ) -> RequestRetryAdvice {
         onRetryRequestAdvice?(urlError, httpURLResponse, attemptNumber)
         // If this breaks, you didn't push anything onto the queue
-        return responseQueue.removeFirst()
+        return !responseQueue.isEmpty ? responseQueue.removeFirst() : .init(shouldRetry: false)
     }
 }

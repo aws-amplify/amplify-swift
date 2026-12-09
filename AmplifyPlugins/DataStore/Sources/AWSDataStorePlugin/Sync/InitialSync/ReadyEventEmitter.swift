@@ -28,7 +28,7 @@ final class ReadyEventEmitter {
         let syncEngineStartedPublisher = ReadyEventEmitter.makeRemoteSyncEngineStartedPublisher(
             remoteSyncEnginePublisher: remoteSyncEnginePublisher
         )
-        readySink = Publishers
+        self.readySink = Publishers
             .Merge(queriesReadyPublisher, syncEngineStartedPublisher)
             .sink(receiveCompletion: { completion in
                 switch completion {
@@ -61,4 +61,11 @@ final class ReadyEventEmitter {
     }
 }
 
-extension ReadyEventEmitter: DefaultLogger { }
+extension ReadyEventEmitter: DefaultLogger {
+    static var log: Logger {
+        Amplify.Logging.logger(forCategory: CategoryType.dataStore.displayName, forNamespace: String(describing: self))
+    }
+    var log: Logger {
+        Self.log
+    }
+}

@@ -9,9 +9,9 @@
 import Amplify
 import Foundation
 
-extension Post6V2 {
+public extension Post6V2 {
   // MARK: - CodingKeys
-   public enum CodingKeys: String, ModelKey {
+   enum CodingKeys: String, ModelKey {
     case id
     case title
     case blog
@@ -20,17 +20,18 @@ extension Post6V2 {
     case updatedAt
   }
 
-  public static let keys = CodingKeys.self
+  static let keys = CodingKeys.self
   //  MARK: - ModelSchema
 
-  public static let schema = defineSchema { model in
+  static let schema = defineSchema { model in
     let post6V2 = Post6V2.keys
 
     model.authRules = [
       rule(allow: .public, operations: [.create, .update, .delete, .read])
     ]
 
-    model.pluralName = "Post6V2s"
+    model.listPluralName = "Post6V2s"
+    model.syncPluralName = "Post6V2s"
 
     model.attributes(
       .index(fields: ["blogID"], name: "byBlog")

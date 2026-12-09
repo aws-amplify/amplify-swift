@@ -30,7 +30,9 @@ import XCTest
  See https://docs.amplify.aws/cli/graphql-transformer/connection for more details
  */
 
-class DataStoreConnectionScenario4Tests: SyncEngineIntegrationTestBase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+class DataStoreConnectionScenario4Tests: SyncEngineIntegrationTestBase, @unchecked Sendable {
 
     struct TestModelRegistration: AmplifyModelRegistration {
         func registerModels(registry: ModelRegistry.Type) {
@@ -107,7 +109,7 @@ class DataStoreConnectionScenario4Tests: SyncEngineIntegrationTestBase {
         let queriedComments = try await Amplify.DataStore.query(Comment4.self, where: predicate)
         XCTAssertEqual(queriedComments.count, 1)
     }
-    
+
     func savePost(id: String = UUID().uuidString, title: String) async throws -> Post4 {
         let post = Post4(id: id, title: title)
         return try await Amplify.DataStore.save(post)
@@ -120,8 +122,10 @@ class DataStoreConnectionScenario4Tests: SyncEngineIntegrationTestBase {
 }
 
 extension Post4: Equatable {
-    public static func == (lhs: Post4,
-                           rhs: Post4) -> Bool {
+    public static func == (
+        lhs: Post4,
+        rhs: Post4
+    ) -> Bool {
         return lhs.id == rhs.id
             && lhs.title == rhs.title
     }

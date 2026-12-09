@@ -9,7 +9,7 @@ import ClientRuntime
 import XCTest
 @testable import Amplify
 
-class AuthSignOutTests: AWSAuthBaseTest {
+class AuthSignOutTests: AWSAuthBaseTest, @unchecked Sendable {
     // Enable this to set the aws-sdk-swift log level during debugging.
     // This can only be called once per process.
     private static var setSDKLogLevelDebug = true
@@ -18,7 +18,7 @@ class AuthSignOutTests: AWSAuthBaseTest {
         try await super.setUp()
         AuthSessionHelper.clearSession()
         if Self.setSDKLogLevelDebug {
-            SDKLoggingSystem.initialize(logLevel: .debug)
+            await SDKLoggingSystem().initialize(logLevel: .debug)
             Self.setSDKLogLevelDebug = false
         }
     }
@@ -40,9 +40,11 @@ class AuthSignOutTests: AWSAuthBaseTest {
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
 
-        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(username: username,
-                                    password: password,
-                                    email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
 
         XCTAssertTrue(didSucceed, "Signup operation failed")
 
@@ -61,9 +63,11 @@ class AuthSignOutTests: AWSAuthBaseTest {
     func testNonGlobalSignOut() async throws {
         let username = "integTest\(UUID().uuidString)"
         let password = "P123@\(UUID().uuidString)"
-        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(username: username,
-                                    password: password,
-                                    email: defaultTestEmail)
+        let didSucceed = try await AuthSignInHelper.registerAndSignInUser(
+            username: username,
+            password: password,
+            email: defaultTestEmail
+        )
         XCTAssertTrue(didSucceed, "Signup operation failed")
         print("calling signOut...")
         try await signOut(globalSignOut: false)
@@ -75,7 +79,7 @@ class AuthSignOutTests: AWSAuthBaseTest {
     /// - When:
     ///    - I invoke signOut
     /// - Then:
-    ///    - I should get a successul result
+    ///    - I should get a successful result
     ///
     func testSignedOutWithUnAuthState() async throws {
         _ = await Amplify.Auth.signOut()

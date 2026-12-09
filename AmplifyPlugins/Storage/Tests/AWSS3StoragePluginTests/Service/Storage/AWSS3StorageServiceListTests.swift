@@ -5,16 +5,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import Amplify
+import AWSClientRuntime
 import AWSClientRuntime
 import AWSS3
-import Amplify
-import ClientRuntime
 import XCTest
-
+@_spi(UnknownAWSHTTPServiceError) import AWSClientRuntime
+import SmithyHTTPAPI
 @testable import AWSPluginsTestCommon
 @testable import AWSS3StoragePlugin
 
-final class AWSS3StorageServiceListTests: XCTestCase {
+// `@unchecked Sendable`: `XCTestCase` is not `Sendable`, but the test body is captured by the
+// `@Sendable` closures the API now takes. XCTest runs one test at a time.
+final class AWSS3StorageServiceListTests: XCTestCase, @unchecked Sendable {
 
     var systemUnderTest: AWSS3StorageService!
     var authService: MockAWSAuthService!
@@ -33,9 +36,11 @@ final class AWSS3StorageServiceListTests: XCTestCase {
         prefix = UUID().uuidString
         path = UUID().uuidString
         targetIdentityId = UUID().uuidString
-        systemUnderTest = try AWSS3StorageService(authService: authService,
-                                              region: region,
-                                              bucket: bucket)
+        systemUnderTest = try AWSS3StorageService(
+            authService: authService,
+            region: region,
+            bucket: bucket
+        )
         systemUnderTest.client = client
     }
 
@@ -50,6 +55,27 @@ final class AWSS3StorageServiceListTests: XCTestCase {
         systemUnderTest = nil
     }
 
+    /// Given: Any S3 bucket (client)
+    /// When: A listing of it is requested using pagination options
+    /// Then: The service propagates the pagination options to its underlying S3 client.
+    func testPaginationOptionsPropagation() async throws {
+        var inputs: [ListObjectsV2Input] = []
+        client.listObjectsV2Handler = { input in
+            inputs.append(input)
+            return .init(contents: [])
+        }
+        let pageSize = UInt.random(in: 1 ..< 1_000)
+        let nextToken = UUID().uuidString
+        let options = StorageListRequest.Options(
+            pageSize: pageSize,
+            nextToken: nextToken
+        )
+        let listing = try await systemUnderTest.list(prefix: prefix, options: options)
+        XCTAssertTrue(listing.items.isEmpty)
+        XCTAssertEqual(inputs.map(\.continuationToken), [nextToken])
+        XCTAssertEqual(inputs.map(\.maxKeys), [Int(pageSize)])
+    }
+
     /// Given: A empty S3 bucket (client)
     /// When: A listing of it is requested using typical parameters
     /// Then: The service returns an empty list of StorageListResult.Item
@@ -59,7 +85,7 @@ final class AWSS3StorageServiceListTests: XCTestCase {
         }
         let options = StorageListRequest.Options(accessLevel: .protected, targetIdentityId: targetIdentityId, path: path)
         let listing = try await systemUnderTest.list(prefix: prefix, options: options)
-        XCTAssertEqual(listing.items.map { $0.key }, [])
+        XCTAssertTrue(listing.items.isEmpty)
     }
 
     /// Given: A empty S3 bucket (client)
@@ -71,7 +97,7 @@ final class AWSS3StorageServiceListTests: XCTestCase {
         }
         let options = StorageListRequest.Options(accessLevel: .protected, targetIdentityId: targetIdentityId, path: nil)
         let listing = try await systemUnderTest.list(prefix: prefix, options: options)
-        XCTAssertEqual(listing.items.map { $0.key }, [])
+        XCTAssertTrue(listing.items.isEmpty)
     }
 
     /// Given: A misconfigured or S3 bucket with restricted permissions
@@ -79,12 +105,16 @@ final class AWSS3StorageServiceListTests: XCTestCase {
     /// Then: The service throws a `StorageError` error
     func testSdkError() async throws {
         client.listObjectsV2Handler = { _ in
-            let response = HttpResponse(body: .empty, statusCode: .forbidden)
-            throw try SdkError<ListObjectsV2OutputError>.service(ListObjectsV2OutputError(httpResponse: response), response)
+            throw AWSClientRuntime.UnknownAWSHTTPServiceError(
+                httpResponse: HTTPResponse(body: .empty, statusCode: .forbidden),
+                message: nil,
+                requestID: nil,
+                typeName: nil
+            )
         }
         let options = StorageListRequest.Options(accessLevel: .protected, targetIdentityId: targetIdentityId, path: path)
         do {
-            let _ = try await systemUnderTest.list(prefix: prefix, options: options)
+            _ = try await systemUnderTest.list(prefix: prefix, options: options)
         } catch let error as StorageError {
             XCTAssertNotNil(error)
         }
@@ -102,7 +132,7 @@ final class AWSS3StorageServiceListTests: XCTestCase {
         }
         let options = StorageListRequest.Options(accessLevel: .protected, targetIdentityId: targetIdentityId, path: path)
         do {
-            let _ = try await systemUnderTest.list(prefix: prefix, options: options)
+            _ = try await systemUnderTest.list(prefix: prefix, options: options)
         } catch let error as StorageError {
             XCTAssertNotNil(error)
         }
@@ -112,11 +142,13 @@ final class AWSS3StorageServiceListTests: XCTestCase {
     /// When: A listing of it is requested using this empty targetIdentityId
     /// Then: The service throws a `StorageError.validation` error
     func testValidateEmptyTargetIdentityIdError() async throws {
-        let options = StorageListRequest.Options(accessLevel: .protected,
-                                                 targetIdentityId: "",
-                                                 path: path)
+        let options = StorageListRequest.Options(
+            accessLevel: .protected,
+            targetIdentityId: "",
+            path: path
+        )
         do {
-            let _ = try await systemUnderTest.list(prefix: prefix, options: options)
+            _ = try await systemUnderTest.list(prefix: prefix, options: options)
             XCTFail("Missing StorageError")
         } catch StorageError.validation(let field, let description, let recovery, _) {
             XCTAssertEqual(field, StorageErrorConstants.identityIdIsEmpty.field)
@@ -129,11 +161,13 @@ final class AWSS3StorageServiceListTests: XCTestCase {
     /// When: A listing of it is requested using `accessLevel: .private`
     /// Then: The service throws a `StorageError.validation` error
     func testValidateTargetIdentityIdWithPrivateAccessLevelError() async throws {
-        let options = StorageListRequest.Options(accessLevel: .private,
-                                                 targetIdentityId: targetIdentityId,
-                                                 path: path)
+        let options = StorageListRequest.Options(
+            accessLevel: .private,
+            targetIdentityId: targetIdentityId,
+            path: path
+        )
         do {
-            let _ = try await systemUnderTest.list(prefix: prefix, options: options)
+            _ = try await systemUnderTest.list(prefix: prefix, options: options)
             XCTFail("Missing StorageError")
         } catch StorageError.validation(let field, let description, let recovery, _) {
             XCTAssertEqual(field, StorageErrorConstants.invalidAccessLevelWithTarget.field)
@@ -146,11 +180,13 @@ final class AWSS3StorageServiceListTests: XCTestCase {
     /// When: A listing of it is requested using an empty string value for the `path` parameter
     /// Then: The service throws a `StorageError.validation` error
     func testValidateEmptyPathError() async throws {
-        let options = StorageListRequest.Options(accessLevel: .protected,
-                                                 targetIdentityId: targetIdentityId,
-                                                 path: "")
+        let options = StorageListRequest.Options(
+            accessLevel: .protected,
+            targetIdentityId: targetIdentityId,
+            path: ""
+        )
         do {
-            let _ = try await systemUnderTest.list(prefix: prefix, options: options)
+            _ = try await systemUnderTest.list(prefix: prefix, options: options)
             XCTFail("Missing StorageError")
         } catch StorageError.validation(let field, let description, let recovery, _) {
             XCTAssertEqual(field, StorageErrorConstants.pathIsEmpty.field)
