@@ -134,7 +134,7 @@ final class GraphQLLazyLoadCompositePKTests: GraphQLLazyLoadBaseTest, @unchecked
 
         try await mutate(.create(child))
         try await mutate(.create(parent))
-        await fulfillment(of: [onCreate], timeout: 10)
+        await fulfillment(of: [onCreate], timeout: subscriptionTimeout)
         subscription.cancel()
     }
 
@@ -162,7 +162,7 @@ final class GraphQLLazyLoadCompositePKTests: GraphQLLazyLoadBaseTest, @unchecked
         let savedParent = try await mutate(.create(parent))
         // Both fields are in the primary key, so the update only changes `updatedAt`.
         try await mutate(.update(savedParent))
-        await fulfillment(of: [onUpdate], timeout: 10)
+        await fulfillment(of: [onUpdate], timeout: subscriptionTimeout)
         subscription.cancel()
     }
 
@@ -189,7 +189,7 @@ final class GraphQLLazyLoadCompositePKTests: GraphQLLazyLoadBaseTest, @unchecked
         try await mutate(.create(child))
         let savedParent = try await mutate(.create(parent))
         try await mutate(.delete(savedParent))
-        await fulfillment(of: [onDelete], timeout: 10)
+        await fulfillment(of: [onDelete], timeout: subscriptionTimeout)
         subscription.cancel()
     }
 }

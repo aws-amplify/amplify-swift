@@ -147,7 +147,7 @@ extension GraphQLLazyLoadCompositePKTests {
 
         try await mutate(.create(parent))
         try await mutate(.create(child))
-        await fulfillment(of: [onCreate], timeout: 10)
+        await fulfillment(of: [onCreate], timeout: subscriptionTimeout)
         subscription.cancel()
     }
 
@@ -175,7 +175,7 @@ extension GraphQLLazyLoadCompositePKTests {
         var savedChild = try await mutate(.create(child))
         savedChild.setParent(savedNewParent)
         try await mutate(.update(savedChild))
-        await fulfillment(of: [onUpdate], timeout: 10)
+        await fulfillment(of: [onUpdate], timeout: subscriptionTimeout)
         subscription.cancel()
     }
 
@@ -200,7 +200,7 @@ extension GraphQLLazyLoadCompositePKTests {
         try await mutate(.create(parent))
         let savedChild = try await mutate(.create(child))
         try await mutate(.delete(savedChild))
-        await fulfillment(of: [onDelete], timeout: 10)
+        await fulfillment(of: [onDelete], timeout: subscriptionTimeout)
         subscription.cancel()
     }
 }
