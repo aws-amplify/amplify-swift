@@ -9,6 +9,8 @@ import Amplify
 import Foundation
 
 /// A Pinpoint-specific implementation of `UserProfile`
+///
+/// Not sent anywhere: since Amazon Pinpoint's end of support, `identifyUser` throws without reading the profile.
 public struct PinpointUserProfile: UserProfile {
     public var name: String?
 

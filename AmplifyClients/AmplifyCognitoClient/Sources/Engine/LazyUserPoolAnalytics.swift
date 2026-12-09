@@ -30,8 +30,8 @@ import InternalAWSCognitoAuth
 /// **The client never writes the ID.** That storage belongs to the Pinpoint
 /// Analytics and Push plugins: they look in the keychain first and only migrate (2) and (3) into it on a
 /// miss, so an ID the client wrote there would be adopted in place of the app's real one, and their
-/// migration skipped. The Auth plugin's writes miss that account only because its `_set` arguments are
-/// swapped. So nothing here writes, moves or removes anything, in any of the three sources.
+/// migration skipped. The Auth plugin's `UserPoolAnalytics` only reads it too. So nothing here writes, moves or
+/// removes anything, in any of the three sources.
 ///
 /// **A keychain failure is never "absent".** A failed keychain read does not fall through to (2) and (3),
 /// which could hold an older ID than the keychain; the ID stays unresolved, that request goes without it,

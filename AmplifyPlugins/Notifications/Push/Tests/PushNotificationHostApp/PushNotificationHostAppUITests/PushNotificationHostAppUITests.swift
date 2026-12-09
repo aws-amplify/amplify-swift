@@ -90,7 +90,7 @@ final class PushNotificationHostAppUITests: XCTestCase, @unchecked Sendable {
     }
 
     @MainActor
-    func testIdentifyUser_withPushNotificationPlugin_verifySuccessful() async throws {
+    func testIdentifyUser_withPushNotificationPlugin_verifyEndOfSupportError() async throws {
         initAmplify()
         grantNotificationPermissionIfNeeded()
 
@@ -108,13 +108,14 @@ final class PushNotificationHostAppUITests: XCTestCase, @unchecked Sendable {
 
         let firstAlert = firstAlertElement()
         if !firstAlert.waitForExistence(timeout: timeout) ||
-            !anyElementContains(text: "Identified User", scope: firstAlert).waitForExistence(timeout: timeout) {
-            XCTFail("Failed to identify user")
+            !anyElementContains(text: "Identifying users is no longer supported", scope: firstAlert)
+                .waitForExistence(timeout: timeout) {
+            XCTFail("Failed to receive the end-of-support error for identifyUser")
         }
     }
 
     @MainActor
-    func testRegisterDevice_withPushNotificationPlugin_verifySuccessful() async throws {
+    func testRegisterDevice_withPushNotificationPlugin_verifyEndOfSupportError() async throws {
         initAmplify()
         grantNotificationPermissionIfNeeded()
 
@@ -132,14 +133,15 @@ final class PushNotificationHostAppUITests: XCTestCase, @unchecked Sendable {
 
         let firstAlert = firstAlertElement()
         if !firstAlert.waitForExistence(timeout: timeout) ||
-            !anyElementContains(text: "Registered Device", scope: firstAlert).waitForExistence(timeout: timeout) {
-            XCTFail("Failed to register device")
+            !anyElementContains(text: "Registering devices with Amazon Pinpoint is no longer supported", scope: firstAlert)
+                .waitForExistence(timeout: timeout) {
+            XCTFail("Failed to receive the end-of-support error for registerDevice")
         }
     }
 
 #if !os(tvOS) && !os(visionOS)
     @MainActor
-    func testAppInBackground_withPinpointRemoteNotification_recordNotificationOpened() async throws {
+    func testAppInBackground_withPinpointRemoteNotification_recordNotificationOpenedReportsEndOfSupport() async throws {
         initAmplify()
 
         grantNotificationPermissionIfNeeded()
@@ -173,55 +175,18 @@ final class PushNotificationHostAppUITests: XCTestCase, @unchecked Sendable {
             XCTFail("Failed to open App with push notification")
         }
 
-        let expectedEvent = anyElementContains(
-            text: "Amplify.BasicAnalyticsEvent(name: \"_campaign.opened_notification\"",
+        let expectedError = anyElementContains(
+            text: "recordNotificationOpened = Optional(\"Recording notification events is no longer supported",
             scope: app
         )
 
-        if !expectedEvent.waitForExistence(timeout: 3) {
-            XCTFail("Failed to receive open_notification event from hub")
+        if !expectedError.waitForExistence(timeout: 3) {
+            XCTFail("Failed to receive the end-of-support error for recordNotificationOpened")
         }
     }
 
     @MainActor
-    func testAppInBackground_withBasicAppleRemoteNotification_notRecordNotificationOpened() async throws {
-        initAmplify()
-
-        grantNotificationPermissionIfNeeded()
-        pressHomeButton()
-
-        try await triggerNotification(notification: PinpointNotification(
-            notification: Notification(
-                title: "Test",
-                substitle: nil,
-                body: #function
-            ),
-            data: nil,
-            deviceId: deviceIdentifier
-        ))
-
-        let notification = notificationElement()
-        if notification.waitForExistence(timeout: systemUITimeout) {
-            notification.tap()
-        } else {
-            XCTFail("Failed to receive push notification")
-        }
-
-        if !app.wait(for: .runningForeground, timeout: systemUITimeout) {
-            XCTFail("Failed to open App with push notification")
-        }
-
-        let unexpectedEvent = anyElementContains(
-            text: "Amplify.BasicAnalyticsEvent(name: \"_campaign.opened_notification\"",
-            scope: app
-        )
-        if unexpectedEvent.waitForExistence(timeout: 3) {
-            XCTFail("Should not record notification without pinpoint info.")
-        }
-    }
-
-    @MainActor
-    func testAppInForeground_withPinpointRemoteNotification_recordNotificationReceived() async throws {
+    func testAppInForeground_withPinpointRemoteNotification_recordNotificationReceivedReportsEndOfSupport() async throws {
         initAmplify()
 
         grantNotificationPermissionIfNeeded()
@@ -243,33 +208,15 @@ final class PushNotificationHostAppUITests: XCTestCase, @unchecked Sendable {
             deviceId: deviceIdentifier
         ))
 
-        let expectedEvent = anyElementContains(text: "Amplify.BasicAnalyticsEvent(name: \"_campaign.received_", scope: app)
-        if !expectedEvent.waitForExistence(timeout: 3) {
-            XCTFail("Failed to receive open_notification event from hub")
+        let expectedError = anyElementContains(
+            text: "recordNotificationReceived = Optional(\"Recording notification events is no longer supported",
+            scope: app
+        )
+        if !expectedError.waitForExistence(timeout: 3) {
+            XCTFail("Failed to receive the end-of-support error for recordNotificationReceived")
         }
     }
 
-    @MainActor
-    func testAppInForeground_withBasicAppleRemoteNotification_notRecordNotificationReceived() async throws {
-        initAmplify()
-
-        grantNotificationPermissionIfNeeded()
-
-        try await triggerNotification(notification: PinpointNotification(
-            notification: Notification(
-                title: "Test",
-                substitle: nil,
-                body: #function
-            ),
-            data: nil,
-            deviceId: deviceIdentifier
-        ))
-
-        let unexpectedEvent = anyElementContains(text: "Amplify.BasicAnalyticsEvent(name: \"_campaign.received_", scope: app)
-        if unexpectedEvent.waitForExistence(timeout: timeout) {
-            XCTFail("Should not record notification without pinpoint info")
-        }
-    }
 #endif
 
     private func initAmplify() {

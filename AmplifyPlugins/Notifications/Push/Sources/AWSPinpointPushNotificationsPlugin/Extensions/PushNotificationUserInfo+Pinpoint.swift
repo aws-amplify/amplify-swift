@@ -19,18 +19,9 @@ extension PushNotification.UserInfo {
         return root
     }
 
-    var payload: PushNotification.Payload? {
-        guard let root else {
-            return nil
-        }
-
-        if let campaignAttributes = root[Constants.Keys.campaing] as? [String: String] {
-            return .init(source: .campaign, attributes: campaignAttributes)
-        } else if let journeyAttributes = root[Constants.Keys.journey] as? [String: String] {
-            return .init(source: .journey, attributes: journeyAttributes)
-        }
-
-        return nil
+    /// Whether the notification has Pinpoint campaign or journey attributes
+    var hasPinpointPayload: Bool {
+        root?[Constants.Keys.campaign] is [String: String] || root?[Constants.Keys.journey] is [String: String]
     }
 
     var deeplinkUrl: URL? {
@@ -47,7 +38,7 @@ extension PushNotification.UserInfo {
         enum Keys {
             static let data = "data"
             static let pinpoint = "pinpoint"
-            static let campaing = "campaign"
+            static let campaign = "campaign"
             static let journey = "journey"
             static let deeplink = "deeplink"
         }

@@ -19,10 +19,10 @@ package struct UserPoolAnalytics: UserPoolAnalyticsBehavior {
         _ configuration: UserPoolConfigurationData?,
         credentialStoreEnvironment: CredentialStoreEnvironment,
         logger: any EngineScopedLogger
-    ) throws {
+    ) {
 
         if let pinpointId = configuration?.pinpointAppId, !pinpointId.isEmpty {
-            self.pinpointEndpoint = try UserPoolAnalytics.getInternalPinpointEndpoint(
+            self.pinpointEndpoint = UserPoolAnalytics.getInternalPinpointEndpoint(
                 credentialStoreEnvironment,
                 logger: logger
             )
@@ -31,29 +31,26 @@ package struct UserPoolAnalytics: UserPoolAnalyticsBehavior {
         }
     }
 
+    /// The endpoint ID the Pinpoint plugins keep, or `nil` when there is none.
+    ///
+    /// Read only: those plugins migrate an older ID into this account only while it's empty, so an ID written
+    /// here would replace the app's real one.
     package static func getInternalPinpointEndpoint(
         _ credentialStoreEnvironment: CredentialStoreEnvironment,
         logger: any EngineScopedLogger
-    ) throws -> String {
+    ) -> String? {
+        let legacyKeychainStore = credentialStoreEnvironment.legacyKeychainStore(
+            AWSPinpointContextKeychainService,
+            logger: logger
+        )
 
-            let legacyKeychainStore = credentialStoreEnvironment.legacyKeychainStore(
-                AWSPinpointContextKeychainService,
-                logger: logger
-            )
-
-            guard
-                let value = try? legacyKeychainStore._getString(
-                AWSPinpointContextKeychainUniqueIdKey)
-            else {
-                let uniqueValue = UUID().uuidString.lowercased()
-                try legacyKeychainStore._set(
-                    AWSPinpointContextKeychainUniqueIdKey,
-                    key: uniqueValue
-                )
-                return uniqueValue
-            }
-            return value
+        guard let value = try? legacyKeychainStore._getString(AWSPinpointContextKeychainUniqueIdKey),
+              !value.isEmpty
+        else {
+            return nil
         }
+        return value
+    }
 
     package func analyticsMetadata() -> CognitoIdentityProviderClientTypes.AnalyticsMetadataType? {
         if let pinpointEndpoint {

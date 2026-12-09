@@ -15,6 +15,9 @@ struct SignUpView: View {
 
     @State var errorLabel: String? = nil
     @State var successLabel: String? = nil
+    /// Set when the sign-up button's tap reaches the app, so the UI tests can tell a lost tap from a
+    /// slow sign-up and only tap again for the former.
+    @State var signUpStarted = false
 
     private enum Identifiers {
         static let usernameField = "hostedUI_signup_username_field"
@@ -23,6 +26,7 @@ struct SignUpView: View {
 
         static let successLabel = "hostedUI_success_text"
         static let errorLabel = "hostedUI_error_text"
+        static let signUpStartedLabel = "hostedUI_signUp_started_text"
     }
 
     var body: some View {
@@ -38,15 +42,23 @@ struct SignUpView: View {
                 .accessibility(identifier: Identifiers.passwordField)
 
             Button("SignUp") {
+                signUpStarted = true
                 Task {
                     await signUp()
                 }
             }
             .accessibility(identifier: Identifiers.signUpButton)
+            // One sign-up per screen: a tap that arrives late, after the UI test tapped again, starts no second one.
+            .disabled(signUpStarted)
             Spacer()
+            if signUpStarted {
+                Text("Sign up started")
+                    .accessibilityIdentifier(Identifiers.signUpStartedLabel)
+            }
             if let error = errorLabel {
                 Text("Error occured: \(error)")
                     .accessibilityLabel(Identifiers.errorLabel)
+                    .accessibilityValue(error)
             }
             if let successLabel {
                 Text("SignUp Succeeded \(successLabel)")

@@ -61,15 +61,4 @@ extension EngineCredentialStoreError {
             self = .securityError(status)
         }
     }
-
-    /// Runs `body`, rethrowing an `EngineCredentialStoreError` as the public `KeychainStoreError`. For
-    /// engine code whose errors leave the plugin unconverted: `UserPoolAnalytics.init`, whose keychain
-    /// failure `configure(using:)` has always thrown as it is.
-    static func rethrowingPublicError<Value>(_ body: () throws -> Value) throws -> Value {
-        do {
-            return try body()
-        } catch let error as EngineCredentialStoreError {
-            throw KeychainStoreError(error)
-        }
-    }
 }

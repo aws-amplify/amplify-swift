@@ -419,10 +419,10 @@ let internalPinpointTargets: [Target] = [
         name: "InternalAWSPinpoint",
         dependencies: [
             .target(name: "Amplify"),
+            // No longer imported here; kept for apps and host apps that import it through a Pinpoint product
             .target(name: "AWSCognitoAuthPlugin"),
             .target(name: "AWSPluginsCore"),
             .target(name: "InternalAmplifyCredentials"),
-            .product(name: "SQLite", package: "SQLite.swift"),
             .product(name: "AWSPinpoint", package: "aws-sdk-swift"),
             .product(name: "AmplifyUtilsNotifications", package: "amplify-swift-utils-notifications")
         ],
@@ -480,6 +480,7 @@ let recordCacheTargets: [Target] = [
         name: "AmplifyRecordCacheTests",
         dependencies: [
             "AmplifyRecordCache",
+            "AmplifyFoundation",
             .product(name: "SQLite", package: "SQLite.swift"),
             .product(name: "AWSClientRuntime", package: "aws-sdk-swift")
         ],
