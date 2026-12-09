@@ -111,6 +111,58 @@ class AWSS3StoragePluginUploadDataResumabilityTests: AWSS3StoragePluginTestBase,
         try await Amplify.Storage.remove(key: key)
     }
 
+    /// Given: A large data object to upload, with a progress stall timeout
+    /// When: Call the put API, pause for longer than the stall timeout, and then resume the operation
+    /// Then: The operation should complete successfully: the stall timer does not abort the upload
+    ///   while it is paused, and after the resume it waits for a full interval again
+    func testUploadLargeDataWithProgressStallTimeoutAndPauseThenResume() async throws {
+        let key = UUID().uuidString
+        let stallTimeout: TimeInterval = 11
+        let options = StorageUploadDataRequest.Options(progressStallTimeout: .interval(stallTimeout))
+        Self.logger.debug("Uploading data")
+        let task = Amplify.Storage.uploadData(
+            key: key,
+            data: AWSS3StoragePluginTestBase.largeDataObject,
+            options: options
+        )
+
+        let progressInvoked = expectation(description: "Progress invoked")
+        Task {
+            for await progress in await task.progress {
+                if progress.fractionCompleted > 0.1 {
+                    progressInvoked.fulfill()
+                    break
+                }
+            }
+        }
+        await fulfillment(of: [progressInvoked], timeout: TestCommonConstants.networkTimeout)
+
+        Self.logger.debug("Pausing upload task")
+        task.pause()
+
+        Self.logger.debug("Sleeping for longer than the stall timeout")
+        try await Task.sleep(seconds: stallTimeout + 1)
+
+        let completeInvoked = expectation(description: "Upload is completed")
+        let uploadTask = Task {
+            let result = try await task.value
+            completeInvoked.fulfill()
+            return result
+        }
+
+        Self.logger.debug("Resuming upload task")
+        task.resume()
+        await fulfillment(of: [completeInvoked], timeout: TestCommonConstants.networkTimeout)
+
+        Self.logger.debug("Waiting to finish upload task")
+        let uploadKey = try await uploadTask.value
+        XCTAssertEqual(uploadKey, key)
+
+        // clean up
+        Self.logger.debug("Cleaning up after upload task")
+        try await Amplify.Storage.remove(key: key)
+    }
+
     /// Given: A large data object to upload
     /// When: Call the put API, pause, and then resume tthe operation,
     /// Then: The operation should complete successfully

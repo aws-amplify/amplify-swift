@@ -653,14 +653,29 @@ extension StorageMultipartUploadSessionTests {
         )
     }
 
+    /// Waits for the stall failure alone, so that the wait ends when the failure arrives, and then checks
+    /// that the upload did not complete. `makeRecorder` creates both expectations, so both are waited for.
+    private func waitForStallFailure(_ recorder: StallEventRecorder, timeout: TimeInterval) {
+        wait(for: [recorder.stallFailed], timeout: timeout)
+        wait(for: [recorder.completed], timeout: 0.1)
+    }
+
     /// Given: parts that started and then send no events, in a process that keeps running
     /// When: the stall interval passes
     /// Then: the upload aborts once, at the interval: the observation window is the last part of the
     ///   interval, not an addition to it
-    func testProgressStallTimeout_processKeepsRunning_shouldAbortAtInterval() {
-        let stallInterval: TimeInterval = 0.6
-        let observationWindow: TimeInterval = 0.2
+    func testProgressStallTimeout_processKeepsRunning_shouldAbortAtInterval() throws {
+        let stallInterval: TimeInterval = 1.0
+        // Longer than the timer's leeway, so that the bounds below tell the two parts of the interval apart.
+        let observationWindow: TimeInterval = 0.4
         let clock = StallTestClock()
+        let fireTimes = AtomicValue<[Int: DispatchTime]>(initialValue: [:])
+        clock.onRead { read in
+            // Reads 2 and 4 are the fire of the waiting part and the fire of the window.
+            guard read == 2 || read == 4 else { return }
+            let now = DispatchTime.now()
+            fireTimes.with { $0[read] = now }
+        }
         let client = MockMultipartUploadClient()
         client.shouldStallPartUpload = true
         let recorder = makeRecorder(expectStall: true, expectCompletion: false)
@@ -675,16 +690,21 @@ extension StorageMultipartUploadSessionTests {
         let start = DispatchTime.now()
         session.startUpload()
 
-        wait(for: [recorder.stallFailed, recorder.completed], timeout: stallInterval + 1.0)
+        waitForStallFailure(recorder, timeout: stallInterval + 2.0)
         XCTAssertGreaterThanOrEqual(seconds(from: start, to: recorder.firstStallFailureAt), stallInterval * 0.9)
+        // The waiting part ends before the interval, and the window does not start the interval again.
+        let waitingFire = try XCTUnwrap(fireTimes.get()[2])
+        let windowFire = try XCTUnwrap(fireTimes.get()[4])
+        XCTAssertLessThan(seconds(from: start, to: waitingFire), stallInterval)
+        XCTAssertLessThan(seconds(from: waitingFire, to: windowFire), stallInterval)
         // Arm and fire of the waiting part, arm and fire of one observation window.
         XCTAssertEqual(clock.readCount, 4)
         XCTAssertEqual(recorder.stallFailureCount, 1)
         XCTAssertEqual(client.abortMultipartUploadCount, 1)
     }
 
-    /// Given: parts that send no events until the stall timer's first fire, as while the app is
-    ///   suspended
+    /// Given: parts that send no events until the stall timer's first fire, which is late, as when the
+    ///   app runs again after a suspension
     /// When: every in-flight part's `.completed` arrives inside the observation window that the
     ///   fire opened
     /// Then: the upload is not aborted and completes
@@ -694,8 +714,10 @@ extension StorageMultipartUploadSessionTests {
         let clock = StallTestClock()
         let client = MockMultipartUploadClient()
         client.shouldStallPartUpload = true
-        clock.onRead { [unowned client] read in
+        clock.onRead { [unowned client, unowned clock] read in
             guard read == 2 else { return }
+            // The fire of the waiting part finds the clock 300 s past its deadline.
+            clock.advance(seconds: 300)
             DispatchQueue.global().asyncAfter(deadline: .now() + observationWindow / 3) {
                 client.shouldStallPartUpload = false
                 client.completeStalledParts()
@@ -717,6 +739,69 @@ extension StorageMultipartUploadSessionTests {
         XCTAssertTrue(session.isCompleted)
         XCTAssertEqual(client.abortMultipartUploadCount, 0)
         XCTAssertEqual(client.completeMultipartUploadCount, 1)
+    }
+
+    /// Given: parts that send no events, and a fire of the waiting part that is late, as when the app
+    ///   runs again after a suspension
+    /// When: no part event arrives in the observation window that the fire opens
+    /// Then: the late fire neither aborts nor waits again; it opens one window, whose fire is on time
+    ///   and aborts, exactly once
+    func testProgressStallTimeout_lateWaitingFire_shouldOpenOneWindowThenAbort() {
+        let stallInterval: TimeInterval = 0.6
+        let observationWindow: TimeInterval = 0.4
+        let clock = StallTestClock()
+        let client = MockMultipartUploadClient()
+        client.shouldStallPartUpload = true
+        clock.onRead { [unowned clock] read in
+            // The fire of the waiting part finds the clock 300 s past its deadline.
+            guard read == 2 else { return }
+            clock.advance(seconds: 300)
+        }
+        let recorder = makeRecorder(expectStall: true, expectCompletion: false)
+        let session = makeStallSession(
+            client: client,
+            recorder: recorder,
+            stallInterval: stallInterval,
+            observationWindow: observationWindow,
+            clock: clock
+        )
+
+        session.startUpload()
+
+        waitForStallFailure(recorder, timeout: stallInterval + 2.0)
+        // Arm and late fire of the waiting part, arm and fire of one observation window.
+        XCTAssertEqual(clock.readCount, 4)
+        XCTAssertEqual(recorder.stallFailureCount, 1)
+        XCTAssertEqual(client.abortMultipartUploadCount, 1)
+    }
+
+    /// Given: parts that send no events, and an observation window that is longer than the time after
+    ///   which a fire counts as late
+    /// When: the process keeps running
+    /// Then: the window's fire is on time, because its lateness is measured from the window's deadline
+    ///   and not from its arm; the upload aborts at the interval, exactly once
+    func testProgressStallTimeout_windowLongerThanLateThreshold_shouldAbortAtInterval() {
+        let stallInterval: TimeInterval = 1.5
+        let observationWindow: TimeInterval = 1.2
+        let clock = StallTestClock()
+        let client = MockMultipartUploadClient()
+        client.shouldStallPartUpload = true
+        let recorder = makeRecorder(expectStall: true, expectCompletion: false)
+        let session = makeStallSession(
+            client: client,
+            recorder: recorder,
+            stallInterval: stallInterval,
+            observationWindow: observationWindow,
+            clock: clock
+        )
+
+        session.startUpload()
+
+        waitForStallFailure(recorder, timeout: stallInterval + 2.0)
+        // Arm and fire of the waiting part, arm and fire of one observation window.
+        XCTAssertEqual(clock.readCount, 4)
+        XCTAssertEqual(recorder.stallFailureCount, 1)
+        XCTAssertEqual(client.abortMultipartUploadCount, 1)
     }
 
     /// Given: parts that send no events
@@ -747,7 +832,7 @@ extension StorageMultipartUploadSessionTests {
 
         session.startUpload()
 
-        wait(for: [recorder.stallFailed, recorder.completed], timeout: stallInterval * 2 + 1.0)
+        waitForStallFailure(recorder, timeout: stallInterval * 2 + 2.0)
         guard let event = eventAt.get() else {
             XCTFail("The stall timer never fired")
             return
@@ -762,7 +847,7 @@ extension StorageMultipartUploadSessionTests {
     ///   window is deciding
     /// Then: that fire does not abort, because an event arrived after it was armed; the upload aborts
     ///   one full interval after the event, exactly once
-    func testProgressStallTimeout_eventDuringObservingFire_shouldNotAbort() {
+    func testProgressStallTimeout_eventDuringObservingFire_shouldAbortOneIntervalAfterEvent() {
         let stallInterval: TimeInterval = 0.6
         let observationWindow: TimeInterval = 0.2
         let clock = StallTestClock()
@@ -785,7 +870,7 @@ extension StorageMultipartUploadSessionTests {
 
         session.startUpload()
 
-        wait(for: [recorder.stallFailed, recorder.completed], timeout: stallInterval * 2 + 1.0)
+        waitForStallFailure(recorder, timeout: stallInterval * 2 + 2.0)
         guard let event = eventAt.get() else {
             XCTFail("The observation window never fired")
             return
@@ -800,15 +885,31 @@ extension StorageMultipartUploadSessionTests {
     /// Then: that fire has seen nothing of the window and opens another one instead of aborting; the
     ///   next fire is on time and aborts, exactly once
     func testProgressStallTimeout_lateObservingFire_shouldOpenAnotherWindow() {
+        assertLateObservingFireOpensAnotherWindow(lateBy: 300)
+    }
+
+    /// Given: parts that send no events, and an observation window that is open
+    /// When: the window's fire is 1.5 s late, just over the time after which a fire counts as late
+    /// Then: that fire opens another window instead of aborting; the next fire is on time and aborts,
+    ///   exactly once
+    func testProgressStallTimeout_observingFireJustOverLateThreshold_shouldOpenAnotherWindow() {
+        assertLateObservingFireOpensAnotherWindow(lateBy: 1.5)
+    }
+
+    private func assertLateObservingFireOpensAnotherWindow(
+        lateBy lateness: TimeInterval,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
         let stallInterval: TimeInterval = 0.6
         let observationWindow: TimeInterval = 0.4
         let clock = StallTestClock()
         let client = MockMultipartUploadClient()
         client.shouldStallPartUpload = true
         clock.onRead { [unowned clock] read in
-            // The first fire of the window finds the clock 300 s past its deadline.
+            // The first fire of the window finds the clock `lateness` past its deadline.
             guard read == 4 else { return }
-            clock.advance(seconds: 300)
+            clock.advance(seconds: lateness)
         }
         let recorder = makeRecorder(expectStall: true, expectCompletion: false)
         let session = makeStallSession(
@@ -822,15 +923,82 @@ extension StorageMultipartUploadSessionTests {
         let start = DispatchTime.now()
         session.startUpload()
 
-        wait(for: [recorder.stallFailed, recorder.completed], timeout: stallInterval + observationWindow + 1.0)
+        waitForStallFailure(recorder, timeout: stallInterval + observationWindow + 2.0)
         XCTAssertGreaterThanOrEqual(
             seconds(from: start, to: recorder.firstStallFailureAt),
-            (stallInterval + observationWindow) * 0.9
+            (stallInterval + observationWindow) * 0.9,
+            file: file,
+            line: line
         )
         // Waiting part, the late window, and the second window: an arm and a fire each.
-        XCTAssertEqual(clock.readCount, 6)
-        XCTAssertEqual(recorder.stallFailureCount, 1)
-        XCTAssertEqual(client.abortMultipartUploadCount, 1)
+        XCTAssertEqual(clock.readCount, 6, file: file, line: line)
+        XCTAssertEqual(recorder.stallFailureCount, 1, file: file, line: line)
+        XCTAssertEqual(client.abortMultipartUploadCount, 1, file: file, line: line)
+    }
+
+    /// Given: parts that send no events
+    /// When: the upload is paused and resumed while the fire of the waiting part is deciding
+    /// Then: that fire does not replace the full interval the resume armed with the shorter
+    ///   observation window; the upload aborts one full interval after the resume, exactly once
+    func testProgressStallTimeout_pauseAndResumeDuringWaitingFire_shouldKeepFullInterval() {
+        // Reads: arm and fire of the waiting part; then, armed by the resume, the waiting part and the
+        // window, an arm and a fire each.
+        assertPauseAndResumeDuringFire(atRead: 2, expectedReadCount: 6)
+    }
+
+    /// Given: parts that send no events
+    /// When: the upload is paused and resumed while the fire of the observation window is deciding
+    /// Then: that fire does not abort the resumed upload; the upload aborts one full interval after
+    ///   the resume, exactly once
+    func testProgressStallTimeout_pauseAndResumeDuringObservingFire_shouldAbortOneIntervalAfterResume() {
+        // Reads: the waiting part and the window; then the same again, armed by the resume.
+        assertPauseAndResumeDuringFire(atRead: 4, expectedReadCount: 8)
+    }
+
+    private func assertPauseAndResumeDuringFire(
+        atRead fireRead: Int,
+        expectedReadCount: Int,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let stallInterval: TimeInterval = 1.0
+        let observationWindow: TimeInterval = 0.2
+        let clock = StallTestClock()
+        let resumedAt = AtomicValue<DispatchTime?>(initialValue: nil)
+        let client = MockMultipartUploadClient()
+        client.shouldStallPartUpload = true
+        clock.onRead { [unowned client] read in
+            // The fire reads the clock after it checked that nothing happened since its arm.
+            guard read == fireRead else { return }
+            client.session?.pause()
+            client.session?.resume()
+            resumedAt.set(.now())
+        }
+        let recorder = makeRecorder(expectStall: true, expectCompletion: false)
+        let session = makeStallSession(
+            client: client,
+            recorder: recorder,
+            stallInterval: stallInterval,
+            observationWindow: observationWindow,
+            clock: clock
+        )
+
+        session.startUpload()
+
+        waitForStallFailure(recorder, timeout: stallInterval * 2 + 2.0)
+        guard let resumed = resumedAt.get() else {
+            XCTFail("The stall timer never fired", file: file, line: line)
+            return
+        }
+        XCTAssertGreaterThanOrEqual(
+            seconds(from: resumed, to: recorder.firstStallFailureAt),
+            stallInterval * 0.9,
+            file: file,
+            line: line
+        )
+        XCTAssertEqual(clock.readCount, expectedReadCount, file: file, line: line)
+        XCTAssertEqual(recorder.stallFailureCount, 1, file: file, line: line)
+        XCTAssertEqual(client.abortMultipartUploadCount, 1, file: file, line: line)
     }
 
     /// Given: an observation window that is open

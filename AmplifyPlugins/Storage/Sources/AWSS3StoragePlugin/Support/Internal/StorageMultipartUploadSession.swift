@@ -55,17 +55,21 @@ class StorageMultipartUploadSession: @unchecked Sendable {
     private var stallTimer: DispatchSourceTimer?
     /// Clock used to tell an on-time fire from a late one. Same clock as `DispatchTime.now()`.
     private let stallTimerClock: @Sendable () -> DispatchTime
-    /// The last part of the stall interval. The upload is only aborted after the process was seen
-    /// running for this long without a part event. Never longer than the interval.
+    /// The last part of the stall interval. The upload is only aborted by a fire of this window that
+    /// is on time: at most `lateStallFireThresholdSeconds` after the window's deadline. Never longer
+    /// than the interval.
     private let stallObservationWindowSeconds: TimeInterval
-    /// Incremented for every part event that resets the stall timer. Guarded by `serialQueue`.
-    private var partEventGeneration: UInt64 = 0
+    /// Incremented for everything that resets or cancels the stall timer other than the timer's own
+    /// fire: a part event that resets it, and every state change of the upload. Guarded by `serialQueue`.
+    private var stallTimerGeneration: UInt64 = 0
 
-    /// How far the system may defer the stall timer. Kept well below `lateStallFireThresholdSeconds`, so
-    /// that a fire is only late when the process was not running, not because the timer was coalesced.
+    /// The leeway that is requested for the stall timer. It is a request, not a guarantee: the system
+    /// can still fire the timer later. Kept well below `lateStallFireThresholdSeconds`, so that a timer
+    /// that is only coalesced does not fire late.
     private static let stallTimerLeeway: DispatchTimeInterval = .milliseconds(250)
-    /// A running process fires within `stallTimerLeeway` of the deadline, so a fire this much later means
-    /// the process was not running at the deadline.
+    /// A fire more than this long after its deadline is late. A late fire is taken to mean that the
+    /// process was not running at the deadline. A process that runs but is starved of CPU can fire this
+    /// late too; the observation window then opens again, so the abort comes later, never earlier.
     private static let lateStallFireThresholdSeconds: TimeInterval = 1
     /// Upper bound of the observation window: long enough for the URLSession events that were queued
     /// while the process was not running to be delivered, short compared with a stall interval.
@@ -295,14 +299,14 @@ class StorageMultipartUploadSession: @unchecked Sendable {
     }
 
     /// - Parameter firedArm: the arm whose fire asks for this one, or nil when a part event or a state
-    ///   change resets the timer. A fire only continues its own interval: if a part event was handled
-    ///   since `firedArm`, that event has armed, or is about to arm, a full interval, which the shorter
-    ///   observation window must not replace.
+    ///   change resets the timer. A fire only continues its own interval: if a part event or a state
+    ///   change was handled since `firedArm`, it has armed, or is about to arm, a full interval, or has
+    ///   cancelled the timer. The shorter observation window must not replace that.
     private func armProgressStallTimer(_ phase: StallTimerArm.Phase, after seconds: TimeInterval, continuing firedArm: StallTimerArm?) {
         guard progressStallTimeoutSeconds > 0 else { return }
         stallTimerQueue.async { [weak self] in
             guard let self else { return }
-            let generation = serialQueue.sync { partEventGeneration }
+            let generation = serialQueue.sync { stallTimerGeneration }
             if let firedArm, firedArm.generation != generation {
                 logger.debug("Progress stall timer: decision=ignore reason=eventDuringFire phase=\(firedArm.phase.rawValue)")
                 return
@@ -330,22 +334,29 @@ class StorageMultipartUploadSession: @unchecked Sendable {
         }
     }
 
-    /// Runs on `stallTimerQueue` when no part event reset the timer before its deadline.
+    /// Runs on `stallTimerQueue` when nothing reset the timer before its deadline.
     ///
     /// "No part event for the interval" is only evidence of a stall if the process was running. Part
     /// events come from the URLSession delegate, which cannot run while the app is suspended, but the
     /// deadline keeps running. When the app is resumed, an overdue timer fires before the queued events
     /// of the parts that moved or finished in the meantime are delivered.
     ///
-    /// So the upload is only aborted after the process was seen running through the observation window,
-    /// the last part of the interval, without a part event:
+    /// So the upload is only aborted by a fire of the observation window, the last part of the interval,
+    /// that is on time: at most `lateStallFireThresholdSeconds` after the window's deadline.
     /// - the fire of the waiting part only opens the window, whether it is on time or late;
-    /// - a fire of the window that is late means the process stopped inside it, and opens another one;
+    /// - a fire of the window that is late opens another window;
     /// - a fire of the window that is on time aborts.
     /// A process that keeps running therefore aborts a stalled upload at the interval, as before.
+    ///
+    /// Only the lateness of the window's fire is checked, not that the process ran through the window:
+    /// - a process that runs again shortly before the window's deadline, or up to
+    ///   `lateStallFireThresholdSeconds` after it, fires on time. If its queued part events are
+    ///   delivered after that fire, the upload is aborted;
+    /// - a process that runs but is starved of CPU can fire late. The window then opens again, so the
+    ///   abort comes one window later, never earlier.
     private func fireProgressStallTimeout(arm: StallTimerArm) {
-        // Only a part transfer can stall; ignore a timer that outlived one. A part event handled after
-        // the arm has a reset queued behind this fire.
+        // Only a part transfer can stall; ignore a timer that outlived one. A part event or a state
+        // change handled after the arm has a reset or a cancel queued behind this fire.
         guard isWatchingParts(since: arm) else { return }
 
         let lateness = Self.seconds(from: arm.deadline, to: stallTimerClock())
@@ -357,7 +368,7 @@ class StorageMultipartUploadSession: @unchecked Sendable {
             return
         }
 
-        // Abort, unless a part event was handled while this fire was deciding.
+        // Abort, unless a part event or a state change was handled while this fire was deciding.
         guard isWatchingParts(since: arm) else {
             logger.debug("Progress stall timer: decision=ignore reason=eventDuringFire \(detail)")
             return
@@ -367,11 +378,12 @@ class StorageMultipartUploadSession: @unchecked Sendable {
         logger.debug("Multipart upload cancelled due to progress stall timeout")
     }
 
-    /// Whether parts are still being transferred and no part event was handled since `arm`.
+    /// Whether parts are still being transferred, and no part event that resets the timer and no state
+    /// change was handled since `arm`.
     private func isWatchingParts(since arm: StallTimerArm) -> Bool {
         serialQueue.sync {
             guard case .parts = multipartUpload, !multipartUpload.partsCompleted else { return false }
-            return partEventGeneration == arm.generation
+            return stallTimerGeneration == arm.generation
         }
     }
 
@@ -399,6 +411,9 @@ class StorageMultipartUploadSession: @unchecked Sendable {
             (wasPaused, snapshot) = try serialQueue.sync {
                 let wasPaused = multipartUpload.isPaused
                 try multipartUpload.transition(multipartUploadEvent: multipartUploadEvent)
+                // A stall timer fire that was deciding across this state change must neither abort nor arm
+                // over the timer that the state change arms or cancels below.
+                stallTimerGeneration &+= 1
 
                 // update the transerTask with every state transition
                 transferTask.multipartUpload = multipartUpload
@@ -468,22 +483,16 @@ class StorageMultipartUploadSession: @unchecked Sendable {
                 // update the transferTask with every state transition
                 transferTask.multipartUpload = multipartUpload
                 // The stall timer tells from this whether a part event was handled since it was armed.
-                switch uploadPartEvent {
-                case .progressUpdated, .completed:
-                    partEventGeneration &+= 1
-                default:
-                    break
+                if uploadPartEvent.resetsStallTimer {
+                    stallTimerGeneration &+= 1
                 }
                 return multipartUpload
             }
 
             guard let snapshot else { return }
 
-            switch uploadPartEvent {
-            case .progressUpdated, .completed:
+            if uploadPartEvent.resetsStallTimer {
                 resetProgressStallTimer()
-            default:
-                break
             }
 
             if uploadPartEvent.isCompleted {

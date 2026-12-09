@@ -217,6 +217,25 @@ class AWSS3StoragePluginUploadIntegrationTests: AWSS3StoragePluginTestBase, @unc
         _ = try await Amplify.Storage.remove(path: .fromString("public/\(key)"))
     }
 
+    /// Given: Multipart upload with a progress stall timeout that is one second longer than the stall
+    ///   timer's observation window
+    /// When: Data larger than the multipart threshold is uploaded
+    /// Then: The upload completes successfully: the stall timer fires and opens its observation window
+    ///   whenever part events pause for a second, and the part events that follow close the window
+    func testUploadLargeDataWithProgressStallTimeoutThatFiresCompletesSuccessfully() async throws {
+        let key = UUID().uuidString
+        let options = StorageUploadDataRequest.Options(progressStallTimeout: .interval(11))
+
+        await wait(timeout: 120) {
+            _ = try await Amplify.Storage.uploadData(
+                path: .fromString("public/\(key)"),
+                data: Self.largeDataObject,
+                options: options
+            ).value
+        }
+        _ = try await Amplify.Storage.remove(path: .fromString("public/\(key)"))
+    }
+
     func removeIfExists(_ fileURL: URL) {
         let fileExists = FileManager.default.fileExists(atPath: fileURL.path)
         if fileExists {

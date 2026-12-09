@@ -46,6 +46,16 @@ enum StorageUploadPartEvent {
         return result
     }
 
+    /// Whether the event shows that the part's transfer is moving, which resets the progress stall timer.
+    var resetsStallTimer: Bool {
+        switch self {
+        case .progressUpdated, .completed:
+            true
+        case .queued, .started, .failed:
+            false
+        }
+    }
+
     var error: Error? {
         let result: Error? = if case .failed(_, let error) = self {
             error
