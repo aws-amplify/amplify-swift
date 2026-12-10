@@ -19,7 +19,7 @@ public enum S3Error {
     case notFound(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// Any other S3 service or HTTP error.
     case service(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// An invalid path, option, bucket reference or byte range.
+    /// An invalid input: a configuration value, an option, a path, a bucket reference or a byte range.
     case validation(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// A local file is missing, unreadable or unwritable, or an upload's source changed.
     case localFile(ErrorDescription, RecoverySuggestion, Error? = nil)
@@ -27,8 +27,8 @@ public enum S3Error {
     case transfer(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// `S3Operation.cancel()` stopped the transfer.
     case cancelled(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// Invalid set-up: an `amplify_outputs` file that cannot be loaded, no identity ID provider, a closed client,
-    /// endpoint rules, or an app extension.
+    /// Invalid set-up: an `amplify_outputs` file that cannot be loaded, an SDK client that cannot be configured, no
+    /// identity ID provider, a closed client, endpoint rules, or an app extension.
     case configuration(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// Any other failure, including a request that got no HTTP response.
     case unknown(ErrorDescription, RecoverySuggestion, Error? = nil)

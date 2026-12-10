@@ -1,0 +1,86 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import AmplifyFoundationBridge
+import AWSS3
+import Foundation
+import SmithyHTTPAPI
+
+/// Builds the SDK clients: the base client for the default region, and configurations for the others.
+enum S3ClientFactory {
+    /// This client's user-agent token; `UserAgentClientEngine` appends the version.
+    static let userAgentMetadata = "md/amplify-s3"
+
+    /// The client for the default region, after `configureClient`, with its HTTP engine wrapped for the user agent.
+    ///
+    /// Synchronous on purpose: in async code `S3ClientConfig(...)` binds to its async overload, which ignores
+    /// `signingRegion`.
+    static func makeBaseClient(
+        region: String,
+        credentials: FoundationToSDKCredentialsAdapter,
+        configureClient: AmplifyS3ClientSDKConfigurationProvider?,
+        dependencies: ClientDependencies
+    ) throws -> S3Client {
+        var configuration: S3Client.S3ClientConfig
+        do {
+            configuration = try dependencies.makeConfiguration(credentials, region, dependencies.baseHTTPClientEngine)
+        } catch {
+            throw S3Error.configuration(
+                "The S3 SDK client could not be configured.",
+                "Check the shared AWS config and credentials files, and any AWS_ environment variables.",
+                error
+            )
+        }
+        configureClient?(&configuration)
+        // The cache keys the base client by the configured region, without acceleration.
+        guard configuration.region == region else {
+            throw S3Error.validation(
+                "configureClient changed the region from \"\(region)\" to \"\(configuration.region ?? "nil")\".",
+                "Set AmplifyS3ClientConfiguration.region instead."
+            )
+        }
+        guard configuration.accelerate != true else {
+            throw S3Error.validation(
+                "configureClient turned on S3 Transfer Acceleration.",
+                "Set AmplifyS3ClientOptions.useAccelerateEndpoint to accelerate uploads, downloads and URLs. For an "
+                    + "accelerated S3Client, create one from a copy of s3Client.config with accelerate set to true."
+            )
+        }
+        configuration.httpClientEngine = UserAgentClientEngine(
+            target: configuration.httpClientEngine,
+            additionalMetadata: [userAgentMetadata]
+        )
+        return S3Client(config: configuration)
+    }
+
+    /// The live `ClientDependencies.makeConfiguration`.
+    static func makeConfiguration(
+        credentials: FoundationToSDKCredentialsAdapter,
+        region: String,
+        engine: (any HTTPClient)?
+    ) throws -> S3Client.S3ClientConfig {
+        try S3Client.S3ClientConfig(
+            awsCredentialIdentityResolver: credentials,
+            region: region,
+            signingRegion: region,
+            httpClientEngine: engine
+        )
+    }
+
+    /// A copy of the base configuration for another region or acceleration setting. Its engine is already wrapped,
+    /// so it is not wrapped again.
+    static func configuration(
+        copying base: S3Client.S3ClientConfig,
+        for key: ServiceClientCache.Key
+    ) -> S3Client.S3ClientConfig {
+        var configuration = base
+        configuration.region = key.region
+        configuration.signingRegion = key.region
+        configuration.accelerate = key.accelerate
+        return configuration
+    }
+}
