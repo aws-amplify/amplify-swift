@@ -1,0 +1,41 @@
+{
+  "configurations" : [
+    {
+      "id" : "5B2E8C1A-3F4D-4E6B-9A7C-2D8F1E0B6C34",
+      "name" : "Configuration 1",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : {
+      "targets" : [
+        {
+          "containerPath" : "container:",
+          "identifier" : "AmplifyS3Client",
+          "name" : "AmplifyS3Client"
+        }
+      ]
+    },
+    "defaultTestExecutionTimeAllowance" : 60,
+    "environmentVariableEntries" : [
+      {
+        "key" : "LIBDISPATCH_COOPERATIVE_POOL_STRICT",
+        "value" : "1"
+      }
+    ],
+    "maximumTestExecutionTimeAllowance" : 60,
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "AmplifyS3ClientTests",
+        "name" : "AmplifyS3ClientTests"
+      }
+    }
+  ],
+  "version" : 1
+}

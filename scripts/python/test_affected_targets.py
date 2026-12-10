@@ -28,6 +28,7 @@ UNIT_GROUPS = os.path.join(HERE, "unit_test_groups.json")
 REPO = os.path.dirname(os.path.dirname(HERE))
 
 CLIENT = "AmplifyClients/AmplifyCognitoClient/"
+S3_CLIENT = "AmplifyClients/AmplifyS3Client/"
 
 
 def stub_package(moved=None):
@@ -122,6 +123,34 @@ class AffectedTargetsTests(unittest.TestCase):
             for groups in (INTEG_GROUPS, UNIT_GROUPS):
                 with self.subTest(readme=readme, groups=os.path.basename(groups)):
                     self.assertEqual(self.selected(groups, readme), [])
+
+    def test_the_s3_client_files_select_only_the_s3_client_group(self):
+        """The S3 client's files, and the files that wire it in, select its unit-test group alone.
+
+        - Given: the real group files, and a package with the S3 client's source and unit-test targets at their real
+          paths, the test target depending on the client
+        - When:
+           - the changed files are the client's sources, tests, README, test plan and scheme, and the manifest, group,
+             Fortify and SwiftLint files; or an unowned file under the client directory
+        - Then:
+           - each set selects `AmplifyS3Client` in the unit-test group file and `s3_client` in the integration group file
+        """
+        package = stub_package()
+        package["targets"] = [t for t in package["targets"] if t["name"] != "AmplifyS3Client"]
+        package["targets"].append({"name": "AmplifyS3Client", "path": S3_CLIENT + "Sources", "type": "regular",
+                                   "dependencies": []})
+        package["targets"].append({"name": "AmplifyS3ClientTests", "path": S3_CLIENT + "Tests/UnitTests", "type": "test",
+                                   "dependencies": [{"byName": ["AmplifyS3Client", None]}]})
+        self.use_package(package)
+        wiring = [S3_CLIENT + "Sources/AmplifyS3Client.swift", S3_CLIENT + "Tests/UnitTests/ShellTests.swift",
+                  S3_CLIENT + "README.md", S3_CLIENT + "AmplifyS3Client.xctestplan",
+                  ".swiftpm/xcode/xcshareddata/xcschemes/AmplifyS3Client.xcscheme", "Package.swift",
+                  "scripts/python/unit_test_groups.json", ".github/workflows/fortify_scan.yml", ".swiftlint.yml"]
+        self.assertEqual(self.selected(UNIT_GROUPS, *wiring), ["AmplifyS3Client"])
+        self.assertEqual(self.selected(INTEG_GROUPS, *wiring), ["s3_client"])
+        unowned = S3_CLIENT + "Tests/IntegrationTests/infra/x.py"
+        self.assertEqual(self.selected(UNIT_GROUPS, unowned), ["AmplifyS3Client"])
+        self.assertEqual(self.selected(INTEG_GROUPS, unowned), ["s3_client"])
 
     def test_a_swift_file_under_the_client_integration_tests_selects_both_client_groups(self):
         """A source file under the client's integration tests still selects the client's integration groups.

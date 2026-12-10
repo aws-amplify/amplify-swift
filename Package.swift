@@ -775,6 +775,40 @@ let cognitoClientTargets: [Target] = [
     ),
 ]
 
+let s3ClientTargets: [Target] = [
+    .target(
+        name: "AmplifyS3Client",
+        dependencies: [
+            .target(name: "AmplifyFoundation"),
+            .target(name: "AmplifyFoundationBridge"),
+            .product(name: "AWSS3", package: "aws-sdk-swift"),
+            .product(name: "AWSClientRuntime", package: "aws-sdk-swift"),
+            .product(name: "ClientRuntime", package: "smithy-swift"),
+            .product(name: "SmithyHTTPAPI", package: "smithy-swift"),
+            // The transfer store.
+            .product(name: "SQLite", package: "SQLite.swift"),
+        ],
+        path: "AmplifyClients/AmplifyS3Client/Sources",
+        resources: [
+            .copy("Resources/PrivacyInfo.xcprivacy")
+        ],
+        swiftSettings: [
+            .enableUpcomingFeature("StrictConcurrency")
+        ]
+    ),
+    // No AmplifyFoundation target dependencies: they would make CI run the Foundation groups on every change here.
+    .testTarget(
+        name: "AmplifyS3ClientTests",
+        dependencies: [
+            "AmplifyS3Client",
+            .product(name: "AWSS3", package: "aws-sdk-swift"),
+            .product(name: "SmithyHTTPAPI", package: "smithy-swift"),
+            .product(name: "SQLite", package: "SQLite.swift"),
+        ],
+        path: "AmplifyClients/AmplifyS3Client/Tests/UnitTests"
+    ),
+]
+
 let foundationTargets: [Target] = [
     .target(
         name: "AmplifyFoundation",
@@ -825,6 +859,7 @@ targets.append(contentsOf: predictionsTargets)
 targets.append(contentsOf: loggingTargets)
 targets.append(contentsOf: cloudWatchLoggingClientTargets)
 targets.append(contentsOf: cognitoClientTargets)
+targets.append(contentsOf: s3ClientTargets)
 targets.append(contentsOf: foundationTargets)
 targets.append(contentsOf: foundationBridgeTargets)
 
@@ -910,6 +945,11 @@ let package = Package(
         .library(
             name: "AmplifyCognitoASF",
             targets: ["AmplifyCognitoASF"]
+        ),
+        // Experimental: the whole public surface is `@_spi(AmplifyExperimental)`.
+        .library(
+            name: "AmplifyS3Client",
+            targets: ["AmplifyS3Client"]
         ),
         .library(
             name: "AmplifyFoundation",
