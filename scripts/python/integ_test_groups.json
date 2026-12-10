@@ -10,6 +10,7 @@
   "storage":            { "targets": ["AWSS3StoragePlugin"],                   "paths": ["AmplifyPlugins/Storage/"] },
   "logging":            { "targets": ["AWSCloudWatchLoggingPlugin"],           "paths": ["AmplifyPlugins/Logging/"] },
   "cloudwatch":         { "targets": ["AmplifyCloudWatchClient"],              "paths": ["AmplifyClients/AmplifyCloudWatchClient/"] },
+  "s3_client":          { "targets": ["AmplifyS3Client"],                      "paths": ["AmplifyClients/AmplifyS3Client/"] },
   "api":                { "targets": ["AWSAPIPlugin"],                         "paths": ["AmplifyPlugins/API/"] },
   "datastore":          { "targets": ["AWSDataStorePlugin"],                   "paths": ["AmplifyPlugins/DataStore/"] }
 }

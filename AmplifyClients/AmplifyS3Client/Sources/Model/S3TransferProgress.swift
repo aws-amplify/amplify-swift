@@ -1,0 +1,48 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+/// Where a transfer is in its life.
+@_spi(AmplifyExperimental)
+public enum S3TransferState: Sendable, Hashable {
+    /// Queued, or waiting for connectivity or credentials.
+    case waiting
+    /// Moving bytes.
+    case inProgress
+    /// Paused by `S3Operation.pause()`.
+    case paused
+    /// Finished with a result.
+    case completed
+    /// Finished with an error.
+    case failed
+    /// Stopped by `S3Operation.cancel()`.
+    case cancelled
+}
+
+/// A snapshot of a transfer's progress.
+@_spi(AmplifyExperimental)
+public struct S3TransferProgress: Sendable, Equatable {
+    public let transferredBytes: Int64
+    /// `nil` while the total is unknown.
+    public let totalBytes: Int64?
+    public let state: S3TransferState
+
+    /// `nil` when the total is unknown or 0; clamped to 1.
+    public var fractionCompleted: Double? {
+        guard let totalBytes, totalBytes > 0 else {
+            return nil
+        }
+        return min(1, Double(transferredBytes) / Double(totalBytes))
+    }
+
+    public init(transferredBytes: Int64, totalBytes: Int64?, state: S3TransferState) {
+        self.transferredBytes = transferredBytes
+        self.totalBytes = totalBytes
+        self.state = state
+    }
+}

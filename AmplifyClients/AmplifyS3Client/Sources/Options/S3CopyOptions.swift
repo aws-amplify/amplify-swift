@@ -1,0 +1,22 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+/// Options for `copy`.
+@_spi(AmplifyExperimental)
+public struct S3CopyOptions: Sendable, Equatable {
+    /// The source's bucket; `nil` means `clientConfiguration.bucket`.
+    public let sourceBucket: S3Bucket?
+    /// The destination's bucket; `nil` means `clientConfiguration.bucket`.
+    public let destinationBucket: S3Bucket?
+
+    public init(sourceBucket: S3Bucket? = nil, destinationBucket: S3Bucket? = nil) {
+        self.sourceBucket = sourceBucket
+        self.destinationBucket = destinationBucket
+    }
+}
