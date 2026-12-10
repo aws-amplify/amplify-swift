@@ -14,7 +14,8 @@ public struct AmplifyS3ClientConfiguration: Sendable, Equatable {
     public var region: String
     /// The default bucket's name.
     public var bucket: String
-    /// Additional buckets, keyed by their `amplify_outputs` friendly name.
+    /// The buckets `S3Bucket.fromOutputs(name:)` can name, keyed by their `amplify_outputs` friendly name. A file
+    /// from ampx with `version` 1.1 or later lists the default bucket here too.
     public var buckets: [String: S3BucketInfo]
 
     public init(region: String, bucket: String, buckets: [String: S3BucketInfo] = [:]) {
@@ -23,10 +24,49 @@ public struct AmplifyS3ClientConfiguration: Sendable, Equatable {
         self.buckets = buckets
     }
 
-    /// Reads the `storage` section of a Gen2 `amplify_outputs` resource; the resource name has no `.json`.
+    /// Reads the `storage` section of a Gen2 `amplify_outputs` JSON resource. A Gen1 `amplifyconfiguration.json` is
+    /// refused with an error that says so.
     ///
-    /// - Throws: `S3Error.configuration` naming the missing or invalid key; Gen1 files are refused.
+    /// - Parameters:
+    ///   - resource: The file name **without** its `.json` extension: `"amplify_outputs"` for `amplify_outputs.json`,
+    ///     `"amplify_outputs.staging"` for `amplify_outputs.staging.json`, and `"test/amplify_outputs"` for the one in a
+    ///     `test` folder.
+    ///   - bundle: The bundle containing it.
+    /// - Throws: `S3Error.configuration` naming the problem: an empty name, a name ending in `.json`, a missing or
+    ///   unreadable file, a document that is not a JSON object, a Gen1 configuration, a missing `storage` section, a
+    ///   missing, empty or invalid key, or two different buckets with one name.
     public init(from resource: String = "amplify_outputs", bundle: Bundle = .main) throws {
-        throw S3Error.notYetImplemented("AmplifyS3ClientConfiguration.init(from:bundle:)")
+        // `Bundle` takes an empty name as "any", and would return the first `.json` file in the bundle.
+        guard !resource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw S3Error.configuration(
+                "The resource name is empty.",
+                "Pass the file name without .json, e.g. \"amplify_outputs\"."
+            )
+        }
+        // A name ending in ".json" would look for "amplify_outputs.json.json"; any other dot is part of the name.
+        let name = resource as NSString
+        guard name.pathExtension.lowercased() != "json" else {
+            throw S3Error.configuration(
+                "Resource name \"\(resource)\" must not include the .json extension.",
+                "Pass the file name without .json, e.g. \"\(name.deletingPathExtension)\"."
+            )
+        }
+        guard let url = bundle.url(forResource: resource, withExtension: "json") else {
+            throw S3Error.configuration(
+                "\(resource).json was not found in the bundle.",
+                "Add \(resource).json to your app target."
+            )
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            throw S3Error.configuration(
+                "\(resource).json could not be read.",
+                "Ensure the file is present and readable.",
+                error
+            )
+        }
+        try self.init(outputsData: data, resourceName: resource)
     }
 }
