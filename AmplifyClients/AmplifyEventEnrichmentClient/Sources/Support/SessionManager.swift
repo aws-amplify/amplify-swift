@@ -260,7 +260,7 @@ actor SessionManager {
 
     /// Builds a session ID formatted as `<appId>-<uniqueId>-<day>-<time>`.
     ///
-    /// The layout matches Pinpoint's `PinpointSession.generateSessionId`: both the
+    /// The layout matches the session IDs Amplify's Pinpoint plugins generated: both the
     /// app ID and the unique ID are right-padded with `_` (and truncated when
     /// longer) to a fixed 8 characters so consumers can parse the ID positionally.
     private static func generateSessionId(appId: String, uniqueId: String, at date: Date) -> String {

@@ -17,6 +17,7 @@ struct SignUpScreen: Screen {
 
         static let successLabel = "hostedUI_success_text"
         static let errorLabel = "hostedUI_error_text"
+        static let signUpStartedLabel = "hostedUI_signUp_started_text"
     }
 
     /// Whether the sign-up screen shows within `timeout`. Ends as soon as it does.
@@ -47,14 +48,40 @@ struct SignUpScreen: Screen {
         return self
     }
 
+    /// Waits for the app to show the sign-up succeeded, failing at once with the app's error when it shows one.
+    ///
+    /// A Sign Up tap lost on a loaded runner never starts the sign-up, and the app then shows neither result.
+    /// The app shows a sign-up started as soon as a tap reaches the button, so the button is tapped again,
+    /// 10 s after the last tap and at most 4 times, only while it shows none: a second sign-up of the same
+    /// user fails. The wait is 120 s in all, so a request that times out once (60 s) and is retried by the
+    /// SDK still fits.
     func testSignUpSucceeded() -> Self {
         let successText = app.staticTexts[Identifiers.successLabel]
-        if !successText.waitForExistence(timeout: 60) {
-            // Surface the app's error label so a failure says *why* instead of just "failed".
-            let errorText = app.staticTexts[Identifiers.errorLabel]
-            let detail = errorText.exists ? SignInScreen.redacted(errorText.label) : "no error label shown"
-            XCTFail("Signup operation failed: \(detail)")
+        let errorText = app.staticTexts[Identifiers.errorLabel]
+        let signUpStarted = app.staticTexts[Identifiers.signUpStartedLabel]
+        let signUpButton = app.buttons[Identifiers.signUpButton]
+        var taps = 1
+        var lastTap = Date()
+        let deadline = Date().addingTimeInterval(120)
+        while Date() < deadline {
+            if successText.waitForExistence(timeout: 2) {
+                return self
+            }
+            if errorText.exists {
+                // The label is the identifier; the app's text is the value. Redacted: it goes to the public CI log.
+                let error = SignInScreen.redacted(errorText.value as? String ?? "unknown")
+                XCTFail("Signup operation failed: the app shows \(error)")
+                return self
+            }
+            if !signUpStarted.exists, taps < 5, Date().timeIntervalSince(lastTap) >= 10,
+               signUpButton.exists, signUpButton.isHittable {
+                signUpButton.tap()
+                taps += 1
+                lastTap = Date()
+            }
         }
+        let state = signUpStarted.exists ? "started the sign-up and shows no result" : "shows no sign-up started"
+        XCTFail("Signup operation failed after \(taps) taps on Sign Up: the app \(state) (app state \(app.state.rawValue))")
         return self
     }
 

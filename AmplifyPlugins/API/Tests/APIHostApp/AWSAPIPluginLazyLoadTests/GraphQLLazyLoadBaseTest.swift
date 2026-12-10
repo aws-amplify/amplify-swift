@@ -17,6 +17,9 @@ class GraphQLLazyLoadBaseTest: XCTestCase, @unchecked Sendable {
 
     var amplifyConfig: AmplifyConfiguration!
 
+    /// How long `subscribe` waits to connect, and how long its callers wait for the expected event.
+    let subscriptionTimeout: TimeInterval = 10
+
     /// Deletes for records created via `mutate`, so the shared backend stays small enough for filtered list scans.
     private var createdModelCleanups: [@Sendable () async -> Void] = []
 
@@ -242,7 +245,7 @@ class GraphQLLazyLoadBaseTest: XCTestCase, @unchecked Sendable {
             }
         }
 
-        await fulfillment(of: [connected], timeout: 10)
+        await fulfillment(of: [connected], timeout: subscriptionTimeout)
         return (eventReceived, subscription)
     }
 

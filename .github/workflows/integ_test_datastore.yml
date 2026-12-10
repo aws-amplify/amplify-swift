@@ -128,6 +128,7 @@ jobs:
       - datastore-transformer-v2-test
       - datastore-auth-cognito-test
     env:
-      EXIT_CODE: ${{ contains(needs.*.result, 'failure') && 1 || 0 }}
+      # 'cancelled' counts too: a job that hit its timeout, or was cancelled alone, did not finish its tests.
+      EXIT_CODE: ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 1 || 0 }}
     steps:
       - run: exit $EXIT_CODE

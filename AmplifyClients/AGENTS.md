@@ -33,7 +33,7 @@ Amplify Clients are **standalone AWS service clients** independent of the core `
 
 Zero-dependency protocol layer providing:
 
-**Credentials** — `AWSCredentials`, `AWSTemporaryCredentials`, `AWSCredentialsProvider` (async resolution)
+**Credentials** — `AWSCredentials`, `AWSTemporaryCredentials`, `AWSCredentialsProvider` (async resolution), and `AccessTokenProvider` (user pool access tokens; experimental SPI, like `CredentialsError`)
 
 **Logging** — `Logger` protocol with `error`/`warn`/`info`/`debug`/`verbose` levels. `BroadcastLogger` routes to multiple `LogSinkBehavior` sinks. `AmplifyOSLogSink` provides os.log integration.
 
@@ -93,9 +93,17 @@ public enum KinesisError: AmplifyError {
     case cache(ErrorDescription, RecoverySuggestion, Error?)
     case cacheLimitExceeded(ErrorDescription, RecoverySuggestion, Error?)
     case validation(ErrorDescription, RecoverySuggestion, Error?)
+    case credentials(ErrorDescription, RecoverySuggestion, Error?)
     case unknown(ErrorDescription, RecoverySuggestion, Error?)
 }
 ```
+
+May gain cases in a minor release (`@unknown default`). `.credentials` is a flush whose credentials provider threw
+AmplifyFoundation's `CredentialsError`: `RecordClient` (shared with Firehose) stops the flush and acts on the error's
+`disposition` (see `RecordClient.flush()`). So these two GA clients depend on that experimental-SPI property, and on
+how a provider maps its states to it (the Cognito client's credentials provider, in
+`AmplifyCognitoClient/Sources/Providers/`): changing either changes what a GA client does with cached records. Treat it
+as a GA behaviour change, with a release-notes line.
 
 ## Building a New Amplify Client
 
@@ -110,7 +118,7 @@ AmplifyClients/Amplify<Service>Client/
 │   └── UnitTests/
 ```
 
-Integration tests are not co-located per client. `AmplifyConnectClient` has its own host app under `Tests/ConnectClientHostApp/`, Kinesis and Firehose share `AmplifyClients/Tests/IntegrationTests/KinesisFirehoseClientHostApp/`, and `AmplifyEventEnrichmentClient` has unit tests only.
+Integration tests are not co-located per client. `AmplifyConnectClient` has its own host app under `Tests/ConnectClientHostApp/`, `AmplifyCognitoClient` has its own under `Tests/IntegrationTests/CognitoClientHostApp/`, `AmplifyCloudWatchClient` has its own under `Tests/IntegrationTests/CloudWatchLoggingClientHostApp/`, Kinesis and Firehose share `AmplifyClients/Tests/IntegrationTests/KinesisFirehoseClientHostApp/`, and `AmplifyEventEnrichmentClient` has unit tests only.
 
 ### Package.swift target
 

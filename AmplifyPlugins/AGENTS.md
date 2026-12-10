@@ -21,7 +21,7 @@
 | `Storage/` | `AWSS3StoragePlugin` | Amazon S3 | Storage |
 | `Core/` | `AWSPluginsCore`, `InternalAmplifyCredentials`, `AWSPluginsTestCommon` | Shared plugin infra (and shared test utilities) | Core |
 
-> **Amazon Pinpoint retirement** — Pinpoint is scheduled to be retired on October 30, 2026. This affects `AWSPinpointAnalyticsPlugin`, `AWSPinpointPushNotificationsPlugin`, and `InternalAWSPinpoint`.
+> **Amazon Pinpoint end of support** — AWS ended support for the Pinpoint engagement features on October 30, 2026. `AWSPinpointAnalyticsPlugin` logs an error once per operation, and `AWSPinpointPushNotificationsPlugin` throws from its Pinpoint calls. `InternalAWSPinpoint` still holds the plugins' configuration parsing, the escape-hatch client, the APNs registration helper, `PinpointUserProfile` and the end-of-support text; it keeps the device ID that Auth reads and removes the stores the old implementation left on the device.
 
 ## Plugin File Organization
 

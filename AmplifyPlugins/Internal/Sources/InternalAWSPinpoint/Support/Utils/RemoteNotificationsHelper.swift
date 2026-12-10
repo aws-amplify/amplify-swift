@@ -10,7 +10,7 @@ import AmplifyUtilsNotifications
 import Foundation
 import UserNotifications
 
-/// - Note: `Sendable` because `shared` is a global and the endpoint client reads it from tasks.
+/// - Note: `Sendable` because `shared` is a global and the Push plugin's configure uses it from a task.
 @_spi(InternalAWSPinpoint)
 public protocol RemoteNotificationsBehaviour: Sendable {
     var isRegisteredForRemoteNotifications: Bool { get async }

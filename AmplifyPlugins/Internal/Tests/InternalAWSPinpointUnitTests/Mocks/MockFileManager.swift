@@ -8,41 +8,37 @@
 import Foundation
 @testable import InternalAWSPinpoint
 
+/// Works on the real file system, but reports `applicationSupportDirectory` as the Application Support directory.
 class MockFileManager: FileManagerBehaviour {
-    private let tempDirectory = FileManager.default.temporaryDirectory
-    private let fileName: String
+    let applicationSupportDirectory: URL
 
-    init(fileName: String) {
-        self.fileName = fileName
+    /// Thrown by every `removeItem` call when set
+    var removeItemError: Error?
+    var removedPaths: [String] = []
+
+    init(applicationSupportDirectory: URL) {
+        self.applicationSupportDirectory = applicationSupportDirectory
     }
 
-    deinit {
-        try? FileManager.default.removeItem(at: tempDirectory.appendingPathComponent(fileName))
-    }
-
-    var removeItemCount = 0
     func removeItem(atPath path: String) throws {
-        removeItemCount += 1
+        removedPaths.append(path)
+        if let removeItemError {
+            throw removeItemError
+        }
+        try FileManager.default.removeItem(atPath: path)
     }
 
     func urls(for directory: FileManager.SearchPathDirectory, in domainMask: FileManager.SearchPathDomainMask) -> [URL] {
-        return [tempDirectory]
+        [applicationSupportDirectory]
     }
 
-    var fileExists = false
     func fileExists(atPath path: String) -> Bool {
-        return fileExists
+        FileManager.default.fileExists(atPath: path)
     }
 
-    var mockedFileSize = 0
-    var fileSizeCount = 0
-    func fileSize(for url: URL) -> Byte {
-        fileSizeCount += 1
-        return mockedFileSize
-    }
-
-    var createDirectoryCount = 0
-    func createDirectory(atPath path: String, withIntermediateDirectories createIntermediates: Bool) throws {
-        createDirectoryCount += 1
+    var removedDirectories: [String] = []
+    func removeEmptyDirectory(atPath path: String) throws {
+        removedDirectories.append(path)
+        try FileManager.default.removeEmptyDirectory(atPath: path)
     }
 }

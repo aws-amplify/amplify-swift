@@ -51,7 +51,43 @@ class StorageMultipartUploadSession: @unchecked Sendable {
     /// If progress does not advance for this many seconds, upload is aborted. 0 = disabled.
     private let progressStallTimeoutSeconds: TimeInterval
     private let stallTimerQueue = DispatchQueue(label: "com.amazon.aws.amplify.storage.multipart.stall-timer")
-    private var stallTimerWorkItem: DispatchWorkItem?
+    /// The armed stall timer. Only touched on `stallTimerQueue`.
+    private var stallTimer: DispatchSourceTimer?
+    /// Clock used to tell an on-time fire from a late one. Same clock as `DispatchTime.now()`.
+    private let stallTimerClock: @Sendable () -> DispatchTime
+    /// The last part of the stall interval. The upload is only aborted by a fire of this window that
+    /// is on time: at most `lateStallFireThresholdSeconds` after the window's deadline. Never longer
+    /// than the interval.
+    private let stallObservationWindowSeconds: TimeInterval
+    /// Incremented for everything that resets or cancels the stall timer other than the timer's own
+    /// fire: a part event that resets it, and every state change of the upload. Guarded by `serialQueue`.
+    private var stallTimerGeneration: UInt64 = 0
+
+    /// The leeway that is requested for the stall timer. It is a request, not a guarantee: the system
+    /// can still fire the timer later. Kept well below `lateStallFireThresholdSeconds`, so that a timer
+    /// that is only coalesced does not fire late.
+    private static let stallTimerLeeway: DispatchTimeInterval = .milliseconds(250)
+    /// A fire more than this long after its deadline is late. A late fire is taken to mean that the
+    /// process was not running at the deadline. A process that runs but is starved of CPU can fire this
+    /// late too; the observation window then opens again, so the abort comes later, never earlier.
+    private static let lateStallFireThresholdSeconds: TimeInterval = 1
+    /// Upper bound of the observation window: long enough for the URLSession events that were queued
+    /// while the process was not running to be delivered, short compared with a stall interval.
+    static let maximumStallObservationWindowSeconds: TimeInterval = 10
+
+    /// What the stall timer knew when it was armed.
+    private struct StallTimerArm {
+        enum Phase: String {
+            /// The first part of the interval. Its fire only opens the observation window.
+            case waiting
+            /// The observation window. Its fire aborts the upload, unless it is late.
+            case observing
+        }
+
+        let phase: Phase
+        let deadline: DispatchTime
+        let generation: UInt64
+    }
 
     init(
         client: StorageMultipartUploadClient,
@@ -63,10 +99,14 @@ class StorageMultipartUploadSession: @unchecked Sendable {
         behavior: StorageMultipartUploadBehavior = .progressive,
         progressStallTimeoutSeconds: TimeInterval = 0,
         fileSystem: FileSystem = .default,
-        logger: Logger = storageLogger
+        logger: Logger = storageLogger,
+        stallTimerClock: @escaping @Sendable () -> DispatchTime = { .now() },
+        stallObservationWindowSeconds: TimeInterval = StorageMultipartUploadSession.maximumStallObservationWindowSeconds
     ) {
         self.client = client
         self.progressStallTimeoutSeconds = progressStallTimeoutSeconds
+        self.stallTimerClock = stallTimerClock
+        self.stallObservationWindowSeconds = min(stallObservationWindowSeconds, progressStallTimeoutSeconds)
 
         let transferType: StorageTransferType = .multiPartUpload(onEvent: onEvent)
         let transferTask = StorageTransferTask(
@@ -100,7 +140,9 @@ class StorageMultipartUploadSession: @unchecked Sendable {
         behavior: StorageMultipartUploadBehavior = .progressive,
         progressStallTimeoutSeconds: TimeInterval = 0,
         fileSystem: FileSystem = .default,
-        logger: Logger = storageLogger
+        logger: Logger = storageLogger,
+        stallTimerClock: @escaping @Sendable () -> DispatchTime = { .now() },
+        stallObservationWindowSeconds: TimeInterval = StorageMultipartUploadSession.maximumStallObservationWindowSeconds
     ) {
         guard case let .multiPartUpload(onEvent) = transferTask.transferType else {
             return nil
@@ -111,6 +153,8 @@ class StorageMultipartUploadSession: @unchecked Sendable {
         self.multipartUpload = multipartUpload
         self.onEvent = onEvent
         self.progressStallTimeoutSeconds = progressStallTimeoutSeconds
+        self.stallTimerClock = stallTimerClock
+        self.stallObservationWindowSeconds = min(stallObservationWindowSeconds, progressStallTimeoutSeconds)
 
         self.behavior = behavior
         self.fileSystem = fileSystem
@@ -241,38 +285,111 @@ class StorageMultipartUploadSession: @unchecked Sendable {
         }
     }
 
+    /// Arms the stall timer for a full interval, replacing the armed one.
+    ///
+    /// The interval has two parts: `progressStallTimeoutSeconds - stallObservationWindowSeconds` of
+    /// waiting, then the observation window. See `fireProgressStallTimeout(arm:)`.
     private func resetProgressStallTimer() {
+        let waiting = progressStallTimeoutSeconds - stallObservationWindowSeconds
+        if waiting > 0 {
+            armProgressStallTimer(.waiting, after: waiting, continuing: nil)
+        } else {
+            armProgressStallTimer(.observing, after: stallObservationWindowSeconds, continuing: nil)
+        }
+    }
+
+    /// - Parameter firedArm: the arm whose fire asks for this one, or nil when a part event or a state
+    ///   change resets the timer. A fire only continues its own interval: if a part event or a state
+    ///   change was handled since `firedArm`, it has armed, or is about to arm, a full interval, or has
+    ///   cancelled the timer. The shorter observation window must not replace that.
+    private func armProgressStallTimer(_ phase: StallTimerArm.Phase, after seconds: TimeInterval, continuing firedArm: StallTimerArm?) {
         guard progressStallTimeoutSeconds > 0 else { return }
         stallTimerQueue.async { [weak self] in
             guard let self else { return }
-            stallTimerWorkItem?.cancel()
-            let workItem = DispatchWorkItem { [weak self] in
-                self?.fireProgressStallTimeout()
+            let generation = serialQueue.sync { stallTimerGeneration }
+            if let firedArm, firedArm.generation != generation {
+                logger.debug("Progress stall timer: decision=ignore reason=eventDuringFire phase=\(firedArm.phase.rawValue)")
+                return
             }
-            stallTimerWorkItem = workItem
-            stallTimerQueue.asyncAfter(deadline: .now() + progressStallTimeoutSeconds, execute: workItem)
+            stallTimer?.cancel()
+            let arm = StallTimerArm(phase: phase, deadline: stallTimerClock() + seconds, generation: generation)
+            let timer = DispatchSource.makeTimerSource(queue: stallTimerQueue)
+            timer.schedule(deadline: .now() + seconds, leeway: Self.stallTimerLeeway)
+            timer.setEventHandler { [weak self, weak timer] in
+                // A reset or cancel replaces `stallTimer`, so only the armed timer gets past this.
+                guard let self, let timer, stallTimer === timer else { return }
+                timer.cancel()
+                stallTimer = nil
+                fireProgressStallTimeout(arm: arm)
+            }
+            stallTimer = timer
+            timer.resume()
         }
     }
 
     private func cancelProgressStallTimer() {
         stallTimerQueue.async { [weak self] in
-            self?.stallTimerWorkItem?.cancel()
-            self?.stallTimerWorkItem = nil
+            self?.stallTimer?.cancel()
+            self?.stallTimer = nil
         }
     }
 
-    private func fireProgressStallTimeout() {
-        stallTimerQueue.async { [weak self] in
-            self?.stallTimerWorkItem = nil
+    /// Runs on `stallTimerQueue` when nothing reset the timer before its deadline.
+    ///
+    /// "No part event for the interval" is only evidence of a stall if the process was running. Part
+    /// events come from the URLSession delegate, which cannot run while the app is suspended, but the
+    /// deadline keeps running. When the app is resumed, an overdue timer fires before the queued events
+    /// of the parts that moved or finished in the meantime are delivered.
+    ///
+    /// So the upload is only aborted by a fire of the observation window, the last part of the interval,
+    /// that is on time: at most `lateStallFireThresholdSeconds` after the window's deadline.
+    /// - the fire of the waiting part only opens the window, whether it is on time or late;
+    /// - a fire of the window that is late opens another window;
+    /// - a fire of the window that is on time aborts.
+    /// A process that keeps running therefore aborts a stalled upload at the interval, as before.
+    ///
+    /// Only the lateness of the window's fire is checked, not that the process ran through the window:
+    /// - a process that runs again shortly before the window's deadline, or up to
+    ///   `lateStallFireThresholdSeconds` after it, fires on time. If its queued part events are
+    ///   delivered after that fire, the upload is aborted;
+    /// - a process that runs but is starved of CPU can fire late. The window then opens again, so the
+    ///   abort comes one window later, never earlier.
+    private func fireProgressStallTimeout(arm: StallTimerArm) {
+        // Only a part transfer can stall; ignore a timer that outlived one. A part event or a state
+        // change handled after the arm has a reset or a cancel queued behind this fire.
+        guard isWatchingParts(since: arm) else { return }
+
+        let lateness = Self.seconds(from: arm.deadline, to: stallTimerClock())
+        let detail = "phase=\(arm.phase.rawValue) lateness=\(String(format: "%.1f", lateness))s"
+
+        if arm.phase == .waiting || lateness > Self.lateStallFireThresholdSeconds {
+            logger.debug("Progress stall timer: decision=observe window=\(stallObservationWindowSeconds)s \(detail)")
+            armProgressStallTimer(.observing, after: stallObservationWindowSeconds, continuing: arm)
+            return
         }
-        // Only a part transfer can stall; ignore a timer that outlived one.
-        let isUploadingParts = serialQueue.sync {
-            guard case .parts = multipartUpload else { return false }
-            return !multipartUpload.partsCompleted
+
+        // Abort, unless a part event or a state change was handled while this fire was deciding.
+        guard isWatchingParts(since: arm) else {
+            logger.debug("Progress stall timer: decision=ignore reason=eventDuringFire \(detail)")
+            return
         }
-        guard isUploadingParts else { return }
+        logger.debug("Progress stall timer: decision=abort \(detail)")
         handle(multipartUploadEvent: .aborting(error: StorageError.unknown("Upload cancelled due to progress stall timeout.", nil)))
         logger.debug("Multipart upload cancelled due to progress stall timeout")
+    }
+
+    /// Whether parts are still being transferred, and no part event that resets the timer and no state
+    /// change was handled since `arm`.
+    private func isWatchingParts(since arm: StallTimerArm) -> Bool {
+        serialQueue.sync {
+            guard case .parts = multipartUpload, !multipartUpload.partsCompleted else { return false }
+            return stallTimerGeneration == arm.generation
+        }
+    }
+
+    private static func seconds(from start: DispatchTime, to end: DispatchTime) -> TimeInterval {
+        guard end.uptimeNanoseconds > start.uptimeNanoseconds else { return 0 }
+        return TimeInterval(end.uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000_000
     }
 
     func fail(error: Error) {
@@ -294,6 +411,9 @@ class StorageMultipartUploadSession: @unchecked Sendable {
             (wasPaused, snapshot) = try serialQueue.sync {
                 let wasPaused = multipartUpload.isPaused
                 try multipartUpload.transition(multipartUploadEvent: multipartUploadEvent)
+                // A stall timer fire that was deciding across this state change must neither abort nor arm
+                // over the timer that the state change arms or cancels below.
+                stallTimerGeneration &+= 1
 
                 // update the transerTask with every state transition
                 transferTask.multipartUpload = multipartUpload
@@ -310,7 +430,7 @@ class StorageMultipartUploadSession: @unchecked Sendable {
                 uploadParts(uploadFile: uploadFile, uploadId: uploadId, partSize: partSize, parts: parts)
             case .paused(_, _, _, let parts):
                 cancelProgressStallTimer()
-                cancelInProgressParts(parts: parts)
+                cancelInProgressParts()
                 if !wasPaused {
                     transferTask.notify(progress: parts.progress)
                 }
@@ -347,23 +467,32 @@ class StorageMultipartUploadSession: @unchecked Sendable {
                     logger.debug("Multipart Upload is failed and event cannot be handled: \(uploadPartEvent)")
                     return nil
                 }
-                if case .paused = multipartUpload {
+                if case .paused(let uploadId, let uploadFile, let partSize, var parts) = multipartUpload {
+                    // A part that finished preparing while paused is not sent (#4407): return it to pending so
+                    // resume() starts it again. Its own uploadParts loop has already passed it.
+                    let index = uploadPartEvent.number - 1
+                    if case .started = uploadPartEvent, parts.indices.contains(index), parts[index].isQueued {
+                        parts[index] = .pending(bytes: parts[index].bytes)
+                        multipartUpload = .paused(uploadId: uploadId, uploadFile: uploadFile, partSize: partSize, parts: parts)
+                        transferTask.multipartUpload = multipartUpload
+                    }
                     logger.debug("Multipart Upload is paused and event cannot be handled: \(uploadPartEvent)")
                     return nil
                 }
                 try multipartUpload.transition(uploadPartEvent: uploadPartEvent)
                 // update the transferTask with every state transition
                 transferTask.multipartUpload = multipartUpload
+                // The stall timer tells from this whether a part event was handled since it was armed.
+                if uploadPartEvent.resetsStallTimer {
+                    stallTimerGeneration &+= 1
+                }
                 return multipartUpload
             }
 
             guard let snapshot else { return }
 
-            switch uploadPartEvent {
-            case .progressUpdated, .completed:
+            if uploadPartEvent.resetsStallTimer {
                 resetProgressStallTimer()
-            default:
-                break
             }
 
             if uploadPartEvent.isCompleted {
@@ -450,15 +579,14 @@ class StorageMultipartUploadSession: @unchecked Sendable {
         try client.abortMultipartUpload(uploadId: uploadId)
     }
 
-    private func cancelInProgressParts(parts: StorageUploadParts) {
+    private func cancelInProgressParts() {
         dispatchPrecondition(condition: .notOnQueue(serialQueue))
-        serialQueue.sync {
-            guard let uploadId = multipartUpload.uploadId,
-                  let uploadFile = multipartUpload.uploadFile,
-                    let partSize = multipartUpload.partSize
-            else {
+        // Read the parts under the lock rather than from the pause snapshot: a `.started` handled since then may
+        // have returned a part to `.pending` (#4407). Nil when the upload is no longer paused.
+        let taskIdentifiers: [TaskIdentifier]? = serialQueue.sync {
+            guard case .paused(let uploadId, let uploadFile, let partSize, let parts) = multipartUpload else {
                 logger.warn("Unable to get required values to cancel in progress parts: \(multipartUpload)")
-                return
+                return nil
             }
 
             // collect TaskIdentifier from each part that is in progress
@@ -486,18 +614,19 @@ class StorageMultipartUploadSession: @unchecked Sendable {
                 }
             }
             multipartUpload = .paused(uploadId: uploadId, uploadFile: uploadFile, partSize: partSize, parts: pausedParts)
-
-            let taskIdentifiers = cancellingParts.compactMap { $0 }
-            logger.debug("Cancelling upload tasks which are in process while paused: \(taskIdentifiers)")
-
-            // block while cancelling upload tasks
-            let group = DispatchGroup()
-            group.enter()
-            client.cancelUploadTasks(taskIdentifiers: taskIdentifiers) {
-                group.leave()
-            }
-            group.wait()
+            return cancellingParts.compactMap { $0 }
         }
+        guard let taskIdentifiers else { return }
+        logger.debug("Cancelling upload tasks which are in process while paused: \(taskIdentifiers)")
+
+        // Block while cancelling upload tasks, but not under the lock: URLSession calls back on its delegate queue,
+        // behind delegate callbacks that themselves wait for the lock.
+        let group = DispatchGroup()
+        group.enter()
+        client.cancelUploadTasks(taskIdentifiers: taskIdentifiers) {
+            group.leave()
+        }
+        group.wait()
     }
 
     private func uploadParts(uploadFile: UploadFile, uploadId: UploadID, partSize: StorageUploadPartSize, parts: StorageUploadParts) {
