@@ -103,15 +103,18 @@ public struct S3ListAllResult: Sendable, Equatable {
     }
 }
 
-/// The result of `removeMany`.
+/// The result of `removeMany`: what S3 reported for each key, batch by batch, each batch's entries in S3's order.
 @_spi(AmplifyExperimental)
 public struct S3RemoveManyResult: Sendable, Equatable {
-    /// An object S3 did not remove.
+    /// A key S3 did not remove, with S3's reason.
     public struct Failure: Sendable, Equatable {
+        /// The object key.
         public let path: String
-        /// The S3 error code.
+        /// S3's error code, such as "AccessDenied".
         public let code: String?
+        /// S3's message. Unlike an `S3Error`'s texts, it can hold the key.
         public let message: String?
+        /// The version ID S3 reported. S3 sends one only for a version the request names, and `removeMany` names none.
         public let versionId: String?
 
         public init(path: String, code: String?, message: String?, versionId: String?) {
@@ -122,9 +125,11 @@ public struct S3RemoveManyResult: Sendable, Equatable {
         }
     }
 
-    /// The removed objects.
+    /// The keys S3 reported as removed, including those of objects that did not exist. Each item has the key as `path`
+    /// and, in a versioned bucket, the version ID of the delete marker S3 added as `versionId`; its other fields are
+    /// `nil`, and `metadata` is empty.
     public let removedItems: [S3Item]
-    /// The objects S3 did not remove.
+    /// The keys S3 did not remove.
     public let failures: [Failure]
 
     public init(removedItems: [S3Item], failures: [Failure]) {
