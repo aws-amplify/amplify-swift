@@ -1,0 +1,456 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import AWSS3
+import Foundation
+import SmithyHTTPAPI
+import XCTest
+
+final class GetPropertiesTests: XCTestCase {
+
+    /// The default bucket in us-east-1, with a `buckets` entry in eu-west-1.
+    private let configuration = AmplifyS3ClientConfiguration(
+        region: "us-east-1",
+        bucket: "my-app-bucket",
+        buckets: ["archive": S3BucketInfo(bucketName: "my-archive", region: "eu-west-1")]
+    )
+
+    /// The request is one HeadObject for the bucket and the key as given, and nothing else.
+    ///
+    /// - Given: a client whose S3 calls are scripted, answering HeadObject with an output that has no field set, not
+    ///   even a metadata map
+    /// - When:
+    ///    - `getProperties` is called for "photos/a b.jpg" with the default options
+    /// - Then:
+    ///    - one HeadObject is sent, for the default bucket and the key byte for byte, with every other field unset
+    ///    - the item has the key as its path, no other value, and empty metadata
+    ///
+    func testGetPropertiesSendsOneHeadObjectForTheBucketAndKey() async throws {
+        let scripted = ScriptedS3ServiceClient()
+        scripted.once("HeadObject") { (_: HeadObjectInput) in HeadObjectOutput() }
+        let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
+
+        let item = try await client.getProperties(path: .fromString("photos/a b.jpg"))
+
+        XCTAssertEqual(scripted.operations, ["HeadObject"])
+        let input = try XCTUnwrap(scripted.inputs("HeadObject", as: HeadObjectInput.self).first)
+        // The debug description has every field but the SSE-C key, which it redacts.
+        XCTAssertEqual(
+            String(reflecting: input),
+            String(reflecting: HeadObjectInput(bucket: "my-app-bucket", key: "photos/a b.jpg"))
+        )
+        XCTAssertNil(input.sseCustomerKey)
+        XCTAssertEqual(item, S3Item(path: "photos/a b.jpg"))
+        scripted.assertConsumed()
+    }
+
+    /// Every field of the item comes from S3's HEAD response, through the SDK.
+    ///
+    /// - Given: S3 answering the HEAD with a 5 TiB Content-Length, Last-Modified, a quoted multipart ETag,
+    ///   Content-Type, two `x-amz-meta-` headers, `x-amz-version-id`, and headers the item has no field for
+    /// - When:
+    ///    - `getProperties` is called for "photos/a.jpg"
+    /// - Then:
+    ///    - one HEAD is sent to the default bucket's host for the key
+    ///    - the item has the key, the size as `Int64`, the date, the ETag with its quotes, the content type, the two
+    ///      metadata entries without their prefix, and the version ID; the other headers are not metadata
+    ///
+    func testGetPropertiesReadsEveryFieldFromTheResponse() async throws {
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 200, headers: [
+            "Content-Length": "5497558138880",
+            "Last-Modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+            "ETag": "\"3858f62230ac3c915f300c664312c11f-9\"",
+            "Content-Type": "image/jpeg",
+            "x-amz-meta-color": "blue",
+            "x-amz-meta-camera-model": "X100",
+            "x-amz-version-id": "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+            "x-amz-server-side-encryption": "AES256",
+            "x-amz-request-id": "REQUEST1",
+            "Cache-Control": "max-age=60",
+            "Accept-Ranges": "bytes"
+        ]))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let item = try await client.getProperties(path: .fromString("photos/a.jpg"))
+
+        let requests = engine.requests
+        XCTAssertEqual(requests.map(\.method), [.head])
+        XCTAssertEqual(requests.map { $0.destination.url?.absoluteString }, [
+            "https://my-app-bucket.s3.us-east-1.amazonaws.com/photos/a.jpg"
+        ])
+        XCTAssertEqual(item, S3Item(
+            path: "photos/a.jpg",
+            size: 5_497_558_138_880,
+            lastModified: Date(timeIntervalSince1970: 1_445_412_480),
+            eTag: "\"3858f62230ac3c915f300c664312c11f-9\"",
+            contentType: "image/jpeg",
+            metadata: ["color": "blue", "camera-model": "X100"],
+            versionId: "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo"
+        ))
+    }
+
+    /// A response without the optional headers gives `nil` fields and empty metadata.
+    ///
+    /// - Given: S3 answering the HEAD with only `Content-Length: 0`, and then with no headers at all
+    /// - When:
+    ///    - `getProperties` is called for each
+    /// - Then:
+    ///    - the first item has size 0 and the second no size; neither has a date, an ETag, a content type, metadata or
+    ///      a version ID
+    ///
+    func testAResponseWithoutTheOptionalHeadersGivesNils() async throws {
+        let cases: [([String: String], S3Item)] = [
+            (["Content-Length": "0"], S3Item(path: "a.txt", size: 0)),
+            ([:], S3Item(path: "a.txt"))
+        ]
+        for (headers, expected) in cases {
+            let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 200, headers: headers))
+            let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+            let item = try await client.getProperties(path: .fromString("a.txt"))
+            XCTAssertEqual(item, expected, "\(headers)")
+        }
+    }
+
+    /// Header values the SDK cannot read: Content-Length becomes 0, as the SDK defaults it, and Last-Modified `nil`.
+    ///
+    /// - Given: S3 answering the HEAD with `Content-Length: twelve` and `Last-Modified: yesterday`
+    /// - When:
+    ///    - `getProperties` is called
+    /// - Then:
+    ///    - the item's size is 0, and it has no date
+    ///
+    func testUnreadableHeadersGiveTheSDKDefaults() async throws {
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 200, headers: [
+            "Content-Length": "twelve",
+            "Last-Modified": "yesterday"
+        ]))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let item = try await client.getProperties(path: .fromString("a.txt"))
+
+        XCTAssertEqual(item, S3Item(path: "a.txt", size: 0))
+    }
+
+    /// A missing object is `.notFound`, and neither the error nor the log holds the key.
+    ///
+    /// - Given: S3 answering the HEAD with a bodiless 404 and a distinctive request ID, and a sink recording every log
+    ///   line
+    /// - When:
+    ///    - `getProperties` is called for a distinctive key
+    /// - Then:
+    ///    - it throws `.notFound` saying the object or its bucket does not exist, with status 404 and the SDK's
+    ///      `NotFound` code, after one request
+    ///    - one debug line says the object's properties could not be read, with the case, status, code and request ID,
+    ///      and no error text or log line holds the key
+    ///
+    func testAMissingObjectIsNotFound() async throws {
+        let sink = RecordingLogSink.shared
+        let requestId = "REQ-\(UUID().uuidString)"
+        let key = "private/secret-\(UUID().uuidString).txt"
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 404, headers: ["x-amz-request-id": requestId]))
+        let client = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: engine))
+
+        let error = try await failure { try await client.getProperties(path: .fromString(key)) }
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "notFound",
+            description: "The object or its bucket does not exist. S3 returned HTTP 404 NotFound.",
+            suggestion: "Check the path, and the bucket's name and region.",
+            statusCode: 404,
+            s3ErrorCode: "NotFound"
+        ))
+        XCTAssertEqual(engine.requests.count, 1)
+        XCTAssertEqual(sink.recorded.filter { $0.contains(requestId) }, [
+            "debug AmplifyS3Client: Could not get the object's properties: notFound, HTTP 404 NotFound, request \(requestId)."
+        ])
+        assertNoText(of: error, holds: key)
+        XCTAssertFalse(sink.recorded.contains { $0.contains(key) })
+    }
+
+    /// An object the credentials may not read is `.accessDenied`, and the error does not hold the key.
+    ///
+    /// - Given: S3 answering the HEAD with a bodiless 403
+    /// - When:
+    ///    - `getProperties` is called for a distinctive key
+    /// - Then:
+    ///    - it throws `.accessDenied`, with status 403 and no error code, whose suggestion adds that S3 answers so for a
+    ///      missing object it may not list, and that without a code it can also be the clock or the credentials
+    ///    - no error text holds the key
+    ///
+    func testAForbiddenObjectIsAccessDenied() async throws {
+        let key = "private/secret-\(UUID().uuidString).txt"
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 403))
+        let client = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: engine))
+
+        let error = try await failure { try await client.getProperties(path: .fromString(key)) }
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "accessDenied",
+            description: "S3 denied access. S3 returned HTTP 403 with no error code.",
+            suggestion: "Check that the IAM policy of the credentials, and the bucket policy, allow this action on this "
+                + "path. S3 also answers 403 for an object that does not exist when the credentials cannot list the "
+                + "bucket. S3 sent no error code (a HEAD response never has one), so this can also be a wrong device "
+                + "clock or rejected credentials.",
+            statusCode: 403,
+            s3ErrorCode: nil
+        ))
+        XCTAssertEqual(engine.requests.count, 1)
+        assertNoText(of: error, holds: key)
+    }
+
+    /// A path or bucket that fails before S3 is asked sends nothing, and resolves no credentials.
+    ///
+    /// - Given: a client whose credentials provider counts its calls, and whose identity ID provider counts its calls,
+    ///   is missing, or throws
+    /// - When:
+    ///    - `getProperties` is called with an empty path, a path that starts with "/", a `fromOutputs` name that
+    ///      `buckets` does not have, a `fromBucketInfo` bucket with an empty name, an identity path with that unknown
+    ///      name, identity paths with no identity ID provider and with one that throws, and a `fromBucketInfo` region,
+    ///      "eu_west_1", that is not a valid DNS name
+    /// - Then:
+    ///    - each throws what the resolvers do: `.validation` for the paths and buckets, `.configuration` without a
+    ///      provider, `.credentials` when it throws; the region passes the resolvers, and S3's endpoint rules refuse it
+    ///      with `.configuration`
+    ///    - none sends a request or resolves credentials, and the counting identity ID provider is never called: the
+    ///      bucket is checked before the path
+    ///
+    func testLocalFailuresSendNothing() async throws {
+        let identityCalls = Counter()
+        let counting: AmplifyS3ClientIdentityIdProvider = {
+            identityCalls.increment()
+            return "us-east-1:identity-1"
+        }
+        let throwing: AmplifyS3ClientIdentityIdProvider = { throw FixtureError() }
+        let identityPath = S3Path.fromIdentityID { "private/\($0)/a.txt" }
+        let unknownName = ExpectedS3Error(
+            caseName: "validation",
+            description: "No bucket named \"videos\" is in AmplifyS3ClientConfiguration.buckets.",
+            suggestion: "Pass a name from buckets, or S3Bucket.fromBucketInfo with the bucket's name and region."
+        )
+        let cases: [(S3Path, S3Bucket?, AmplifyS3ClientIdentityIdProvider?, ExpectedS3Error)] = [
+            (.fromString(""), nil, counting, ExpectedS3Error(
+                caseName: "validation",
+                description: "The path is empty.",
+                suggestion: "Pass the object's key, such as \"public/photo.jpg\"."
+            )),
+            (.fromString("/a.txt"), nil, counting, ExpectedS3Error(
+                caseName: "validation",
+                description: "The path starts with \"/\".",
+                suggestion: "Remove the leading \"/\": paths are used as given, so \"/photo.jpg\" and \"photo.jpg\" are "
+                    + "different keys."
+            )),
+            (.fromString("a.txt"), .fromOutputs(name: "videos"), counting, unknownName),
+            (
+                .fromString("a.txt"),
+                .fromBucketInfo(S3BucketInfo(bucketName: "", region: "eu-west-1")),
+                counting,
+                ExpectedS3Error(
+                    caseName: "validation",
+                    description: "The bucket in S3Bucket.fromBucketInfo has an empty bucket name.",
+                    suggestion: "Set its S3BucketInfo.bucketName to the bucket's name."
+                )
+            ),
+            (identityPath, .fromOutputs(name: "videos"), counting, unknownName),
+            (identityPath, nil, nil, ExpectedS3Error(
+                caseName: "configuration",
+                description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
+                suggestion: "Pass identityIdProvider when you create the AmplifyS3Client."
+            )),
+            (identityPath, nil, throwing, ExpectedS3Error(
+                caseName: "credentials",
+                description: "The identity ID provider could not provide an identity ID.",
+                suggestion: "Check the identityIdProvider passed to AmplifyS3Client; the underlying error is the one it threw."
+            )),
+            (
+                .fromString("a.txt"),
+                .fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: "eu_west_1")),
+                counting,
+                ExpectedS3Error(
+                    caseName: "configuration",
+                    description: "No S3 endpoint fits this request: Invalid region: region was not a valid DNS name.",
+                    suggestion: "Check the region, the bucket name and useAccelerateEndpoint, and any endpoint setting "
+                        + "made in configureClient."
+                )
+            )
+        ]
+        for (index, (path, bucket, identityIdProvider, expected)) in cases.enumerated() {
+            let credentials = ScriptedCredentialsProvider()
+            let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
+            let client = try AmplifyS3Client.test(
+                configuration: configuration,
+                options: AmplifyS3ClientOptions(identityIdProvider: identityIdProvider),
+                dependencies: .test(engine: engine),
+                credentialsProvider: credentials
+            )
+            let options = S3GetPropertiesOptions(bucket: bucket)
+
+            let error = try await failure { try await client.getProperties(path: path, options: options) }
+
+            assertS3Error(error, expected)
+            XCTAssertTrue(engine.requests.isEmpty, "case \(index)")
+            XCTAssertEqual(credentials.calls, 0, "case \(index)")
+        }
+        XCTAssertEqual(identityCalls.value, 0)
+    }
+
+    /// An identity path is resolved with the identity ID provider, which each call asks once.
+    ///
+    /// - Given: a client whose S3 calls are scripted, and whose identity ID provider answers "us-east-1:identity-1"
+    ///   and counts its calls
+    /// - When:
+    ///    - `getProperties` is called twice for `fromIdentityID { "private/\($0)/photo.jpg" }`
+    /// - Then:
+    ///    - both HeadObjects have the key with the identity ID, both items have that key as their path, and the provider
+    ///      was called twice
+    ///
+    func testAnIdentityPathUsesTheIdentityId() async throws {
+        let identityCalls = Counter()
+        let scripted = ScriptedS3ServiceClient()
+        scripted.always("HeadObject") { (_: HeadObjectInput) in HeadObjectOutput(contentLength: 3) }
+        let client = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(identityIdProvider: {
+                identityCalls.increment()
+                return "us-east-1:identity-1"
+            }),
+            dependencies: .test(serviceClientOverride: { _ in scripted })
+        )
+        let path = S3Path.fromIdentityID { "private/\($0)/photo.jpg" }
+
+        let first = try await client.getProperties(path: path)
+        let second = try await client.getProperties(path: path)
+
+        let key = "private/us-east-1:identity-1/photo.jpg"
+        XCTAssertEqual(scripted.inputs("HeadObject", as: HeadObjectInput.self).map(\.key), [key, key])
+        XCTAssertEqual(first, S3Item(path: key, size: 3))
+        XCTAssertEqual(second, first)
+        XCTAssertEqual(identityCalls.value, 2)
+        scripted.assertConsumed()
+    }
+
+    /// The bucket option picks the bucket the request names and the region it goes to.
+    ///
+    /// - Given: a client whose default bucket is in us-east-1, with a `buckets` entry "archive" in eu-west-1, and
+    ///   whose HTTP engine records requests and answers each with 200
+    /// - When:
+    ///    - `getProperties` is called with a `fromBucketInfo` bucket in ap-south-1, with "archive", and with no bucket
+    /// - Then:
+    ///    - the HEADs go to each bucket's host, in ap-south-1, eu-west-1 and us-east-1, each signed for its region
+    ///
+    func testTheBucketOptionPicksTheBucketAndRegion() async throws {
+        let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
+        let client = try AmplifyS3Client.test(configuration: configuration, dependencies: .test(engine: engine))
+        let buckets: [S3Bucket?] = [
+            .fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: "ap-south-1")),
+            .fromOutputs(name: "archive"),
+            nil
+        ]
+        for bucket in buckets {
+            _ = try await client.getProperties(path: .fromString("a.txt"), options: S3GetPropertiesOptions(bucket: bucket))
+        }
+
+        let requests = engine.requests
+        XCTAssertEqual(requests.map { $0.destination.url?.absoluteString }, [
+            "https://my-photos.s3.ap-south-1.amazonaws.com/a.txt",
+            "https://my-archive.s3.eu-west-1.amazonaws.com/a.txt",
+            "https://my-app-bucket.s3.us-east-1.amazonaws.com/a.txt"
+        ])
+        for (request, region) in zip(requests, ["ap-south-1", "eu-west-1", "us-east-1"]) {
+            let authorization = request.headers.value(for: "Authorization") ?? ""
+            XCTAssertTrue(authorization.contains("/\(region)/s3/aws4_request"), authorization)
+        }
+    }
+
+    /// The HEAD never uses S3 Transfer Acceleration, which `useAccelerateEndpoint` turns on for data requests only.
+    ///
+    /// - Given: a client with `useAccelerateEndpoint` on, whose HTTP engine records requests and answers each with 200
+    /// - When:
+    ///    - `getProperties` is called
+    /// - Then:
+    ///    - the HEAD goes to the bucket's regional host, not to the accelerate endpoint
+    ///
+    func testGetPropertiesDoesNotUseTransferAcceleration() async throws {
+        let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
+        let client = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(useAccelerateEndpoint: true),
+            dependencies: .test(engine: engine)
+        )
+
+        _ = try await client.getProperties(path: .fromString("a.txt"))
+
+        XCTAssertEqual(engine.requests.map { $0.destination.url?.absoluteString }, [
+            "https://my-app-bucket.s3.us-east-1.amazonaws.com/a.txt"
+        ])
+    }
+
+    /// A cancelled task sends nothing.
+    ///
+    /// - Given: a task that is cancelled before it calls `getProperties`, on a client whose credentials provider and
+    ///   identity ID provider count their calls
+    /// - When:
+    ///    - it reads a string path, and then an identity path
+    /// - Then:
+    ///    - both throw `CancellationError`, no request is sent, and neither provider is called
+    ///
+    func testACancelledTaskSendsNothing() async throws {
+        let identityCalls = Counter()
+        let credentials = ScriptedCredentialsProvider()
+        let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
+        let client = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(identityIdProvider: {
+                identityCalls.increment()
+                return "us-east-1:identity-1"
+            }),
+            dependencies: .test(engine: engine),
+            credentialsProvider: credentials
+        )
+        let paths: [S3Path] = [.fromString("a.txt"), .fromIdentityID { "private/\($0)/a.txt" }]
+        for path in paths {
+            let task = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return try await client.getProperties(path: path)
+            }
+            do {
+                _ = try await task.value
+                XCTFail("Expected CancellationError")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "\(error)")
+            }
+        }
+        XCTAssertTrue(engine.requests.isEmpty)
+        XCTAssertEqual(credentials.calls, 0)
+        XCTAssertEqual(identityCalls.value, 0)
+    }
+
+    // MARK: - Helpers
+
+    /// What `body` throws; fails the test if it returns.
+    private func failure(
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ body: () async throws -> S3Item
+    ) async throws -> Error {
+        do {
+            let item = try await body()
+            XCTFail("Expected an error, not \(item)", file: file, line: line)
+        } catch {
+            return error
+        }
+        throw FixtureError()
+    }
+
+    /// Fails if the description or suggestion of `error`, or its `String(describing:)` with the error underneath, holds
+    /// `secret`.
+    private func assertNoText(of error: Error, holds secret: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard let s3Error = error as? S3Error else {
+            return XCTFail("Not an S3Error: \(error)", file: file, line: line)
+        }
+        for text in [s3Error.errorDescription, s3Error.recoverySuggestion, String(describing: s3Error)] {
+            XCTAssertFalse(text.contains(secret), text, file: file, line: line)
+        }
+    }
+}
