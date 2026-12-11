@@ -313,6 +313,30 @@ final class ListTests: XCTestCase {
         scripted.assertConsumed()
     }
 
+    /// An empty next token is no next token, as Smithy's paginated trait says, so the page is the last: passed back, it
+    /// would send a `continuation-token` with no value.
+    ///
+    /// - Given: S3 answering with a page that has an object and an empty `NextContinuationToken`, written as
+    ///   `<NextContinuationToken/>` and as an element with no content
+    /// - When:
+    ///    - `list` is called once for each
+    /// - Then:
+    ///    - each page has its object, no next token and `hasNextPage` false
+    ///
+    func testAnEmptyNextTokenIsNoNextToken() async throws {
+        for element in ["<NextContinuationToken/>", "<NextContinuationToken></NextContinuationToken>"] {
+            let engine = CapturingHTTPClient(respond: listResponse(
+                "<IsTruncated>false</IsTruncated>\(element)<Contents><Key>photos/a.jpg</Key></Contents>"
+            ))
+            let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+            let page = try await client.list(path: .fromString("photos/"))
+
+            XCTAssertEqual(page, S3ListResult(items: [S3Item(path: "photos/a.jpg")], excludedSubpaths: [], nextToken: nil), element)
+            XCTAssertFalse(page.hasNextPage, element)
+        }
+    }
+
     /// An object without a key is `.unknown`, since no item could name it.
     ///
     /// - Given: a client whose S3 calls are scripted, answering with an object that has a key and one that has only a
