@@ -208,6 +208,37 @@ final class RemoveManyTests: XCTestCase {
         ])
     }
 
+    /// S3 echoes each key in XML, whose parser turns a CR or a CRLF into an LF, so the result reports the key as sent.
+    ///
+    /// - Given: a client whose HTTP engine answers with a DeleteResult that echoes "dir/a\r\nb.txt" and "dir/c\rd.txt"
+    ///   with raw line ends, as S3 does, and reports "dir/e\rf.txt" as `AccessDenied`; and one that echoes
+    ///   "x\r\ny" and "x\ny", which the parser makes the same
+    /// - When:
+    ///    - `removeMany` is called for those keys
+    /// - Then:
+    ///    - the removed items and the failure have the keys exactly as sent, CRs included
+    ///    - two keys that parse the same keep S3's form, since the answer can't tell them apart
+    ///
+    func testKeysWithCarriageReturnsAreReportedAsSent() async throws {
+        let engine = CapturingHTTPClient(respond: deleteResult(
+            "<Deleted><Key>dir/a\r\nb.txt</Key></Deleted><Deleted><Key>dir/c\rd.txt</Key></Deleted>"
+                + "<Error><Key>dir/e\rf.txt</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error>"
+        ))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let result = try await client.removeMany(paths: ["dir/a\r\nb.txt", "dir/c\rd.txt", "dir/e\rf.txt"].map { .fromString($0) })
+
+        XCTAssertEqual(result.removedItems.map(\.path), ["dir/a\r\nb.txt", "dir/c\rd.txt"])
+        XCTAssertEqual(result.failures.map(\.path), ["dir/e\rf.txt"])
+
+        let ambiguous = CapturingHTTPClient(respond: deleteResult(
+            "<Deleted><Key>x\r\ny</Key></Deleted><Deleted><Key>x\ny</Key></Deleted>"
+        ))
+        let shared = try await AmplifyS3Client.test(dependencies: .test(engine: ambiguous))
+            .removeMany(paths: [.fromString("x\r\ny"), .fromString("x\ny")])
+        XCTAssertEqual(shared.removedItems.map(\.path), ["x\ny", "x\ny"])
+    }
+
     /// An entry without a key cannot be reported, so it is `.unknown`, whether S3 sent it as removed or as an error.
     ///
     /// - Given: a client whose S3 calls are scripted to answer DeleteObjects with a removed entry that has a delete
