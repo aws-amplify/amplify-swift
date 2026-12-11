@@ -29,17 +29,40 @@ struct PathResolver: Sendable {
     ///   control character, counts, and `CancellationError` if the task is cancelled before the provider is asked or by
     ///   the time it fails; nothing else checks for a cancel.
     mutating func key(for path: S3Path) async throws -> String {
+        try await resolve(
+            path,
+            ifEmpty: "Pass the object's key, such as \"public/photo.jpg\".",
+            ifIdentityPathEmpty: "Make the S3Path.fromIdentityID closure return the object's key, such as "
+                + "\"private/<identity ID>/photo.jpg\"."
+        )
+    }
+
+    /// The key prefix for `path`, for `list` and `listAll`: resolved and checked as `key(for:)` does, but an empty one
+    /// suggests a prefix, and `s3Client` to list the whole bucket.
+    mutating func prefix(for path: S3Path) async throws -> String {
+        try await resolve(
+            path,
+            ifEmpty: "Pass a key prefix, such as \"public/\". To list the whole bucket, use s3Client.",
+            ifIdentityPathEmpty: "Make the S3Path.fromIdentityID closure return a key prefix, such as "
+                + "\"private/<identity ID>/\". To list the whole bucket, use s3Client."
+        )
+    }
+
+    /// - Parameters:
+    ///   - suggestion: The suggestion for an empty string path.
+    ///   - identityPathSuggestion: The suggestion for an empty key from a `fromIdentityID` closure.
+    private mutating func resolve(
+        _ path: S3Path,
+        ifEmpty suggestion: String,
+        ifIdentityPathEmpty identityPathSuggestion: String
+    ) async throws -> String {
         switch path.source {
         case .string(let key):
-            try Self.validate(key, ifEmpty: "Pass the object's key, such as \"public/photo.jpg\".")
+            try Self.validate(key, ifEmpty: suggestion)
             return key
         case .identityID(let resolver):
             let key = try await resolver(fetchIdentityID())
-            try Self.validate(
-                key,
-                ifEmpty: "Make the S3Path.fromIdentityID closure return the object's key, such as "
-                    + "\"private/<identity ID>/photo.jpg\"."
-            )
+            try Self.validate(key, ifEmpty: identityPathSuggestion)
             return key
         }
     }
