@@ -102,13 +102,14 @@ extension ClientCore {
         let output = try await perform("remove the objects") {
             try await context.client(for: target).deleteObjects(input: input)
         }
+        let sent = Self.sentKeys(keys)
         let removedItems = try (output.deleted ?? []).map { deleted in
             // S3 sets `VersionId` only for a version the request names, and none is named.
-            try S3Item(path: Self.key(deleted.key), versionId: deleted.deleteMarkerVersionId)
+            try S3Item(path: Self.key(deleted.key, sent: sent), versionId: deleted.deleteMarkerVersionId)
         }
         let failures = try (output.errors ?? []).map { error in
             try S3RemoveManyResult.Failure(
-                path: Self.key(error.key),
+                path: Self.key(error.key, sent: sent),
                 code: error.code,
                 message: error.message,
                 versionId: error.versionId
@@ -117,11 +118,31 @@ extension ClientCore {
         return S3RemoveManyResult(removedItems: removedItems, failures: failures)
     }
 
-    private static func key(_ key: String?) throws -> String {
+    /// The key as it was sent: S3 echoes keys in XML, whose parser turns a CR or a CRLF into an LF.
+    private static func key(_ key: String?, sent: [String: String]) throws -> String {
         guard let key else {
             throw S3Error.unknown("S3's delete response has an entry without a key.", S3ErrorMapper.Text.retry)
         }
-        return key
+        return sent[key] ?? key
+    }
+
+    /// Each sent key by the form XML parsing gives it; a form that two different keys share is left out, since S3's
+    /// answer can't tell them apart.
+    private static func sentKeys(_ keys: ArraySlice<String>) -> [String: String] {
+        var byForm: [String: String] = [:]
+        var shared: Set<String> = []
+        for key in keys {
+            let form = key.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            if let existing = byForm[form], existing != key {
+                shared.insert(form)
+            } else {
+                byForm[form] = key
+            }
+        }
+        for form in shared {
+            byForm[form] = nil
+        }
+        return byForm
     }
 }
 
