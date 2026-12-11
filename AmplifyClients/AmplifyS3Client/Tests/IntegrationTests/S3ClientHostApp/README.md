@@ -1,0 +1,32 @@
+# AmplifyS3Client integration tests
+
+`AmplifyS3ClientIntegrationTests` runs inside this host app on iOS and tvOS. The app gives the Cognito plugin a
+keychain and, once transfers land, lets background `URLSession`s work.
+
+## Backend
+
+The tests use the V2 storage plugin's integration backend, a Gen1 `amplifyconfiguration.json` with a bucket that guests
+can use. The harness reads the bucket and region from `storage.plugins.awsS3StoragePlugin`, configures
+`AWSCognitoAuthPlugin` from the same file, and signs requests with its guest credentials. Every object a test touches
+is under `public/s3-client-integ/<UUID>/`.
+
+## Running locally
+
+1. Put `AWSS3StoragePluginTests-amplifyconfiguration.json` in `~/.aws-amplify/amplify-ios/testconfiguration/`. CI
+   downloads it from the `storage` folder of the integration-test configuration. To make your own, deploy the V2
+   storage backend as `AmplifyPlugins/Storage/Tests/StorageHostApp/AWSS3StoragePluginIntegrationTests/README.md`
+   describes; it creates the file under this name.
+2. Run the scheme from this folder:
+
+   ```bash
+   xcodebuild test -scheme AmplifyS3ClientIntegrationTests -skipPackagePluginValidation \
+     -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
+   ```
+
+A build phase copies only that file into the test bundle's `testconfiguration/`, replacing the copy from the last
+build. Without the file, the tests fail rather than skip.
+
+## CI
+
+`.github/workflows/integ_test_s3_client.yml` runs the scheme on iOS and tvOS. `integ_test.yml` calls it on pull
+requests to `main` that change `AmplifyClients/AmplifyS3Client/`, and on every push to `main` and manual run.

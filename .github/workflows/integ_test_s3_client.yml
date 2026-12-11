@@ -1,0 +1,41 @@
+name: Integration Tests | Storage - S3 Client
+on:
+  workflow_dispatch:
+    inputs:
+      ios:
+        description: '📱 iOS'
+        required: true
+        default: true
+        type: boolean
+      tvos:
+        description: '📺 tvOS'
+        required: true
+        default: true
+        type: boolean
+  workflow_call:
+
+permissions:
+    id-token: write
+    contents: read
+
+jobs:
+  s3-client-integration-tests:
+    name: S3 Client Integration Tests
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [iOS, tvOS]
+        exclude:
+          - platform: ${{ github.event.inputs.ios == 'false' && 'iOS' || 'None' }}
+          - platform: ${{ github.event.inputs.tvos == 'false' && 'tvOS' || 'None' }}
+    uses: ./.github/workflows/run_integration_tests.yml
+    with:
+      scheme: AmplifyS3ClientIntegrationTests
+      platform: ${{ matrix.platform }}
+      project_path: ./AmplifyClients/AmplifyS3Client/Tests/IntegrationTests/S3ClientHostApp
+      # The V2 storage plugin's backend: the harness reads AWSS3StoragePluginTests-amplifyconfiguration.json.
+      resource_subfolder: storage
+      # A retry over the installed app can lose its bundle's testconfiguration/ mid-run.
+      uninstall_before_retry: com.aws.amplify.s3client.S3ClientHostApp
+      timeout-minutes: 60
+    secrets: inherit
