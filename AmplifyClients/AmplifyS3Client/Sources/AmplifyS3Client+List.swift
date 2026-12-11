@@ -144,7 +144,8 @@ extension ClientCore {
         return S3ListResult(
             items: items,
             excludedSubpaths: excludedSubpaths,
-            nextToken: output.nextContinuationToken
+            // An empty token ends the listing, as Smithy's paginated trait says.
+            nextToken: output.nextContinuationToken.flatMap { $0.isEmpty ? nil : $0 }
         )
     }
 

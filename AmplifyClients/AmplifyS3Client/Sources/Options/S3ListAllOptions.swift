@@ -7,10 +7,10 @@
 
 import Foundation
 
-/// Options for `listAll`.
+/// Options for `listAll`. There is no page size: each page asks for S3's default, up to 1,000 entries.
 @_spi(AmplifyExperimental)
 public struct S3ListAllOptions: Sendable, Equatable {
-    /// Whether objects under nested prefixes are returned.
+    /// Whether objects under nested prefixes are listed, or grouped into `excludedSubpaths`.
     public let subpathStrategy: S3SubpathStrategy
     /// The bucket; `nil` means `clientConfiguration.bucket`.
     public let bucket: S3Bucket?
