@@ -21,7 +21,7 @@ final class S3ErrorMapperTests: XCTestCase {
     }
 
     private let accessDenied = "Check that the IAM policy of the credentials, and the bucket policy, allow this action on this path. "
-        + "S3 also answers 403 for an object that does not exist when the credentials cannot list the bucket."
+        + "S3 also answers 403 to a read of an object that does not exist when the credentials cannot list the bucket."
     private let rejectedCredentials = "Check that the credentials provider returns current, valid credentials and that "
         + "the device clock is correct, then retry the operation."
     private let retryLater = "This is usually temporary. Retry the operation later."

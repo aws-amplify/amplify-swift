@@ -193,9 +193,9 @@ final class GetPropertiesTests: XCTestCase {
             caseName: "accessDenied",
             description: "S3 denied access. S3 returned HTTP 403 with no error code.",
             suggestion: "Check that the IAM policy of the credentials, and the bucket policy, allow this action on this "
-                + "path. S3 also answers 403 for an object that does not exist when the credentials cannot list the "
-                + "bucket. S3 sent no error code (a HEAD response never has one), so this can also be a wrong device "
-                + "clock or rejected credentials.",
+                + "path. S3 also answers 403 to a read of an object that does not exist when the credentials cannot "
+                + "list the bucket. S3 sent no error code (a HEAD response never has one), so this can also be a wrong "
+                + "device clock or rejected credentials.",
             statusCode: 403,
             s3ErrorCode: nil
         ))
