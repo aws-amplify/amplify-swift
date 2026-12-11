@@ -108,7 +108,8 @@ extension ClientCore {
             items: items,
             // As in V2, a common prefix without a Prefix is skipped.
             excludedSubpaths: (output.commonPrefixes ?? []).compactMap(\.prefix),
-            nextToken: output.nextContinuationToken
+            // An empty token ends the listing, as Smithy's paginated trait says.
+            nextToken: output.nextContinuationToken.flatMap { $0.isEmpty ? nil : $0 }
         )
     }
 }
