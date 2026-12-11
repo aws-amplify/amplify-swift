@@ -27,13 +27,27 @@ struct PathResolver: Sendable {
     ///   and `CancellationError` if the task is cancelled before the provider is asked or by the time it fails; nothing
     ///   else checks for a cancel.
     mutating func key(for path: S3Path) async throws -> String {
+        try await resolve(path, ifEmpty: "Pass the object's key, such as \"public/photo.jpg\".")
+    }
+
+    /// The key prefix for `path`, for `list` and `listAll`: resolved and checked as `key(for:)` does, but an empty one
+    /// suggests a prefix, and `s3Client` to list the whole bucket.
+    mutating func prefix(for path: S3Path) async throws -> String {
+        try await resolve(
+            path,
+            ifEmpty: "Pass a key prefix, such as \"public/\". To list the whole bucket, use s3Client."
+        )
+    }
+
+    /// - Parameter suggestion: The suggestion for an empty key.
+    private mutating func resolve(_ path: S3Path, ifEmpty suggestion: String) async throws -> String {
         let key = switch path.source {
         case .string(let key):
             key
         case .identityID(let resolver):
             try await resolver(fetchIdentityId())
         }
-        try Self.validate(key)
+        try Self.validate(key, ifEmpty: suggestion)
         return key
     }
 
@@ -75,9 +89,9 @@ struct PathResolver: Sendable {
     }
 
     /// Keys are used verbatim: as in V2, only an empty key and a leading "/" are refused, but nothing is trimmed.
-    private static func validate(_ key: String) throws {
+    private static func validate(_ key: String, ifEmpty suggestion: String) throws {
         if key.isEmpty {
-            throw S3Error.validation("The path is empty.", "Pass the object's key, such as \"public/photo.jpg\".")
+            throw S3Error.validation("The path is empty.", suggestion)
         }
         // By scalar, as S3 sees the key: `hasPrefix("/")` misses a "/" followed by a combining mark.
         if key.unicodeScalars.first == "/" {

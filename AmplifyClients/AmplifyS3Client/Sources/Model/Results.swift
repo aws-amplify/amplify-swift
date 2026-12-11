@@ -65,11 +65,13 @@ public struct S3GetURLResult: Sendable, Equatable {
 /// One page of `list` results.
 @_spi(AmplifyExperimental)
 public struct S3ListResult: Sendable, Equatable {
-    /// The objects on this page.
+    /// The objects on this page, in key order; a directory bucket sends them unordered. A list gives each its key,
+    /// size, last-modified date and ETag, but no content type, metadata or version ID.
     public let items: [S3Item]
-    /// The common prefixes skipped by `S3SubpathStrategy.exclude`.
+    /// The prefixes `S3SubpathStrategy.exclude` grouped nested objects under, in full and in S3's order, such as
+    /// "photos/2024/"; empty for `.include`.
     public let excludedSubpaths: [String]
-    /// Pass this as `S3ListOptions.nextToken` to read the next page.
+    /// Pass this as `S3ListOptions.nextToken` to read the next page; `nil` on the last page, and for a `pageSize` of 0.
     public let nextToken: String?
 
     /// Whether another page follows.

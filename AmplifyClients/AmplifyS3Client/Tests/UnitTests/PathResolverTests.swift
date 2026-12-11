@@ -78,6 +78,40 @@ final class PathResolverTests: XCTestCase {
         }
     }
 
+    /// A prefix is resolved and checked as a key is, but an empty one suggests a key prefix, and `s3Client` for the
+    /// whole bucket.
+    ///
+    /// - Given: a client whose identity ID provider answers "us-east-1:identity-1"
+    /// - When:
+    ///    - one resolver resolves the prefixes "photos/", " " and `fromIdentityID { "private/\($0)/" }`, then "", an
+    ///      identity path whose resolver returns "", and "/photos/"
+    /// - Then:
+    ///    - the first two are the strings as given, and the third has the identity ID
+    ///    - both empty ones are `.validation` saying the path is empty, suggesting a key prefix such as "public/" or
+    ///      `s3Client`, and "/photos/" is `.validation` saying it starts with "/"
+    ///
+    func testAPrefixIsCheckedAsAKeyIs() async throws {
+        var resolver = try makeContext(ScriptedIdentityIdProvider().closure).pathResolver()
+        let folder = try await resolver.prefix(for: .fromString("photos/"))
+        let space = try await resolver.prefix(for: .fromString(" "))
+        let identity = try await resolver.prefix(for: .fromIdentityID { "private/\($0)/" })
+        XCTAssertEqual([folder, space, identity], ["photos/", " ", "private/us-east-1:identity-1/"])
+
+        let emptyPrefix = ExpectedS3Error(
+            caseName: "validation",
+            description: "The path is empty.",
+            suggestion: "Pass a key prefix, such as \"public/\". To list the whole bucket, use s3Client."
+        )
+        let cases: [(S3Path, ExpectedS3Error)] = [
+            (.fromString(""), emptyPrefix),
+            (.fromIdentityID { _ in "" }, emptyPrefix),
+            (.fromString("/photos/"), leadingSlash)
+        ]
+        for (path, expected) in cases {
+            assertS3Error(try await failure(resolving: path, with: &resolver, asPrefix: true), expected)
+        }
+    }
+
     /// An identity path is built from the provider's identity ID.
     ///
     /// - Given: a client whose identity ID provider answers "us-east-1:identity-1"
@@ -412,15 +446,16 @@ final class PathResolverTests: XCTestCase {
         try AmplifyS3Client.test(options: AmplifyS3ClientOptions(identityIdProvider: identityIdProvider)).core.context
     }
 
-    /// What `resolver` throws for `path`.
+    /// What `resolver` throws for `path`, resolved as a key, or as a prefix if `asPrefix`.
     private func failure(
         resolving path: S3Path,
         with resolver: inout PathResolver,
+        asPrefix: Bool = false,
         file: StaticString = #filePath,
         line: UInt = #line
     ) async throws -> Error {
         do {
-            let key = try await resolver.key(for: path)
+            let key = try await asPrefix ? resolver.prefix(for: path) : resolver.key(for: path)
             XCTFail("Expected an error, not the key \"\(key)\"", file: file, line: line)
         } catch {
             return error

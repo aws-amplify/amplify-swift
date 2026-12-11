@@ -12,7 +12,8 @@ import Foundation
 public enum S3SubpathStrategy: Sendable, Hashable {
     /// Return objects under nested prefixes too.
     case include
-    /// Return only objects directly under the path; deeper prefixes go to `excludedSubpaths`.
+    /// Return only objects directly under the path; deeper prefixes go to `excludedSubpaths`. An empty delimiter is
+    /// `S3Error.validation`.
     case exclude(delimitedBy: String = "/")
 
     /// Exclude with the `/` delimiter.
