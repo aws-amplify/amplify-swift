@@ -51,6 +51,12 @@ final class ServiceClientCache: @unchecked Sendable {
         }
     }
 
+    /// The SDK configuration of the client for `key`, built or not: a copy of the base configuration, so it keeps
+    /// `configureClient`'s changes. Presigning signs with it, so an override never sees a presign.
+    func configuration(for key: Key) -> S3Client.S3ClientConfig {
+        S3ClientFactory.configuration(copying: baseConfiguration, for: key)
+    }
+
     private func withLock<Value>(_ body: () -> Value) -> Value {
         lock.lock()
         defer { lock.unlock() }

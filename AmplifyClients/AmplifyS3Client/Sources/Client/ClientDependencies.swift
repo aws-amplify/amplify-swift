@@ -21,7 +21,8 @@ struct ClientDependencies: Sendable {
     /// Builds the base SDK configuration from the credentials, the region and the engine.
     var makeConfiguration: @Sendable (FoundationToSDKCredentialsAdapter, String, (any HTTPClient)?) throws
         -> S3Client.S3ClientConfig
-    /// Answers every SDK call in place of the SDK clients; `nil` means the SDK clients.
+    /// Answers every SDK client call in place of the SDK clients; `nil` means the SDK clients. Presigns sign with the
+    /// SDK configuration, so they never reach it.
     var serviceClientOverride: ServiceClientCache.Override?
 
     static let live = ClientDependencies(

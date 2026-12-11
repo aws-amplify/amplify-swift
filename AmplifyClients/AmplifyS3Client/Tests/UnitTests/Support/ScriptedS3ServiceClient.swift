@@ -35,7 +35,8 @@ enum ScriptedS3Error: Error, Equatable {
 /// script throws `ScriptedS3Error.notScripted`, and `assertConsumed()` fails the test if a script was never used.
 ///
 /// Operations are named as in the S3 API (`"HeadObject"`); presigns are `"PresignGetObject"`, `"PresignPutObject"`
-/// and `"PresignUploadPart"`, with an `S3Presign` input.
+/// and `"PresignUploadPart"`, with an `S3Presign` input. `getURL` presigns with the SDK configuration, so its presigns
+/// never reach this client.
 ///
 /// - Note: `@unchecked Sendable`: `recorded`, `queued`, `fallbacks` and `usedFallbacks` are only touched while holding
 ///   `lock`.
