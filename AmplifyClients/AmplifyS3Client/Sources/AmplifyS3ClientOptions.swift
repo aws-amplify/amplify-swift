@@ -14,17 +14,27 @@ import Foundation
 public struct AmplifyS3ClientOptions {
     /// Resolves `S3Path.fromIdentityID` paths; required only by them.
     public let identityIdProvider: AmplifyS3ClientIdentityIdProvider?
-    /// How long a `getURL` URL is valid when its options set no expiry, in seconds.
+    /// How long a `getURL` URL is valid when its options set no expiry, in seconds, from 1 to `Int64.max`; URLs are
+    /// signed in whole seconds.
     public let defaultURLExpiration: TimeInterval
     /// Whether presigned data requests use S3 Transfer Acceleration.
     public let useAccelerateEndpoint: Bool
-    /// Uploads larger than this many bytes use multipart upload.
+    /// Uploads larger than this many bytes use multipart upload; from 0 to 5 GiB, the largest single upload.
     public let multipartUploadThreshold: Int64
     /// The multipart part size in bytes, from 5 MiB to 5 GiB; it doubles while an upload would need 10,000 parts or more.
     public let multipartUploadPartSize: Int64
-    /// Fails an upload that makes no progress for this many seconds; `nil` disables it.
+    /// Fails an upload that makes no progress for this many seconds; finite and greater than 0, or `nil` to turn it off.
     public let progressStallTimeout: TimeInterval?
-    /// Customizes the S3 SDK client configuration; it runs once, in `AmplifyS3Client.init`.
+    /// Customizes the S3 SDK client configuration.
+    ///
+    /// It runs once, in `AmplifyS3Client.init`, after the region, signing region and credentials are set, so it can
+    /// replace the credentials. Amplify then wraps the HTTP engine for its user agent, so a custom engine is wrapped
+    /// too. The clients for other regions and for acceleration copy the result, with their own region, signing region
+    /// and acceleration. Changing the region or turning on acceleration throws `S3Error.validation`.
+    ///
+    /// The SDK reads some settings before this runs. It builds the HTTP engine from `httpClientConfiguration`, so a
+    /// new connect timeout, say, needs a new `httpClientEngine` too. It computes `retryStrategyOptions` from
+    /// `maxAttempts` and `awsRetryMode`, so retries change through `retryStrategyOptions` alone.
     public let configureClient: AmplifyS3ClientSDKConfigurationProvider?
 
     public init(

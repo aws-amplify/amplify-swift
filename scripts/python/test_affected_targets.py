@@ -142,7 +142,7 @@ class AffectedTargetsTests(unittest.TestCase):
         package["targets"].append({"name": "AmplifyS3ClientTests", "path": S3_CLIENT + "Tests/UnitTests", "type": "test",
                                    "dependencies": [{"byName": ["AmplifyS3Client", None]}]})
         self.use_package(package)
-        wiring = [S3_CLIENT + "Sources/AmplifyS3Client.swift", S3_CLIENT + "Tests/UnitTests/ShellTests.swift",
+        wiring = [S3_CLIENT + "Sources/AmplifyS3Client.swift", S3_CLIENT + "Tests/UnitTests/S3ErrorTests.swift",
                   S3_CLIENT + "README.md", S3_CLIENT + "AmplifyS3Client.xctestplan",
                   ".swiftpm/xcode/xcshareddata/xcschemes/AmplifyS3Client.xcscheme", "Package.swift",
                   "scripts/python/unit_test_groups.json", ".github/workflows/fortify_scan.yml", ".swiftlint.yml"]

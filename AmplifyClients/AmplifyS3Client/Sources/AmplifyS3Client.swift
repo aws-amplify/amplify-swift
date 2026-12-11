@@ -6,10 +6,11 @@
 //
 
 import AmplifyFoundation
+import AmplifyFoundationBridge
 import AWSS3
 import Foundation
 
-/// Customizes the S3 SDK client configuration; it runs once, in `AmplifyS3Client.init`.
+/// Customizes the S3 SDK client configuration; see `AmplifyS3ClientOptions.configureClient`.
 @_spi(AmplifyExperimental)
 public typealias AmplifyS3ClientSDKConfigurationProvider = (inout S3Client.S3ClientConfig) -> Void
 
@@ -23,21 +24,59 @@ public final class AmplifyS3Client: Sendable {
     /// The SDK client for `clientConfiguration.region`; the client's own default-region requests without acceleration use it.
     public let s3Client: S3Client
 
-    /// Creates a client. It opens no transfer store or URLSession; those open on first use.
+    let core: ClientCore
+
+    /// Creates a client. It opens no transfer store and no transfer URLSession; those open on first use.
     ///
-    /// As in the other Amplify clients, building the SDK configuration reads the shared AWS config file.
+    /// As in the other Amplify clients, building the SDK configuration reads the shared AWS config and credentials files.
     ///
     /// - Parameters:
-    ///   - credentialsProvider: Supplies the credentials that sign every request. It must be safe to call concurrently.
+    ///   - credentialsProvider: Supplies the credentials that sign every request, unless `configureClient` replaces the
+    ///     resolver. It must be safe to call concurrently.
     ///   - clientConfiguration: The default bucket and region, and the buckets `S3Bucket.fromOutputs(name:)` names.
     ///   - options: Client tuning.
-    /// - Throws: `S3Error.validation` for an invalid configuration or option;
-    ///   `S3Error.configuration` if the SDK client cannot be configured.
-    public init(
+    /// - Throws: `S3Error.validation` for an invalid configuration or option, such as an empty region, or for a
+    ///   `configureClient` that changes the region or turns on acceleration; `S3Error.configuration` if the SDK
+    ///   configuration cannot be built.
+    public convenience init(
         credentialsProvider: any AmplifyFoundation.AWSCredentialsProvider,
         clientConfiguration: AmplifyS3ClientConfiguration,
         options: AmplifyS3ClientOptions = AmplifyS3ClientOptions()
     ) throws {
-        throw S3Error.notYetImplemented("AmplifyS3Client.init")
+        try self.init(
+            credentialsProvider: credentialsProvider,
+            clientConfiguration: clientConfiguration,
+            options: options,
+            dependencies: .live
+        )
+    }
+
+    /// The designated initializer, which tests call with their own dependencies.
+    init(
+        credentialsProvider: any AmplifyFoundation.AWSCredentialsProvider,
+        clientConfiguration: AmplifyS3ClientConfiguration,
+        options: AmplifyS3ClientOptions,
+        dependencies: ClientDependencies
+    ) throws {
+        let settings = try ClientSettings(configuration: clientConfiguration, options: options)
+        let s3Client = try S3ClientFactory.makeBaseClient(
+            region: clientConfiguration.region,
+            credentials: FoundationToSDKCredentialsAdapter(provider: credentialsProvider),
+            configureClient: options.configureClient,
+            dependencies: dependencies
+        )
+        let context = ServiceContext(
+            settings: settings,
+            clients: ServiceClientCache(
+                base: s3Client,
+                region: clientConfiguration.region,
+                override: dependencies.serviceClientOverride
+            ),
+            identityIdProvider: options.identityIdProvider
+        )
+        self.s3Client = s3Client
+        self.core = ClientCore(context: context)
+        // Last, and lock-only: `configureClient` has already run, so no user code runs under the registry's lock.
+        dependencies.registry.register(context, for: settings.configuredScopes)
     }
 }
