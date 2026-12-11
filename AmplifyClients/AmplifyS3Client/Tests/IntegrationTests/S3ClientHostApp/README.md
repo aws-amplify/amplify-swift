@@ -8,7 +8,8 @@ keychain and, once transfers land, lets background `URLSession`s work.
 The tests use the V2 storage plugin's integration backend, a Gen1 `amplifyconfiguration.json` with a bucket that guests
 can use. The harness reads the bucket and region from `storage.plugins.awsS3StoragePlugin`, configures
 `AWSCognitoAuthPlugin` from the same file, and signs requests with its guest credentials. Every object a test touches
-is under `public/s3-client-integ/<UUID>/`.
+is under `public/s3-client-integ/<UUID>/`. Paths built from the identity ID use the guest's, under that same prefix,
+since guests can only reach `public/`.
 
 Tests remove what they write when they end, but a run that crashes or times out leaves its objects behind. So the
 bucket needs a lifecycle rule on `public/s3-client-integ/` that expires objects, and aborts incomplete multipart
