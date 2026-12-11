@@ -5,15 +5,100 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AWSS3
 import Foundation
 
 @_spi(AmplifyExperimental)
 public extension AmplifyS3Client {
-    /// Copies an object on the server side, keeping its metadata.
+    /// Copies an object on the server side, keeping its content type and metadata.
     ///
-    /// - Returns: The destination object.
+    /// It makes one CopyObject call, through the SDK client for the destination bucket's region, never with Transfer
+    /// Acceleration, which S3 does not offer for a copy between regions. S3 reads the source itself, so no data passes
+    /// through the device, and the source bucket's region is not used: a copy between regions is one request too. The
+    /// buckets are checked first, the source's and then the destination's, then the paths in the same order, so an
+    /// invalid one sends nothing, and the identity ID provider is asked once for both `fromIdentityID` paths.
+    ///
+    /// S3 copies the source's current version, if it is 5 GB or less; it refuses a larger one. Like an upload, the copy
+    /// replaces an object at the destination key, but S3 refuses a copy onto the source itself, the same bucket and
+    /// key, since `copy` sends no new metadata, storage class or encryption.
+    ///
+    /// The copy keeps the source's content type and metadata, but not its storage class or encryption: S3 encrypts it
+    /// as the destination bucket's default encryption says. In a general purpose bucket, S3 stores the copy in S3
+    /// Standard with a private access control list, and copies the source's tags too. Copying tags needs
+    /// s3:GetObjectTagging on the source and s3:PutObjectTagging on the copy, which Amplify's storage access rules do
+    /// not grant. A directory bucket stores the copy in the bucket's storage class, and S3 refuses to copy a tagged
+    /// source into one.
+    ///
+    /// - Parameters:
+    ///   - source: The key of the object to copy, or a resolver that builds it from the identity ID.
+    ///   - destination: The key of the copy, or a resolver that builds it from the identity ID.
+    ///   - options: The source's and the destination's buckets, when they are not `clientConfiguration.bucket`.
+    /// - Returns: The copy, with its key as `path`, and the last-modified date, ETag and version ID S3 returns for it.
+    ///   `eTag` is as S3 sends it, quotes included; a copy is stored in one part, so the copy of a multipart upload has
+    ///   another ETag than its source. `versionId` is `nil` unless the destination bucket has versioning on. S3 returns
+    ///   nothing else about the copy, so `size` and `contentType` are `nil` and `metadata` is empty; `getProperties`
+    ///   reads them.
+    /// - Throws: `S3Error.notFound` if the source object or either bucket does not exist; `S3Error.accessDenied` if the
+    ///   credentials may not read the source or write the destination, or, for a tagged source, read its tags or tag
+    ///   the copy, and also for a missing source when they may not list its bucket; `S3Error.service` for an archived
+    ///   source, one larger than 5 GB, a copy onto the source itself, or a tagged source copied to a directory bucket;
+    ///   `S3Error.validation` for an empty key or one that starts with "/", a `fromOutputs` name that `buckets` does
+    ///   not have, or a `fromBucketInfo` bucket whose name or region is empty or contains whitespace;
+    ///   `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or for a
+    ///   destination region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a
+    ///   region that is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID
+    ///   provider fails; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is
+    ///   cancelled before the request is sent, or before it fails. A request that succeeds after a cancel returns the
+    ///   item, since S3 made the copy.
     @discardableResult
     func copy(source: S3Path, destination: S3Path, options: S3CopyOptions = S3CopyOptions()) async throws -> S3Item {
-        throw S3Error.notYetImplemented("copy")
+        let context = core.context
+        let sourceTarget = try context.target(for: options.sourceBucket)
+        let destinationTarget = try context.target(for: options.destinationBucket)
+        // One resolver for both paths, so the identity ID provider is asked once.
+        var paths = context.pathResolver()
+        let sourceKey = try await paths.key(for: source)
+        let destinationKey = try await paths.key(for: destination)
+        let input = CopyObjectInput(
+            bucket: destinationTarget.bucketName,
+            copySource: Self.copySource(bucket: sourceTarget.bucketName, key: sourceKey),
+            key: destinationKey,
+            metadataDirective: .copy
+        )
+        let output = try await core.perform("copy the object") {
+            try await context.client(for: destinationTarget).copyObject(input: input)
+        }
+        return S3Item(
+            path: destinationKey,
+            lastModified: output.copyObjectResult?.lastModified,
+            eTag: output.copyObjectResult?.eTag,
+            versionId: output.versionId
+        )
+    }
+}
+
+private extension AmplifyS3Client {
+    /// The uppercase hexadecimal digits of a percent escape.
+    static let hexDigits = Array("0123456789ABCDEF".utf8)
+
+    /// The `x-amz-copy-source` value: the bucket, "/", and the key's UTF-8 with every byte escaped but RFC 3986's
+    /// unreserved characters and "/". S3 URL-decodes the header and the SDK sends it as given, so unescaped, a "%" in
+    /// the key would start an escape and a "?" the version ID; "+" is escaped too, so no decoder reads it as a space.
+    /// Bucket names hold only unreserved characters, so the bucket goes as given.
+    static func copySource(bucket: String, key: String) -> String {
+        var encoded = Array(bucket.utf8)
+        encoded.append(UInt8(ascii: "/"))
+        for byte in key.utf8 {
+            switch byte {
+            case UInt8(ascii: "A") ... UInt8(ascii: "Z"), UInt8(ascii: "a") ... UInt8(ascii: "z"),
+                 UInt8(ascii: "0") ... UInt8(ascii: "9"), UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"),
+                 UInt8(ascii: "~"), UInt8(ascii: "/"):
+                encoded.append(byte)
+            default:
+                encoded += [UInt8(ascii: "%"), hexDigits[Int(byte >> 4)], hexDigits[Int(byte & 0xf)]]
+            }
+        }
+        // Valid UTF-8: the bucket's, then ASCII, so nothing is replaced.
+        return String(decoding: encoded, as: UTF8.self)
     }
 }
