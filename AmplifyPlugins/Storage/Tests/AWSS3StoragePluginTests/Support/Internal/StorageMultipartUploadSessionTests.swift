@@ -517,7 +517,7 @@ class StorageMultipartUploadSessionTests: XCTestCase, @unchecked Sendable {
 
 }
 
-// MARK: - Progress stall timer: observation window
+// MARK: - Progress stall timer: observation window, and task cancellation
 
 /// A clock for the stall timer that can jump forward, to make a fire look late without waiting, and
 /// that tells the test about each read.
@@ -1077,5 +1077,151 @@ extension StorageMultipartUploadSessionTests {
         XCTAssertTrue(session.isCompleted)
         XCTAssertEqual(client.abortMultipartUploadCount, 0)
         XCTAssertEqual(client.completeMultipartUploadCount, 1)
+    }
+
+    /// Given: parts that started and then send no events and no bytes
+    /// When: the stall timer aborts the upload
+    /// Then: the URLSession task of every part in progress is cancelled before the multipart
+    ///   upload is aborted, so that none of them keeps sending
+    func testProgressStallTimeout_abort_shouldCancelInProgressPartTasks() {
+        let stallInterval: TimeInterval = 0.1
+        let client = MockMultipartUploadClient()
+        client.shouldStallPartUpload = true
+        let recorder = makeRecorder(expectStall: true, expectCompletion: false)
+        let session = makeStallSession(client: client, recorder: recorder, stallInterval: stallInterval, observationWindow: 5)
+
+        session.startUpload()
+
+        waitForStallFailure(recorder, timeout: stallInterval + 2.0)
+        let started = client.everStalledTaskIdentifiers
+        XCTAssertFalse(started.isEmpty)
+        XCTAssertEqual(client.abortMultipartUploadCount, 1)
+        XCTAssertEqual(client.cancelledTaskIdentifiersAtFirstAbort.map(Set.init), Set(started))
+        XCTAssertEqual(client.cancelUploadTasksCallArguments.count, 1)
+    }
+
+    /// Given: parts in progress
+    /// When: the upload is cancelled by the caller
+    /// Then: the URLSession task of every part in progress is cancelled before the multipart
+    ///   upload is aborted
+    func testCancel_partsInProgress_shouldCancelPartTasks() {
+        let client = MockMultipartUploadClient()
+        client.shouldStallPartUpload = true
+        let session = StorageMultipartUploadSession(client: client, bucket: "bucket", key: "key", onEvent: { _ in })
+
+        session.startUpload()
+        let started = client.everStalledTaskIdentifiers
+        XCTAssertFalse(started.isEmpty)
+        session.cancel()
+
+        XCTAssertTrue(session.isAborted)
+        XCTAssertEqual(client.abortMultipartUploadCount, 1)
+        XCTAssertEqual(client.cancelledTaskIdentifiersAtFirstAbort.map(Set.init), Set(started))
+        XCTAssertEqual(client.cancelUploadTasksCallArguments.count, 1)
+    }
+
+    /// Given: a paused upload, whose part tasks the pause already cancelled
+    /// When: the upload is cancelled by the caller
+    /// Then: the abort cancels no task a second time
+    func testCancel_whilePaused_shouldNotCancelPartTasksAgain() {
+        let client = MockMultipartUploadClient()
+        client.shouldStallPartUpload = true
+        let session = StorageMultipartUploadSession(client: client, bucket: "bucket", key: "key", onEvent: { _ in })
+
+        session.startUpload()
+        let started = client.everStalledTaskIdentifiers
+        XCTAssertFalse(started.isEmpty)
+        session.pause()
+        XCTAssertEqual(client.cancelUploadTasksCallArguments.map(Set.init), [Set(started)])
+        session.cancel()
+
+        XCTAssertTrue(session.isAborted)
+        XCTAssertEqual(client.abortMultipartUploadCount, 1)
+        XCTAssertEqual(client.cancelUploadTasksCallArguments.count, 1)
+    }
+
+    /// Given: parts in progress
+    /// When: the upload fails with an error, as it does when a request of the client fails
+    /// Then: the URLSession task of every part in progress is cancelled, and no abort is sent
+    func testFail_partsInProgress_shouldCancelPartTasks() {
+        let client = MockMultipartUploadClient()
+        client.shouldStallPartUpload = true
+        let failed = expectation(description: "Failed")
+        let session = StorageMultipartUploadSession(client: client, bucket: "bucket", key: "key", onEvent: { event in
+            if case .failed = event {
+                failed.fulfill()
+            }
+        })
+
+        session.startUpload()
+        let started = client.everStalledTaskIdentifiers
+        XCTAssertFalse(started.isEmpty)
+        session.fail(error: MockMultipartUploadClient.Failure.mockFailure)
+
+        wait(for: [failed], timeout: 1.0)
+        XCTAssertEqual(client.cancelUploadTasksCallArguments.map(Set.init), [Set(started)])
+        XCTAssertEqual(client.abortMultipartUploadCount, 0)
+    }
+
+    /// Given: parts in progress
+    /// When: a part event cannot be handled, which fails the upload
+    /// Then: the URLSession tasks of the other parts in progress are cancelled
+    func testUnhandledPartEvent_partsInProgress_shouldCancelPartTasks() {
+        let client = MockMultipartUploadClient()
+        client.shouldStallPartUpload = true
+        let failed = expectation(description: "Failed")
+        let session = StorageMultipartUploadSession(client: client, bucket: "bucket", key: "key", onEvent: { event in
+            if case .failed = event {
+                failed.fulfill()
+            }
+        })
+
+        session.startUpload()
+        let started = client.everStalledTaskIdentifiers
+        XCTAssertGreaterThan(started.count, 1)
+        // Part 1 completes, then reports completion again: the second event is not a valid transition.
+        session.handle(uploadPartEvent: .completed(partNumber: 1, eTag: "eTag-1", taskIdentifier: started[0]))
+        // The completion starts the next pending part when the concurrency limit, which follows the
+        // processor count, had held one back. Every part but part 1 is in progress now.
+        let inProgress = Set(client.everStalledTaskIdentifiers).subtracting([started[0]])
+        session.handle(uploadPartEvent: .completed(partNumber: 1, eTag: "eTag-1", taskIdentifier: started[0]))
+
+        wait(for: [failed], timeout: 1.0)
+        let cancelled = client.cancelUploadTasksCallArguments
+        XCTAssertEqual(cancelled.count, 1)
+        XCTAssertEqual(cancelled.first.map(Set.init), inProgress)
+        XCTAssertEqual(client.abortMultipartUploadCount, 0)
+    }
+
+    /// Given: an upload that already failed, whose part tasks the failure cancelled
+    /// When: it fails again
+    /// Then: no task is cancelled a second time
+    func testFail_twice_shouldNotCancelPartTasksAgain() {
+        let client = MockMultipartUploadClient()
+        client.shouldStallPartUpload = true
+        let session = StorageMultipartUploadSession(client: client, bucket: "bucket", key: "key", onEvent: { _ in })
+
+        session.startUpload()
+        XCTAssertFalse(client.everStalledTaskIdentifiers.isEmpty)
+        session.fail(error: MockMultipartUploadClient.Failure.mockFailure)
+        session.fail(error: MockMultipartUploadClient.Failure.mockFailure)
+
+        XCTAssertEqual(client.cancelUploadTasksCallArguments.count, 1)
+    }
+
+    /// Given: an aborted upload, whose part tasks the abort cancelled
+    /// When: the abort request fails, which fails the upload
+    /// Then: no task is cancelled a second time
+    func testFail_afterAbort_shouldNotCancelPartTasksAgain() {
+        let client = MockMultipartUploadClient()
+        client.shouldStallPartUpload = true
+        let session = StorageMultipartUploadSession(client: client, bucket: "bucket", key: "key", onEvent: { _ in })
+
+        session.startUpload()
+        XCTAssertFalse(client.everStalledTaskIdentifiers.isEmpty)
+        session.cancel()
+        session.fail(error: MockMultipartUploadClient.Failure.mockFailure)
+
+        XCTAssertEqual(client.cancelUploadTasksCallArguments.count, 1)
     }
 }
