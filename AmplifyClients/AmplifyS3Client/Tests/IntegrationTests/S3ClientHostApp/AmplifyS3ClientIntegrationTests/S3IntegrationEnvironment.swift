@@ -13,13 +13,15 @@ import AWSPluginsCore
 import Foundation
 import InternalAmplifyCredentials
 
-/// The V2 storage suites' Gen1 backend: its bucket and region, and the Cognito plugin's credentials (guest).
+/// The V2 storage suites' Gen1 backend: its bucket and region, and the guest's Cognito credentials and identity ID.
 struct S3IntegrationEnvironment: Sendable {
     /// Copied into `testconfiguration/` by the build; the name has no `.json`.
     static let configurationResource = "AWSS3StoragePluginTests-amplifyconfiguration"
 
     let clientConfiguration: AmplifyS3ClientConfiguration
     let credentialsProvider: SDKToFoundationCredentialsAdapter
+    /// The guest's identity ID. Guests can only reach `public/`, so a path must put it under `makePrefix()`.
+    let identityIdProvider: AmplifyS3ClientIdentityIdProvider
 
     /// Configures Amplify once per process; later calls return the same environment, or throw the same error.
     static func shared() throws -> S3IntegrationEnvironment {
@@ -43,8 +45,17 @@ struct S3IntegrationEnvironment: Sendable {
             clientConfiguration: AmplifyS3ClientConfiguration(region: storage.region, bucket: storage.bucket),
             credentialsProvider: SDKToFoundationCredentialsAdapter(
                 resolver: AWSAuthService().getCredentialIdentityResolver()
-            )
+            ),
+            identityIdProvider: { try await guestIdentityId() }
         )
+    }
+
+    /// The identity ID of the Cognito plugin's session, which is a guest's: the harness never signs in.
+    private static func guestIdentityId() async throws -> String {
+        guard let session = try await Amplify.Auth.fetchAuthSession() as? AuthCognitoIdentityProvider else {
+            throw S3IntegrationError.noCognitoSession
+        }
+        return try session.getIdentityId().get()
     }
 }
 
@@ -78,14 +89,17 @@ private struct Gen1Configuration: Decodable {
     }
 }
 
-/// Names the missing file, never its contents.
+/// A harness failure. It names a missing file, never its contents.
 enum S3IntegrationError: Error, CustomStringConvertible {
     case missingConfiguration(String)
+    case noCognitoSession
 
     var description: String {
         switch self {
         case .missingConfiguration(let file):
             "\(file) is not in the test bundle; see S3ClientHostApp/README.md."
+        case .noCognitoSession:
+            "Amplify.Auth.fetchAuthSession() did not return a Cognito session."
         }
     }
 }
