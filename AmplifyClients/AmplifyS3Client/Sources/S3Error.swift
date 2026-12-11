@@ -11,13 +11,14 @@ import Foundation
 /// An error from `AmplifyS3Client`. May gain cases in a minor release: switch with `@unknown default`.
 @_spi(AmplifyExperimental)
 public enum S3Error {
-    /// S3 refused the request: HTTP 401 or 403.
+    /// S3 refused the request: HTTP 401, a 403 other than for an archived object, or a code such as `ExpiredToken` that
+    /// rejects its credentials.
     case accessDenied(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// The credentials provider or the identity ID provider failed.
+    /// The credentials provider or the identity ID provider failed; the underlying error is the one it threw.
     case credentials(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// HTTP 404: no such key or bucket.
+    /// HTTP 404: no such key, bucket or multipart upload.
     case notFound(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// Any other S3 service or HTTP error.
+    /// Any other S3 service or HTTP error, such as a server error, a redirect or an archived object.
     case service(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// An invalid input: a configuration value, an option, a path, a bucket reference or a byte range.
     case validation(ErrorDescription, RecoverySuggestion, Error? = nil)
@@ -27,10 +28,11 @@ public enum S3Error {
     case transfer(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// `S3Operation.cancel()` stopped the transfer.
     case cancelled(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// Invalid set-up: an `amplify_outputs` file that cannot be loaded, an SDK client that cannot be configured, no
-    /// identity ID provider, a closed client, endpoint rules, or an app extension.
+    /// Invalid set-up: an `amplify_outputs` file that cannot be loaded, an SDK client that cannot be configured, endpoint
+    /// rules, no identity ID provider, a closed client, an app extension, or a background session another process holds.
     case configuration(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// Any other failure, including a request that got no HTTP response.
+    /// Any other failure, including a request that got no HTTP response. An error response from an SDK call whose body
+    /// is not XML is `.unknown` too, with no `statusCode`.
     case unknown(ErrorDescription, RecoverySuggestion, Error? = nil)
 }
 
@@ -95,13 +97,30 @@ extension S3Error: AmplifyError {
 
 @_spi(AmplifyExperimental)
 public extension S3Error {
-    /// The HTTP status of the failed response, from the SDK or a URLSession response.
+    /// The HTTP status of S3's response, for `.accessDenied`, `.notFound` and `.service`; `nil` for the other cases.
+    ///
+    /// It is the status the SDK, or the URLSession transfer, reports. With the default URLSession engine, the SDK
+    /// turns a 200 whose body is an error into 500, and a status it does not know into 507.
     var statusCode: Int? {
-        nil
+        responseDetails?.statusCode
     }
 
-    /// The S3 error code of the failed response, such as `NoSuchBucket` or `SlowDown`.
+    /// The S3 error code of S3's response, such as `NoSuchBucket` or `SlowDown`, for `.accessDenied`, `.notFound` and
+    /// `.service`. `nil` when the response has none, and for the other cases; for a 404 without an error body the SDK
+    /// reports `NotFound`.
     var s3ErrorCode: String? {
-        nil
+        responseDetails?.errorCode
+    }
+}
+
+extension S3Error {
+    /// The S3 response under one of the cases S3's responses map to.
+    var responseDetails: S3ResponseDetails? {
+        switch self {
+        case .accessDenied(_, _, let error?), .notFound(_, _, let error?), .service(_, _, let error?):
+            S3ResponseDetails(error)
+        default:
+            nil
+        }
     }
 }

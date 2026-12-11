@@ -28,9 +28,12 @@ public struct AmplifyS3ClientOptions {
     /// Customizes the S3 SDK client configuration.
     ///
     /// It runs once, in `AmplifyS3Client.init`, after the region, signing region and credentials are set, so it can
-    /// replace the credentials. Amplify then wraps the HTTP engine for its user agent, so a custom engine is wrapped
-    /// too. The clients for other regions and for acceleration copy the result, with their own region, signing region
-    /// and acceleration. Changing the region or turning on acceleration throws `S3Error.validation`.
+    /// replace the credentials, and after S3 Express session auth is turned off, so directory buckets are signed with
+    /// SigV4. If it turns session auth back on, then on directory buckets some credentials provider failures are not
+    /// `S3Error.credentials`, and a call cancelled while its credentials resolve can still be sent. Amplify then wraps
+    /// the HTTP engine for its user agent, so a custom engine is wrapped too. The clients for other regions and for
+    /// acceleration copy the result, with their own region, signing region and acceleration. Changing the region or
+    /// turning on acceleration throws `S3Error.validation`.
     ///
     /// The SDK reads some settings before this runs. It builds the HTTP engine from `httpClientConfiguration`, so a
     /// new connect timeout, say, needs a new `httpClientEngine` too. It computes `retryStrategyOptions` from

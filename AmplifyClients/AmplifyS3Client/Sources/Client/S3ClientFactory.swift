@@ -67,6 +67,8 @@ enum S3ClientFactory {
             awsCredentialIdentityResolver: credentials,
             region: region,
             signingRegion: region,
+            // SigV4 for directory buckets too, so credentials resolve in the calling task.
+            disableS3ExpressSessionAuth: true,
             httpClientEngine: engine
         )
     }

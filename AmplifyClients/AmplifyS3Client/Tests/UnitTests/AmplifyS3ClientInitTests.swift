@@ -60,8 +60,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
     /// - When:
     ///    - the client is created through the public initializer
     /// - Then:
-    ///    - it succeeds, `s3Client` targets the configured region, and its context is registered in
-    ///      `CoordinatorRegistry.shared` for the default scope
+    ///    - it succeeds, `s3Client` targets the configured region with S3 Express session auth off, and its context is
+    ///      registered in `CoordinatorRegistry.shared` for the default scope
     ///
     func testThePublicInitializerCreatesAClient() throws {
         let client = try AmplifyS3Client(
@@ -69,6 +69,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             clientConfiguration: .test
         )
         XCTAssertEqual(client.s3Client.config.region, "us-east-1")
+        XCTAssertEqual(client.s3Client.config.disableS3ExpressSessionAuth, true)
         let scope = TransferScope(bucket: "my-app-bucket", region: "us-east-1")
         XCTAssertTrue(CoordinatorRegistry.shared.contexts(for: scope).contains { $0 === client.core.context })
     }

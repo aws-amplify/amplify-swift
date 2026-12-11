@@ -68,7 +68,7 @@ extension ClientDependencies {
             ignoreConfiguredEndpointURLs: true,
             region: region,
             signingRegion: region,
-            disableS3ExpressSessionAuth: false,
+            disableS3ExpressSessionAuth: true,
             retryStrategyOptions: RetryStrategyOptions(backoffStrategy: ExponentialBackoffStrategy(), maxRetriesBase: 2),
             httpClientEngine: engine
         )
@@ -81,14 +81,15 @@ extension AmplifyS3ClientConfiguration {
 }
 
 extension AmplifyS3Client {
-    /// A client built through the designated initializer, with `TestCredentialsProvider`.
+    /// A client built through the designated initializer, with `TestCredentialsProvider` unless told otherwise.
     static func test(
         configuration: AmplifyS3ClientConfiguration = .test,
         options: AmplifyS3ClientOptions = AmplifyS3ClientOptions(),
-        dependencies: ClientDependencies = .test()
+        dependencies: ClientDependencies = .test(),
+        credentialsProvider: any AWSCredentialsProvider = TestCredentialsProvider()
     ) throws -> AmplifyS3Client {
         try AmplifyS3Client(
-            credentialsProvider: TestCredentialsProvider(),
+            credentialsProvider: credentialsProvider,
             clientConfiguration: configuration,
             options: options,
             dependencies: dependencies
