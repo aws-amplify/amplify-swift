@@ -5,14 +5,86 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AmplifyFoundation
+import AWSS3
 import Foundation
 
 @_spi(AmplifyExperimental)
 public extension AmplifyS3Client {
-    /// Presigns a GET or PUT URL for an object.
+    /// Presigns a URL that any HTTP client can use to download (`.get`) or upload (`.put`) the object at `path`.
     ///
-    /// - Throws: `S3Error.validation` for an invalid expiry; `S3Error.notFound` if `validateObjectExistence` finds no object.
+    /// Signing sends nothing to S3, so a URL is returned whether or not the object exists. With
+    /// `validateObjectExistence`, a GET URL is presigned only after one HeadObject finds the object; a PUT URL never
+    /// checks. The expiry is checked before anything else, then the bucket and the path, so an invalid one signs and
+    /// sends nothing. An explicit port, such as a `configureClient` endpoint's, is removed from the URL, as V2 does.
+    ///
+    /// The URL is valid for `expires`, or `defaultURLExpiration` when that is `nil`, in whole seconds rounded down, so it
+    /// never lasts longer than asked. Anyone who has it can use it until then. It stops working when the credentials
+    /// that signed it expire, even before `expiresAt`, so a URL signed with temporary credentials, such as Cognito's,
+    /// lasts at most as long as they do; the client does not shorten the expiry to fit them. S3 refuses a URL valid
+    /// for more than 7 days (604,800 seconds) when it is used; the client signs one anyway, and logs a warning.
+    ///
+    /// - Parameters:
+    ///   - path: The object's key, or a resolver that builds it from the identity ID.
+    ///   - options: The expiry, the bucket when it is not `clientConfiguration.bucket`, the method, the existence
+    ///     check, and whether to use S3 Transfer Acceleration instead of the client's `useAccelerateEndpoint`.
+    /// - Returns: The URL, and `expiresAt`: the time just before signing plus the seconds it was signed for.
+    /// - Throws: `S3Error.validation` for an expiry below 1 second, above `Int64.max` seconds or NaN, an empty key or
+    ///   one that starts with "/", a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket whose
+    ///   name or region is empty or contains whitespace; `S3Error.configuration` for a
+    ///   `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket, acceleration or
+    ///   `configureClient` endpoint setting that S3's endpoint rules refuse, such as acceleration for a bucket name
+    ///   that contains a dot; `S3Error.credentials` if the credentials provider or the identity ID provider fails; for
+    ///   a GET with `validateObjectExistence`, `S3Error.notFound` if the object or its bucket does not exist, and
+    ///   `S3Error.accessDenied` if the credentials may not read the object, which S3 also answers for a missing object
+    ///   when they may not list the bucket; `S3Error.service` or `S3Error.unknown` for other failures;
+    ///   `CancellationError` if the task is cancelled before the credentials provider answers for signing the URL, even
+    ///   once the HeadObject is sent; a later cancel, or, when `configureClient` replaces the credentials, any cancel
+    ///   after signing starts, can still return the URL.
     func getURL(path: S3Path, options: S3GetURLOptions = S3GetURLOptions()) async throws -> S3GetURLResult {
-        throw S3Error.notYetImplemented("getURL")
+        let context = core.context
+        let seconds = try Self.signedSeconds(for: options.expires ?? context.settings.defaultURLExpiration)
+        let target = try context.target(for: options.bucket)
+        var paths = context.pathResolver()
+        let key = try await paths.key(for: path)
+        // As in V2, a PUT URL skips the check: its object need not exist yet.
+        if options.validateObjectExistence, options.method == .get {
+            _ = try await core.perform("check that the object exists") {
+                try await context.client(for: target).headObject(input: HeadObjectInput(bucket: target.bucketName, key: key))
+            }
+        }
+        let accelerate = options.useAccelerateEndpoint ?? context.settings.useAccelerateEndpoint
+        let start = Date()
+        let url = try await core.perform("create the URL") {
+            try await context.presigner.url(options.method, key: key, in: target, seconds: seconds, accelerate: accelerate)
+        }
+        return S3GetURLResult(url: url, expiresAt: start.addingTimeInterval(seconds))
+    }
+}
+
+private extension AmplifyS3Client {
+    /// The longest a presigned URL can be valid for S3 to accept it, 7 days.
+    static let longestURLLifetimeS3Accepts: TimeInterval = 604_800
+
+    /// `expiry` in whole seconds, rounded down so a URL never lasts longer than asked. Above 7 days it logs a warning.
+    ///
+    /// - Throws: `S3Error.validation` unless `expiry` is from 1 to `Int64.max` seconds.
+    static func signedSeconds(for expiry: TimeInterval) throws -> TimeInterval {
+        // `contains` is false for a NaN and the infinities.
+        guard ClientSettings.urlExpirationRange.contains(expiry) else {
+            throw S3Error.validation(
+                "expires is \(expiry) seconds; it must be from 1 to \(Int64.max) seconds.",
+                "Pass a number of seconds, such as 900 for 15 minutes, or nil to use defaultURLExpiration."
+            )
+        }
+        let seconds = expiry.rounded(.down)
+        if seconds > longestURLLifetimeS3Accepts {
+            // Signed anyway: V2 returns such a URL, so a cap would make bridged calls throw (D21).
+            AmplifyLogging.logger(for: "AmplifyS3Client").warn(
+                "The URL's expiry is \(UInt64(seconds)) seconds, but S3 refuses a presigned URL that is valid for more "
+                    + "than 604800 seconds (7 days)."
+            )
+        }
+        return seconds
     }
 }

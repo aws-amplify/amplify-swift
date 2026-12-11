@@ -29,7 +29,8 @@ enum ScriptedS3Error: Error, Equatable {
 /// script throws `ScriptedS3Error.notScripted`, and `assertConsumed()` fails the test if a script was never used or a
 /// call had no script, even one whose error the code under test caught.
 ///
-/// Operations are named as in the S3 API (`"HeadObject"`).
+/// Operations are named as in the S3 API (`"HeadObject"`). Presigns sign with the SDK configuration, so they never
+/// reach this client.
 ///
 /// - Note: `@unchecked Sendable`: `recorded`, `queued`, `fallbacks`, `usedFallbacks` and `unscripted` are only touched
 ///   while holding `lock`.

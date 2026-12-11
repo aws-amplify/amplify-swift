@@ -10,7 +10,9 @@ import Foundation
 /// Options for `getURL`.
 @_spi(AmplifyExperimental)
 public struct S3GetURLOptions: Sendable, Equatable {
-    /// How long the URL is valid, in seconds; `nil` uses `defaultURLExpiration`.
+    /// How long the URL is valid, in seconds, from 1 to `Int64.max`; `nil` uses `defaultURLExpiration`. URLs are signed in
+    /// whole seconds. S3 refuses a URL valid for more than 604,800 seconds (7 days); the client signs one anyway, and
+    /// logs a warning.
     public let expires: TimeInterval?
     /// The bucket; `nil` means `clientConfiguration.bucket`.
     public let bucket: S3Bucket?
