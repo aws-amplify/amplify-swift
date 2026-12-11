@@ -1,0 +1,123 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+extension S3ErrorMapper {
+    /// A URL loading failure, by its domain and code; `nil` for any other error.
+    static func urlLoading(_ error: Error) -> S3Error? {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain, let mapped = urlLoadingCode(nsError.code, error) {
+            return mapped
+        }
+        if isHostLookupFailure(nsError) {
+            return .unknown(
+                "S3's host could not be found.",
+                "Check the network connection, and the region, the bucket name and any endpoint set in configureClient.",
+                error
+            )
+        }
+        if isNetworkFailure(nsError) {
+            return .unknown(
+                "A network problem stopped the request. It may not have reached S3.",
+                Text.checkNetwork,
+                error
+            )
+        }
+        if nsError.domain == NSURLErrorDomain {
+            return .unknown(
+                "The request to S3 failed: \(nsError.localizedDescription)",
+                "Retry the operation; the underlying error says what failed.",
+                error
+            )
+        }
+        return nil
+    }
+
+    private static func urlLoadingCode(_ code: Int, _ error: Error) -> S3Error? {
+        switch code {
+        case NSURLErrorBackgroundSessionRequiresSharedContainer:
+            .configuration(
+                "Background transfers from an app extension need a shared container, which the client does not set up "
+                    + "(NSURLErrorDomain -995).",
+                "Start the transfer from the app: AmplifyS3Client does not support transfers from app extensions.",
+                error
+            )
+        case NSURLErrorBackgroundSessionInUseByAnotherProcess:
+            .configuration(
+                "Another process is connected to this bucket's background session (NSURLErrorDomain -996).",
+                "Transfer this bucket and region from one process at a time.",
+                error
+            )
+        case NSURLErrorBackgroundSessionWasDisconnected:
+            .unknown(
+                "The system's background transfer service disconnected (NSURLErrorDomain -997).",
+                "Retry the transfer.",
+                error
+            )
+        case NSURLErrorCancelled:
+            .unknown("The request was cancelled before S3 answered.", Text.retry, error)
+        case NSURLErrorBadServerResponse, NSURLErrorCannotParseResponse, NSURLErrorCannotDecodeRawData,
+             NSURLErrorCannotDecodeContentData:
+            .unknown(Text.unreadableResponse, Text.retryLater, error)
+        case NSURLErrorFileDoesNotExist, NSURLErrorFileIsDirectory, NSURLErrorNoPermissionsToReadFile:
+            .localFile(
+                "The file to send could not be read.",
+                "Check that the file exists, is not a folder, and that the app can read it.",
+                error
+            )
+        default:
+            nil
+        }
+    }
+
+    /// The URL loading errors that mean the host's name could not be resolved.
+    static let hostLookupURLErrorCodes: Set<Int> = [NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed]
+
+    /// The URL loading errors that mean the request may not have reached S3, or its answer was lost.
+    static let networkURLErrorCodes: Set<Int> = [
+        NSURLErrorTimedOut,
+        NSURLErrorCannotConnectToHost,
+        NSURLErrorNetworkConnectionLost,
+        NSURLErrorNotConnectedToInternet,
+        NSURLErrorInternationalRoamingOff,
+        NSURLErrorCallIsActive,
+        NSURLErrorDataNotAllowed,
+        NSURLErrorSecureConnectionFailed
+    ]
+
+    /// CFNetwork's host-lookup errors, by value: `kCFHostErrorHostNotFound` and `kCFHostErrorUnknown`.
+    static let cfNetworkHostLookupCodes: Set<Int> = [1, 2]
+
+    /// The POSIX errors that mean the network or host is unreachable, or the connection failed.
+    static let networkPOSIXCodes: Set<Int32> = [
+        ECONNREFUSED, ECONNRESET, ECONNABORTED, ENOTCONN, ETIMEDOUT, ENETDOWN, ENETUNREACH, ENETRESET,
+        EHOSTDOWN, EHOSTUNREACH
+    ]
+
+    private static func isHostLookupFailure(_ error: NSError) -> Bool {
+        switch error.domain {
+        case NSURLErrorDomain:
+            hostLookupURLErrorCodes.contains(error.code)
+        case "kCFErrorDomainCFNetwork":
+            hostLookupURLErrorCodes.contains(error.code) || cfNetworkHostLookupCodes.contains(error.code)
+        default:
+            false
+        }
+    }
+
+    private static func isNetworkFailure(_ error: NSError) -> Bool {
+        switch error.domain {
+        case NSURLErrorDomain, "kCFErrorDomainCFNetwork":
+            networkURLErrorCodes.contains(error.code)
+        case NSPOSIXErrorDomain:
+            networkPOSIXCodes.contains(Int32(truncatingIfNeeded: error.code))
+        default:
+            false
+        }
+    }
+}
