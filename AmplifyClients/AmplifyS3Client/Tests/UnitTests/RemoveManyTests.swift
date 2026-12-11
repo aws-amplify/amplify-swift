@@ -1,0 +1,749 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import AWSS3
+import Foundation
+import SmithyHTTPAPI
+import XCTest
+
+final class RemoveManyTests: XCTestCase {
+
+    /// The default bucket in us-east-1, with a `buckets` entry in eu-west-1.
+    private let configuration = AmplifyS3ClientConfiguration(
+        region: "us-east-1",
+        bucket: "my-app-bucket",
+        buckets: ["archive": S3BucketInfo(bucketName: "my-archive", region: "eu-west-1")]
+    )
+
+    /// The keys go in order, 1,000 to a DeleteObjects call, and the result has every batch's entries, in the order of
+    /// the batches.
+    ///
+    /// - Given: a client whose S3 calls are scripted to answer each DeleteObjects with its first key as an
+    ///   `AccessDenied` error and its other keys as removed
+    /// - When:
+    ///    - `removeMany` is called for 2,500 paths with the default options
+    /// - Then:
+    ///    - three DeleteObjects are sent, for the default bucket: the first 1,000 keys, the next 1,000 and the last 500,
+    ///      in order, each with only the keys and `quiet` false, and every other field unset
+    ///    - `removedItems` has the other 2,497 keys in order, each with only its path, and `failures` the first key of
+    ///      each batch, in order, with S3's code and message
+    ///
+    func testTheKeysGoInOrderInBatchesOfAtMost1000() async throws {
+        let scripted = ScriptedS3ServiceClient()
+        scripted.always("DeleteObjects") { (input: DeleteObjectsInput) in
+            let keys = input.delete?.objects?.compactMap(\.key) ?? []
+            return DeleteObjectsOutput(
+                deleted: keys.dropFirst().map { S3ClientTypes.DeletedObject(key: $0) },
+                errors: keys.prefix(1).map { S3ClientTypes.Error(code: "AccessDenied", key: $0, message: "Access Denied") }
+            )
+        }
+        let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
+        let keys = (0 ..< 2_500).map { "photos/\($0).jpg" }
+
+        let result = try await client.removeMany(paths: keys.map { .fromString($0) })
+
+        XCTAssertEqual(scripted.operations, ["DeleteObjects", "DeleteObjects", "DeleteObjects"])
+        XCTAssertEqual(
+            scripted.inputs("DeleteObjects", as: DeleteObjectsInput.self).map { String(reflecting: $0) },
+            [keys[0 ..< 1_000], keys[1_000 ..< 2_000], keys[2_000...]].map { String(reflecting: expectedInput(Array($0))) }
+        )
+        let failed = [keys[0], keys[1_000], keys[2_000]]
+        XCTAssertEqual(result.removedItems, keys.filter { !failed.contains($0) }.map { S3Item(path: $0) })
+        XCTAssertEqual(result.failures, failed.map {
+            S3RemoveManyResult.Failure(path: $0, code: "AccessDenied", message: "Access Denied", versionId: nil)
+        })
+        scripted.assertConsumed()
+    }
+
+    /// An empty list sends nothing and returns an empty result.
+    ///
+    /// - Given: a client whose HTTP engine records requests, and whose credentials provider and identity ID provider
+    ///   count their calls
+    /// - When:
+    ///    - `removeMany` is called with no paths
+    /// - Then:
+    ///    - the result has no removed items and no failures
+    ///    - no request is sent, and neither provider is called
+    ///
+    func testAnEmptyListSendsNothing() async throws {
+        let identityCalls = Counter()
+        let credentials = ScriptedCredentialsProvider()
+        let engine = CapturingHTTPClient(respond: deleteResult(""))
+        let client = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(identityIdProvider: {
+                identityCalls.increment()
+                return "us-east-1:identity-1"
+            }),
+            dependencies: .test(engine: engine),
+            credentialsProvider: credentials
+        )
+
+        let result = try await client.removeMany(paths: [])
+
+        XCTAssertEqual(result, S3RemoveManyResult(removedItems: [], failures: []))
+        XCTAssertTrue(engine.requests.isEmpty)
+        XCTAssertEqual(credentials.calls, 0)
+        XCTAssertEqual(identityCalls.value, 0)
+    }
+
+    /// The request reaches S3 as a POST of "?delete" with the CRC32 checksum S3 requires, which the SDK computes over
+    /// the body it sends, and signs.
+    ///
+    /// - Given: a client whose HTTP engine records requests and answers with a DeleteResult that reports both keys as
+    ///   removed
+    /// - When:
+    ///    - `removeMany` is called for "photos/a.jpg" and "photos/b.jpg"
+    /// - Then:
+    ///    - one POST is sent to the default bucket's regional host, at "/?delete", with an `application/xml` body
+    ///    - it has `x-amz-sdk-checksum-algorithm: crc32`, and an `x-amz-checksum-crc32` that is the CRC-32 of the body,
+    ///      big-endian in base64, and no `Content-MD5`
+    ///    - its signature is for us-east-1, and covers both checksum headers
+    ///    - the result has both keys as removed items
+    ///
+    func testTheRequestCarriesTheSDKsCRC32Checksum() async throws {
+        let engine = CapturingHTTPClient(respond: deleteResult(
+            "<Deleted><Key>photos/a.jpg</Key></Deleted><Deleted><Key>photos/b.jpg</Key></Deleted>"
+        ))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let result = try await client.removeMany(paths: [.fromString("photos/a.jpg"), .fromString("photos/b.jpg")])
+
+        let requests = engine.requests
+        XCTAssertEqual(requests.map(\.method), [.post])
+        XCTAssertEqual(requests.map { $0.destination.url?.absoluteString }, [
+            "https://my-app-bucket.s3.us-east-1.amazonaws.com/?delete"
+        ])
+        let request = try XCTUnwrap(requests.first)
+        let sent = try await request.body.readData()
+        let body = try XCTUnwrap(sent)
+        XCTAssertEqual(request.headers.value(for: "Content-Type"), "application/xml")
+        XCTAssertEqual(request.headers.value(for: "x-amz-sdk-checksum-algorithm"), "crc32")
+        XCTAssertEqual(request.headers.value(for: "x-amz-checksum-crc32"), crc32Checksum(of: body))
+        XCTAssertNil(request.headers.value(for: "Content-MD5"))
+        let authorization = request.headers.value(for: "Authorization") ?? ""
+        XCTAssertTrue(authorization.contains("/us-east-1/s3/aws4_request"), authorization)
+        let signedHeaders = signedHeaders(of: authorization)
+        XCTAssertTrue(signedHeaders.contains("x-amz-checksum-crc32"), authorization)
+        XCTAssertTrue(signedHeaders.contains("x-amz-sdk-checksum-algorithm"), authorization)
+        XCTAssertEqual(result, S3RemoveManyResult(
+            removedItems: [S3Item(path: "photos/a.jpg"), S3Item(path: "photos/b.jpg")],
+            failures: []
+        ))
+    }
+
+    /// The keys are sent as given, duplicates included: an XML parser reads back every key of the body as it was
+    /// passed, with the characters XML escapes and a carriage return, which XML would otherwise read as a line feed.
+    ///
+    /// - Given: a client whose HTTP engine records requests and answers with an empty DeleteResult
+    /// - When:
+    ///    - `removeMany` is called for keys with a space, "<", ">", "&", quotes, a tab, a line feed, a carriage return,
+    ///      a carriage return before a line feed, U+007F, U+0085, U+FFFD, non-Latin letters and an emoji, with the
+    ///      first key again at the end
+    /// - Then:
+    ///    - one request is sent, and an XML parser reads from its body each key exactly, in order, the duplicate
+    ///      included, and `Quiet` as "false", so S3 lists the keys it removed
+    ///
+    func testTheKeysAreSentAsGiven() async throws {
+        let engine = CapturingHTTPClient(respond: deleteResult(""))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+        let keys = [
+            "photos/a b.jpg", "a<b>&\"'.txt", "tab\tline\nfeed", "carriage\rreturn", "crlf\r\n.txt",
+            "del\u{7F}next\u{85}replacement\u{FFFD}", "é/日本/😀.txt", "photos/a b.jpg"
+        ]
+
+        let result = try await client.removeMany(paths: keys.map { .fromString($0) })
+
+        XCTAssertEqual(engine.requests.count, 1)
+        let request = try XCTUnwrap(engine.requests.first)
+        let sent = try await request.body.readData()
+        let body = try XCTUnwrap(sent)
+        let parsed = try XCTUnwrap(DeleteBody(parsing: body))
+        XCTAssertEqual(parsed.keys, keys)
+        XCTAssertEqual(parsed.quiet, "false")
+        XCTAssertEqual(result, S3RemoveManyResult(removedItems: [], failures: []))
+    }
+
+    /// The result has the keys S3 reported as removed and those it did not remove, as S3 sent them: a removed key with
+    /// only its path, or with the delete marker's version ID, and an error with S3's code and message, and its version
+    /// ID if S3 sent one.
+    ///
+    /// - Given: a client whose HTTP engine answers with a DeleteResult that reports "photos/a.jpg" as removed,
+    ///   "photos/b.jpg" as removed with a delete marker and its version ID, as a versioned bucket does,
+    ///   "private/c.jpg" as `AccessDenied` and "photos/d.jpg" as `InternalError` with the version ID "v1"
+    /// - When:
+    ///    - `removeMany` is called for the four keys
+    /// - Then:
+    ///    - `removedItems` has "photos/a.jpg" with only its path, and "photos/b.jpg" with the marker's version ID
+    ///    - `failures` has "private/c.jpg" with S3's code and message and no version ID, and "photos/d.jpg" with S3's
+    ///      code and message and "v1"
+    ///
+    func testTheResultHasWhatS3ReportedForEachKey() async throws {
+        let markerVersionId = "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo"
+        let internalErrorMessage = "We encountered an internal error. Please try again."
+        let engine = CapturingHTTPClient(respond: deleteResult("""
+        <Deleted><Key>photos/a.jpg</Key></Deleted>
+        <Deleted><Key>photos/b.jpg</Key><DeleteMarker>true</DeleteMarker>\
+        <DeleteMarkerVersionId>\(markerVersionId)</DeleteMarkerVersionId></Deleted>
+        <Error><Key>private/c.jpg</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error>
+        <Error><Key>photos/d.jpg</Key><VersionId>v1</VersionId><Code>InternalError</Code>\
+        <Message>\(internalErrorMessage)</Message></Error>
+        """))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+        let keys = ["photos/a.jpg", "photos/b.jpg", "private/c.jpg", "photos/d.jpg"]
+
+        let result = try await client.removeMany(paths: keys.map { .fromString($0) })
+
+        XCTAssertEqual(result.removedItems, [
+            S3Item(path: "photos/a.jpg"),
+            S3Item(path: "photos/b.jpg", versionId: markerVersionId)
+        ])
+        XCTAssertEqual(result.failures, [
+            S3RemoveManyResult.Failure(path: "private/c.jpg", code: "AccessDenied", message: "Access Denied", versionId: nil),
+            S3RemoveManyResult.Failure(path: "photos/d.jpg", code: "InternalError", message: internalErrorMessage, versionId: "v1")
+        ])
+    }
+
+    /// An entry without a key cannot be reported, so it is `.unknown`, whether S3 sent it as removed or as an error.
+    ///
+    /// - Given: a client whose S3 calls are scripted to answer DeleteObjects with a removed entry that has a delete
+    ///   marker but no key, and then with an `AccessDenied` error without a key
+    /// - When:
+    ///    - `removeMany` is called for "photos/a.jpg" for each
+    /// - Then:
+    ///    - each throws `.unknown` saying S3's delete response has an entry without a key, suggesting a retry, with no
+    ///      status, no S3 error code and nothing underneath
+    ///
+    func testAnEntryWithoutAKeyIsUnknown() async throws {
+        let outputs = [
+            DeleteObjectsOutput(deleted: [S3ClientTypes.DeletedObject(deleteMarker: true, deleteMarkerVersionId: "marker-1")]),
+            DeleteObjectsOutput(errors: [S3ClientTypes.Error(code: "AccessDenied", message: "Access Denied")])
+        ]
+        for output in outputs {
+            let scripted = ScriptedS3ServiceClient()
+            scripted.once("DeleteObjects") { (_: DeleteObjectsInput) in output }
+            let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
+
+            let error = try await failure { try await client.removeMany(paths: [.fromString("photos/a.jpg")]) }
+
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "unknown",
+                description: "S3's delete response has an entry without a key.",
+                suggestion: "Retry the operation."
+            ))
+            XCTAssertNil((error as? S3Error)?.underlyingError)
+            scripted.assertConsumed()
+        }
+    }
+
+    /// The bucket option picks the bucket every batch names and the SDK client for its region, which is never the
+    /// accelerated one.
+    ///
+    /// - Given: a client with `useAccelerateEndpoint` on, whose default bucket is in us-east-1, with a `buckets` entry
+    ///   "archive" in eu-west-1, and whose SDK clients are scripted, one for each region without acceleration and one
+    ///   for every other key
+    /// - When:
+    ///    - `removeMany` is called for 1,001 paths with a `fromBucketInfo` bucket in ap-south-1, with "archive", and with
+    ///      no bucket
+    /// - Then:
+    ///    - each region's client gets two DeleteObjects, both for its bucket, with 1,000 keys and then 1, and the client
+    ///      for the other keys gets none
+    ///
+    func testTheBucketOptionPicksTheBucketAndTheRegionsClient() async throws {
+        let cases: [(S3Bucket?, region: String, bucketName: String)] = [
+            (.fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: "ap-south-1")), "ap-south-1", "my-photos"),
+            (.fromOutputs(name: "archive"), "eu-west-1", "my-archive"),
+            (nil, "us-east-1", "my-app-bucket")
+        ]
+        let regional = Dictionary(uniqueKeysWithValues: cases.map { testCase in
+            (ServiceClientCache.Key(region: testCase.region, accelerate: false), removingClient())
+        })
+        let other = ScriptedS3ServiceClient()
+        let client = try AmplifyS3Client.test(
+            configuration: configuration,
+            options: AmplifyS3ClientOptions(useAccelerateEndpoint: true),
+            dependencies: .test(serviceClientOverride: { key in regional[key] ?? other })
+        )
+        let paths = (0 ..< 1_001).map { S3Path.fromString("photos/\($0).jpg") }
+
+        for (bucket, _, _) in cases {
+            _ = try await client.removeMany(paths: paths, options: S3RemoveManyOptions(bucket: bucket))
+        }
+
+        for (_, region, bucketName) in cases {
+            let scripted = try XCTUnwrap(regional[ServiceClientCache.Key(region: region, accelerate: false)])
+            let inputs = scripted.inputs("DeleteObjects", as: DeleteObjectsInput.self)
+            XCTAssertEqual(inputs.map(\.bucket), [bucketName, bucketName], region)
+            XCTAssertEqual(inputs.map { $0.delete?.objects?.count }, [1_000, 1], region)
+            scripted.assertConsumed()
+        }
+        XCTAssertEqual(other.operations, [])
+    }
+
+    /// A batch that fails is thrown after the batches before it were sent, and the batches after it are not sent;
+    /// neither the error's texts nor the log hold a key, though S3's message does.
+    ///
+    /// - Given: S3 answering the first DeleteObjects with a DeleteResult, and the second with 503 `SlowDown`, with a
+    ///   distinctive request ID and a message that holds a key, on a client whose SDK clients never retry, and a sink
+    ///   recording every log line
+    /// - When:
+    ///    - `removeMany` is called for 2,001 distinctive keys, three batches
+    /// - Then:
+    ///    - it throws `.service` saying S3 could not complete the request, suggesting a later retry, with status 503 and
+    ///      the code `SlowDown`, after two requests: the third batch is not sent
+    ///    - one debug line says the objects could not be removed, with the case, status, code and request ID, and
+    ///      neither the description, the suggestion nor any log line holds a key
+    ///
+    func testAFailingBatchIsThrownAfterTheBatchesBeforeIt() async throws {
+        let sink = RecordingLogSink.shared
+        let requestId = "REQ-\(UUID().uuidString)"
+        let prefix = "private/secret-\(UUID().uuidString)/"
+        let keys = (0 ..< 2_001).map { "\(prefix)\($0).jpg" }
+        let first = deleteResult("<Deleted><Key>\(keys[0])</Key></Deleted>")
+        let slowDown = S3Responses.respond(status: 503, body: S3Responses.errorXML(
+            code: "SlowDown",
+            message: "Please reduce your request rate for \(keys[1_000])",
+            requestId: requestId
+        ))
+        let calls = Counter()
+        let engine = CapturingHTTPClient(respond: { request in
+            try await (calls.increment() == 0 ? first : slowDown)(request)
+        })
+        let client = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: engine))
+
+        let error = try await failure { try await client.removeMany(paths: keys.map { .fromString($0) }) }
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "service",
+            description: "S3 could not complete the request. S3 returned HTTP 503 SlowDown.",
+            suggestion: "This is usually temporary. Retry the operation later.",
+            statusCode: 503,
+            s3ErrorCode: "SlowDown"
+        ))
+        XCTAssertEqual(engine.requests.count, 2)
+        XCTAssertEqual(sink.recorded.filter { $0.contains(requestId) }, [
+            "debug AmplifyS3Client: Could not remove the objects: service, HTTP 503 SlowDown, request \(requestId)."
+        ])
+        let s3Error = try XCTUnwrap(error as? S3Error)
+        XCTAssertFalse(s3Error.errorDescription.contains(prefix))
+        XCTAssertFalse(s3Error.recoverySuggestion.contains(prefix))
+        XCTAssertFalse(sink.recorded.contains { $0.contains(prefix) })
+    }
+
+    /// An `<Error>` body with HTTP 200 fails the batch, as the SDK reads it: it is not taken for an empty result.
+    ///
+    /// - Given: S3 answering the DeleteObjects with 200 and an `InternalError` error body, on a client whose SDK clients
+    ///   never retry
+    /// - When:
+    ///    - `removeMany` is called for "photos/a.jpg"
+    /// - Then:
+    ///    - it throws `.service` saying S3 could not complete the request, suggesting a later retry, with the code
+    ///      `InternalError` and status 500, the status the SDK gives such a response, after one request
+    ///
+    func testAnErrorBodyWith200FailsTheBatch() async throws {
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 200, body: S3Responses.errorXML(
+            code: "InternalError",
+            message: "We encountered an internal error. Please try again."
+        )))
+        let client = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: engine))
+
+        let error = try await failure { try await client.removeMany(paths: [.fromString("photos/a.jpg")]) }
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "service",
+            description: "S3 could not complete the request. S3 returned HTTP 500 InternalError.",
+            suggestion: "This is usually temporary. Retry the operation later.",
+            statusCode: 500,
+            s3ErrorCode: "InternalError"
+        ))
+        XCTAssertEqual(engine.requests.count, 1)
+    }
+
+    /// An invalid path among valid ones, or an invalid bucket, fails before anything is sent, however many valid paths
+    /// come first.
+    ///
+    /// - Given: a client whose HTTP engine records requests, and whose credentials provider and identity ID provider
+    ///   count their calls
+    /// - When:
+    ///    - `removeMany` is called with an empty path after 1,500 valid ones; a path that starts with "/" after three
+    ///      valid ones; paths with U+0000, U+0001, U+0008, U+000B, U+000C, U+000E, U+001F, U+FFFE and U+FFFF, which
+    ///      XML 1.0 cannot carry, each after a valid one; a path with U+0001 after 1,500 valid ones, and one before an
+    ///      identity path; identity paths with a `fromOutputs` name that `buckets` does not have; and no paths with
+    ///      that name
+    /// - Then:
+    ///    - each throws `.validation` with the texts of its first failing check, the bucket's before any path's, and a
+    ///      path's before the next path resolves
+    ///    - nothing is sent, no credentials are resolved, and the identity ID provider is never called
+    ///
+    func testAnInvalidPathAmongValidOnesSendsNothing() async throws {
+        let identityCalls = Counter()
+        let credentials = ScriptedCredentialsProvider()
+        let engine = CapturingHTTPClient(respond: deleteResult(""))
+        let client = try AmplifyS3Client.test(
+            configuration: configuration,
+            options: AmplifyS3ClientOptions(identityIdProvider: {
+                identityCalls.increment()
+                return "us-east-1:identity-1"
+            }),
+            dependencies: .test(engine: engine),
+            credentialsProvider: credentials
+        )
+        let valid = (0 ..< 1_500).map { S3Path.fromString("photos/\($0).jpg") }
+        let photo = S3Path.fromString("photos/a.jpg")
+        let unknownName = S3Bucket.fromOutputs(name: "videos")
+        let notXML = { (character: String) in
+            ExpectedS3Error(
+                caseName: "validation",
+                description: "A path has the character \(character), which XML 1.0 cannot carry, and removeMany sends "
+                    + "its paths to S3 as XML.",
+                suggestion: "Remove that object with remove(path:), which sends its key in the URL."
+            )
+        }
+        let unknownBucket = ExpectedS3Error(
+            caseName: "validation",
+            description: "No bucket named \"videos\" is in AmplifyS3ClientConfiguration.buckets.",
+            suggestion: "Pass a name from buckets, or S3Bucket.fromBucketInfo with the bucket's name and region."
+        )
+        let cases: [([S3Path], S3Bucket?, ExpectedS3Error)] = [
+            (valid + [.fromString("")] + valid.prefix(3), nil, ExpectedS3Error(
+                caseName: "validation",
+                description: "The path is empty.",
+                suggestion: "Pass the object's key, such as \"public/photo.jpg\"."
+            )),
+            (Array(valid.prefix(3)) + [.fromString("/a.txt")], nil, ExpectedS3Error(
+                caseName: "validation",
+                description: "The path starts with \"/\".",
+                suggestion: "Remove the leading \"/\": paths are used as given, so \"/photo.jpg\" and \"photo.jpg\" are "
+                    + "different keys."
+            )),
+            ([photo, .fromString("photos/a\u{0}b.jpg")], nil, notXML("U+0000")),
+            ([photo, .fromString("photos/a\u{1}b.jpg")], nil, notXML("U+0001")),
+            ([photo, .fromString("photos/a\u{8}b.jpg")], nil, notXML("U+0008")),
+            ([photo, .fromString("photos/a\u{B}b.jpg")], nil, notXML("U+000B")),
+            ([photo, .fromString("photos/a\u{C}b.jpg")], nil, notXML("U+000C")),
+            ([photo, .fromString("photos/a\u{E}b.jpg")], nil, notXML("U+000E")),
+            ([photo, .fromString("photos/a\u{1F}b.jpg")], nil, notXML("U+001F")),
+            ([photo, .fromString("photos/a\u{FFFE}b.jpg")], nil, notXML("U+FFFE")),
+            ([photo, .fromString("photos/a\u{FFFF}b.jpg")], nil, notXML("U+FFFF")),
+            (valid + [.fromString("photos/a\u{1}b.jpg")], nil, notXML("U+0001")),
+            ([.fromString("photos/a\u{1}b.jpg"), .fromIdentityID { "private/\($0)/a.jpg" }], nil, notXML("U+0001")),
+            ([.fromIdentityID { "private/\($0)/a.jpg" }, .fromString("")], unknownName, unknownBucket),
+            ([], unknownName, unknownBucket)
+        ]
+        for (index, (paths, bucket, expected)) in cases.enumerated() {
+            let options = S3RemoveManyOptions(bucket: bucket)
+
+            let error = try await failure { try await client.removeMany(paths: paths, options: options) }
+
+            assertS3Error(error, expected)
+            XCTAssertTrue(engine.requests.isEmpty, "case \(index)")
+        }
+        XCTAssertEqual(credentials.calls, 0)
+        XCTAssertEqual(identityCalls.value, 0)
+    }
+
+    /// An identity path that cannot be resolved fails before anything is sent.
+    ///
+    /// - Given: a client whose HTTP engine records requests and whose credentials provider counts its calls, with no
+    ///   identity ID provider, and then with one that throws
+    /// - When:
+    ///    - `removeMany` is called for a string path and an identity path, with each
+    /// - Then:
+    ///    - it throws what the resolver does: `.configuration` without a provider, and `.credentials` with the one that
+    ///      throws
+    ///    - nothing is sent, and no credentials are resolved
+    ///
+    func testAnIdentityPathThatCannotBeResolvedSendsNothing() async throws {
+        let throwing: AmplifyS3ClientIdentityIdProvider = { throw FixtureError() }
+        let cases: [(AmplifyS3ClientIdentityIdProvider?, ExpectedS3Error)] = [
+            (nil, ExpectedS3Error(
+                caseName: "configuration",
+                description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
+                suggestion: "Pass identityIdProvider when you create the AmplifyS3Client."
+            )),
+            (throwing, ExpectedS3Error(
+                caseName: "credentials",
+                description: "The identity ID provider could not provide an identity ID.",
+                suggestion: "Check the identityIdProvider passed to AmplifyS3Client; the underlying error is the one it threw."
+            ))
+        ]
+        for (identityIdProvider, expected) in cases {
+            let credentials = ScriptedCredentialsProvider()
+            let engine = CapturingHTTPClient(respond: deleteResult(""))
+            let client = try AmplifyS3Client.test(
+                options: AmplifyS3ClientOptions(identityIdProvider: identityIdProvider),
+                dependencies: .test(engine: engine),
+                credentialsProvider: credentials
+            )
+            let paths: [S3Path] = [.fromString("photos/a.jpg"), .fromIdentityID { "private/\($0)/a.jpg" }]
+
+            let error = try await failure { try await client.removeMany(paths: paths) }
+
+            assertS3Error(error, expected)
+            XCTAssertTrue(engine.requests.isEmpty, expected.caseName)
+            XCTAssertEqual(credentials.calls, 0, expected.caseName)
+        }
+    }
+
+    /// Every identity path is resolved with one identity ID: the provider is asked once for the whole call, and each
+    /// path's resolver once.
+    ///
+    /// - Given: a client whose S3 calls are scripted to report every key as removed, and whose identity ID provider
+    ///   answers "us-east-1:identity-1" and counts its calls
+    /// - When:
+    ///    - `removeMany` is called for 2,500 identity paths, "private/<identity ID>/<n>.jpg", whose resolvers count
+    ///      their calls
+    /// - Then:
+    ///    - three DeleteObjects are sent, with the 2,500 keys in order, each with the identity ID
+    ///    - the provider was called once and the resolvers 2,500 times, and `removedItems` has the 2,500 keys
+    ///
+    func testManyIdentityPathsAskTheProviderOnce() async throws {
+        let identityCalls = Counter()
+        let resolverCalls = Counter()
+        let scripted = removingClient()
+        let client = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(identityIdProvider: {
+                identityCalls.increment()
+                return "us-east-1:identity-1"
+            }),
+            dependencies: .test(serviceClientOverride: { _ in scripted })
+        )
+        let paths = (0 ..< 2_500).map { index in
+            S3Path.fromIdentityID {
+                resolverCalls.increment()
+                return "private/\($0)/\(index).jpg"
+            }
+        }
+
+        let result = try await client.removeMany(paths: paths)
+
+        let keys = (0 ..< 2_500).map { "private/us-east-1:identity-1/\($0).jpg" }
+        let inputs = scripted.inputs("DeleteObjects", as: DeleteObjectsInput.self)
+        XCTAssertEqual(inputs.map { $0.delete?.objects?.count }, [1_000, 1_000, 500])
+        XCTAssertEqual(inputs.flatMap { $0.delete?.objects?.compactMap(\.key) ?? [] }, keys)
+        XCTAssertEqual(identityCalls.value, 1)
+        XCTAssertEqual(resolverCalls.value, 2_500)
+        XCTAssertEqual(result.removedItems.map(\.path), keys)
+        scripted.assertConsumed()
+    }
+
+    /// A cancelled task sends nothing.
+    ///
+    /// - Given: a task that is cancelled before it calls `removeMany`, on a client whose credentials provider and
+    ///   identity ID provider count their calls
+    /// - When:
+    ///    - it removes 1,001 string paths, and then an identity path
+    /// - Then:
+    ///    - both throw `CancellationError`, no request is sent, and neither provider is called
+    ///
+    func testACancelledTaskSendsNothing() async throws {
+        let identityCalls = Counter()
+        let credentials = ScriptedCredentialsProvider()
+        let engine = CapturingHTTPClient(respond: deleteResult(""))
+        let client = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(identityIdProvider: {
+                identityCalls.increment()
+                return "us-east-1:identity-1"
+            }),
+            dependencies: .test(engine: engine),
+            credentialsProvider: credentials
+        )
+        let pathLists: [[S3Path]] = [
+            (0 ..< 1_001).map { .fromString("photos/\($0).jpg") },
+            [.fromIdentityID { "private/\($0)/a.jpg" }]
+        ]
+        for paths in pathLists {
+            let task = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return try await client.removeMany(paths: paths)
+            }
+            do {
+                let result = try await task.value
+                XCTFail("Expected CancellationError, not \(result)")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "\(error)")
+            }
+        }
+        XCTAssertTrue(engine.requests.isEmpty)
+        XCTAssertEqual(credentials.calls, 0)
+        XCTAssertEqual(identityCalls.value, 0)
+    }
+
+    /// A cancel while a batch is in flight lets that batch finish, and stops the call before the next one.
+    ///
+    /// - Given: a client whose S3 calls are scripted to hold the first DeleteObjects, which reports its keys as
+    ///   removed, until the test lets it go
+    /// - When:
+    ///    - `removeMany` is called for 1,001 paths, two batches, and the task is cancelled while the first is in
+    ///      flight, and then the batch is let go
+    /// - Then:
+    ///    - `removeMany` throws `CancellationError`, after the one DeleteObjects
+    ///
+    func testACancelDuringABatchSendsNoNextBatch() async throws {
+        let gate = Gate()
+        let scripted = ScriptedS3ServiceClient()
+        scripted.once("DeleteObjects") { (input: DeleteObjectsInput) in
+            await gate.wait()
+            return DeleteObjectsOutput(deleted: input.delete?.objects?.map { S3ClientTypes.DeletedObject(key: $0.key) })
+        }
+        let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
+        let paths = (0 ..< 1_001).map { S3Path.fromString("photos/\($0).jpg") }
+        let task = Task { try await client.removeMany(paths: paths) }
+        let sent = await waitUntil { scripted.operations.count == 1 }
+        XCTAssertTrue(sent)
+        task.cancel()
+        await gate.open()
+
+        do {
+            let result = try await task.value
+            XCTFail("Expected CancellationError, not \(result)")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertEqual(scripted.operations, ["DeleteObjects"])
+        scripted.assertConsumed()
+    }
+
+    /// A cancel while the last batch is in flight returns the result, since S3 applied every batch.
+    ///
+    /// - Given: a client whose S3 calls are scripted to report every key as removed, holding the second DeleteObjects
+    ///   until the test lets it go
+    /// - When:
+    ///    - `removeMany` is called for 1,001 paths, two batches, and the task is cancelled while the second is in
+    ///      flight, and then the batch is let go
+    /// - Then:
+    ///    - `removeMany` returns all 1,001 keys as removed, after two DeleteObjects
+    ///
+    func testACancelDuringTheLastBatchReturnsTheResult() async throws {
+        let gate = Gate()
+        let scripted = ScriptedS3ServiceClient()
+        scripted.once("DeleteObjects") { (input: DeleteObjectsInput) in
+            DeleteObjectsOutput(deleted: input.delete?.objects?.map { S3ClientTypes.DeletedObject(key: $0.key) })
+        }
+        scripted.once("DeleteObjects") { (input: DeleteObjectsInput) in
+            await gate.wait()
+            return DeleteObjectsOutput(deleted: input.delete?.objects?.map { S3ClientTypes.DeletedObject(key: $0.key) })
+        }
+        let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
+        let keys = (0 ..< 1_001).map { "photos/\($0).jpg" }
+        let task = Task { try await client.removeMany(paths: keys.map { .fromString($0) }) }
+        let sent = await waitUntil { scripted.operations.count == 2 }
+        XCTAssertTrue(sent)
+        task.cancel()
+        await gate.open()
+
+        let result = try await task.value
+
+        XCTAssertEqual(result, S3RemoveManyResult(removedItems: keys.map { S3Item(path: $0) }, failures: []))
+        XCTAssertEqual(scripted.operations, ["DeleteObjects", "DeleteObjects"])
+        scripted.assertConsumed()
+    }
+
+    // MARK: - Helpers
+
+    /// The DeleteObjects input for `keys` on the default bucket: the keys alone, `quiet` false, every other field unset.
+    private func expectedInput(_ keys: [String]) -> DeleteObjectsInput {
+        DeleteObjectsInput(
+            bucket: "my-app-bucket",
+            delete: S3ClientTypes.Delete(objects: keys.map { S3ClientTypes.ObjectIdentifier(key: $0) }, quiet: false)
+        )
+    }
+
+    /// A scripted S3 client that answers every DeleteObjects by reporting each of its keys as removed.
+    private func removingClient() -> ScriptedS3ServiceClient {
+        let scripted = ScriptedS3ServiceClient()
+        scripted.always("DeleteObjects") { (input: DeleteObjectsInput) in
+            DeleteObjectsOutput(deleted: input.delete?.objects?.map { S3ClientTypes.DeletedObject(key: $0.key) })
+        }
+        return scripted
+    }
+
+    /// Answers every request with 200 and a DeleteObjects body whose `DeleteResult` holds `elements`.
+    private func deleteResult(_ elements: String) -> @Sendable (HTTPRequest) async throws -> HTTPResponse {
+        S3Responses.respond(status: 200, body: Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">\(elements)</DeleteResult>
+        """.utf8))
+    }
+
+    /// The CRC-32 (IEEE) of `data` as `x-amz-checksum-crc32` carries it: its four bytes, big-endian, in base64.
+    private func crc32Checksum(of data: Data) -> String {
+        var crc: UInt32 = 0xffffffff
+        for byte in data {
+            crc ^= UInt32(byte)
+            for _ in 0 ..< 8 {
+                crc = crc & 1 == 1 ? (crc >> 1) ^ 0xedb88320 : crc >> 1
+            }
+        }
+        return withUnsafeBytes(of: (~crc).bigEndian) { Data($0) }.base64EncodedString()
+    }
+
+    /// The header names a SigV4 `Authorization` header lists as signed.
+    private func signedHeaders(of authorization: String) -> [String] {
+        let list = authorization.components(separatedBy: "SignedHeaders=").dropFirst().first?
+            .components(separatedBy: ",").first ?? ""
+        return list.split(separator: ";").map(String.init)
+    }
+
+    /// What `body` throws; fails the test if it returns.
+    private func failure(
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ body: () async throws -> S3RemoveManyResult
+    ) async throws -> Error {
+        do {
+            let result = try await body()
+            XCTFail("Expected an error, not \(result)", file: file, line: line)
+        } catch {
+            return error
+        }
+        throw FixtureError()
+    }
+}
+
+/// The keys and the `Quiet` value of a DeleteObjects body, as an XML parser reads them.
+private final class DeleteBody: NSObject, XMLParserDelegate {
+    private(set) var keys: [String] = []
+    private(set) var quiet: String?
+    private var text: String?
+
+    /// `nil` if the body is not well-formed XML.
+    init?(parsing data: Data) {
+        super.init()
+        let parser = XMLParser(data: data)
+        parser.delegate = self
+        guard parser.parse() else {
+            return nil
+        }
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        text = ""
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        text?.append(string)
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        switch elementName {
+        case "Key":
+            keys.append(text ?? "")
+        case "Quiet":
+            quiet = text
+        default:
+            break
+        }
+        text = nil
+    }
+}
