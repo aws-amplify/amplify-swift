@@ -179,7 +179,8 @@ enum S3ErrorMapper {
             return .accessDenied(
                 "S3 denied access. \(summary)",
                 "Check that the IAM policy of the credentials, and the bucket policy, allow this action on this path. S3 "
-                    + "also answers 403 for an object that does not exist when the credentials cannot list the bucket."
+                    + "also answers 403 to a read of an object that does not exist when the credentials cannot list "
+                    + "the bucket."
                     + noCodeSentence,
                 underlying
             )
