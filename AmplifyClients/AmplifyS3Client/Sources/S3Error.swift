@@ -27,7 +27,8 @@ public enum S3Error {
     case transfer(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// `S3Operation.cancel()` stopped the transfer.
     case cancelled(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// Invalid client set-up: no identity ID provider, a closed client, endpoint rules, or an app extension.
+    /// Invalid set-up: an `amplify_outputs` file that cannot be loaded, no identity ID provider, a closed client,
+    /// endpoint rules, or an app extension.
     case configuration(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// Any other failure, including a request that got no HTTP response.
     case unknown(ErrorDescription, RecoverySuggestion, Error? = nil)

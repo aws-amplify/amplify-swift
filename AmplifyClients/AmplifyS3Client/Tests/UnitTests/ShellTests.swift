@@ -31,20 +31,6 @@ final class ShellTests: XCTestCase {
         }
     }
 
-    /// Loading the configuration from `amplify_outputs` is not implemented yet.
-    ///
-    /// - Given: the default resource name
-    /// - When:
-    ///    - the configuration is loaded
-    /// - Then:
-    ///    - it throws `.unknown` naming the initializer
-    ///
-    func testConfigurationFromResourceThrowsNotYetImplemented() {
-        XCTAssertThrowsError(try AmplifyS3ClientConfiguration()) { error in
-            assertNotYetImplemented(error, "AmplifyS3ClientConfiguration.init(from:bundle:)")
-        }
-    }
-
     /// The failing handle the transfer APIs return until they are implemented.
     ///
     /// - Given: a handle built with `init(failedWith:)`
