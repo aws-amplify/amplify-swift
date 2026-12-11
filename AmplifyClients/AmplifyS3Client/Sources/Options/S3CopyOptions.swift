@@ -10,9 +10,9 @@ import Foundation
 /// Options for `copy`.
 @_spi(AmplifyExperimental)
 public struct S3CopyOptions: Sendable, Equatable {
-    /// The source's bucket; `nil` means `clientConfiguration.bucket`.
+    /// The source's bucket; `nil` means `clientConfiguration.bucket`. Only its name is sent, so its region is not used.
     public let sourceBucket: S3Bucket?
-    /// The destination's bucket; `nil` means `clientConfiguration.bucket`.
+    /// The destination's bucket; `nil` means `clientConfiguration.bucket`. The request goes to its region.
     public let destinationBucket: S3Bucket?
 
     public init(sourceBucket: S3Bucket? = nil, destinationBucket: S3Bucket? = nil) {
