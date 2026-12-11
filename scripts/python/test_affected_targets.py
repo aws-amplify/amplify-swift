@@ -130,8 +130,9 @@ class AffectedTargetsTests(unittest.TestCase):
         - Given: the real group files, and a package with the S3 client's source and unit-test targets at their real
           paths, the test target depending on the client
         - When:
-           - the changed files are the client's sources, tests, README, test plan and scheme, and the manifest, group,
-             Fortify and SwiftLint files; or an unowned file under the client directory
+           - the changed files are the client's sources, tests, README, test plan and scheme, the manifest, group,
+             Fortify and SwiftLint files, the integration host app's project and a test, and the two integration
+             workflows; or an unowned file under the client directory
         - Then:
            - each set selects `AmplifyS3Client` in the unit-test group file and `s3_client` in the integration group file
         """
@@ -145,6 +146,10 @@ class AffectedTargetsTests(unittest.TestCase):
         wiring = [S3_CLIENT + "Sources/AmplifyS3Client.swift", S3_CLIENT + "Tests/UnitTests/S3ErrorTests.swift",
                   S3_CLIENT + "README.md", S3_CLIENT + "AmplifyS3Client.xctestplan",
                   ".swiftpm/xcode/xcshareddata/xcschemes/AmplifyS3Client.xcscheme", "Package.swift",
+                  S3_CLIENT + "Tests/IntegrationTests/S3ClientHostApp/S3ClientHostApp.xcodeproj/project.pbxproj",
+                  S3_CLIENT + "Tests/IntegrationTests/S3ClientHostApp/AmplifyS3ClientIntegrationTests/"
+                  "AmplifyS3ClientSmokeTests.swift",
+                  ".github/workflows/integ_test.yml", ".github/workflows/integ_test_s3_client.yml",
                   "scripts/python/unit_test_groups.json", ".github/workflows/fortify_scan.yml", ".swiftlint.yml"]
         self.assertEqual(self.selected(UNIT_GROUPS, *wiring), ["AmplifyS3Client"])
         self.assertEqual(self.selected(INTEG_GROUPS, *wiring), ["s3_client"])
