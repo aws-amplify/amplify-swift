@@ -7,8 +7,14 @@
 
 import Foundation
 
-/// The per-process registry of each scope's client contexts. A context is held weakly, so registering never keeps a
-/// client alive.
+/// The per-process registry of each scope's transfer coordinator and client contexts.
+///
+/// - A scope has at most one live coordinator, built on its first lease. Its last release sends it `.drain`, and the
+///   coordinator drains only if `markInvalidating` agrees that no lease came since. A lease of an invalidating
+///   coordinator builds a successor, which waits for it.
+/// - A context is held weakly, so registering never keeps a client alive.
+///
+/// No user code runs under its lock. The lock order is a client's lifecycle lock, then this one.
 final class CoordinatorRegistry: @unchecked Sendable {
     /// The registry every client uses outside tests.
     static let shared = CoordinatorRegistry()
@@ -21,9 +27,29 @@ final class CoordinatorRegistry: @unchecked Sendable {
         }
     }
 
-    // `@unchecked Sendable`: `contexts` is only touched while holding `lock`.
+    /// A scope's coordinator and its leases.
+    private struct Entry {
+        let coordinator: TransferCoordinator
+        var leases: Set<UInt64>
+        /// Bumped by every lease and by the last release, so a drain sent before a later lease is stale.
+        var generation: UInt64
+        /// Set once the coordinator drains: the signal it resolves when its store and session are closed.
+        var invalidation: InvalidationSignal?
+    }
+
+    /// What a scope's entry holds, for tests.
+    struct EntryState {
+        let coordinator: TransferCoordinator
+        let leaseCount: Int
+        let generation: UInt64
+        let isInvalidating: Bool
+    }
+
+    // `@unchecked Sendable`: `contexts`, `entries` and `lastLeaseID` are only touched while holding `lock`.
     private let lock = NSLock()
     private var contexts: [TransferScope: [WeakContext]] = [:]
+    private var entries: [TransferScope: Entry] = [:]
+    private var lastLeaseID: UInt64 = 0
     private let didLoadEntry: (@Sendable () -> Void)?
 
     /// - Parameter didLoadEntry: Runs under the lock after `register` loads a live entry; tests drop a last reference
@@ -31,6 +57,98 @@ final class CoordinatorRegistry: @unchecked Sendable {
     init(didLoadEntry: (@Sendable () -> Void)? = nil) {
         self.didLoadEntry = didLoadEntry
     }
+
+    // MARK: - Coordinators
+
+    /// Leases `scope`'s coordinator. With no coordinator, `make` builds one; with an invalidating one, `make` builds its
+    /// successor, given the predecessor's signal. A lease of a live coordinator bumps its generation, which revives it if
+    /// its drain is pending.
+    ///
+    /// `make` runs under the lock, so it must only build the coordinator, which does no I/O.
+    func lease(_ scope: TransferScope, make: (_ predecessor: InvalidationSignal?) -> TransferCoordinator) -> CoordinatorLease {
+        lock.lock()
+        defer { lock.unlock() }
+        lastLeaseID &+= 1
+        if var entry = entries[scope], entry.invalidation == nil {
+            entry.leases.insert(lastLeaseID)
+            entry.generation &+= 1
+            entries[scope] = entry
+            return CoordinatorLease(scope: scope, id: lastLeaseID, coordinator: entry.coordinator, registry: self)
+        }
+        // The predecessor, if any, is draining, and its drain holds it, so replacing its entry can't deinit it here.
+        let coordinator = make(entries[scope]?.invalidation)
+        entries[scope] = Entry(coordinator: coordinator, leases: [lastLeaseID], generation: 0)
+        return CoordinatorLease(scope: scope, id: lastLeaseID, coordinator: coordinator, registry: self)
+    }
+
+    /// Ends lease `id` of `scope`; ending it again does nothing. After the last lease the coordinator gets `.drain`,
+    /// with the generation this release moved to.
+    ///
+    /// The drain is yielded under the lock, which a yield never blocks, so two releases' drains reach the inbox in
+    /// generation order.
+    func release(_ scope: TransferScope, leaseID id: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var entry = entries[scope], entry.leases.remove(id) != nil else {
+            return
+        }
+        if entry.leases.isEmpty {
+            entry.generation &+= 1
+            entry.coordinator.inbox.yield(.drain(generation: entry.generation))
+        }
+        entries[scope] = entry
+    }
+
+    /// Marks `scope`'s coordinator invalidating, the drain's one decision against a reviving lease. It succeeds only if
+    /// the entry is still `coordinator`'s, is live, has no lease, and is still at `generation`.
+    ///
+    /// - Returns: The signal the coordinator resolves when its store and session are closed, or `nil` to keep it live.
+    func markInvalidating(_ scope: TransferScope, generation: UInt64, coordinator: TransferCoordinator) -> InvalidationSignal? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var entry = entries[scope], entry.coordinator === coordinator, entry.invalidation == nil,
+              entry.leases.isEmpty, entry.generation == generation else {
+            return nil
+        }
+        let signal = InvalidationSignal()
+        entry.invalidation = signal
+        entries[scope] = entry
+        return signal
+    }
+
+    /// Forgets `coordinator`'s entry once it has drained, unless a successor has replaced it.
+    func didFinishInvalidating(_ scope: TransferScope, coordinator: TransferCoordinator) {
+        lock.lock()
+        var removed: Entry?
+        if entries[scope]?.coordinator === coordinator {
+            removed = entries.removeValue(forKey: scope)
+        }
+        lock.unlock()
+        withExtendedLifetime(removed) {}
+    }
+
+    /// The scopes with a coordinator, live or invalidating.
+    var coordinatorCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries.count
+    }
+
+    /// What `scope`'s entry holds, or `nil` if it has no coordinator.
+    func state(of scope: TransferScope) -> EntryState? {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[scope].map { entry in
+            EntryState(
+                coordinator: entry.coordinator,
+                leaseCount: entry.leases.count,
+                generation: entry.generation,
+                isInvalidating: entry.invalidation != nil
+            )
+        }
+    }
+
+    // MARK: - Contexts
 
     /// Registers `context` weakly for each scope, and forgets released ones.
     ///
@@ -64,8 +182,8 @@ final class CoordinatorRegistry: @unchecked Sendable {
         return contexts[scope]?.compactMap(\.context) ?? []
     }
 
-    /// The number of entries, released ones included; tests check that `register` forgets them.
-    var entryCount: Int {
+    /// The number of context registrations, released ones included; tests check that `register` forgets them.
+    var contextEntryCount: Int {
         lock.lock()
         defer { lock.unlock() }
         return contexts.values.reduce(0) { $0 + $1.count }

@@ -1,0 +1,176 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import XCTest
+
+final class TransferClockTests: XCTestCase {
+
+    /// The manual clock's sleeper wakes when the time reaches its deadline, and not before.
+    ///
+    /// - Given: a task asleep on the manual clock until 10 s
+    /// - When:
+    ///    - the clock is advanced to just before 10 s, and then to 10 s
+    /// - Then:
+    ///    - it still sleeps before 10 s, and returns at 10 s, leaving no sleeper
+    ///
+    func testTheManualClocksSleeperWakesAtItsDeadline() async throws {
+        let clock = ManualTransferClock()
+        let woke = Counter()
+        let sleeper = Task {
+            try await clock.sleep(until: seconds(10))
+            woke.increment()
+        }
+        let asleep = await waitUntil { clock.deadlines == [seconds(10)] }
+        XCTAssertTrue(asleep)
+        clock.advance(to: seconds(10) - 1)
+        XCTAssertEqual(clock.deadlines, [seconds(10)])
+        XCTAssertEqual(woke.value, 0)
+
+        clock.advance(by: 1)
+        try await sleeper.value
+        XCTAssertEqual(woke.value, 1)
+        XCTAssertEqual(clock.deadlines, [])
+        XCTAssertEqual(clock.now(), seconds(10))
+    }
+
+    /// The manual clock's cancelled sleeper throws `CancellationError` and is removed.
+    ///
+    /// - Given: a task asleep on the manual clock until 60 s
+    /// - When:
+    ///    - the task is cancelled, and later the clock passes 60 s
+    /// - Then:
+    ///    - the sleep throws `CancellationError` at once, the clock keeps no sleeper, and passing 60 s wakes nothing
+    ///
+    func testTheManualClocksCancelledSleeperThrowsAndIsRemoved() async {
+        let clock = ManualTransferClock()
+        let sleeper = Task {
+            try await clock.sleep(until: seconds(60))
+        }
+        let asleep = await waitUntil { clock.deadlines == [seconds(60)] }
+        XCTAssertTrue(asleep)
+
+        sleeper.cancel()
+        do {
+            try await sleeper.value
+            XCTFail("Expected CancellationError")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertEqual(clock.deadlines, [])
+        clock.advance(to: seconds(61))
+        XCTAssertEqual(clock.deadlines, [])
+    }
+
+    /// On the manual clock, a cancelled task's sleep throws at once, and a deadline that has passed returns at once.
+    ///
+    /// - Given: the manual clock at 5 s
+    /// - When:
+    ///    - a cancelled task sleeps until 10 s, and another task sleeps until 5 s
+    /// - Then:
+    ///    - the first throws `CancellationError` without sleeping, and the second returns
+    ///
+    func testTheManualClockHonoursCancellationAndPastDeadlines() async throws {
+        let clock = ManualTransferClock(now: seconds(5))
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await clock.sleep(until: seconds(10))
+        }
+        do {
+            try await cancelled.value
+            XCTFail("Expected CancellationError")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        try await clock.sleep(until: seconds(5))
+        XCTAssertEqual(clock.deadlines, [])
+    }
+
+    /// The manual clock's date moves with its time.
+    ///
+    /// - Given: a manual clock at 5 s whose date is 100 s after the reference date, and one at 5 s with the default
+    ///   date
+    /// - When:
+    ///    - the first is advanced by 2.5 s
+    /// - Then:
+    ///    - its date is 102.5 s after the reference date; the other's is 5 s after it
+    ///
+    func testTheManualClocksDateMovesWithItsTime() {
+        let clock = ManualTransferClock(now: seconds(5), date: Date(timeIntervalSinceReferenceDate: 100))
+        XCTAssertEqual(clock.date(), Date(timeIntervalSinceReferenceDate: 100))
+        clock.advance(by: seconds(2.5))
+        XCTAssertEqual(clock.date(), Date(timeIntervalSinceReferenceDate: 102.5))
+        XCTAssertEqual(ManualTransferClock(now: seconds(5)).date(), Date(timeIntervalSinceReferenceDate: 5))
+    }
+
+    /// The live clock reads uptime and the wall clock, returns at once for a deadline that has passed, and stops
+    /// sleeping when cancelled.
+    ///
+    /// - Given: the live clock
+    /// - When:
+    ///    - it is read twice, slept until a deadline that has passed, and slept for a minute in a task that is
+    ///      cancelled
+    /// - Then:
+    ///    - time doesn't go back, the date is the wall clock's, the past deadline returns at once, and the cancelled
+    ///      sleep throws `CancellationError`
+    ///
+    func testTheLiveClock() async throws {
+        let clock = LiveTransferClock()
+        let first = clock.now()
+        XCTAssertGreaterThanOrEqual(clock.now(), first)
+        XCTAssertLessThan(abs(clock.date().timeIntervalSinceNow), 1)
+        try await clock.sleep(until: first)
+
+        let sleeper = Task {
+            try await clock.sleep(until: clock.now() + seconds(60))
+        }
+        sleeper.cancel()
+        do {
+            try await sleeper.value
+            XCTFail("Expected CancellationError")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+    }
+
+    /// The live clock's sleep ends at its deadline or later, on a timer whose leeway is well inside the stall
+    /// watchdog's lateness tolerance.
+    ///
+    /// - Given: the live clock
+    /// - When:
+    ///    - it sleeps until a millisecond from now
+    /// - Then:
+    ///    - the sleep returns, no earlier than its deadline; the timer's leeway is 250 ms
+    ///
+    func testTheLiveClocksSleepEndsAtItsDeadlineOrLater() async throws {
+        let clock = LiveTransferClock()
+        let deadline = clock.now() + 1_000_000
+        try await clock.sleep(until: deadline)
+        XCTAssertGreaterThanOrEqual(clock.now(), deadline)
+        XCTAssertEqual(LiveTransferClock.leeway, .milliseconds(250))
+        XCTAssertLessThan(seconds(0.25) * 2, StallWatchdog.lateTolerance)
+    }
+
+    /// Seconds convert to nanoseconds, saturating, and deadlines add without overflowing.
+    ///
+    /// - Given: intervals in seconds, and deadlines near the clock's end
+    /// - When:
+    ///    - they are converted and added
+    /// - Then:
+    ///    - a negative or NaN interval is 0, one too large is the largest time, and a sum past the end is the end
+    ///
+    func testNanosecondsSaturate() {
+        XCTAssertEqual((1.5 as TimeInterval).nanoseconds, 1_500_000_000)
+        XCTAssertEqual((0 as TimeInterval).nanoseconds, 0)
+        XCTAssertEqual((-1 as TimeInterval).nanoseconds, 0)
+        XCTAssertEqual(TimeInterval.nan.nanoseconds, 0)
+        XCTAssertEqual(TimeInterval.infinity.nanoseconds, .max)
+        XCTAssertEqual((1e30 as TimeInterval).nanoseconds, .max)
+        XCTAssertEqual(UInt64(1).adding(saturating: 2), 3)
+        XCTAssertEqual(UInt64.max.adding(saturating: 1), .max)
+    }
+}

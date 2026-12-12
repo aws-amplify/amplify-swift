@@ -12,7 +12,7 @@ import SmithyHTTPAPI
 
 /// What a client takes from its environment. Tests inject their own.
 struct ClientDependencies: Sendable {
-    /// The per-process registry the client registers its context in.
+    /// The per-process registry the client registers its context in and leases its coordinators from.
     var registry: CoordinatorRegistry
     /// Where transfer stores are kept; `nil` means `TransferStoreLocation.defaultBaseDirectory`, in Application Support.
     /// Nothing is written there until a transfer runs.
@@ -25,12 +25,24 @@ struct ClientDependencies: Sendable {
     /// Answers every SDK client call in place of the SDK clients; `nil` means the SDK clients. Presigns sign with the
     /// SDK configuration, so they never reach it.
     var serviceClientOverride: ServiceClientCache.Override?
+    /// Runs transfer tasks. A coordinator uses the transport of the client whose lease built it.
+    var transport: any TransferTransport
+    /// The clock transfers are scheduled by.
+    var clock: any TransferClock
+    /// A random value in `0 ..< 1`, for retry backoff jitter.
+    var random: @Sendable () -> Double
+    /// Builds a scope's transfer store in a base directory; it opens nothing until its first call.
+    var makeStore: @Sendable (TransferScope, URL) -> any TransferStore
 
     static let live = ClientDependencies(
         registry: .shared,
         baseDirectory: nil,
         baseHTTPClientEngine: nil,
         makeConfiguration: { try S3ClientFactory.makeConfiguration(credentials: $0, region: $1, engine: $2) },
-        serviceClientOverride: nil
+        serviceClientOverride: nil,
+        transport: UnavailableTransport(),
+        clock: LiveTransferClock(),
+        random: { Double.random(in: 0 ..< 1) },
+        makeStore: { SQLiteTransferStore(scope: $0, baseDirectory: $1) }
     )
 }

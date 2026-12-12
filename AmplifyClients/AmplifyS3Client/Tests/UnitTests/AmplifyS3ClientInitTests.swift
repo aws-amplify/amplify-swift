@@ -278,7 +278,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             assertValidation(error, "The region is empty.")
         }
         XCTAssertEqual(builds.value, 0)
-        XCTAssertEqual(registry.entryCount, 0)
+        XCTAssertEqual(registry.contextEntryCount, 0)
     }
 
     /// A client refused after its SDK configuration is built registers nothing.
@@ -293,7 +293,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         let registry = CoordinatorRegistry()
         let options = AmplifyS3ClientOptions(configureClient: { $0.region = "eu-west-1" })
         XCTAssertThrowsError(try AmplifyS3Client.test(options: options, dependencies: .test(registry: registry)))
-        XCTAssertEqual(registry.entryCount, 0)
+        XCTAssertEqual(registry.contextEntryCount, 0)
     }
 
     /// Creating a client writes nothing and sends nothing.

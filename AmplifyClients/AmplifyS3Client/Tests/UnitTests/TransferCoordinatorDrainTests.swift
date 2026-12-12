@@ -1,0 +1,483 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import XCTest
+
+final class TransferCoordinatorDrainTests: XCTestCase {
+
+    /// C1's negative control: with the drain the plan first drew, a client release racing a submit whose effect is in
+    /// flight leaves two live sessions on one identifier and a handle that never finishes.
+    ///
+    /// - Given: the old shape (`LegacyDrainModel.swift`): the last release schedules the drain as an actor call that
+    ///   checks for transfers, awaits a flush and then marks; effects aren't counted, and a session can open after the
+    ///   mark. The first coordinator's pump, flush and start effect are each held by a gate
+    /// - When:
+    ///    - client A submits a transfer and is closed, so the drain runs before the queued submit, finds no transfer,
+    ///      and waits for its flush
+    ///    - the pump applies the submit, whose start effect waits; the flush ends, and the drain marks the coordinator
+    ///      and finishes its inbox
+    ///    - client B submits, to a fresh coordinator, which opens a session and finishes the transfer
+    ///    - client A's start effect goes on
+    /// - Then:
+    ///    - it opens a second session on the identifier while B's is live and makes A's task there, whose start the
+    ///      finished inbox drops, so A's handle never finishes
+    ///
+    func testC1TheOldDrainShapeLeavesTwoLiveSessionsAndAHungHandle() async throws {
+        let transport = FakeTransport.completingEveryTask()
+        let pump = Gate()
+        let flush = Gate()
+        let effect = Gate()
+        let registry = LegacyRegistry(transport: transport) { index in
+            index == 0 ? LegacyGates(pump: pump, flush: flush, effect: effect) : LegacyGates()
+        }
+        let clientA = LegacyClient(registry: registry)
+        let (first, firstCoordinator) = clientA.upload()
+        clientA.close()
+        let atFlush = await waitUntil { firstCoordinator.probe.waitsForFlush }
+        XCTAssertTrue(atFlush, "The drain should have found no transfer")
+
+        await pump.open()
+        let applied = await waitUntil { firstCoordinator.probe.appliedSubmits == 1 }
+        XCTAssertTrue(applied)
+        await flush.open()
+        let marked = await waitUntil { registry.coordinatorCount == 0 }
+        XCTAssertTrue(marked, "The drain should have marked the coordinator with the transfer in it")
+
+        let clientB = LegacyClient(registry: registry)
+        let (second, secondCoordinator) = clientB.upload()
+        XCTAssertFalse(secondCoordinator === firstCoordinator)
+        _ = try await second.value
+        await effect.open()
+        let madeLate = await waitUntil { transport.madeTags.count == 2 }
+        XCTAssertTrue(madeLate, "A's start effect should make its task on a second session")
+
+        XCTAssertEqual(transport.openCount, 2)
+        XCTAssertEqual(transport.twoLiveViolations, 1)
+        XCTAssertEqual(transport.liveSessionCount, 2)
+        XCTAssertEqual(first.snapshot.state, .waiting)
+        clientB.close()
+    }
+
+    /// C1's positive control: with the drain as an inbox input that in-flight effects refuse, the same race leaves one
+    /// session, no hung handle and no leaked entry.
+    ///
+    /// - Given: a transport whose first session open is held by a gate and that completes every task
+    /// - When:
+    ///    - client A submits a transfer, whose start effect waits for the session, and is released, sending `.drain`
+    ///      after the submit
+    ///    - client B submits while that drain is pending; then the session opens
+    ///    - both transfers finish, and client B is released
+    /// - Then:
+    ///    - the first drain was refused, B leased the same coordinator, both transfers completed, each handle with a
+    ///      completed final snapshot, and the coordinator drained once, leaving no entry and no live session; one
+    ///      session ever opened
+    ///
+    func testC1TheInboxDrainKeepsOneSessionAndFinishesEveryHandle() async throws {
+        let openGate = Gate()
+        let harness = CoordinatorHarness(transport: .completingEveryTask(openGate: openGate))
+        var clientA: AmplifyS3Client? = try harness.makeClient()
+        let first = try XCTUnwrap(clientA).submit(harness.machine())
+        clientA = nil
+        await first.coordinator.barrier()
+        let pending = try XCTUnwrap(harness.registry.state(of: .test))
+        XCTAssertFalse(pending.isInvalidating, "The drain should be refused while the start effect is in flight")
+        XCTAssertEqual(pending.leaseCount, 0)
+
+        var clientB: AmplifyS3Client? = try harness.makeClient()
+        let second = try XCTUnwrap(clientB).submit(harness.machine())
+        XCTAssertTrue(second.coordinator === first.coordinator)
+        await openGate.open()
+        _ = try await first.handle.value
+        _ = try await second.handle.value
+        XCTAssertEqual(first.handle.snapshot, .completed)
+        XCTAssertEqual(second.handle.snapshot, .completed)
+        await first.coordinator.quiesce()
+        XCTAssertEqual(harness.registry.state(of: .test)?.isInvalidating, false)
+
+        clientB = nil
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.transport.openCount, 1)
+        XCTAssertEqual(harness.transport.twoLiveViolations, 0)
+        XCTAssertEqual(harness.transport.liveSessionCount, 0)
+        withExtendedLifetime(clientB) {}
+    }
+
+    /// C8: a successor that drains before its predecessor's session is invalid keeps the next coordinator waiting.
+    ///
+    /// - Given: a coordinator, C1, that opened a session and is draining, with its session's invalidation held
+    /// - When:
+    ///    - a client leases the scope, building successor C2, and is released, so C2 drains with no session of its own
+    ///    - another client submits a transfer, building C3
+    /// - Then:
+    ///    - the entry stays C2's, invalidating, while C1's session is live, and C3 waits to open its session
+    ///    - once C1's session is invalid, C2 resolves after it, C3 opens its session and its transfer completes; there
+    ///      were never two live sessions, and the entry is C3's
+    ///
+    func testC8ASuccessorThatDrainsFirstKeepsTheNextCoordinatorWaiting() async throws {
+        let invalidationGate = Gate()
+        let harness = CoordinatorHarness(transport: .completingEveryTask(invalidationGate: invalidationGate))
+        var clientA: AmplifyS3Client? = try harness.makeClient()
+        let first = try XCTUnwrap(clientA).submit(harness.machine())
+        _ = try await first.handle.value
+        clientA = nil
+        let firstDraining = await waitUntil { harness.registry.state(of: .test)?.isInvalidating == true }
+        XCTAssertTrue(firstDraining)
+        XCTAssertEqual(harness.transport.liveSessionCount, 1)
+
+        var clientB: AmplifyS3Client? = try harness.makeClient()
+        let successor = try XCTUnwrap(clientB).coordinator()
+        XCTAssertFalse(successor === first.coordinator)
+        clientB = nil
+        let successorDraining = await waitUntil {
+            let state = harness.registry.state(of: .test)
+            return state?.coordinator === successor && state?.isInvalidating == true
+        }
+        XCTAssertTrue(successorDraining)
+        await successor.quiesce()
+        XCTAssertEqual(harness.registry.coordinatorCount, 1)
+        XCTAssertTrue(harness.registry.state(of: .test)?.coordinator === successor)
+
+        let clientC = try harness.makeClient()
+        let third = clientC.submit(harness.machine())
+        XCTAssertFalse(third.coordinator === successor)
+        let waiting = await waitFor { await third.coordinator.isOpeningSession }
+        XCTAssertTrue(waiting)
+        XCTAssertEqual(harness.transport.openCount, 1)
+
+        await invalidationGate.open()
+        _ = try await third.handle.value
+        XCTAssertEqual(harness.transport.openCount, 2)
+        XCTAssertEqual(harness.transport.twoLiveViolations, 0)
+        XCTAssertEqual(harness.transport.liveSessionCount, 1)
+        let settled = await waitUntil { harness.registry.state(of: .test)?.coordinator === third.coordinator }
+        XCTAssertTrue(settled)
+        XCTAssertEqual(harness.registry.coordinatorCount, 1)
+        withExtendedLifetime((clientB, clientC)) {}
+    }
+
+    /// An effect in flight keeps the coordinator even when no transfer does (C1's interleaving C).
+    ///
+    /// - Given: a transport that holds every task it is asked to make, and a transfer whose start effect has opened the
+    ///   session and waits for its task
+    /// - When:
+    ///    - the transfer is cancelled, so nothing else keeps the coordinator, and the client is released
+    ///    - then the task is made
+    /// - Then:
+    ///    - the drain waited for the effect: the session stayed live until the task was made, the coordinator
+    ///      cancelled the unwanted task, and then it drained; no task was made on a session being invalidated
+    ///
+    func testAnEffectInFlightKeepsTheCoordinatorWhenNoTransferDoes() async throws {
+        let taskGate = Gate()
+        let harness = CoordinatorHarness(transport: FakeTransport(taskGate: taskGate))
+        var client: AmplifyS3Client? = try harness.makeClient()
+        let transfer = try XCTUnwrap(client).submit(harness.machine())
+        let waiting = await waitUntil { harness.transport.waitingTaskCount == 1 }
+        XCTAssertTrue(waiting)
+        transfer.handle.send(.cancel)
+        client = nil
+        await transfer.coordinator.barrier()
+        XCTAssertEqual(harness.registry.state(of: .test)?.isInvalidating, false, "The effect should keep the coordinator")
+        XCTAssertEqual(harness.transport.liveSessionCount, 1)
+        do {
+            _ = try await transfer.handle.value
+            XCTFail("Expected the cancellation")
+        } catch {
+            XCTAssertEqual((error as? S3Error)?.caseName, "cancelled")
+        }
+
+        await taskGate.open()
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.transport.madeTags, [transfer.tag()])
+        XCTAssertEqual(harness.transport.cancelledTags, [transfer.tag()])
+        XCTAssertEqual(harness.transport.resumedTags, [])
+        XCTAssertEqual(harness.transport.tasksMadeOnInvalidSessions, 0)
+        XCTAssertEqual(harness.transport.liveSessionCount, 0)
+        withExtendedLifetime(client) {}
+    }
+
+    /// A lease while a drain is pending revives the coordinator.
+    ///
+    /// - Given: a client whose transfer's start effect waits for the session, and which is then released, so its drain
+    ///   is refused and pending
+    /// - When:
+    ///    - another client leases the scope, the session opens and the transfer completes
+    /// - Then:
+    ///    - the new client got the same coordinator, and once nothing keeps it, the stale drain leaves it live
+    ///
+    func testALeaseDuringTheDrainRevivesTheCoordinator() async throws {
+        let openGate = Gate()
+        let harness = CoordinatorHarness(transport: .completingEveryTask(openGate: openGate))
+        var clientA: AmplifyS3Client? = try harness.makeClient()
+        let transfer = try XCTUnwrap(clientA).submit(harness.machine())
+        clientA = nil
+        await transfer.coordinator.barrier()
+        let generation = try XCTUnwrap(harness.registry.state(of: .test)?.generation)
+
+        let clientB = try harness.makeClient()
+        XCTAssertTrue(clientB.coordinator() === transfer.coordinator)
+        XCTAssertEqual(harness.registry.state(of: .test)?.generation, generation + 1)
+        await openGate.open()
+        _ = try await transfer.handle.value
+        await transfer.coordinator.quiesce()
+
+        let state = try XCTUnwrap(harness.registry.state(of: .test))
+        XCTAssertFalse(state.isInvalidating)
+        XCTAssertEqual(state.leaseCount, 1)
+        let phase = await transfer.coordinator.phase
+        XCTAssertEqual(phase, .live)
+        withExtendedLifetime(clientB) {}
+    }
+
+    /// A drain refused for a running transfer is decided again when the transfer ends.
+    ///
+    /// - Given: a client with a running transfer, which is then released
+    /// - When:
+    ///    - the transfer's task completes
+    /// - Then:
+    ///    - the coordinator stayed live while the transfer ran, then drained: its session is invalid and its entry gone
+    ///
+    func testARefusedDrainIsDecidedAgainWhenTheTransferEnds() async throws {
+        let harness = CoordinatorHarness()
+        var client: AmplifyS3Client? = try harness.makeClient()
+        let transfer = try XCTUnwrap(client).submit(harness.machine())
+        await transfer.coordinator.quiesce()
+        client = nil
+        await transfer.coordinator.quiesce()
+        XCTAssertEqual(harness.registry.state(of: .test)?.isInvalidating, false)
+        XCTAssertEqual(harness.transport.liveSessionCount, 1)
+
+        harness.transport.emit(.completed(transfer.tag(), response(200)))
+        _ = try await transfer.handle.value
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.transport.liveSessionCount, 0)
+        withExtendedLifetime(client) {}
+    }
+
+    /// A drain refused for a paused transfer is decided again when its handle goes.
+    ///
+    /// - Given: a client with a paused transfer whose handle is alive, which is then released
+    /// - When:
+    ///    - the handle is released
+    /// - Then:
+    ///    - the coordinator stayed live while the handle could resume the transfer, then drained
+    ///
+    func testARefusedDrainIsDecidedAgainWhenAPausedTransfersHandleGoes() async throws {
+        let harness = CoordinatorHarness()
+        var client: AmplifyS3Client? = try harness.makeClient()
+        var transfer: SubmittedTransfer? = try XCTUnwrap(client).submit(harness.machine())
+        let coordinator = try XCTUnwrap(transfer).coordinator
+        await coordinator.quiesce()
+        try XCTUnwrap(transfer).handle.send(.pause)
+        client = nil
+        await coordinator.quiesce()
+        XCTAssertEqual(transfer?.handle.snapshot.state, .paused)
+        XCTAssertEqual(harness.registry.state(of: .test)?.isInvalidating, false)
+
+        transfer = nil
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.transport.liveSessionCount, 0)
+        withExtendedLifetime(client) {}
+    }
+
+    /// A running transfer keeps the coordinator after the app has let go of its handle.
+    ///
+    /// - Given: a client with a running transfer whose handle nothing holds
+    /// - When:
+    ///    - the client is released, and later the transfer's task completes
+    /// - Then:
+    ///    - the coordinator stayed live with its session open while the transfer ran, and drained once it completed
+    ///
+    func testARunningTransferKeepsTheCoordinatorWithoutItsHandle() async throws {
+        let harness = CoordinatorHarness()
+        var client: AmplifyS3Client? = try harness.makeClient()
+        weak var handle: TransferHandle<S3UploadResult>?
+        // Built in a closure, so only the weak reference to the handle outlives it.
+        let (coordinator, tag) = try { () throws -> (TransferCoordinator, TaskTag) in
+            let transfer = try XCTUnwrap(client).submit(harness.machine())
+            handle = transfer.handle
+            return (transfer.coordinator, transfer.tag())
+        }()
+        await coordinator.quiesce()
+        XCTAssertNil(handle)
+        client = nil
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.registry.state(of: .test)?.isInvalidating, false)
+        XCTAssertEqual(harness.transport.liveSessionCount, 1)
+
+        harness.transport.emit(.completed(tag, response(200)))
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.log.lines(for: tag.transfer), ["start", "created 1", "completed 1 200"])
+        XCTAssertEqual(harness.transport.liveSessionCount, 0)
+        withExtendedLifetime(client) {}
+    }
+
+    /// A stale drain that arrives after a newer one doesn't replace it, so the coordinator still drains.
+    ///
+    /// - Given: a running transfer whose client was released, so its drain was refused, and a second client that leased
+    ///   the scope and was released, so a newer drain is pending
+    /// - When:
+    ///    - the first release's drain arrives again, late, as a release on another thread could once deliver it, and
+    ///      then the transfer completes
+    /// - Then:
+    ///    - the coordinator drains, leaving no entry and no live session
+    ///
+    func testAStaleDrainThatArrivesLateDoesNotReplaceANewerOne() async throws {
+        let harness = CoordinatorHarness()
+        var clientA: AmplifyS3Client? = try harness.makeClient()
+        let transfer = try XCTUnwrap(clientA).submit(harness.machine())
+        await transfer.coordinator.quiesce()
+        clientA = nil
+        await transfer.coordinator.quiesce()
+        let stale = try XCTUnwrap(harness.registry.state(of: .test)?.generation)
+
+        var clientB: AmplifyS3Client? = try harness.makeClient()
+        XCTAssertTrue(try XCTUnwrap(clientB).coordinator() === transfer.coordinator)
+        clientB = nil
+        await transfer.coordinator.quiesce()
+        XCTAssertEqual(harness.registry.state(of: .test)?.generation, stale + 2)
+        XCTAssertEqual(harness.registry.state(of: .test)?.isInvalidating, false)
+
+        transfer.coordinator.inbox.yield(.drain(generation: stale))
+        harness.transport.emit(.completed(transfer.tag(), response(200)))
+        _ = try await transfer.handle.value
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.transport.liveSessionCount, 0)
+        withExtendedLifetime((clientA, clientB)) {}
+    }
+
+    /// A draining coordinator closes its store before its successor builds one, so one store file never has two
+    /// connections.
+    ///
+    /// - Given: a client that ran a persisted transfer, and a transport that holds every session's invalidation
+    /// - When:
+    ///    - the client is released, so its coordinator drains, and another client submits a persisted transfer, which
+    ///      builds a successor
+    ///    - then the first session's invalidation goes through
+    /// - Then:
+    ///    - while the first coordinator waits for its session, its store is closed already and the successor has built
+    ///      none; the successor builds one only after, when no other is open, and its transfer completes
+    ///
+    func testADrainingCoordinatorClosesItsStoreBeforeItsSuccessorBuildsOne() async throws {
+        let invalidationGate = Gate()
+        let builds = Counter()
+        let closes = Counter()
+        let overlaps = Counter()
+        let harness = CoordinatorHarness(transport: .completingEveryTask(invalidationGate: invalidationGate)) { _, _ in
+            if builds.increment() > closes.value {
+                overlaps.increment()
+            }
+            return ScriptedTransferStore(onClose: { closes.increment() })
+        }
+        var clientA: AmplifyS3Client? = try harness.makeClient()
+        let first = try XCTUnwrap(clientA).submit(harness.machine(persists: true), persisted: true)
+        _ = try await first.handle.value
+        clientA = nil
+        let closed = await waitUntil { closes.value == 1 }
+        XCTAssertTrue(closed, "The draining coordinator should close its store before its session is invalid")
+        XCTAssertEqual(harness.registry.state(of: .test)?.isInvalidating, true)
+        XCTAssertEqual(harness.transport.liveSessionCount, 1)
+
+        let clientB = try harness.makeClient()
+        let second = clientB.submit(harness.machine(persists: true), persisted: true)
+        XCTAssertFalse(second.coordinator === first.coordinator)
+        await second.coordinator.barrier()
+        XCTAssertEqual(builds.value, 1)
+
+        await invalidationGate.open()
+        _ = try await second.handle.value
+        XCTAssertEqual(builds.value, 2)
+        XCTAssertEqual(overlaps.value, 0)
+        withExtendedLifetime(clientB) {}
+    }
+
+    /// A submit that reaches a draining coordinator fails its handle, and its machine hears nothing.
+    ///
+    /// - Given: a coordinator that is draining, waiting for its session's invalidation
+    /// - When:
+    ///    - a transfer is submitted to it
+    /// - Then:
+    ///    - its handle fails with the stopped-transfers error and a failed snapshot, and its machine was never started;
+    ///      the coordinator then drains
+    ///
+    func testASubmitToADrainingCoordinatorFailsItsHandle() async throws {
+        let invalidationGate = Gate()
+        let harness = CoordinatorHarness(transport: .completingEveryTask(invalidationGate: invalidationGate))
+        var client: AmplifyS3Client? = try harness.makeClient()
+        let transfer = try XCTUnwrap(client).submit(harness.machine())
+        _ = try await transfer.handle.value
+        let context = try XCTUnwrap(client).core.context
+        client = nil
+        let draining = await waitUntil { harness.registry.state(of: .test)?.isInvalidating == true }
+        XCTAssertTrue(draining)
+
+        let machine = harness.machine()
+        let late = TransferHandle<S3UploadResult>(id: machine.id, initial: machine.progress, control: transfer.coordinator.control)
+        transfer.coordinator.submit(machine, handle: late, context: context)
+        do {
+            _ = try await late.value
+            XCTFail("Expected the submit to be refused")
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "unknown",
+                description: "The transfer could not start because this bucket's transfers were stopping.",
+                suggestion: "Start the transfer again."
+            ))
+        }
+        XCTAssertEqual(late.snapshot.state, .failed)
+        XCTAssertEqual(harness.log.lines(for: machine.id), [])
+
+        await invalidationGate.open()
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        withExtendedLifetime(client) {}
+    }
+
+    /// A drained coordinator is released: neither its effects, its wake task, its writer nor its handles keep it.
+    ///
+    /// - Given: a client that ran a transfer with a stall watchdog and a write, and kept its handle
+    /// - When:
+    ///    - the client is released and the coordinator drains
+    /// - Then:
+    ///    - the coordinator deinitializes, and its store was closed
+    ///
+    func testADrainedCoordinatorIsReleased() async throws {
+        let store = InMemoryTransferStore(mode: .persistent)
+        let harness = CoordinatorHarness(transport: .completingEveryTask()) { _, _ in store }
+        var client: AmplifyS3Client? = try harness.makeClient()
+        weak var coordinator: TransferCoordinator?
+        // Built in a closure, so only the weak reference and the handle outlive it.
+        let handle = try { () throws -> TransferHandle<S3UploadResult> in
+            let transfer = try XCTUnwrap(client).submit(harness.machine(stallTimeout: 60, persists: true), persisted: true)
+            coordinator = transfer.coordinator
+            return transfer.handle
+        }()
+        _ = try await handle.value
+        client = nil
+
+        let released = await waitUntil { coordinator == nil }
+        XCTAssertTrue(released)
+        XCTAssertEqual(harness.registry.coordinatorCount, 0)
+        do {
+            _ = try await store.load()
+            XCTFail("Expected the store to be closed")
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "transfer",
+                description: "The transfer store is closed.",
+                suggestion: "The transfer continues, but is not saved, so it won't resume after the app restarts."
+            ))
+        }
+        withExtendedLifetime(handle) {}
+    }
+}
