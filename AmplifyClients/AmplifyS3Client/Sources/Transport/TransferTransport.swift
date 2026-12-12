@@ -7,13 +7,17 @@
 
 import Foundation
 
-/// Runs a scope's transfer tasks. The URLSession transport runs them on the scope's background `URLSession`; tests use
-/// a fake that the test drives.
+/// Runs a scope's transfer tasks. `LiveTransport` runs them on the scope's `URLSession`; tests use a fake that the test
+/// drives.
 protocol TransferTransport: Sendable {
     /// Opens `scope`'s session. It calls `events` with each of the session's events, one at a time and in order, and
     /// never after `.invalidated`. The coordinator opens one session at a time, after its predecessor's is invalid.
+    ///
+    /// - Parameter staging: The scope's staging directory, which its coordinator owns: where the session keeps each
+    ///   download's file until the transfer takes it.
     func openSession(
         for scope: TransferScope,
+        staging: StagingDirectory,
         events: @escaping @Sendable (SessionEvent) -> Void
     ) async throws -> any TransferSession
 }
@@ -22,6 +26,11 @@ protocol TransferTransport: Sendable {
 protocol TransferSession: Sendable {
     /// A new task for `request`, tagged `tag`. It starts suspended; only the coordinator resumes it. URLSession makes
     /// one at once; a transport may suspend first, and the coordinator keeps the effect in flight meanwhile.
+    ///
+    /// - Throws: where URLSession would raise or make a task that can't run: `LiveSession.closing` once
+    ///   `invalidateAndCancel()` was called or `.invalidated` was reported; `LiveSession.unreadableResumeData` for
+    ///   resume data that is no property-list dictionary; and `LiveSession.missingUploadFile` for an upload whose file
+    ///   doesn't exist.
     func makeTask(for request: TransportRequest, tag: TaskTag) async throws -> any TransferTask
 
     /// Cancels every task and invalidates the session; `.invalidated` follows once it is invalid.
@@ -34,6 +43,10 @@ protocol TransferTask: Sendable {
 
     /// Cancels the task; it then reports its completion, which the coordinator drops.
     func cancel()
+
+    /// Cancels the task as `cancel()` does, keeping what a download received: its resume data, or `nil` for an upload
+    /// or a download that can't resume.
+    func cancelProducingResumeData() async -> Data?
 }
 
 /// Which attempt of which transfer a task runs, so that the coordinator drops the events of any other attempt (T5).
@@ -88,21 +101,13 @@ struct TaskResponse: Sendable, Equatable {
 
 /// What a session reports, in the order it happened.
 enum SessionEvent: Sendable {
-    /// A task has sent or received `bytes` so far, of `total` when known.
+    /// A task has sent or received `bytes` so far, of `total` when known. A download reports none for a response
+    /// outside 2xx, whose body is S3's error, not the object.
     case progress(TaskTag, bytes: Int64, total: Int64?)
-    /// A task ended with a response, whatever its status, or failed without one.
+    /// A task ended with a response, whatever its status, or failed without one. Only a task's first completion counts:
+    /// `LiveTransport` reports a download whose file it could not stage at once, and URLSession's own completion of
+    /// that task follows, which the coordinator drops (T5).
     case completed(TaskTag, Result<TaskResponse, any Error>)
     /// The session is invalid; it reports nothing more.
     case invalidated
-}
-
-/// The live dependencies' transport while there is no URLSession one: it opens no session, so a transfer fails to
-/// start. No transfer API reaches it.
-struct UnavailableTransport: TransferTransport {
-    func openSession(
-        for scope: TransferScope,
-        events: @escaping @Sendable (SessionEvent) -> Void
-    ) async throws -> any TransferSession {
-        throw S3Error.notYetImplemented("The transfer transport")
-    }
 }

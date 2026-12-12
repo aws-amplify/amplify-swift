@@ -1,0 +1,641 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import XCTest
+
+/// `LiveTransport` on ephemeral sessions whose requests a stub `URLProtocol` answers, so nothing reaches the network.
+/// URLSession reports no upload progress through a stub protocol; `SessionDelegateTests` covers it.
+final class LiveTransportTests: XCTestCase {
+
+    private let transfer = TransferID.new()
+
+    /// A session's delegate runs on a serial queue of the session's own, with the scope's staging directory.
+    ///
+    /// - Given: a staging directory
+    /// - When:
+    ///    - the transport opens a session with it
+    /// - Then:
+    ///    - the session's delegate is a `SessionDelegate` with that directory, its queue runs one callback at a time,
+    ///      and its configuration carries the transfer user agent
+    ///
+    func testTheSessionsDelegateRunsOnASerialQueue() async throws {
+        let staging = try makeStaging()
+        let session = try await openStubSession(for: self, staging: staging, recorder: SessionEventRecorder(), answers: false)
+
+        XCTAssertEqual((session.session.delegate as? SessionDelegate)?.staging, staging)
+        XCTAssertEqual(session.session.delegateQueue.maxConcurrentOperationCount, 1)
+        XCTAssertEqual(
+            session.session.configuration.httpAdditionalHeaders as? [String: String],
+            ["User-Agent": TransferUserAgent.value]
+        )
+    }
+
+    /// Tasks are made suspended and tagged, and only a resume sends them.
+    ///
+    /// - Given: a live session on the stub
+    /// - When:
+    ///    - it makes an upload, a download and a multipart upload's part
+    /// - Then:
+    ///    - each URLSession task is suspended, of its kind, with its tag as its description, and the stub has had no
+    ///      request; once the test resumes the tasks, each request reaches the stub once and completes
+    ///
+    func testTasksAreMadeSuspendedAndTagged() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder)
+        let urls = ["upload", "download", "part"].map { StubURLProtocol.uniqueURL($0) }
+        for url in urls {
+            StubURLProtocol.reply(to: url, with: .init(headers: ["ETag": "\"etag\""]))
+        }
+        let file = try makeFile(Data("upload".utf8))
+        let tags = [tag(part: 0), tag(part: 0, attempt: 2), tag(part: 1)]
+
+        let tasks = try await [
+            session.makeTask(for: .upload(put(urls[0]), file: file), tag: tags[0]),
+            session.makeTask(for: .download(URLRequest(url: urls[1])), tag: tags[1]),
+            session.makeTask(for: .upload(put(urls[2]), file: file), tag: tags[2])
+        ]
+
+        let made = try tasks.map { try XCTUnwrap($0.urlSessionTask) }
+        XCTAssertEqual(made.map(\.state), [.suspended, .suspended, .suspended])
+        XCTAssertEqual(made.map(\.taskDescription), tags.map(\.taskDescription))
+        XCTAssertTrue(made[0] is URLSessionUploadTask)
+        XCTAssertTrue(made[1] is URLSessionDownloadTask)
+        XCTAssertTrue(made[2] is URLSessionUploadTask)
+        XCTAssertEqual(urls.map { StubURLProtocol.received(at: $0).count }, [0, 0, 0])
+
+        tasks.forEach { $0.resume() }
+        for tag in tags {
+            let completed = await recorder.wait(for: "completed \(tag.part).\(tag.attempt) 200")
+            XCTAssertTrue(completed, "\(tag)")
+        }
+        XCTAssertEqual(urls.map { StubURLProtocol.received(at: $0).count }, [1, 1, 1])
+    }
+
+    /// Every request carries the transfer user agent, with each of Amplify's tokens once, whatever it carried before.
+    ///
+    /// - Given: a live session on the stub
+    /// - When:
+    ///    - it sends an upload whose request already has a user agent with Amplify's tokens, a download whose request
+    ///      has another agent, and a multipart upload's part
+    /// - Then:
+    ///    - the stub gets the transfer user agent on the upload and the download, and on the part with V2's
+    ///      ` MultiPart/UploadPart` after it; each Amplify token appears once in each
+    ///
+    func testEveryRequestCarriesTheUserAgentOnce() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder)
+        let urls = ["upload", "download", "part"].map { StubURLProtocol.uniqueURL($0) }
+        for url in urls {
+            StubURLProtocol.reply(to: url, with: .init(headers: ["ETag": "\"etag\""]))
+        }
+        var upload = put(urls[0])
+        upload.setValue("\(AmplifyUserAgent.library) \(AmplifyUserAgent.client)", forHTTPHeaderField: "User-Agent")
+        var download = URLRequest(url: urls[1])
+        download.setValue("other/1.0", forHTTPHeaderField: "User-Agent")
+        let file = try makeFile(Data("upload".utf8))
+        let tags = [tag(part: 0), tag(part: 0, attempt: 2), tag(part: 1)]
+
+        try await session.makeTask(for: .upload(upload, file: file), tag: tags[0]).resume()
+        try await session.makeTask(for: .download(download), tag: tags[1]).resume()
+        try await session.makeTask(for: .upload(put(urls[2]), file: file), tag: tags[2]).resume()
+        for tag in tags {
+            await recorder.wait(for: "completed \(tag.part).\(tag.attempt) 200")
+        }
+
+        let agents = urls.map { StubURLProtocol.received(at: $0).first?.request.value(forHTTPHeaderField: "User-Agent") }
+        XCTAssertEqual(agents, [TransferUserAgent.value, TransferUserAgent.value, "\(TransferUserAgent.value) MultiPart/UploadPart"])
+        for agent in agents {
+            let tokens = agent?.split(separator: " ").map(String.init) ?? []
+            XCTAssertEqual(tokens.count(where: { $0 == AmplifyUserAgent.library }), 1, agent ?? "nil")
+            XCTAssertEqual(tokens.count(where: { $0 == AmplifyUserAgent.client }), 1, agent ?? "nil")
+        }
+    }
+
+    /// An upload sends its file and completes with S3's response.
+    ///
+    /// - Given: a stub that answers a PUT with 200, an ETag and a version ID, and no body
+    /// - When:
+    ///    - a session uploads a 100,000-byte file
+    /// - Then:
+    ///    - the stub gets the PUT with every byte; the completion is the last event, with status 200 and the headers,
+    ///      found in any case, and no body or file; nothing is left in the staging directory
+    ///
+    func testAnUploadSendsItsFileAndCompletesWithTheResponse() async throws {
+        let staging = try makeStaging()
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        StubURLProtocol.reply(to: url, with: .init(headers: ["ETag": "\"etag-1\"", "x-amz-version-id": "version-1"]))
+        let tag = tag(part: 0)
+
+        try await session.makeTask(for: .upload(put(url), file: makeFile(Data(repeating: 7, count: 100_000))), tag: tag).resume()
+        await recorder.wait(for: "completed 0.1 200")
+
+        let received = try XCTUnwrap(StubURLProtocol.received(at: url).first)
+        XCTAssertEqual(received.request.httpMethod, "PUT")
+        XCTAssertEqual(received.bodyBytes, 100_000)
+        XCTAssertEqual(recorder.descriptions.last, "completed 0.1 200")
+        let response = try XCTUnwrap(recorder.response(of: tag))
+        XCTAssertEqual(response.header("ETag"), "\"etag-1\"")
+        XCTAssertEqual(response.header("X-Amz-Version-Id"), "version-1")
+        XCTAssertNil(response.body)
+        XCTAssertNil(response.file)
+        XCTAssertEqual(try contents(of: staging), [])
+    }
+
+    /// An upload's error body comes with its completion, so its failure can be read and classified.
+    ///
+    /// - Given: a stub that answers a PUT with 403 and S3's "Request has expired" error
+    /// - When:
+    ///    - a session uploads a file
+    /// - Then:
+    ///    - the completion has status 403 and the whole body; read as a transfer failure it is `AccessDenied`, which
+    ///      the retry policy presigns again; the body's file is gone from the staging directory
+    ///
+    func testAnUploadsErrorBodyComesWithItsCompletion() async throws {
+        let staging = try makeStaging()
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        let xml = S3Responses.errorXML(code: "AccessDenied", message: "Request has expired", requestId: "REQUEST-403")
+        StubURLProtocol.reply(to: url, with: .init(status: 403, chunks: [xml]))
+        let tag = tag(part: 0)
+
+        try await session.makeTask(for: .upload(put(url), file: makeFile(Data("bytes".utf8))), tag: tag).resume()
+        await recorder.wait(for: "completed 0.1 403")
+
+        let response = try XCTUnwrap(recorder.response(of: tag))
+        XCTAssertEqual(response.body, xml)
+        let failure = TransferResponseFailure(statusCode: response.statusCode, header: response.header, body: response.body)
+        XCTAssertEqual(failure.s3ErrorCode, "AccessDenied")
+        XCTAssertEqual(failure.requestId, "REQUEST-403")
+        XCTAssertEqual(RetryPolicy.classify(failure), .expiredURL)
+        XCTAssertEqual(try contents(of: staging), [])
+    }
+
+    /// A download is staged before it is reported, and its events come in order.
+    ///
+    /// - Given: a stub that answers a GET with 200, a length of 10 and an ETag, and the body
+    /// - When:
+    ///    - a session downloads it
+    /// - Then:
+    ///    - progress comes first, up to 10 of 10 bytes; the completion is last, with status 200, the ETag, no body,
+    ///      and the staged file, which holds the body and is the staging directory's only file
+    ///
+    func testADownloadIsStagedAndReportedInOrder() async throws {
+        let staging = try makeStaging()
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        StubURLProtocol.reply(to: url, with: .init(
+            headers: ["Content-Length": "10", "ETag": "\"etag-1\""],
+            chunks: [Data("helloworld".utf8)]
+        ))
+        let tag = tag(part: 0)
+
+        try await session.makeTask(for: .download(URLRequest(url: url)), tag: tag).resume()
+        await recorder.wait(for: "completed 0.1 200")
+
+        let events = recorder.descriptions
+        XCTAssertEqual(events.last, "completed 0.1 200")
+        let progress = events.dropLast()
+        XCTAssertFalse(progress.isEmpty)
+        XCTAssertTrue(progress.allSatisfy { $0.hasPrefix("progress 0.1 ") }, "\(events)")
+        XCTAssertEqual(progress.last, "progress 0.1 10/10")
+        let response = try XCTUnwrap(recorder.response(of: tag))
+        XCTAssertEqual(response.header("etag"), "\"etag-1\"")
+        XCTAssertNil(response.body)
+        XCTAssertEqual(response.file, staging.downloadFile(for: tag))
+        XCTAssertEqual(try Data(contentsOf: staging.downloadFile(for: tag)), Data("helloworld".utf8))
+        XCTAssertEqual(try contents(of: staging), [staging.downloadFile(for: tag).lastPathComponent])
+    }
+
+    /// A download's error response reports no progress, and its completion carries S3's error body and the staged file.
+    ///
+    /// - Given: a stub that answers a GET with 403 and S3's error
+    /// - When:
+    ///    - a session downloads it
+    /// - Then:
+    ///    - the only event is the completion, with status 403, the error XML as its body, and the staged file holding
+    ///      it
+    ///
+    func testADownloadsErrorResponseCarriesItsBodyAndNoProgress() async throws {
+        let staging = try makeStaging()
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        let xml = S3Responses.errorXML(code: "AccessDenied", message: "Access Denied")
+        StubURLProtocol.reply(to: url, with: .init(status: 403, headers: ["Content-Length": "\(xml.count)"], chunks: [xml]))
+        let tag = tag(part: 0)
+
+        try await session.makeTask(for: .download(URLRequest(url: url)), tag: tag).resume()
+        await recorder.wait(for: "completed 0.1 403")
+
+        XCTAssertEqual(recorder.descriptions, ["completed 0.1 403"])
+        let response = try XCTUnwrap(recorder.response(of: tag))
+        XCTAssertEqual(response.body, xml)
+        XCTAssertEqual(response.file, staging.downloadFile(for: tag))
+        XCTAssertEqual(try Data(contentsOf: staging.downloadFile(for: tag)), xml)
+    }
+
+    /// A download whose file can't be staged fails at once, and its session's completion of it fails too, so the
+    /// transfer never waits.
+    ///
+    /// - Given: a live session whose base directory is a file, so its staging directory can't be made
+    /// - When:
+    ///    - it downloads an object
+    /// - Then:
+    ///    - the task's first completion is the staging failure, with the file system's error underneath; the session's
+    ///      own completion follows as a second, finding no staged file, which the coordinator drops (T5)
+    ///
+    func testADownloadThatCantBeStagedFails() async throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("base", isDirectory: false)
+        try Data().write(to: base)
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(
+            for: self,
+            staging: StagingDirectory(scope: .photos, baseDirectory: base),
+            recorder: recorder
+        )
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        StubURLProtocol.reply(to: url, with: .init(chunks: [Data("bytes".utf8)]))
+        let tag = tag(part: 0)
+
+        try await session.makeTask(for: .download(URLRequest(url: url)), tag: tag).resume()
+        _ = await waitUntil { recorder.descriptions.count(where: { $0.hasPrefix("completed") }) == 2 }
+
+        let completions = recorder.events.compactMap { event -> Error? in
+            guard case .completed(tag, .failure(let error)) = event else {
+                return nil
+            }
+            return error
+        }
+        XCTAssertEqual(completions.count, 2, "\(recorder.descriptions)")
+        assertS3Error(completions.first ?? FixtureError(), ExpectedS3Error(
+            caseName: "localFile",
+            description: "The downloaded file could not be moved into the transfer's staging directory.",
+            suggestion: "Check that the device has free storage, then start the download again."
+        ))
+        XCTAssertNotNil((completions.first as? S3Error)?.underlyingError)
+        assertS3Error(completions.last ?? FixtureError(), ExpectedS3Error(
+            caseName: "localFile",
+            description: "The downloaded file is missing from the transfer's staging directory.",
+            suggestion: "Start the download again."
+        ))
+    }
+
+    /// A request that gets no response completes with URLSession's error, which the retry policy retries.
+    ///
+    /// - Given: a stub that fails a PUT as a lost network would
+    /// - When:
+    ///    - a session uploads a file
+    /// - Then:
+    ///    - the completion carries `NSURLErrorNotConnectedToInternet`, a transient failure
+    ///
+    func testARequestWithoutAResponseCompletesWithItsError() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        StubURLProtocol.reply(to: url, with: .init(failure: URLError(.notConnectedToInternet)))
+        let tag = tag(part: 0)
+
+        try await session.makeTask(for: .upload(put(url), file: makeFile(Data("bytes".utf8))), tag: tag).resume()
+        await recorder.wait(for: "completed 0.1 error NSURLErrorDomain -1009")
+
+        XCTAssertEqual(recorder.descriptions, ["completed 0.1 error NSURLErrorDomain -1009"])
+        XCTAssertEqual(RetryPolicy.classify(try XCTUnwrap(recorder.error(of: tag))), .transient)
+    }
+
+    /// Invalidating a session cancels its tasks, reports them, then reports `.invalidated`; no task can be made after.
+    ///
+    /// - Given: a live session with a download the stub answered and never finishes
+    /// - When:
+    ///    - the session is invalidated, and asked for a task at once, and again once it is invalid
+    /// - Then:
+    ///    - both asks throw, where URLSession would raise; the download completes with `NSURLErrorCancelled`, then
+    ///      `.invalidated` is the last event, and the session lets go of its delegate, so nothing more can be reported
+    ///
+    func testInvalidationCancelsTheTasksThenReportsInvalidated() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        StubURLProtocol.reply(to: url, with: .init(headers: ["Content-Length": "100"], holds: true))
+        let tag = tag(part: 0)
+        try await session.makeTask(for: .download(URLRequest(url: url)), tag: tag).resume()
+        let answered = await waitUntil { !StubURLProtocol.received(at: url).isEmpty }
+        XCTAssertTrue(answered)
+        weak var delegate: SessionDelegate?
+        delegate = session.session.delegate as? SessionDelegate
+        XCTAssertNotNil(delegate)
+
+        session.invalidateAndCancel()
+        await assertClosing { try await session.makeTask(for: .download(URLRequest(url: url)), tag: self.tag(part: 0, attempt: 2)) }
+        await recorder.wait(for: "invalidated")
+        await assertClosing { try await session.makeTask(for: .download(URLRequest(url: url)), tag: self.tag(part: 0, attempt: 3)) }
+
+        XCTAssertEqual(recorder.descriptions, ["completed 0.1 error NSURLErrorDomain -999", "invalidated"])
+        let released = await waitUntil { delegate == nil }
+        XCTAssertTrue(released)
+    }
+
+    /// A session the system invalidates makes no more tasks either.
+    ///
+    /// - Given: a live session
+    /// - When:
+    ///    - its URLSession is invalidated without the transport, as the system may, and the session is then asked for
+    ///      a task
+    /// - Then:
+    ///    - it reports `.invalidated`, and the ask throws, where URLSession would raise
+    ///
+    func testASessionTheSystemInvalidatesMakesNoTasks() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder, answers: false)
+
+        session.session.invalidateAndCancel()
+        await recorder.wait(for: "invalidated")
+
+        await assertClosing { try await session.makeTask(for: .download(URLRequest(url: StubURLProtocol.uniqueURL())), tag: self.tag(part: 0)) }
+        XCTAssertEqual(recorder.descriptions, ["invalidated"])
+    }
+
+    /// A cancelled task completes with `NSURLErrorCancelled`, and an upload cancelled for its resume data gives none.
+    ///
+    /// - Given: a live session with a download and an upload that the stub answered and holds
+    /// - When:
+    ///    - the download's task is cancelled, and the upload's is cancelled for its resume data
+    /// - Then:
+    ///    - the upload gives no resume data, and each task completes with `NSURLErrorCancelled`
+    ///
+    func testACancelledTaskCompletesWithNSURLErrorCancelled() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder)
+        let urls = [StubURLProtocol.uniqueURL("photo.jpg"), StubURLProtocol.uniqueURL("video.mp4")]
+        for url in urls {
+            StubURLProtocol.reply(to: url, with: .init(headers: ["Content-Length": "100"], holds: true))
+        }
+        let download = try await session.makeTask(for: .download(URLRequest(url: urls[0])), tag: tag(part: 0))
+        let upload = try await session.makeTask(for: .upload(put(urls[1]), file: makeFile(Data("bytes".utf8))), tag: tag(part: 0, attempt: 2))
+        download.resume()
+        upload.resume()
+        let answered = await waitUntil { urls.allSatisfy { !StubURLProtocol.received(at: $0).isEmpty } }
+        XCTAssertTrue(answered)
+
+        download.cancel()
+        let resumeData = await upload.cancelProducingResumeData()
+        _ = await waitUntil { recorder.descriptions.count(where: { $0.hasPrefix("completed") }) == 2 }
+
+        XCTAssertNil(resumeData)
+        XCTAssertEqual(
+            Set(recorder.descriptions),
+            ["completed 0.1 error NSURLErrorDomain -999", "completed 0.2 error NSURLErrorDomain -999"]
+        )
+    }
+
+    /// A paused download resumes from its resume data, as its tagged task, with the user agent it was first sent with.
+    ///
+    /// - Given: a stub that sends half of a 100,000-byte object and holds, then answers a range request with the rest
+    /// - When:
+    ///    - the download's task is cancelled for its resume data, and a task is made from that data for the next
+    ///      attempt and resumed
+    /// - Then:
+    ///    - the first task completes with `NSURLErrorCancelled`; the new task is suspended until resumed and has its
+    ///      own tag; the stub gets `Range: bytes=50000-` with the transfer user agent; the attempt's progress starts at
+    ///      the offset and ends at the whole object, counted from byte 0, and it completes with 206 and the whole
+    ///      object staged
+    ///
+    func testAPausedDownloadResumesFromItsResumeData() async throws {
+        let staging = try makeStaging()
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("video.mp4")
+        let validators = ["ETag": "\"etag-1\"", "Last-Modified": "Wed, 21 Oct 2026 07:28:00 GMT", "Accept-Ranges": "bytes"]
+        StubURLProtocol.reply(
+            to: url,
+            with: .init(
+                headers: validators.merging(["Content-Length": "100000"]) { $1 },
+                chunks: [Data(repeating: 1, count: 50_000)],
+                holds: true
+            ),
+            .init(
+                status: 206,
+                headers: validators.merging(["Content-Length": "50000", "Content-Range": "bytes 50000-99999/100000"]) { $1 },
+                chunks: [Data(repeating: 2, count: 50_000)]
+            )
+        )
+        let first = tag(part: 0)
+        let paused = try await session.makeTask(for: .download(URLRequest(url: url)), tag: first)
+        paused.resume()
+        await recorder.wait(for: "progress 0.1 50000/100000")
+        let resumeData = await paused.cancelProducingResumeData()
+
+        let second = tag(part: 0, attempt: 2)
+        let resumed = try await session.makeTask(for: .resumeDownload(try XCTUnwrap(resumeData)), tag: second)
+        XCTAssertEqual(resumed.urlSessionTask?.state, .suspended)
+        XCTAssertEqual(resumed.urlSessionTask?.taskDescription, second.taskDescription)
+        resumed.resume()
+        await recorder.wait(for: "completed 0.2 206")
+
+        let range = StubURLProtocol.received(at: url).last?.request
+        XCTAssertEqual(range?.value(forHTTPHeaderField: "Range"), "bytes=50000-")
+        XCTAssertEqual(range?.value(forHTTPHeaderField: "User-Agent"), TransferUserAgent.value)
+        let events = recorder.descriptions
+        XCTAssertTrue(events.contains("completed 0.1 error NSURLErrorDomain -999"), "\(events)")
+        XCTAssertEqual(events.first { $0.hasPrefix("progress 0.2 ") }?.hasPrefix("progress 0.2 50000/"), true, "\(events)")
+        XCTAssertEqual(events.last { $0.hasPrefix("progress 0.2 ") }, "progress 0.2 100000/100000", "\(events)")
+        XCTAssertEqual(events.last, "completed 0.2 206")
+        XCTAssertEqual(try Data(contentsOf: staging.downloadFile(for: second)), Data(repeating: 1, count: 50_000) + Data(repeating: 2, count: 50_000))
+    }
+
+    /// A resumed download that gets an error response reports no progress, and its completion carries S3's error.
+    ///
+    /// - Given: a stub that sends half of a 100,000-byte object and holds, then answers the range request with 403 and
+    ///   S3's "Request has expired" error
+    /// - When:
+    ///    - the download's task is cancelled for its resume data, and a task made from that data is resumed
+    /// - Then:
+    ///    - the new attempt's only event is its completion, with status 403 and the error XML as its body
+    ///
+    func testAResumedDownloadsErrorResponseReportsNoProgress() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("video.mp4")
+        let validators = ["ETag": "\"etag-1\"", "Last-Modified": "Wed, 21 Oct 2026 07:28:00 GMT", "Accept-Ranges": "bytes"]
+        let xml = S3Responses.errorXML(code: "AccessDenied", message: "Request has expired")
+        StubURLProtocol.reply(
+            to: url,
+            with: .init(
+                headers: validators.merging(["Content-Length": "100000"]) { $1 },
+                chunks: [Data(repeating: 1, count: 50_000)],
+                holds: true
+            ),
+            .init(status: 403, headers: ["Content-Length": "\(xml.count)"], chunks: [xml])
+        )
+        let paused = try await session.makeTask(for: .download(URLRequest(url: url)), tag: tag(part: 0))
+        paused.resume()
+        await recorder.wait(for: "progress 0.1 50000/100000")
+        let resumeData = await paused.cancelProducingResumeData()
+
+        let second = tag(part: 0, attempt: 2)
+        try await session.makeTask(for: .resumeDownload(try XCTUnwrap(resumeData)), tag: second).resume()
+        await recorder.wait(for: "completed 0.2 403")
+
+        XCTAssertEqual(recorder.descriptions.filter { $0.contains(" 0.2 ") }, ["completed 0.2 403"])
+        XCTAssertEqual(recorder.response(of: second)?.body, xml)
+    }
+
+    /// Resume data that is no property-list dictionary, some of which URLSession would raise for, is refused without a
+    /// task; a dictionary URLSession can't use fails its task.
+    ///
+    /// - Given: a live session
+    /// - When:
+    ///    - it is asked for tasks from resume data that is empty, a string, an array, and an empty dictionary, the last
+    ///      three as property lists
+    /// - Then:
+    ///    - the first three throw `.transfer`, and no task exists; the fourth makes a task, which fails with
+    ///      `NSURLErrorUnsupportedURL` once resumed on this local session
+    ///
+    func testResumeDataURLSessionWouldRaiseForIsRefused() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder, answers: false)
+        let string = Data("garbage".utf8)
+        let array = try PropertyListSerialization.data(fromPropertyList: [1, 2], format: .binary, options: 0)
+        let dictionary = try PropertyListSerialization.data(fromPropertyList: [String: String](), format: .binary, options: 0)
+
+        for data in [Data(), string, array] {
+            do {
+                _ = try await session.makeTask(for: .resumeDownload(data), tag: tag(part: 0))
+                XCTFail("Expected the resume data to be refused")
+            } catch {
+                assertS3Error(error, ExpectedS3Error(
+                    caseName: "transfer",
+                    description: "The paused download's resume data could not be read.",
+                    suggestion: "Start the download again."
+                ))
+            }
+        }
+        let tasks = await session.session.allTasks
+        XCTAssertEqual(tasks.count, 0)
+
+        try await session.makeTask(for: .resumeDownload(dictionary), tag: tag(part: 0, attempt: 3)).resume()
+        await recorder.wait(for: "completed 0.3 error NSURLErrorDomain -1002")
+        XCTAssertEqual(recorder.descriptions, ["completed 0.3 error NSURLErrorDomain -1002"])
+    }
+
+    /// An upload whose file is missing is refused without a task: a background session would raise for it, and a local
+    /// one would send no body.
+    ///
+    /// - Given: a live session, and a file that was deleted
+    /// - When:
+    ///    - it is asked for an upload of that file
+    /// - Then:
+    ///    - it throws `.localFile`, with texts that name no path; no task exists, and the stub gets no request
+    ///
+    func testAnUploadWhoseFileIsMissingIsRefused() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder, answers: false)
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        StubURLProtocol.reply(to: url, with: .init())
+        let file = try makeFile(Data("bytes".utf8))
+        try FileManager.default.removeItem(at: file)
+
+        do {
+            _ = try await session.makeTask(for: .upload(put(url), file: file), tag: tag(part: 0))
+            XCTFail("Expected the upload to be refused")
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload is missing.",
+                suggestion: "Check that the file exists, then start the upload again."
+            ))
+        }
+
+        let tasks = await session.session.allTasks
+        XCTAssertEqual(tasks.count, 0)
+        XCTAssertEqual(StubURLProtocol.received(at: url).count, 0)
+        XCTAssertEqual(recorder.descriptions, [])
+    }
+
+    /// Two scopes' sessions stage their downloads in their own directories.
+    ///
+    /// - Given: live sessions of two scopes on one base directory
+    /// - When:
+    ///    - each downloads an object, with the same attempt's tag
+    /// - Then:
+    ///    - each object is staged in its own scope's directory
+    ///
+    func testTwoScopesStageTheirDownloadsApart() async throws {
+        let base = try makeTemporaryDirectory(for: self)
+        let photos = StagingDirectory(scope: .photos, baseDirectory: base)
+        let videos = StagingDirectory(scope: .videos, baseDirectory: base)
+        let photosEvents = SessionEventRecorder()
+        let videosEvents = SessionEventRecorder()
+        let photosSession = try await openStubSession(for: self, scope: .photos, staging: photos, recorder: photosEvents)
+        let videosSession = try await openStubSession(for: self, scope: .videos, staging: videos, recorder: videosEvents)
+        let urls = [StubURLProtocol.uniqueURL("photo.jpg"), StubURLProtocol.uniqueURL("video.mp4")]
+        StubURLProtocol.reply(to: urls[0], with: .init(chunks: [Data("photo".utf8)]))
+        StubURLProtocol.reply(to: urls[1], with: .init(chunks: [Data("video".utf8)]))
+        let tag = tag(part: 0)
+
+        try await photosSession.makeTask(for: .download(URLRequest(url: urls[0])), tag: tag).resume()
+        try await videosSession.makeTask(for: .download(URLRequest(url: urls[1])), tag: tag).resume()
+        await photosEvents.wait(for: "completed 0.1 200")
+        await videosEvents.wait(for: "completed 0.1 200")
+
+        XCTAssertEqual(photosEvents.response(of: tag)?.file, photos.downloadFile(for: tag))
+        XCTAssertEqual(videosEvents.response(of: tag)?.file, videos.downloadFile(for: tag))
+        XCTAssertEqual(try Data(contentsOf: photos.downloadFile(for: tag)), Data("photo".utf8))
+        XCTAssertEqual(try Data(contentsOf: videos.downloadFile(for: tag)), Data("video".utf8))
+    }
+
+    // MARK: - Helpers
+
+    private func tag(part: Int, attempt: Int = 1) -> TaskTag {
+        TaskTag(transfer: transfer, part: part, attempt: attempt)
+    }
+
+    private func makeStaging() throws -> StagingDirectory {
+        StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+    }
+
+    private func makeFile(_ data: Data) throws -> URL {
+        let file = try makeTemporaryDirectory(for: self).appendingPathComponent("upload.bin", isDirectory: false)
+        try data.write(to: file)
+        return file
+    }
+
+    private func put(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        return request
+    }
+
+    /// The names in the staging directory; none if it doesn't exist.
+    private func contents(of staging: StagingDirectory) throws -> [String] {
+        guard FileManager.default.fileExists(atPath: staging.url.path) else {
+            return []
+        }
+        return try FileManager.default.contentsOfDirectory(atPath: staging.url.path)
+    }
+
+    private func assertClosing(
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ body: () async throws -> any TransferTask
+    ) async {
+        do {
+            _ = try await body()
+            XCTFail("Expected the closing session to refuse the task", file: file, line: line)
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "unknown",
+                description: "The transfer could not start because this bucket's transfer session was closing.",
+                suggestion: "Start the transfer again."
+            ), file: file, line: line)
+        }
+    }
+}

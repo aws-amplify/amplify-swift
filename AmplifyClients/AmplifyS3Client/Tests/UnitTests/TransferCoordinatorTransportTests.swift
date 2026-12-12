@@ -1,0 +1,313 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import XCTest
+
+/// How a coordinator uses its transport: it opens its session with its scope's staging directory, never in an app
+/// extension, and on the URLSession transport in production; it keeps no session that was invalid as it opened, and
+/// deletes the staged file of a download whose completion is stale.
+final class TransferCoordinatorTransportTests: XCTestCase {
+
+    /// The coordinator opens its session with its scope's staging directory, in the client's base directory.
+    ///
+    /// - Given: a client whose base directory is a temporary one
+    /// - When:
+    ///    - it submits a transfer, which opens the session
+    /// - Then:
+    ///    - the transport was asked once, with `<base>/<hash16>/` for the default bucket and region, which nothing has
+    ///      created
+    ///
+    func testTheSessionOpensWithTheScopesStagingDirectory() async throws {
+        let base = try makeTemporaryDirectory(for: self)
+        let harness = CoordinatorHarness()
+        var dependencies = harness.dependencies
+        dependencies.baseDirectory = base
+        let client = try AmplifyS3Client.test(dependencies: dependencies)
+
+        let transfer = client.submit(harness.machine())
+        await transfer.coordinator.quiesce()
+
+        let staging = StagingDirectory(scope: .test, baseDirectory: base)
+        XCTAssertEqual(harness.transport.stagingDirectories, [staging])
+        XCTAssertEqual(staging.url, base.appendingPathComponent("2fb793783d5b04bc", isDirectory: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.url.path))
+    }
+
+    /// In an app extension, a transfer fails with `.configuration` and no session opens.
+    ///
+    /// - Given: a client whose process's main bundle is an `.appex`
+    /// - When:
+    ///    - it submits a transfer
+    /// - Then:
+    ///    - the transfer fails with `.configuration`, naming the limitation, and a failed final snapshot; its machine
+    ///      never started; the transport opened no session and made no task
+    ///
+    func testATransferInAnAppExtensionFailsWithoutASession() async throws {
+        let harness = CoordinatorHarness()
+        var dependencies = harness.dependencies
+        dependencies.bundle = .shareExtension
+        let client = try AmplifyS3Client.test(dependencies: dependencies)
+        let machine = harness.machine()
+
+        let transfer = client.submit(machine)
+
+        do {
+            _ = try await transfer.handle.value
+            XCTFail("Expected the transfer to fail")
+        } catch {
+            assertAppExtensionRefusal(error)
+        }
+        XCTAssertEqual(transfer.handle.snapshot.state, .failed)
+        XCTAssertEqual(harness.log.lines(for: machine.id), [])
+        XCTAssertEqual(harness.transport.openCount, 0)
+        XCTAssertEqual(harness.transport.madeTags, [])
+    }
+
+    /// An app extension's transfer is refused before it starts, so the limitation is what it reports, whatever its
+    /// credentials.
+    ///
+    /// - Given: a client in an app extension whose credentials provider fails, and a persisted transfer that presigns
+    /// - When:
+    ///    - it submits the transfer
+    /// - Then:
+    ///    - the transfer fails with `.configuration`, not `.credentials`; its machine never started, so nothing was
+    ///      presigned or written, and no store was built
+    ///
+    func testAnAppExtensionsTransferIsRefusedBeforeItStarts() async throws {
+        let storesMade = Locked(0)
+        let harness = CoordinatorHarness { _, _ in
+            storesMade.update { $0 += 1 }
+            return InMemoryTransferStore(mode: .persistent)
+        }
+        var dependencies = harness.dependencies
+        dependencies.bundle = .shareExtension
+        let client = try AmplifyS3Client.test(
+            dependencies: dependencies,
+            credentialsProvider: FailingCredentialsProvider(error: FixtureError())
+        )
+        let machine = harness.machine(persists: true, presigns: true)
+
+        let transfer = client.submit(machine, persisted: true)
+
+        do {
+            _ = try await transfer.handle.value
+            XCTFail("Expected the transfer to fail")
+        } catch {
+            assertAppExtensionRefusal(error)
+        }
+        await transfer.coordinator.quiesce()
+        XCTAssertEqual(harness.log.lines(for: machine.id), [])
+        XCTAssertEqual(storesMade.value, 0)
+        XCTAssertEqual(harness.transport.openCount, 0)
+    }
+
+    /// A watch app built with a WatchKit extension runs its transfers: that extension is the watch app's own process.
+    ///
+    /// - Given: a client whose process's main bundle is a WatchKit extension's `.appex`
+    /// - When:
+    ///    - it submits a transfer
+    /// - Then:
+    ///    - the session opens, and the transfer succeeds
+    ///
+    func testAWatchKitExtensionRunsTransfers() async throws {
+        let harness = CoordinatorHarness(transport: .completingEveryTask())
+        var dependencies = harness.dependencies
+        dependencies.bundle = .watchKitExtension
+        let client = try AmplifyS3Client.test(dependencies: dependencies)
+        let machine = harness.machine()
+
+        _ = try await client.submit(machine).handle.value
+
+        XCTAssertEqual(harness.transport.openCount, 1)
+        XCTAssertEqual(harness.log.lines(for: machine.id), ["start", "created 1", "completed 1 200"])
+    }
+
+    /// A process is an app extension when its main bundle is an `.appex`, unless it is a WatchKit extension.
+    ///
+    /// - Given: the bundles of an iOS app and its share extension, a Mac app and its extension, a watch app's WatchKit
+    ///   extension and its widget extension, and a command-line tool
+    /// - When:
+    ///    - each is checked, with its extension point when it has one
+    /// - Then:
+    ///    - the `.appex` bundles are app extensions, in any case and with no extension point read, but for the
+    ///      WatchKit extension
+    ///
+    func testAnAppExtensionsBundleIsAnAppex() {
+        let watchApp = "/private/var/containers/Bundle/Application/6F9619FF/Photos WatchKit App.app"
+        let bundles: [(path: String, extensionPoint: String?, isAppExtension: Bool)] = [
+            ("/private/var/containers/Bundle/Application/6F9619FF/Photos.app", nil, false),
+            ("/private/var/containers/Bundle/Application/6F9619FF/Photos.app/PlugIns/Share.appex", "com.apple.share-services", true),
+            ("/Applications/Photos.app", nil, false),
+            ("/Applications/Photos.app/Contents/PlugIns/Share.APPEX", nil, true),
+            (BundleFacts.watchKitExtension.bundleURL.path, "com.apple.watchkit", false),
+            ("\(watchApp)/PlugIns/Widgets.appex", "com.apple.widgetkit-extension", true),
+            ("/usr/local/bin", nil, false)
+        ]
+        for bundle in bundles {
+            let facts = BundleFacts(bundleURL: URL(fileURLWithPath: bundle.path, isDirectory: true), extensionPoint: bundle.extensionPoint)
+            XCTAssertEqual(facts.isAppExtension, bundle.isAppExtension, bundle.path)
+        }
+    }
+
+    /// The live dependencies run transfers on URLSession, and check the process's own bundle.
+    ///
+    /// - Given: the live dependencies
+    /// - When:
+    ///    - their transport and bundle are read
+    /// - Then:
+    ///    - the transport is `LiveTransport`, and the bundle is the main bundle's
+    ///
+    func testTheLiveDependenciesUseURLSessionAndTheMainBundle() {
+        XCTAssertTrue(ClientDependencies.live.transport is LiveTransport)
+        XCTAssertEqual(ClientDependencies.live.bundle, BundleFacts(bundleURL: Bundle.main.bundleURL))
+    }
+
+    /// A coordinator runs a transfer on the URLSession transport: it resumes the task the transport made, and the
+    /// task's completion reaches the machine.
+    ///
+    /// - Given: a client whose transport is `LiveTransport` on the stub, which answers the test machine's PUT with 200
+    /// - When:
+    ///    - the client submits a transfer, and once it completes is released
+    /// - Then:
+    ///    - the transfer succeeds after its machine saw the task made and completed with 200; the stub got one request,
+    ///      with the transfer user agent; nothing was staged; and the coordinator drains, which invalidates the session
+    ///
+    func testACoordinatorRunsATransferOnTheLiveTransport() async throws {
+        try skipIfURLProtocolStubsCantAnswer()
+        let base = try makeTemporaryDirectory(for: self)
+        let harness = CoordinatorHarness()
+        var dependencies = harness.dependencies
+        dependencies.baseDirectory = base
+        dependencies.transport = LiveTransport(makeConfiguration: StubURLProtocol.configuration(for:))
+        var client: AmplifyS3Client? = try AmplifyS3Client.test(dependencies: dependencies)
+        let machine = harness.machine()
+        let url = try XCTUnwrap(URL(string: "https://my-app-bucket.s3.amazonaws.com/public/test.txt?attempt=1"))
+        StubURLProtocol.reply(to: url, with: .init(headers: ["ETag": "\"etag\""]))
+
+        let transfer = try XCTUnwrap(client).submit(machine)
+        let result = try await transfer.handle.value
+
+        XCTAssertEqual(result.item.path, "public/test.txt")
+        XCTAssertEqual(harness.log.lines(for: machine.id), ["start", "created 1", "completed 1 200"])
+        let received = StubURLProtocol.received(at: url)
+        XCTAssertEqual(received.count, 1)
+        XCTAssertEqual(received.first?.request.value(forHTTPHeaderField: "User-Agent"), TransferUserAgent.value)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: StagingDirectory(scope: .test, baseDirectory: base).url.path))
+
+        client = nil
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        withExtendedLifetime(client) {}
+    }
+
+    /// A session the system invalidates as it opens is not kept, so the next transfer opens a new one.
+    ///
+    /// - Given: a transport whose first session reports `.invalidated` before it is returned, as one the system
+    ///   invalidates at once would, and a coordinator that applies the report while the session is still opening
+    /// - When:
+    ///    - a transfer is submitted, which opens that session, and then another
+    /// - Then:
+    ///    - the first transfer fails with the closing session's error and makes no task; the second opens a second
+    ///      session, the only one live, and succeeds
+    ///
+    func testASessionInvalidAsItOpensIsNotKept() async throws {
+        let fake = FakeTransport.completingEveryTask()
+        let returned = Gate()
+        let harness = CoordinatorHarness(transport: fake)
+        var dependencies = harness.dependencies
+        dependencies.transport = InvalidatedAtOpenTransport(fake: fake, returned: returned)
+        let client = try AmplifyS3Client.test(dependencies: dependencies)
+
+        let first = client.submit(harness.machine())
+        let reported = await waitUntil { fake.openCount == 1 && fake.liveSessionCount == 0 }
+        XCTAssertTrue(reported)
+        await first.coordinator.barrier()
+        let isOpening = await first.coordinator.isOpeningSession
+        XCTAssertTrue(isOpening)
+        await returned.open()
+
+        do {
+            _ = try await first.handle.value
+            XCTFail("Expected the first transfer to fail")
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "unknown",
+                description: "The transfer could not start because this bucket's transfer session was closing.",
+                suggestion: "Start the transfer again."
+            ))
+        }
+        let second = client.submit(harness.machine())
+        _ = try await second.handle.value
+
+        XCTAssertEqual(harness.log.lines(for: first.id), ["start", "failed 1"])
+        XCTAssertEqual(fake.openCount, 2)
+        XCTAssertEqual(fake.madeTags, [second.tag()])
+        XCTAssertEqual(fake.liveSessionCount, 1)
+        XCTAssertEqual(fake.twoLiveViolations, 0)
+    }
+
+    /// A download's staged file is deleted when its completion is stale, since no transfer takes it.
+    ///
+    /// - Given: a transfer whose first attempt's task is live, and two staged files
+    /// - When:
+    ///    - a completion of an attempt that isn't live arrives, carrying the first file, and then the live attempt's,
+    ///      carrying the second
+    /// - Then:
+    ///    - the first file is deleted; the machine sees only the live completion, and the second file, which its
+    ///      transfer took, is left to it
+    ///
+    func testAStaleCompletionsStagedFileIsDeleted() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let transfer = client.submit(harness.machine())
+        await transfer.coordinator.quiesce()
+        let directory = try makeTemporaryDirectory(for: self)
+        let stale = directory.appendingPathComponent("stale.download", isDirectory: false)
+        let live = directory.appendingPathComponent("live.download", isDirectory: false)
+        try Data("stale".utf8).write(to: stale)
+        try Data("live".utf8).write(to: live)
+
+        harness.transport.emit(.completed(transfer.tag(2), response(200, file: stale)))
+        harness.transport.emit(.completed(transfer.tag(), response(200, file: live)))
+        _ = try await transfer.handle.value
+
+        let deleted = await waitUntil { !FileManager.default.fileExists(atPath: stale.path) }
+        XCTAssertTrue(deleted)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: live.path))
+        XCTAssertEqual(harness.log.lines(for: transfer.id), ["start", "created 1", "completed 1 200"])
+    }
+
+    private func assertAppExtensionRefusal(_ error: Error, file: StaticString = #filePath, line: UInt = #line) {
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "configuration",
+            description: "This process is an app extension, and AmplifyS3Client does not support transfers from app "
+                + "extensions.",
+            suggestion: "Start the transfer from the containing app."
+        ), file: file, line: line)
+    }
+}
+
+/// A transport whose first session reports `.invalidated` before `openSession` returns it, as a session the system
+/// invalidates at once would, and is then held until `returned` opens.
+private struct InvalidatedAtOpenTransport: TransferTransport {
+    let fake: FakeTransport
+    let returned: Gate
+
+    func openSession(
+        for scope: TransferScope,
+        staging: StagingDirectory,
+        events: @escaping @Sendable (SessionEvent) -> Void
+    ) async throws -> any TransferSession {
+        let session = try await fake.openSession(for: scope, staging: staging, events: events)
+        if fake.openCount == 1 {
+            fake.emit(.invalidated)
+            await returned.wait()
+        }
+        return session
+    }
+}
