@@ -14,8 +14,8 @@ import SmithyHTTPAPI
 struct ClientDependencies: Sendable {
     /// The per-process registry the client registers its context in.
     var registry: CoordinatorRegistry
-    /// Where transfer stores are kept; `nil` means Application Support. Nothing is written there until a scope's first
-    /// transfer, `listTransfers` call or background event.
+    /// Where transfer stores are kept; `nil` means `TransferStoreLocation.defaultBaseDirectory`, in Application Support.
+    /// Nothing is written there until a scope's first transfer, `listTransfers` call or background event.
     var baseDirectory: URL?
     /// The HTTP engine SDK clients start from; `nil` means the SDK's default.
     var baseHTTPClientEngine: (any HTTPClient)?
