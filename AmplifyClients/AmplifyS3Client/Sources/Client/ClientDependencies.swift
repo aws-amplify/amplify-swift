@@ -25,7 +25,8 @@ struct ClientDependencies: Sendable {
     /// Answers every SDK client call in place of the SDK clients; `nil` means the SDK clients. Presigns sign with the
     /// SDK configuration, so they never reach it.
     var serviceClientOverride: ServiceClientCache.Override?
-    /// Runs transfer tasks. A coordinator uses the transport of the client whose lease built it.
+    /// Runs transfer tasks: `LiveTransport`, on URLSession. A coordinator uses the transport of the client whose lease
+    /// built it.
     var transport: any TransferTransport
     /// The clock transfers are scheduled by.
     var clock: any TransferClock
@@ -33,6 +34,8 @@ struct ClientDependencies: Sendable {
     var random: @Sendable () -> Double
     /// Builds a scope's transfer store in a base directory; it opens nothing until its first call.
     var makeStore: @Sendable (TransferScope, URL) -> any TransferStore
+    /// The process's main bundle: in an app extension, transfers fail without opening a session.
+    var bundle: BundleFacts
 
     static let live = ClientDependencies(
         registry: .shared,
@@ -40,9 +43,10 @@ struct ClientDependencies: Sendable {
         baseHTTPClientEngine: nil,
         makeConfiguration: { try S3ClientFactory.makeConfiguration(credentials: $0, region: $1, engine: $2) },
         serviceClientOverride: nil,
-        transport: UnavailableTransport(),
+        transport: LiveTransport(),
         clock: LiveTransferClock(),
         random: { Double.random(in: 0 ..< 1) },
-        makeStore: { SQLiteTransferStore(scope: $0, baseDirectory: $1) }
+        makeStore: { SQLiteTransferStore(scope: $0, baseDirectory: $1) },
+        bundle: .main
     )
 }

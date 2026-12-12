@@ -37,7 +37,7 @@ extension ClientDependencies {
     /// A fresh registry, a base directory no other test uses, an engine that answers every request with
     /// `CapturingHTTPClient.Stop`, and an SDK configuration that ignores the developer's AWS config files and
     /// environment, so nothing reaches the network, Application Support or another test. Transfers run on a fake
-    /// transport and a manual clock, with in-memory stores and a jitter of one half.
+    /// transport and a manual clock, with in-memory stores and a jitter of one half, in an app's bundle.
     static func test(
         registry: CoordinatorRegistry = CoordinatorRegistry(),
         baseDirectory: URL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
@@ -46,7 +46,8 @@ extension ClientDependencies {
         transport: any TransferTransport = FakeTransport(),
         clock: any TransferClock = ManualTransferClock(),
         random: @escaping @Sendable () -> Double = { 0.5 },
-        makeStore: @escaping @Sendable (TransferScope, URL) -> any TransferStore = { _, _ in InMemoryTransferStore() }
+        makeStore: @escaping @Sendable (TransferScope, URL) -> any TransferStore = { _, _ in InMemoryTransferStore() },
+        bundle: BundleFacts = .app
     ) -> ClientDependencies {
         var dependencies = ClientDependencies.live
         dependencies.registry = registry
@@ -58,6 +59,7 @@ extension ClientDependencies {
         dependencies.clock = clock
         dependencies.random = random
         dependencies.makeStore = makeStore
+        dependencies.bundle = bundle
         return dependencies
     }
 
