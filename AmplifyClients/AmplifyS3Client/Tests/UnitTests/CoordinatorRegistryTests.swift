@@ -35,7 +35,7 @@ final class CoordinatorRegistryTests: XCTestCase {
         let context = client.core.context
 
         XCTAssertEqual(context.settings.configuredScopes, [defaultScope, photosScope])
-        XCTAssertEqual(registry.entryCount, 2)
+        XCTAssertEqual(registry.contextEntryCount, 2)
         XCTAssertEqual(registry.contexts(for: defaultScope).map(ObjectIdentifier.init), [ObjectIdentifier(context)])
         XCTAssertEqual(registry.contexts(for: photosScope).map(ObjectIdentifier.init), [ObjectIdentifier(context)])
         XCTAssertTrue(registry.contexts(for: TransferScope(bucket: "my-photos", region: "us-east-1")).isEmpty)
@@ -77,7 +77,7 @@ final class CoordinatorRegistryTests: XCTestCase {
         XCTAssertEqual(registry.contexts(for: defaultScope).map(ObjectIdentifier.init), [ObjectIdentifier(kept.core.context)])
 
         let third = try AmplifyS3Client.test(dependencies: .test(registry: registry))
-        XCTAssertEqual(registry.entryCount, 2)
+        XCTAssertEqual(registry.contextEntryCount, 2)
         XCTAssertEqual(
             registry.contexts(for: defaultScope).map(ObjectIdentifier.init),
             [ObjectIdentifier(kept.core.context), ObjectIdentifier(third.core.context)]
@@ -100,7 +100,7 @@ final class CoordinatorRegistryTests: XCTestCase {
         DispatchQueue.concurrentPerform(iterations: 2_000) { index in
             registry.register(contexts[index % contexts.count], for: [scope])
         }
-        XCTAssertEqual(registry.entryCount, 2_000)
+        XCTAssertEqual(registry.contextEntryCount, 2_000)
         XCTAssertEqual(registry.contexts(for: scope).count, 2_000)
         withExtendedLifetime(clients) {}
     }
@@ -135,6 +135,172 @@ final class CoordinatorRegistryTests: XCTestCase {
         XCTAssertTrue(observation.deinitialized)
         XCTAssertEqual(observation.lockWasHeld, false)
         XCTAssertEqual(registry.contexts(for: defaultScope).map(ObjectIdentifier.init), [ObjectIdentifier(other.core.context)])
+    }
+
+    // MARK: - Leases
+
+    /// 64 concurrent leases of one scope build exactly one coordinator.
+    ///
+    /// - Given: a registry with no coordinator
+    /// - When:
+    ///    - 64 leases of one scope are taken at once, on GCD threads
+    /// - Then:
+    ///    - one coordinator was built, every lease has it and its own ID, and the entry has 64 leases at generation 63;
+    ///      once all are released, the coordinator drains
+    ///
+    func testSixtyFourConcurrentLeasesBuildOneCoordinator() async {
+        let harness = CoordinatorHarness()
+        let registry = harness.registry
+        let environment = harness.environment
+        let builds = Counter()
+        let leases = LeaseList()
+        DispatchQueue.concurrentPerform(iterations: 64) { _ in
+            let lease = registry.lease(.test) { predecessor in
+                builds.increment()
+                return TransferCoordinator(scope: .test, environment: environment, predecessor: predecessor, registry: registry)
+            }
+            leases.append(lease)
+        }
+
+        XCTAssertEqual(builds.value, 1)
+        XCTAssertEqual(Set(leases.all.map { ObjectIdentifier($0.coordinator) }).count, 1)
+        XCTAssertEqual(Set(leases.all.map(\.id)).count, 64)
+        let state = registry.state(of: .test)
+        XCTAssertEqual(state?.leaseCount, 64)
+        XCTAssertEqual(state?.generation, 63)
+
+        leases.removeAll()
+        let drained = await waitUntil { registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+    }
+
+    /// Marking a coordinator invalidating needs its entry, no lease, the current generation, and a live entry.
+    ///
+    /// - Given: a coordinator, built to leave its own drain to the test
+    /// - When:
+    ///    - it is marked while leased, after its lease goes with the old generation, as another coordinator, with the
+    ///      current generation, and again
+    /// - Then:
+    ///    - only the mark with the current generation, with no lease, succeeds; the entry is then invalidating
+    ///
+    func testMarkingNeedsNoLeaseAndTheCurrentGeneration() throws {
+        let harness = CoordinatorHarness()
+        let registry = CoordinatorRegistry()
+        var lease: CoordinatorLease? = registry.lease(.test) { harness.makeCoordinator(predecessor: $0) }
+        let coordinator = try XCTUnwrap(lease).coordinator
+        XCTAssertNil(registry.markInvalidating(.test, generation: 0, coordinator: coordinator))
+
+        lease = nil
+        XCTAssertEqual(registry.state(of: .test)?.generation, 1)
+        XCTAssertNil(registry.markInvalidating(.test, generation: 0, coordinator: coordinator))
+        XCTAssertNil(registry.markInvalidating(.test, generation: 1, coordinator: harness.makeCoordinator()))
+        XCTAssertNotNil(registry.markInvalidating(.test, generation: 1, coordinator: coordinator))
+        XCTAssertEqual(registry.state(of: .test)?.isInvalidating, true)
+        XCTAssertNil(registry.markInvalidating(.test, generation: 1, coordinator: coordinator))
+        withExtendedLifetime(lease) {}
+    }
+
+    /// A lease of an invalidating coordinator builds a successor that waits for it, and the predecessor's finish leaves
+    /// the successor's entry.
+    ///
+    /// - Given: a coordinator marked invalidating, built to leave its own drain to the test
+    /// - When:
+    ///    - the scope is leased, the predecessor finishes invalidating, and then the successor drains and finishes
+    /// - Then:
+    ///    - the successor was built with the predecessor's signal and has a live entry; the predecessor's finish kept it,
+    ///      and the successor's own finish removed it
+    ///
+    func testALeaseOfAnInvalidatingCoordinatorBuildsASuccessor() throws {
+        let harness = CoordinatorHarness()
+        let registry = CoordinatorRegistry()
+        var lease: CoordinatorLease? = registry.lease(.test) { harness.makeCoordinator(predecessor: $0) }
+        let predecessor = try XCTUnwrap(lease).coordinator
+        lease = nil
+        let signal = try XCTUnwrap(registry.markInvalidating(.test, generation: 1, coordinator: predecessor))
+
+        var given: InvalidationSignal?
+        var successorLease: CoordinatorLease? = registry.lease(.test) { predecessor in
+            given = predecessor
+            return harness.makeCoordinator(predecessor: predecessor)
+        }
+        let successor = try XCTUnwrap(successorLease).coordinator
+        XCTAssertTrue(given === signal)
+        XCTAssertFalse(successor === predecessor)
+        var state = try XCTUnwrap(registry.state(of: .test))
+        XCTAssertTrue(state.coordinator === successor)
+        XCTAssertEqual(state.leaseCount, 1)
+        XCTAssertEqual(state.generation, 0)
+        XCTAssertFalse(state.isInvalidating)
+
+        registry.didFinishInvalidating(.test, coordinator: predecessor)
+        state = try XCTUnwrap(registry.state(of: .test))
+        XCTAssertTrue(state.coordinator === successor)
+
+        successorLease = nil
+        XCTAssertNotNil(registry.markInvalidating(.test, generation: 1, coordinator: successor))
+        registry.didFinishInvalidating(.test, coordinator: successor)
+        XCTAssertEqual(registry.coordinatorCount, 0)
+        withExtendedLifetime((lease, successorLease)) {}
+    }
+
+    /// Releasing a lease again does nothing, and only the last release moves the generation on.
+    ///
+    /// - Given: two leases of one scope
+    /// - When:
+    ///    - the first is released twice by ID and then deinitializes, and then the second goes
+    /// - Then:
+    ///    - the first release dropped one lease without a drain's generation, the repeats changed nothing, and the last
+    ///      release moved the generation on
+    ///
+    func testReleasingALeaseAgainDoesNothing() throws {
+        let harness = CoordinatorHarness()
+        let registry = CoordinatorRegistry()
+        var second: CoordinatorLease?
+        do {
+            let first = registry.lease(.test) { harness.makeCoordinator(predecessor: $0) }
+            second = registry.lease(.test) { harness.makeCoordinator(predecessor: $0) }
+            XCTAssertEqual(registry.state(of: .test)?.generation, 1)
+            registry.release(.test, leaseID: first.id)
+            registry.release(.test, leaseID: first.id)
+            XCTAssertEqual(registry.state(of: .test)?.leaseCount, 1)
+            XCTAssertEqual(registry.state(of: .test)?.generation, 1)
+        }
+        XCTAssertEqual(registry.state(of: .test)?.leaseCount, 1)
+        XCTAssertEqual(registry.state(of: .test)?.generation, 1)
+
+        second = nil
+        XCTAssertEqual(registry.state(of: .test)?.leaseCount, 0)
+        XCTAssertEqual(registry.state(of: .test)?.generation, 2)
+        withExtendedLifetime(second) {}
+    }
+}
+
+/// Leases a test holds, from any thread.
+///
+/// - Note: `@unchecked Sendable`: `leases` is only touched while holding `lock`.
+private final class LeaseList: @unchecked Sendable {
+    private let lock = NSLock()
+    private var leases: [CoordinatorLease] = []
+
+    var all: [CoordinatorLease] {
+        lock.lock()
+        defer { lock.unlock() }
+        return leases
+    }
+
+    func append(_ lease: CoordinatorLease) {
+        lock.lock()
+        leases.append(lease)
+        lock.unlock()
+    }
+
+    /// Lets go of every lease after unlocking, so their releases run outside this list's lock.
+    func removeAll() {
+        lock.lock()
+        let released = leases
+        leases = []
+        lock.unlock()
+        withExtendedLifetime(released) {}
     }
 }
 

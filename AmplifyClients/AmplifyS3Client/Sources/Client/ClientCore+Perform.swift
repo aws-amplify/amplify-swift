@@ -22,6 +22,11 @@ extension ClientCore {
     /// - Parameter action: A fixed phrase that reads after "could not", such as "get the object's properties". It is
     ///   logged and shown in descriptions, so it never holds a key, path or identity ID.
     func perform<Output>(_ action: String, _ call: () async throws -> Output) async throws -> Output {
+        try await Self.perform(action, call)
+    }
+
+    /// `perform(_:_:)` for a call made with no client to hand: a transfer's effects, which can outlive their client.
+    static func perform<Output>(_ action: String, _ call: () async throws -> Output) async throws -> Output {
         try Task.checkCancellation()
         let recorder = CredentialsProviderRecorder()
         do {

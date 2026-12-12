@@ -1,0 +1,243 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import AmplifyFoundation
+import Foundation
+
+/// Drives one scope's transfers: every upload and download of one bucket in one region, from every client in the
+/// process. A registry lease builds it, and it builds its store and session only when a transfer needs them.
+///
+/// - **One inbox.** Every input arrives through `inbox`, and one pump applies each in the order it was yielded. `apply`
+///   never awaits, so submits, commands, session events, effect results, store acknowledgements, ticks and drains
+///   change the transfers only in inbox order.
+/// - **Effects.** A transfer's work that suspends runs off the actor in a task of its own, through a static `perform`
+///   that reaches the coordinator only through its async methods, and yields its one result back. The effects map
+///   tracks each effect until then. `ensureSession()` is one of those methods: it updates `session` on the actor
+///   across its await.
+/// - **Writes.** `apply` enqueues each store write on the `StoreWriter`, which applies them in order.
+/// - **Time.** One wake task sleeps until the earliest deadline of any transfer.
+/// - **Drain.** Once its scope has no lease and nothing else keeps it, the coordinator closes its store and session
+///   and leaves the registry. That tail runs on the actor in a task of its own, outside the effects map, and
+///   `quiesce()` doesn't wait for it; see `TransferCoordinator+Drain.swift`.
+///
+/// Its tasks run at `taskPriority`, whatever the priority of the call that built it.
+actor TransferCoordinator {
+    /// Where the coordinator is in its life.
+    enum Phase: Sendable, Equatable {
+        case live
+        /// Marked invalidating, and closing its store and session. It opens nothing and makes no task.
+        case draining
+        /// Closed; its inbox is finished.
+        case invalidated
+    }
+
+    enum SessionState {
+        case closed
+        case opening(Task<any TransferSession, Error>)
+        case open(any TransferSession)
+    }
+
+    /// A context a client bound, held weakly, as the registry holds them.
+    struct BoundContext {
+        weak var context: ServiceContext?
+    }
+
+    nonisolated let scope: TransferScope
+    /// The only way in. Yielding never blocks and runs nothing, so it is safe under a lock.
+    nonisolated let inbox: AsyncStream<CoordinatorInput>.Continuation
+    /// The control the coordinator's handles send through.
+    nonisolated let control: CoordinatorControl
+
+    let environment: CoordinatorEnvironment
+    /// The signal of the coordinator this one succeeds, which it waits for before it opens a session or its store.
+    let predecessor: InvalidationSignal?
+    weak var registry: CoordinatorRegistry?
+    let writer: StoreWriter
+
+    var phase = Phase.live
+    var transfers: [TransferID: TransferEntry] = [:]
+    var effects: [EffectID: Task<Void, Never>] = [:]
+    var lastEffectID: UInt64 = 0
+    var session = SessionState.closed
+    var isSessionInvalid = false
+    var invalidationWaiter: CheckedContinuation<Void, Never>?
+    var boundContexts: [BoundContext] = []
+    /// The newest generation a drain has come with, until it is decided.
+    var pendingDrain: UInt64?
+    var wake: Wake?
+    var lastWakeGeneration: UInt64 = 0
+    /// The ticks applied, and how many of them were stale; tests check them.
+    var tickCount = 0
+    var staleTickCount = 0
+    var lastWrite: UInt64 = 0
+    /// Writes enqueued and not acknowledged yet.
+    var pendingWrites = 0
+    private var settledWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Builds the coordinator and starts its pump. It does no I/O and builds no store or session.
+    init(scope: TransferScope, environment: CoordinatorEnvironment, predecessor: InvalidationSignal?, registry: CoordinatorRegistry) {
+        let (inputs, inbox) = AsyncStream.makeStream(of: CoordinatorInput.self, bufferingPolicy: .unbounded)
+        self.scope = scope
+        self.inbox = inbox
+        self.control = CoordinatorControl(inbox: inbox)
+        self.environment = environment
+        self.predecessor = predecessor
+        self.registry = registry
+        self.writer = StoreWriter(
+            predecessor: predecessor,
+            makeStore: { environment.makeStore(scope) },
+            acknowledge: { inbox.yield(.persisted($0)) }
+        )
+        // Detached, so the first caller's priority and task-locals don't last the coordinator's life.
+        Task.detached(priority: Self.taskPriority) {
+            await self.pump(inputs)
+        }
+    }
+
+    /// Applies every input until the inbox finishes, at the end of the drain.
+    private func pump(_ inputs: AsyncStream<CoordinatorInput>) async {
+        for await input in inputs {
+            apply(input)
+        }
+    }
+
+    /// Applies one input. It never awaits, so nothing else runs on the coordinator until it returns.
+    private func apply(_ input: CoordinatorInput) {
+        switch input {
+        case .submit(let request):
+            submit(request)
+        case .bind(let context):
+            boundContexts.removeAll { $0.context == nil }
+            boundContexts.append(BoundContext(context: context))
+        case .command(let id, let command):
+            step(.command(command), for: id, now: environment.clock.now())
+        case .session(let event):
+            apply(event)
+        case .effect(let result):
+            apply(result)
+        case .persisted(let token):
+            acknowledge(token)
+        case .tick(let generation, let now):
+            applyTick(generation: generation, now: now)
+        case .handleReleased:
+            // The weak slots already show whether a handle is alive, so this only lets `settle` decide a pending drain
+            // again. It never clears a slot, which a newer handle may fill.
+            break
+        case .drain(let generation):
+            // `release` yields drains in generation order; keeping the newest also stops one that comes late from
+            // replacing a newer one, since only the newest generation can still be current.
+            pendingDrain = max(pendingDrain ?? generation, generation)
+        case .barrier(let body):
+            body()
+        }
+        settle()
+    }
+
+    /// After every input: arms the wake task for the earliest deadline, decides a pending drain again, and lets
+    /// `quiesce` return once nothing is in flight.
+    private func settle() {
+        armWake()
+        drainIfIdle()
+        guard isSettled, !settledWaiters.isEmpty else {
+            return
+        }
+        let waiters = settledWaiters
+        settledWaiters = []
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    private func submit(_ request: TransferRequest) {
+        guard phase == .live, transfers[request.id] == nil else {
+            // Neither happens: a client submits under the lock its release takes, and an ID is a new UUID. The handle
+            // fails rather than waits forever.
+            let error = phase == .live ? Self.duplicateTransfer : Self.stoppedTransfers
+            let progress = request.machine.progress
+            let failed = S3TransferProgress(transferredBytes: progress.transferredBytes, totalBytes: progress.totalBytes, state: .failed)
+            request.handle.deliver(.failure(error), final: failed)
+            log("refused transfer \(request.id.stringValue): \(phase == .live ? "its ID is in use" : "it is draining").")
+            return
+        }
+        transfers[request.id] = TransferEntry(request, createdAt: environment.clock.date())
+        step(.start, for: request.id, now: environment.clock.now())
+    }
+
+    // MARK: - Quiescence
+
+    /// Whether no effect is in flight and the writer has acknowledged every write.
+    var isSettled: Bool {
+        effects.isEmpty && pendingWrites == 0
+    }
+
+    /// Returns once every input yielded before the call has been applied, or at once after the coordinator closed.
+    nonisolated func barrier() async {
+        await withCheckedContinuation { continuation in
+            if case .terminated = inbox.yield(.barrier { continuation.resume() }) {
+                continuation.resume()
+            }
+        }
+    }
+
+    /// Returns once every input yielded before the call has been applied, no effect is in flight and the writer has
+    /// acknowledged every write. Tests call it instead of sleeping.
+    func quiesce() async {
+        while true {
+            await barrier()
+            if isSettled {
+                return
+            }
+            await withCheckedContinuation { settledWaiters.append($0) }
+        }
+    }
+
+    // MARK: - For tests
+
+    var transferCount: Int {
+        transfers.count
+    }
+
+    var effectCount: Int {
+        effects.count
+    }
+
+    /// The contexts bound and still alive, oldest first.
+    var liveBoundContexts: [ServiceContext] {
+        boundContexts.compactMap(\.context)
+    }
+
+    /// The deadline the wake task is armed for.
+    var wakeDeadline: UInt64? {
+        wake?.deadline
+    }
+
+    // MARK: - Constants, errors and logs
+
+    /// The priority of the coordinator's pump, and so of every task it starts, and of its store writer: the default,
+    /// so a background caller's throttled priority doesn't last the coordinator's life, and its work doesn't compete
+    /// with the app's UI.
+    static let taskPriority = TaskPriority.medium
+
+    /// How long a transfer's presigned URL is valid: 50 minutes. An attempt that starts after it expires is presigned
+    /// again (`RetryPolicy`).
+    static let presignedURLLifetime: TimeInterval = 3_000
+
+    static let stoppedTransfers = S3Error.unknown(
+        "The transfer could not start because this bucket's transfers were stopping.",
+        "Start the transfer again."
+    )
+
+    static let duplicateTransfer = S3Error.unknown(
+        "The transfer could not start because another transfer has its ID.",
+        "Start the transfer again."
+    )
+
+    /// Logs `message` after "Transfer coordinator <hash16>"; it names no key and no path.
+    func log(_ message: String) {
+        AmplifyLogging.logger(for: "AmplifyS3Client").debug("Transfer coordinator \(scope.hash16) \(message)")
+    }
+}

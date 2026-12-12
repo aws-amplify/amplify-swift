@@ -1,0 +1,142 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+/// The drain, and the session it closes.
+///
+/// The scope's last release yields `.drain` under the registry's lock, so drains reach the inbox in generation order,
+/// FIFO with every other input. The coordinator drains only once nothing keeps it, and it decides that and marks itself
+/// invalidating in the registry in one synchronous step, so no submit, command or effect result can come between them.
+/// After the mark it opens nothing and makes no task; it closes its store and its session, waits for its predecessor,
+/// and only then resolves its own signal, so that a successor never runs beside a live session or an open store
+/// (probes C1 and C8).
+extension TransferCoordinator {
+    /// Whether anything keeps the coordinator from draining: an effect in flight, its session opening, or a transfer
+    /// with a result to deliver, still running, or with a live handle.
+    var isRetained: Bool {
+        if !effects.isEmpty {
+            return true
+        }
+        if case .opening = session {
+            return true
+        }
+        return transfers.values.contains { $0.keepsCoordinator }
+    }
+
+    /// Drains if a drain is pending and nothing keeps the coordinator. `apply` calls it after every input, so a drain
+    /// refused here is decided again as soon as its last retainer goes.
+    func drainIfIdle() {
+        guard phase == .live, let generation = pendingDrain, !isRetained else {
+            return
+        }
+        pendingDrain = nil
+        // `nil` if a lease came since: it revived the coordinator, and its release sends a newer drain. `apply` keeps
+        // the newest generation, so a stale drain that comes late never replaces that one.
+        guard let signal = registry?.markInvalidating(scope, generation: generation, coordinator: self) else {
+            return
+        }
+        phase = .draining
+        cancelWake()
+        Task {
+            await finishDraining(signal)
+        }
+    }
+
+    /// The drain after the mark, on the actor in a task of its own. Nothing still needs the session: every transfer has
+    /// ended or is paused with no handle. It closes the store before it resolves the signal, so a successor's store
+    /// never opens beside this one.
+    private func finishDraining(_ signal: InvalidationSignal) async {
+        await writer.close()
+        if case .open(let open) = session {
+            open.invalidateAndCancel()
+            if !isSessionInvalid {
+                await withCheckedContinuation { invalidationWaiter = $0 }
+            }
+        }
+        session = .closed
+        await predecessor?.wait()
+        signal.resolve()
+        registry?.didFinishInvalidating(scope, coordinator: self)
+        phase = .invalidated
+        inbox.finish()
+        log("drained.")
+    }
+
+    /// The session reported `.invalidated`, after `invalidateAndCancel()` or, while live, because the system invalidated
+    /// it; the next task then opens a new one.
+    func sessionDidBecomeInvalid() {
+        isSessionInvalid = true
+        if phase == .live, case .open = session {
+            session = .closed
+        }
+        invalidationWaiter?.resume()
+        invalidationWaiter = nil
+    }
+
+    /// The scope's session, opened on first use once the predecessor's is invalid. Concurrent callers share one opening;
+    /// after a failed one, the next call tries again.
+    ///
+    /// - Throws: `stoppedTransfers` once the coordinator is draining, or what opening threw.
+    func ensureSession() async throws -> any TransferSession {
+        guard phase == .live else {
+            throw Self.stoppedTransfers
+        }
+        if case .open(let open) = session {
+            return open
+        }
+        let opening: Task<any TransferSession, Error>
+        if case .opening(let pending) = session {
+            opening = pending
+        } else {
+            opening = makeOpening()
+            session = .opening(opening)
+            isSessionInvalid = false
+        }
+        let result = await opening.result
+        // Awaited, so checked again: the first caller back records the outcome.
+        if case .opening(let pending) = session, pending == opening {
+            record(result)
+        }
+        guard case .open(let open) = session else {
+            throw result.failure ?? Self.stoppedTransfers
+        }
+        return open
+    }
+
+    private func makeOpening() -> Task<any TransferSession, Error> {
+        let transport = environment.transport
+        let target = scope
+        let previous = predecessor
+        let events = inbox
+        return Task {
+            await previous?.wait()
+            return try await transport.openSession(for: target) { events.yield(.session($0)) }
+        }
+    }
+
+    /// Records an opening's result. A session that opens once the coordinator is draining is closed at once.
+    private func record(_ result: Result<any TransferSession, Error>) {
+        guard case .success(let opened) = result, phase == .live else {
+            if case .success(let opened) = result {
+                opened.invalidateAndCancel()
+            }
+            session = .closed
+            return
+        }
+        session = .open(opened)
+    }
+}
+
+private extension Result {
+    var failure: Failure? {
+        guard case .failure(let error) = self else {
+            return nil
+        }
+        return error
+    }
+}

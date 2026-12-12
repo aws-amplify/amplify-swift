@@ -1,0 +1,171 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import Foundation
+
+extension TransferScope {
+    /// The default bucket and region of `AmplifyS3ClientConfiguration.test`.
+    static let test = TransferScope(bucket: "my-app-bucket", region: "us-east-1")
+}
+
+/// A registry, a fake transport, a manual clock and a machine log, and the clients, coordinators and test transfers a
+/// coordinator test builds on them.
+final class CoordinatorHarness: Sendable {
+    let registry = CoordinatorRegistry()
+    let transport: FakeTransport
+    let clock = ManualTransferClock()
+    let log = MachineLog()
+    private let makeStore: @Sendable (TransferScope, URL) -> any TransferStore
+
+    init(
+        transport: FakeTransport = FakeTransport(),
+        makeStore: @escaping @Sendable (TransferScope, URL) -> any TransferStore = { _, _ in InMemoryTransferStore() }
+    ) {
+        self.transport = transport
+        self.makeStore = makeStore
+    }
+
+    var dependencies: ClientDependencies {
+        .test(registry: registry, transport: transport, clock: clock, makeStore: makeStore)
+    }
+
+    var environment: CoordinatorEnvironment {
+        CoordinatorEnvironment(dependencies)
+    }
+
+    func makeClient() throws -> AmplifyS3Client {
+        try AmplifyS3Client.test(dependencies: dependencies)
+    }
+
+    /// A coordinator for `.test` built outside the registry, which never drains: tests of one coordinator's inputs.
+    func makeCoordinator(predecessor: InvalidationSignal? = nil) -> TransferCoordinator {
+        TransferCoordinator(scope: .test, environment: environment, predecessor: predecessor, registry: CoordinatorRegistry())
+    }
+
+    func machine(
+        stallTimeout: TimeInterval? = nil,
+        persists: Bool = false,
+        presigns: Bool = false,
+        startsTask: Bool = true,
+        cancelsItsTasks: Bool = true,
+        ignoresDue: Bool = false
+    ) -> TestTransferMachine {
+        TestTransferMachine(
+            stallTimeout: stallTimeout,
+            persists: persists,
+            presigns: presigns,
+            startsTask: startsTask,
+            cancelsItsTasks: cancelsItsTasks,
+            ignoresDue: ignoresDue,
+            log: log
+        )
+    }
+}
+
+/// A test transfer that was submitted: its handle and the coordinator it went to.
+struct SubmittedTransfer {
+    let handle: TransferHandle<S3UploadResult>
+    let coordinator: TransferCoordinator
+
+    var id: TransferID {
+        handle.id
+    }
+
+    func tag(_ attempt: Int = 1) -> TaskTag {
+        TaskTag(transfer: handle.id, part: 0, attempt: attempt)
+    }
+}
+
+extension AmplifyS3Client {
+    /// Submits `machine`'s transfer to `scope` as the transfer APIs will: under the client's lifecycle lock, through the
+    /// lease it takes on first use.
+    func submit(_ machine: TestTransferMachine, to scope: TransferScope = .test, persisted: Bool = false) -> SubmittedTransfer {
+        core.withCoordinator(for: scope) { coordinator in
+            let transfer = SubmittedTransfer(
+                handle: TransferHandle(id: machine.id, initial: machine.progress, control: coordinator.control),
+                coordinator: coordinator
+            )
+            coordinator.submit(machine, handle: transfer.handle, context: core.context, persisted: persisted)
+            return transfer
+        }
+    }
+
+    /// The coordinator of `scope`, leased as a transfer would lease it.
+    func coordinator(for scope: TransferScope = .test) -> TransferCoordinator {
+        core.withCoordinator(for: scope) { $0 }
+    }
+}
+
+extension TransferCoordinator {
+    /// Yields a `.submit` of `machine`'s transfer with `handle`.
+    nonisolated func submit(
+        _ machine: TestTransferMachine,
+        handle: TransferHandle<S3UploadResult>,
+        context: ServiceContext,
+        persisted: Bool = false
+    ) {
+        let request = TransferRequest(
+            id: machine.id,
+            machine: machine,
+            handle: handle,
+            operation: nil,
+            context: context,
+            isPersisted: persisted
+        )
+        inbox.yield(.submit(request))
+    }
+
+    var isOpeningSession: Bool {
+        if case .opening = session {
+            return true
+        }
+        return false
+    }
+}
+
+/// A response with `status`; a download's carries the `file` its body was staged in.
+func response(_ status: Int, body: Data? = nil, file: URL? = nil) -> Result<TaskResponse, any Error> {
+    .success(TaskResponse(statusCode: status, body: body, file: file))
+}
+
+/// A value tests read and change from any thread.
+///
+/// - Note: `@unchecked Sendable`: `stored` is only touched while holding `lock`.
+final class Locked<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value
+
+    init(_ value: Value) {
+        self.stored = value
+    }
+
+    var value: Value {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+
+    func update(_ change: (inout Value) -> Void) {
+        lock.lock()
+        change(&stored)
+        lock.unlock()
+    }
+}
+
+/// Checks `condition` every millisecond until it holds, for at most `timeout` seconds; `waitUntil` for conditions that
+/// read an actor.
+func waitFor(timeout: TimeInterval = 10, _ condition: () async -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if await condition() {
+            return true
+        }
+        try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+    return await condition()
+}

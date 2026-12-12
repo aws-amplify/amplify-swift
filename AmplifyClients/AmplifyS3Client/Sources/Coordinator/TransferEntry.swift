@@ -1,0 +1,67 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+/// A transfer the coordinator drives: its machine, the handle and operation it reports to, both held weakly, its
+/// tasks and its writes.
+struct TransferEntry {
+    let id: TransferID
+    var machine: any TransferMachine
+    /// The client that submitted it, whose credentials it runs with.
+    let context: ServiceContext
+    /// Its handle. Once the app lets go of it, the transfer runs on unobserved.
+    weak var handle: (any TransferHandleRef)?
+    /// The `S3Operation` around the handle, which `listTransfers` returns while it lives.
+    weak var operation: (any AnyObject & Sendable)?
+    let isPersisted: Bool
+    /// When it was submitted: every record write carries it as `createdAt`.
+    let createdAt: Date
+    /// Tasks just made and not resumed yet, by tag.
+    var createdTasks: [TaskTag: any TransferTask] = [:]
+    /// Its resumed tasks, by tag. Events of any other task are stale, and dropped (T5).
+    var liveTasks: [TaskTag: any TransferTask] = [:]
+    /// The progress its handle was last given.
+    var reported: S3TransferProgress
+    /// The revision of its latest record write.
+    var revision: Int64 = 0
+    /// The number of its latest write, until the writer acknowledges it.
+    var unacknowledgedWrite: UInt64?
+    /// Its result, from its machine's `.finish` until the handle gets it, after its writes (T3).
+    var outcome: TransferOutcome?
+    /// When its machine was last given `.due`, until it is given any other event.
+    var lastDue: UInt64?
+
+    init(_ request: TransferRequest, createdAt: Date) {
+        self.id = request.id
+        self.machine = request.machine
+        self.context = request.context
+        self.handle = request.handle
+        self.operation = request.operation
+        self.isPersisted = request.isPersisted
+        self.createdAt = createdAt
+        self.reported = request.machine.progress
+    }
+
+    /// Whether it keeps the coordinator from draining: it has a result to deliver, or work left that is running, or
+    /// that its handle can still resume. A paused transfer whose handle is gone waits in the store, if anywhere.
+    var keepsCoordinator: Bool {
+        outcome != nil || machine.progress.state != .paused || handle != nil
+    }
+
+    /// The deadline to wake it for: its machine's, unless it has finished or its machine left it at or before the
+    /// `.due` it was last given, which would wake it again at once and for ever.
+    var activeDeadline: UInt64? {
+        guard outcome == nil, let deadline = machine.deadline else {
+            return nil
+        }
+        if let lastDue, deadline <= lastDue {
+            return nil
+        }
+        return deadline
+    }
+}
