@@ -1,0 +1,128 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+/// The time transfers are scheduled by, in nanoseconds of system uptime, which stops while the device sleeps, as it
+/// does for `DispatchTime`. Tests move a manual clock by hand.
+protocol TransferClock: Sendable {
+    /// The current time; it never goes back.
+    func now() -> UInt64
+
+    /// The wall-clock time, for the dates records carry.
+    func date() -> Date
+
+    /// Returns at `deadline` or later, and at once if it has passed. While the process runs, the live clock returns at
+    /// most `LiveTransferClock.leeway` late.
+    ///
+    /// - Throws: `CancellationError` if the calling task is cancelled, before or during the sleep, as `Task.sleep` does.
+    func sleep(until deadline: UInt64) async throws
+}
+
+/// The system uptime clock. Each sleep is a one-shot dispatch timer with a fixed leeway, as #4422's stall timer is, so
+/// a tick much later than its deadline means the process wasn't running.
+struct LiveTransferClock: TransferClock {
+    /// How late the system may end a sleep to coalesce timers. `Task.sleep` would let it take a tenth of the delay, a
+    /// second for a 10 s window, which is all of `StallWatchdog.lateTolerance`.
+    static let leeway = DispatchTimeInterval.milliseconds(250)
+
+    func now() -> UInt64 {
+        DispatchTime.now().uptimeNanoseconds
+    }
+
+    func date() -> Date {
+        Date()
+    }
+
+    func sleep(until deadline: UInt64) async throws {
+        try Task.checkCancellation()
+        guard deadline > now() else {
+            return
+        }
+        let sleep = TimerSleep()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                // A deadline too far off for dispatch is its distant future, which never comes.
+                sleep.start(at: DispatchTime(uptimeNanoseconds: deadline), leeway: Self.leeway, continuation)
+            }
+        } onCancel: {
+            sleep.cancel()
+        }
+    }
+}
+
+/// One sleep of the live clock: a timer that resumes its sleeper once, when it fires or the sleep is cancelled.
+///
+/// - Note: `@unchecked Sendable`: `continuation`, `timer` and `isCancelled` are only touched while holding `lock`.
+private final class TimerSleep: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var timer: DispatchSourceTimer?
+    private var isCancelled = false
+
+    /// Starts the timer, or resumes `continuation` with `CancellationError` at once if the sleep was cancelled.
+    func start(at deadline: DispatchTime, leeway: DispatchTimeInterval, _ continuation: CheckedContinuation<Void, Error>) {
+        lock.lock()
+        guard !isCancelled else {
+            lock.unlock()
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        let timer = DispatchSource.makeTimerSource()
+        timer.setEventHandler { [self] in
+            end(throwing: nil)
+        }
+        timer.schedule(deadline: deadline, leeway: leeway)
+        self.continuation = continuation
+        self.timer = timer
+        // Its handler runs on a dispatch queue, never in this call.
+        timer.resume()
+        lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock()
+        isCancelled = true
+        lock.unlock()
+        end(throwing: CancellationError())
+    }
+
+    /// Resumes the sleeper unless it was resumed, and cancels the timer, which lets go of its handler.
+    private func end(throwing error: Error?) {
+        lock.lock()
+        let continuation = continuation
+        let timer = timer
+        self.continuation = nil
+        self.timer = nil
+        lock.unlock()
+        timer?.cancel()
+        if let error {
+            continuation?.resume(throwing: error)
+        } else {
+            continuation?.resume()
+        }
+    }
+}
+
+extension TimeInterval {
+    /// These seconds in whole nanoseconds: 0 when negative or NaN, and `UInt64.max` when too large.
+    var nanoseconds: UInt64 {
+        let value = self * 1_000_000_000
+        guard value > 0 else {
+            return 0
+        }
+        return value < Double(UInt64.max) ? UInt64(value) : .max
+    }
+}
+
+extension UInt64 {
+    /// `self + other`, or `UInt64.max` when that overflows: a deadline that far off never comes.
+    func adding(saturating other: UInt64) -> UInt64 {
+        let (sum, overflow) = addingReportingOverflow(other)
+        return overflow ? .max : sum
+    }
+}

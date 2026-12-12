@@ -42,6 +42,6 @@ final class AmplifyS3ClientResourceCleanupTests: XCTestCase {
         XCTAssertNil(weakContext)
         XCTAssertNil(weakS3Client)
         XCTAssertNil(weakCopy)
-        XCTAssertEqual(registry.entryCount, 1)
+        XCTAssertEqual(registry.contextEntryCount, 1)
     }
 }

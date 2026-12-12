@@ -10,9 +10,17 @@ import Foundation
 /// The state behind one `AmplifyS3Client`.
 final class ClientCore: Sendable {
     let context: ServiceContext
+    let lifecycle: ClientLifecycle
 
-    init(context: ServiceContext) {
+    init(context: ServiceContext, lifecycle: ClientLifecycle) {
         self.context = context
+        self.lifecycle = lifecycle
+    }
+
+    /// Runs `body` with `scope`'s coordinator, leasing it on this client's first use of the scope; see
+    /// `ClientLifecycle.withCoordinator`. The transfer APIs submit through it.
+    func withCoordinator<Value>(for scope: TransferScope, _ body: (TransferCoordinator) -> Value) -> Value {
+        lifecycle.withCoordinator(for: scope, context: context, body)
     }
 }
 
