@@ -137,6 +137,12 @@ extension TransferCoordinator {
         }
         return false
     }
+
+    /// Marks the coordinator draining, as `drainIfIdle` does once nothing keeps it, without closing its store or its
+    /// session: tests of what a draining coordinator refuses, which its drains no longer reach.
+    func markDraining() {
+        phase = .draining
+    }
 }
 
 /// A response with `status`; a download's carries the `file` its body was staged in.

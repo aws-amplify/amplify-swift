@@ -65,6 +65,8 @@ enum TransferEffect: Sendable {
     case pauseTask(TaskTag, (any TransferTask)?)
     /// Reads a staged download into memory on the blocking-I/O queue, then deletes it.
     case readFile(TaskTag, URL)
+    /// Moves a staged download to its local file on the blocking-I/O queue, or deletes it if it can't.
+    case moveFile(TaskTag, URL, destination: URL)
 
     /// The result of an effect refused because the coordinator is draining.
     func refused(with error: Error) -> EffectOutcome {
@@ -79,6 +81,8 @@ enum TransferEffect: Sendable {
             .taskPaused(tag, resumeData: nil, eTag: nil)
         case .readFile(let tag, _):
             .readFailed(tag, error)
+        case .moveFile(let tag, _, _):
+            .moveFailed(tag, error)
         }
     }
 }
@@ -110,6 +114,10 @@ enum EffectOutcome: Sendable {
     case fileRead(TaskTag, Data)
     /// `tag`'s staged download could not be read.
     case readFailed(TaskTag, any Error)
+    /// `tag`'s staged download, of `size` bytes, is at its local file.
+    case fileMoved(TaskTag, size: Int64)
+    /// `tag`'s staged download could not be moved to its local file.
+    case moveFailed(TaskTag, any Error)
 
     /// The transfer the outcome is for, and the event its machine is given; `.taskCreated`'s once the task is kept.
     var routed: (transfer: TransferID, event: TransferEvent) {
@@ -132,6 +140,10 @@ enum EffectOutcome: Sendable {
             (tag.transfer, .fileRead(tag, data))
         case .readFailed(let tag, let error):
             (tag.transfer, .readFailed(tag, error))
+        case .fileMoved(let tag, let size):
+            (tag.transfer, .fileMoved(tag, size: size))
+        case .moveFailed(let tag, let error):
+            (tag.transfer, .moveFailed(tag, error))
         }
     }
 }

@@ -7,14 +7,15 @@
 
 import Foundation
 
-/// A download into memory, `downloadData`'s transfer, as a pure and total `TransferMachine`.
+/// A download, `downloadData`'s into memory or `downloadFile`'s to a local file, as a pure and total `TransferMachine`.
 ///
 /// - Its path resolves once, with the identity ID provider of the client that submitted it.
 /// - A new download presigns a GET of the key, with `Range: bytes=L-U` for a closed range or `Range: bytes=N-` for a
 ///   range from an offset, when it has one; an attempt from resume data reuses the paused task's URL. The URL signs
 ///   `response-content-encoding=identity`, so S3 answers `Content-Encoding: identity` and URLSession leaves the body
-///   as stored, which a range of an object stored with a `Content-Encoding` such as gzip needs. The coordinator reads
-///   the file the download staged into memory on its blocking-I/O queue, then deletes it.
+///   as stored, which a range of an object stored with a `Content-Encoding` such as gzip needs. On the coordinator's
+///   blocking-I/O queue, the file the download staged is read into memory and deleted, or moved to the local file,
+///   replacing a file there.
 /// - A pause cancels the task for its resume data, and the first one pins its response's `ETag`: the version the
 ///   download is for; resume data with no version to pin, as when the task had no response yet, isn't kept. A task
 ///   being made from resume data is cancelled for its data once made, as a running one is, since a plain cancel spends
@@ -38,9 +39,20 @@ import Foundation
 ///   can't use it, is discarded: the coordinator cancels a task made from it that nothing resumes, and lets it go, so
 ///   URLSession deletes the bytes the data kept.
 /// - A pause that comes after the task finished is a no-op (T7): the download takes its result, even once a resume has
-///   started the next attempt, which is then cancelled.
-/// - Its record is never written: a result in memory has no one to go to after a relaunch (D15).
+///   started the next attempt, which is then cancelled. So is a pause while the staged file is read or moved, the last
+///   step; a cancel then wins over a read, but not over a move, which changes the app's file.
+/// - Only a download to a local file is persisted (D15): its record is written once its key is known, then when it
+///   pauses, with the resume data and the pinned `ETag`, when it resumes, and when it ends, before its handle gets the
+///   result (T3). A result in memory has no one to go to after a relaunch.
 struct DownloadMachine: TransferMachine {
+    /// Where a finished download goes.
+    enum Destination: Equatable {
+        /// Into memory, for `downloadData`; never persisted.
+        case memory
+        /// To this local file, for `downloadFile`; persisted.
+        case file(URL)
+    }
+
     enum Phase: Equatable {
         /// Not submitted yet.
         case idle
@@ -57,6 +69,8 @@ struct DownloadMachine: TransferMachine {
         case paused
         /// Waiting for the staged file's bytes.
         case reading(TaskTag)
+        /// Waiting for the staged file to be moved to the local file.
+        case moving(TaskTag)
         case finished(S3TransferState)
     }
 
@@ -68,6 +82,7 @@ struct DownloadMachine: TransferMachine {
     let target: BucketTarget
     let accelerate: Bool
     let range: S3ByteRange?
+    let destination: Destination
     // Its state, which only its own handlers change, here and in `DownloadMachine+Attempts.swift`.
     var phase = Phase.idle
     /// The resolved key, once known.
@@ -84,19 +99,32 @@ struct DownloadMachine: TransferMachine {
     var finishing: TaskTag?
     /// Whether the download started again from its first byte because the object changed.
     var hasRestarted = false
-    /// The object, from the response whose file is being read.
+    /// The object, from the response whose file is being read or moved.
     var item: S3Item?
     var transferred: Int64 = 0
     var total: Int64?
 
-    init(id: TransferID = .new(), path: S3Path, target: BucketTarget, accelerate: Bool, range: S3ByteRange?) {
+    init(
+        id: TransferID = .new(),
+        path: S3Path,
+        target: BucketTarget,
+        accelerate: Bool,
+        range: S3ByteRange?,
+        destination: Destination = .memory
+    ) {
         self.id = id
         self.path = path
         self.target = target
         self.accelerate = accelerate
         self.range = range
+        self.destination = destination
         // A closed range has its size from the start; a range from an offset, like no range, waits for S3's.
         self.total = range?.size
+    }
+
+    /// Whether its records are written: only a download to a local file's are (D15).
+    var isPersisted: Bool {
+        destination != .memory
     }
 
     /// The bytes received, never fewer than before (T9), of a closed range's size, or of the fewer bytes a new
@@ -122,7 +150,7 @@ struct DownloadMachine: TransferMachine {
         switch phase {
         case .resolving(paused: true), .pausing(_, resumes: false), .paused:
             .paused
-        case .running, .reading:
+        case .running, .reading, .moving:
             .inProgress
         case .idle, .resolving, .presigning, .starting, .backingOff, .pausing:
             // No task is resumed: it waits for its turn, the identity ID, credentials, a task or its next attempt.
@@ -148,7 +176,7 @@ struct DownloadMachine: TransferMachine {
         case .due:
             return due(context)
         case .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed, .taskPaused, .fileRead,
-             .readFailed:
+             .readFailed, .fileMoved, .moveFailed:
             return attemptEvent(event, context: context)
         }
     }
@@ -182,6 +210,9 @@ private extension DownloadMachine {
         if let range, range.lowerBound < 0 {
             return finish(.failure(Self.negativeRange(range)))
         }
+        if case .file(let local) = destination, let invalid = DownloadDestination.validate(local) {
+            return finish(.failure(invalid))
+        }
         phase = .resolving(paused: false)
         return [.resolveKey(path)]
     }
@@ -189,12 +220,16 @@ private extension DownloadMachine {
     mutating func apply(_ command: TransferCommand) -> [TransferAction] {
         switch command {
         case .pause:
-            pause()
+            return pause()
         case .resume:
-            resume()
+            return resume()
         case .cancel:
+            if case .moving = phase {
+                // A move changes the app's file, which a cancel couldn't undo: the download ends as the move does.
+                return []
+            }
             // The coordinator cancels the transfer's tasks, and a file being read is deleted once read.
-            finish(.failure(Self.cancelled))
+            return finish(.failure(Self.cancelled))
         }
     }
 
@@ -212,15 +247,16 @@ private extension DownloadMachine {
             // A new download's task isn't resumed, so the coordinator cancels it plainly; resume data that a failed
             // attempt left stays for the next attempt.
             phase = .paused
-            return []
+            return persist()
         case .running(let tag, _):
+            // Saved once the task's resume data comes.
             phase = .pausing(tag, resumes: false)
             return [.pauseTask(tag)]
         case .pausing(let tag, _):
             phase = .pausing(tag, resumes: false)
             return []
-        case .idle, .paused, .reading, .finished:
-            // Reading is the download's last step, which a pause doesn't stop (T7).
+        case .idle, .paused, .reading, .moving, .finished:
+            // Reading or moving the file is the download's last step, which a pause doesn't stop (T7).
             return []
         }
     }
@@ -231,12 +267,13 @@ private extension DownloadMachine {
             phase = .resolving(paused: false)
             return []
         case .pausing(let tag, _):
+            // Saved once the task's resume data comes.
             phase = .pausing(tag, resumes: true)
             return []
         case .paused:
             budget = RetryBudget()
-            return beginAttempt()
-        case .idle, .resolving, .presigning, .starting, .running, .backingOff, .reading, .finished:
+            return beginAttemptAndPersist()
+        case .idle, .resolving, .presigning, .starting, .running, .backingOff, .reading, .moving, .finished:
             return []
         }
     }
@@ -245,12 +282,13 @@ private extension DownloadMachine {
         guard case .resolving(let paused) = phase else {
             return []
         }
+        // The key is known, so the first record can be written.
         self.key = key
         guard !paused else {
             phase = .paused
-            return []
+            return persist()
         }
-        return beginAttempt()
+        return beginAttemptAndPersist()
     }
 
     mutating func resolveFailed(_ error: Error) -> [TransferAction] {
@@ -289,15 +327,26 @@ extension DownloadMachine {
         return [.presign(tag, request)]
     }
 
+    /// Starts the next attempt, the first or one after a pause, and saves the record with the state it starts in.
+    mutating func beginAttemptAndPersist() -> [TransferAction] {
+        let attempt = beginAttempt()
+        return persist() + attempt
+    }
+
     mutating func fail(with error: Error) -> [TransferAction] {
         finish(.failure(Self.map(error)))
     }
 
+    /// Ends the download, after saving its terminal record, so its handle gets the outcome only once that is saved (T3).
     mutating func finish(_ outcome: TransferOutcome) -> [TransferAction] {
         let state: S3TransferState = switch outcome {
         case .success: .completed
         case .failure(.cancelled): .cancelled
         case .failure: .failed
+        }
+        let error: S3Error? = switch outcome {
+        case .success: nil
+        case .failure(let error): error
         }
         var discards: [TransferAction] = []
         switch phase {
@@ -308,7 +357,7 @@ extension DownloadMachine {
             discards = discardResumeData()
         }
         phase = .finished(state)
-        return discards + [.finish(outcome)]
+        return discards + persist(error: error) + [.finish(outcome)]
     }
 
     /// A task made from `data` that nothing resumes: the coordinator cancels it and lets it go, so URLSession deletes

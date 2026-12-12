@@ -52,7 +52,9 @@ struct StagingDirectory: Sendable, Equatable {
             try FileManager.default.removeItem(at: file)
         }
         try FileManager.default.moveItem(at: location, to: file)
-        TransferStoreFiles.protect(file)
+        // The directory's exclusion covers it: a flag of its own, which macOS sets asynchronously, could land on the app's
+        // file after the move.
+        TransferStoreFiles.protect(file, excludingFromBackup: false)
         return file
     }
 

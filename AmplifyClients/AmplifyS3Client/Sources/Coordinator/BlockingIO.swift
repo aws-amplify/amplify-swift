@@ -7,10 +7,10 @@
 
 import Foundation
 
-/// A coordinator's serial queue for blocking file work: mapping a staged download into memory, and deleting staged
-/// files. Work there waits for the disk on a dispatch thread, never on one of the cooperative pool's few threads, as
-/// in Cognito's `runBlocking`. It is the second of the two queues the client makes, beside each session's delegate
-/// queue.
+/// A coordinator's serial queue for blocking file work: mapping a staged download into memory, moving one to its local
+/// file, and deleting staged files. Work there waits for the disk on a dispatch thread, never on one of the cooperative
+/// pool's few threads, as in Cognito's `runBlocking`. It is the second of the two queues the client makes, beside each
+/// session's delegate queue.
 struct BlockingIO: Sendable {
     let queue: DispatchQueue
 
@@ -34,6 +34,20 @@ struct BlockingIO: Sendable {
         try await run {
             defer { try? FileManager.default.removeItem(at: file) }
             return try Data(contentsOf: file, options: .mappedIfSafe)
+        }
+    }
+
+    /// Moves `file` to `destination` as `DownloadDestination.move` does; a file it can't move is deleted.
+    ///
+    /// - Returns: The size of the moved file, in bytes.
+    func moveOrRemove(_ file: URL, to destination: URL) async throws -> Int64 {
+        try await run {
+            do {
+                return try DownloadDestination.move(file, to: destination)
+            } catch {
+                try? FileManager.default.removeItem(at: file)
+                throw error
+            }
         }
     }
 

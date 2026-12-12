@@ -165,6 +165,8 @@ extension TransferCoordinator {
             pauseTask(tag)
         case .readFile(let tag, let file):
             launch(.readFile(tag, file))
+        case .moveFile(let tag, let file, let destination):
+            launch(.moveFile(tag, file, destination: destination))
         case .persist(let record):
             persist(record, for: id, date: date)
         case .finish(let outcome):
@@ -249,12 +251,17 @@ extension TransferCoordinator {
         }
     }
 
-    /// Gives the handle, if it is alive, the outcome with the final snapshot, and forgets the transfer.
+    /// Gives the handle, if it is alive, the outcome with the final snapshot, and forgets the transfer. If a handle got
+    /// it, the record is deleted; if none did, the terminal record stays, undelivered, for `listTransfers`.
     private func deliver(_ id: TransferID) {
         guard let entry = transfers.removeValue(forKey: id), let outcome = entry.outcome else {
             return
         }
-        entry.handle?.deliver(outcome, final: entry.machine.progress)
+        let delivered = entry.handle?.deliver(outcome, final: entry.machine.progress) ?? false
+        // A revision means a record was written. The writer skips this if the transfer's store failed.
+        if delivered, entry.revision > 0 {
+            _ = enqueue(.delete, of: id)
+        }
     }
 
     private func reportProgress(of id: TransferID) {
@@ -290,12 +297,12 @@ extension TransferCoordinator {
         }
     }
 
-    /// Lets go of what a refused effect would have taken: the task it was to pause, or the file it was to read.
+    /// Lets go of what a refused effect would have taken: the task it was to pause, or the file it was to read or move.
     private func abandon(_ effect: TransferEffect) {
         switch effect {
         case .pauseTask(_, let task):
             task?.cancel()
-        case .readFile(_, let file):
+        case .readFile(_, let file), .moveFile(_, let file, _):
             blockingIO.remove(file)
         case .resolveKey, .presign, .startTask:
             break
@@ -316,6 +323,8 @@ extension TransferCoordinator {
             await pause(task, for: tag)
         case .readFile(let tag, let file):
             await read(file, for: tag, on: coordinator.blockingIO)
+        case .moveFile(let tag, let file, let destination):
+            await move(file, to: destination, for: tag, on: coordinator.blockingIO)
         }
         coordinator.inbox.yield(.effect(EffectResult(id: id, outcome: outcome)))
     }
@@ -368,6 +377,19 @@ extension TransferCoordinator {
             return try await .fileRead(tag, blockingIO.readAndRemove(file))
         } catch {
             return .readFailed(tag, error)
+        }
+    }
+
+    private nonisolated static func move(
+        _ file: URL,
+        to destination: URL,
+        for tag: TaskTag,
+        on blockingIO: BlockingIO
+    ) async -> EffectOutcome {
+        do {
+            return try await .fileMoved(tag, size: blockingIO.moveOrRemove(file, to: destination))
+        } catch {
+            return .moveFailed(tag, error)
         }
     }
 }

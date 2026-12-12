@@ -62,6 +62,49 @@ struct StagedFiles {
     }
 }
 
+/// The local files a test downloads to, in a directory removed when the test ends.
+struct LocalFiles {
+    let directory: URL
+
+    init(for test: XCTestCase) throws {
+        self.directory = try makeTemporaryDirectory(for: test)
+    }
+
+    /// The URL of a file `name` in the directory, which doesn't exist yet.
+    func url(_ name: String) -> URL {
+        directory.appendingPathComponent(name, isDirectory: false)
+    }
+
+    /// The entries in the directory.
+    var remaining: [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()) ?? []
+    }
+}
+
+/// Whether the file at `url` is excluded from backup, read afresh.
+func isExcludedFromBackup(_ url: URL) throws -> Bool {
+    var fresh = URL(fileURLWithPath: url.path)
+    fresh.removeAllCachedResourceValues()
+    return try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup ?? false
+}
+
+/// Excludes the file at `url` from backup, as the staging directory's files are.
+func excludeFromBackup(_ url: URL) throws {
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    var file = url
+    try file.setResourceValues(values)
+}
+
+#if !os(macOS)
+/// The protection class of the file or directory at `url`, read afresh; `nil` where the file system reports none.
+func protectionClass(of url: URL) throws -> URLFileProtection? {
+    var fresh = URL(fileURLWithPath: url.path)
+    fresh.removeAllCachedResourceValues()
+    return try fresh.resourceValues(forKeys: [.fileProtectionKey]).fileProtection
+}
+#endif
+
 /// A download's response: `status`, `headers`, and the staged `file` its body is in, with the file's size, as the
 /// transport finds it.
 func downloaded(_ status: Int = 200, headers: [String: String] = [:], file: URL) -> Result<TaskResponse, any Error> {
