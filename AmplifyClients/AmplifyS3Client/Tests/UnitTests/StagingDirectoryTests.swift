@@ -44,14 +44,14 @@ final class StagingDirectoryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: videos.downloadFile(for: tag)), Data("video".utf8))
     }
 
-    /// Nothing is created until a file is staged; the directory is then excluded from backup, and so is the file.
+    /// Nothing is created until a file is staged; the directory is then excluded from backup, which covers the file.
     ///
     /// - Given: a staging directory whose base directory doesn't exist
     /// - When:
     ///    - its file names are read and an absent response body is taken, and then a download is staged
     /// - Then:
-    ///    - nothing exists before the download; after it, the directory and the staged file exist, each excluded from
-    ///      backup, and the staged file is the one named for the tag
+    ///    - nothing exists before the download; after it, the directory and the staged file exist, the directory is
+    ///      excluded from backup, and the staged file is the one named for the tag
     ///
     func testNothingIsCreatedUntilAFileIsStaged() throws {
         let base = try makeTemporaryDirectory(for: self).appendingPathComponent("amplify-s3", isDirectory: true)
@@ -64,9 +64,8 @@ final class StagingDirectoryTests: XCTestCase {
         let staged = try staging.stageDownload(from: try makeFile(Data("bytes".utf8)), for: tag)
 
         XCTAssertEqual(staged, staging.downloadFile(for: tag))
-        for url in [staging.url, staged] {
-            XCTAssertEqual(try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true, url.path)
-        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
+        XCTAssertEqual(try staging.url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
     }
 
     /// A staged download replaces an earlier file of its attempt.
@@ -133,14 +132,15 @@ final class StagingDirectoryTests: XCTestCase {
         XCTAssertNil(StagingDirectory.start(of: directory.appendingPathComponent("missing.download", isDirectory: false)))
     }
 
-    /// A staged download is excluded from backup, and protected as the store is, by itself as well as by its directory.
+    /// A staged download has no backup flag of its own, which macOS sets asynchronously and so could land on the app's
+    /// file after the move; the staging directory's exclusion covers it. It is protected as the store is, by itself.
     ///
     /// - Given: a staging directory that already exists, so staging doesn't protect it
     /// - When:
     ///    - a download is staged
     /// - Then:
-    ///    - the directory is not excluded from backup, and the staged file is; where the platform reports file
-    ///      protection, the file's is the store's, `completeUntilFirstUserAuthentication`
+    ///    - neither the directory nor the staged file is flagged; where the platform reports file protection, the
+    ///      file's is the store's, `completeUntilFirstUserAuthentication`
     ///
     func testAStagedDownloadIsProtectedByItself() throws {
         let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
@@ -149,7 +149,7 @@ final class StagingDirectoryTests: XCTestCase {
         let staged = try staging.stageDownload(from: try makeFile(Data("bytes".utf8)), for: tag)
 
         XCTAssertEqual(try staging.url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, false)
-        XCTAssertEqual(try staged.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        XCTAssertEqual(try staged.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, false)
         #if !os(macOS)
         if let protection = try staged.resourceValues(forKeys: [.fileProtectionKey]).fileProtection {
             XCTAssertEqual(protection, .completeUntilFirstUserAuthentication)

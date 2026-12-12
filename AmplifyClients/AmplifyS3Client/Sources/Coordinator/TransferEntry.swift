@@ -49,10 +49,11 @@ struct TransferEntry {
         self.reported = request.machine.progress
     }
 
-    /// Whether it keeps the coordinator from draining: it has a result to deliver, or work left that is running, or
-    /// that its handle can still resume. A paused transfer whose handle is gone waits in the store, if anywhere.
+    /// Whether it keeps the coordinator from draining: it has a result to deliver, work left that is running or that
+    /// its handle can still resume, or a task paused for its resume data whose completion hasn't come, which may be a
+    /// 2xx it takes (T7). Otherwise a paused transfer whose handle is gone waits in the store, if anywhere.
     var keepsCoordinator: Bool {
-        outcome != nil || machine.progress.state != .paused || handle != nil
+        outcome != nil || machine.progress.state != .paused || handle != nil || !pausedTasks.isEmpty
     }
 
     /// The deadline to wake it for: its machine's, unless it has finished or its machine left it at or before the

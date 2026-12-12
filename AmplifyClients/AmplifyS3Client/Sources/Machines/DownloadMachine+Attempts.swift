@@ -27,12 +27,26 @@ extension DownloadMachine {
             completed(tag, result, context: context)
         case .taskPaused(let tag, let resumeData, let eTag):
             taskPaused(tag, resumeData, eTag: eTag)
+        case .fileRead, .readFailed, .fileMoved, .moveFailed:
+            fileEvent(event)
+        default:
+            // `transition` handles the rest.
+            []
+        }
+    }
+
+    /// The result of reading or moving the staged file.
+    private mutating func fileEvent(_ event: TransferEvent) -> [TransferAction] {
+        switch event {
         case .fileRead(let tag, let data):
             fileRead(tag, data)
         case .readFailed(let tag, let error):
             readFailed(tag, error)
+        case .fileMoved(let tag, let size):
+            fileMoved(tag, size: size)
+        case .moveFailed(let tag, let error):
+            moveFailed(tag, error)
         default:
-            // `transition` handles the rest.
             []
         }
     }
@@ -129,7 +143,7 @@ private extension DownloadMachine {
                 // coordinator deletes it; a new download with `If-Match` lets S3 say whether the object changed.
                 return beginAttempt()
             }
-            return read(response, of: tag)
+            return take(response, of: tag)
         case .success(let response):
             let failure = TransferResponseFailure(statusCode: response.statusCode, header: response.header, body: response.body)
             if failure.statusCode == 412, eTag != nil {
@@ -155,16 +169,23 @@ private extension DownloadMachine {
               eTag == nil || response.header("ETag") == eTag else {
             return []
         }
-        return read(response, of: tag)
+        return take(response, of: tag)
     }
 
-    mutating func read(_ response: TaskResponse, of tag: TaskTag) -> [TransferAction] {
+    /// Takes the file `response` staged: reads it into memory, or moves it to the local file.
+    mutating func take(_ response: TaskResponse, of tag: TaskTag) -> [TransferAction] {
         guard let file = response.file, let key else {
             return finish(.failure(StagingDirectory.missingDownload))
         }
         item = S3Item(key: key, downloadResponse: response)
-        phase = .reading(tag)
-        return [.readFile(tag, file)]
+        switch destination {
+        case .memory:
+            phase = .reading(tag)
+            return [.readFile(tag, file)]
+        case .file(let local):
+            phase = .moving(tag)
+            return [.moveFile(tag, file, destination: local)]
+        }
     }
 
     /// S3 refused `If-Match` on the pinned version: the object changed. The first time the download starts again from
@@ -204,10 +225,11 @@ private extension DownloadMachine {
         guard resumes else {
             phase = .paused
             finishing = data == nil ? tag : nil
-            return []
+            // Saved with the resume data and the pinned `ETag`, so a relaunch can resume from them.
+            return persist()
         }
         budget = RetryBudget()
-        return beginAttempt()
+        return beginAttemptAndPersist()
     }
 
     mutating func fileRead(_ tag: TaskTag, _ data: Data) -> [TransferAction] {
@@ -225,6 +247,23 @@ private extension DownloadMachine {
             return []
         }
         return finish(.failure(Self.unreadable(error)))
+    }
+
+    mutating func fileMoved(_ tag: TaskTag, size: Int64) -> [TransferAction] {
+        guard phase == .moving(tag), let item, case .file(let local) = destination else {
+            return []
+        }
+        transferred = max(transferred, size)
+        // The file's size, unless a version the download started over from counted more (T9).
+        total = transferred
+        return finish(.success(.download(S3DownloadResult(item: item, localURL: local))))
+    }
+
+    mutating func moveFailed(_ tag: TaskTag, _ error: Error) -> [TransferAction] {
+        guard phase == .moving(tag) else {
+            return []
+        }
+        return finish(.failure(DownloadDestination.failure(error)))
     }
 }
 

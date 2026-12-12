@@ -1,0 +1,378 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import XCTest
+
+/// The local file `downloadFile` writes, on the file system: the checks on its URL, the move of a staged download
+/// there, on one volume and across volumes, and the errors a move fails with.
+final class DownloadDestinationTests: XCTestCase {
+
+    // MARK: - The move
+
+    /// A move puts the staged file at the local URL and gives its size.
+    ///
+    /// - Given: a staged file of 300 bytes, and a local URL in an existing directory with no file there
+    /// - When:
+    ///    - it is moved there
+    /// - Then:
+    ///    - the move returns 300, the local file has the bytes, and the staged file is gone
+    ///
+    func testAMovePutsTheFileThereAndGivesItsSize() throws {
+        let staged = try StagedFiles(for: self)
+        let local = try LocalFiles(for: self).url("photo.jpg")
+        let file = try staged.stage(objectBytes(300))
+
+        let size = try DownloadDestination.move(file, to: local)
+
+        XCTAssertEqual(size, 300)
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(300))
+        XCTAssertEqual(staged.remaining, [])
+    }
+
+    /// A file at the local URL is replaced.
+    ///
+    /// - Given: a local file holding other bytes, and a staged file
+    /// - When:
+    ///    - the staged file is moved there
+    /// - Then:
+    ///    - the local file has the staged bytes, and its directory holds nothing else
+    ///
+    func testAFileThereIsReplaced() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let local = locals.url("photo.jpg")
+        try Data("old photo".utf8).write(to: local)
+
+        _ = try DownloadDestination.move(staged.stage(objectBytes(64)), to: local)
+
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(64))
+        XCTAssertEqual(locals.remaining, ["photo.jpg"])
+        XCTAssertEqual(staged.remaining, [])
+    }
+
+    /// A directory at the local URL is never replaced, and what it holds is left alone.
+    ///
+    /// - Given: a directory with a file in it where the local file would go, reached through a URL that doesn't say it
+    ///   is a directory's
+    /// - When:
+    ///    - a staged file is moved there
+    /// - Then:
+    ///    - the move throws `.directory`, the directory and its file are as they were, and the staged file is still
+    ///      there, for the blocking-I/O queue to delete
+    ///
+    func testADirectoryThereIsNeverReplaced() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let directory = locals.url("photos")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try Data("kept".utf8).write(to: directory.appendingPathComponent("kept.jpg"))
+        let file = try staged.stage(objectBytes(64))
+
+        XCTAssertThrowsError(try DownloadDestination.move(file, to: URL(fileURLWithPath: directory.path, isDirectory: false))) { error in
+            XCTAssertEqual(error as? DownloadDestination.Failure, .directory)
+        }
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["kept.jpg"])
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("kept.jpg")), Data("kept".utf8))
+        XCTAssertEqual(staged.remaining.count, 1)
+    }
+
+    /// A local URL whose directory doesn't exist, or isn't a directory, can't be written.
+    ///
+    /// - Given: a local URL in a directory that doesn't exist, and one "in" a file
+    /// - When:
+    ///    - a staged file is moved to each
+    /// - Then:
+    ///    - each move throws `.missingDirectory`, and creates nothing
+    ///
+    func testAMissingDirectoryFailsTheMove() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let file = locals.url("notes.txt")
+        try Data("notes".utf8).write(to: file)
+        let destinations = [
+            locals.directory.appendingPathComponent("missing/photo.jpg", isDirectory: false),
+            file.appendingPathComponent("photo.jpg", isDirectory: false)
+        ]
+
+        for destination in destinations {
+            XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: destination)) { error in
+                XCTAssertEqual(error as? DownloadDestination.Failure, .missingDirectory, "\(destination.path)")
+            }
+        }
+
+        XCTAssertEqual(locals.remaining, ["notes.txt"])
+        XCTAssertEqual(try Data(contentsOf: file), Data("notes".utf8))
+    }
+
+    /// A directory that exists but that the app can't search is not reported as missing: the move fails with the file
+    /// system's error, which the download's error carries.
+    ///
+    /// - Given: a local URL in a directory that exists, inside one whose permissions were then made 000
+    /// - When:
+    ///    - a staged file is moved there
+    /// - Then:
+    ///    - the move throws POSIX's `EACCES`, not `.missingDirectory`, and it maps to the general `.localFile`, with the
+    ///      `EACCES` underneath
+    ///
+    func testADirectoryTheAppCantSearchIsNotReportedMissing() throws {
+        let staged = try StagedFiles(for: self)
+        let locked = try LocalFiles(for: self).url("locked")
+        let inner = locked.appendingPathComponent("inner", isDirectory: true)
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+        }
+        let local = inner.appendingPathComponent("photo.jpg", isDirectory: false)
+
+        XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: local)) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .EACCES, "\(error)")
+            let mapped = DownloadDestination.failure(error)
+            XCTAssertEqual(mapped.caseName, "localFile")
+            XCTAssertEqual(mapped.errorDescription, "The downloaded file could not be moved to the local URL.")
+            XCTAssertEqual((mapped.underlyingError as? POSIXError)?.code, .EACCES)
+        }
+    }
+
+    /// A directory the app can't write in fails the move with the file system's error, and a file there stays as it
+    /// was.
+    ///
+    /// - Given: a local file in a directory whose permissions were then made read-only
+    /// - When:
+    ///    - a staged file is moved there
+    /// - Then:
+    ///    - the move throws POSIX's `EACCES`, and the local file still has its bytes
+    ///
+    func testAnUnwritableDirectoryFailsTheMoveAndKeepsTheFileThere() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let local = locals.url("photo.jpg")
+        try Data("old photo".utf8).write(to: local)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locals.directory.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locals.directory.path)
+        }
+
+        XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: local)) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .EACCES, "\(error)")
+        }
+
+        XCTAssertEqual(try Data(contentsOf: local), Data("old photo".utf8))
+    }
+
+    /// The moved file is backed up, as a file the app writes is, though its staging directory was excluded from backup.
+    ///
+    /// - Given: a file staged in a directory excluded from backup, as the staging directory is; the flag is set on the
+    ///   directory, and has settled, before the file is staged, since macOS sets it asynchronously
+    /// - When:
+    ///    - it is moved to a local URL
+    /// - Then:
+    ///    - the local file is not excluded from backup
+    ///
+    func testTheMovedFileIsBackedUp() throws {
+        let staged = try StagedFiles(for: self)
+        try excludeFromBackup(staged.directory)
+        let settled = expectation(description: "the directory's flag has settled")
+        DispatchQueue.global().async {
+            while !((try? isExcludedFromBackup(staged.directory)) ?? false) {
+                usleep(5_000)
+            }
+            settled.fulfill()
+        }
+        wait(for: [settled], timeout: 10)
+        let local = try LocalFiles(for: self).url("photo.jpg")
+        let file = try staged.stage(objectBytes(8))
+
+        _ = try DownloadDestination.move(file, to: local)
+
+        XCTAssertFalse(try isExcludedFromBackup(local))
+    }
+
+    #if !os(macOS)
+    /// The moved file has its new directory's protection class, not the staged file's.
+    ///
+    /// - Given: a local directory and a staged file given different protection classes
+    /// - When:
+    ///    - the staged file is moved there
+    /// - Then:
+    ///    - the local file has the directory's protection class; where the file system doesn't keep the two classes
+    ///      apart, as a simulator may not, the test is skipped
+    ///
+    func testTheMovedFileHasItsDirectorysProtectionClass() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let file = try staged.stage(objectBytes(8))
+        try? (locals.directory as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)
+        try? (file as NSURL).setResourceValue(URLFileProtection.completeUntilFirstUserAuthentication, forKey: .fileProtectionKey)
+        guard let expected = try protectionClass(of: locals.directory), try protectionClass(of: file) != expected else {
+            throw XCTSkip("The file system doesn't keep the directory's and the staged file's protection classes apart.")
+        }
+        let local = locals.url("photo.jpg")
+
+        _ = try DownloadDestination.move(file, to: local)
+
+        XCTAssertEqual(try protectionClass(of: local), expected)
+    }
+    #endif
+
+    // MARK: - Across volumes
+
+    /// Across volumes, where `rename` can't move the file, a copy beside the local file replaces a file there, and the
+    /// staged file is deleted.
+    ///
+    /// - Given: a local file holding other bytes, and a staged file
+    /// - When:
+    ///    - the staged file is copied there, as a move to another volume does
+    /// - Then:
+    ///    - the local file has the staged bytes, its directory holds nothing else, and the staged file is gone
+    ///
+    func testACopyAcrossVolumesReplacesAFileThere() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let local = locals.url("photo.jpg")
+        try Data("old photo".utf8).write(to: local)
+
+        try DownloadDestination.copy(staged.stage(objectBytes(64)), to: local)
+
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(64))
+        XCTAssertEqual(locals.remaining, ["photo.jpg"])
+        XCTAssertEqual(staged.remaining, [])
+    }
+
+    /// A copy across volumes never replaces a directory, and deletes its copy: the rename over the local file refuses a
+    /// directory there, even one that appears while it copies.
+    ///
+    /// - Given: a directory with a file in it where the local file would go, reached through a URL that doesn't say it
+    ///   is a directory's
+    /// - When:
+    ///    - a staged file is copied there, as a move to another volume does
+    /// - Then:
+    ///    - the copy throws `.directory`; the directory and its file are as they were, nothing is beside them, and the
+    ///      staged file is still there, for the blocking-I/O queue to delete
+    ///
+    func testACopyAcrossVolumesNeverReplacesADirectory() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let directory = locals.url("photos")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try Data("kept".utf8).write(to: directory.appendingPathComponent("kept.jpg"))
+        let file = try staged.stage(objectBytes(64))
+
+        XCTAssertThrowsError(try DownloadDestination.copy(file, to: URL(fileURLWithPath: directory.path, isDirectory: false))) { error in
+            XCTAssertEqual(error as? DownloadDestination.Failure, .directory)
+        }
+
+        XCTAssertEqual(locals.remaining, ["photos"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["kept.jpg"])
+        XCTAssertEqual(staged.remaining.count, 1)
+    }
+
+    /// A copy across volumes that fails leaves the file at the local URL as it was, and no copy beside it.
+    ///
+    /// - Given: a local file in a directory whose permissions were then made read-only
+    /// - When:
+    ///    - a staged file is copied there, as a move to another volume does
+    /// - Then:
+    ///    - the copy throws; the local file still has its bytes, and its directory holds nothing else
+    ///
+    func testAFailedCopyAcrossVolumesLeavesTheFileThereAsItWas() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let local = locals.url("photo.jpg")
+        try Data("old photo".utf8).write(to: local)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locals.directory.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locals.directory.path)
+        }
+
+        XCTAssertThrowsError(try DownloadDestination.copy(staged.stage(objectBytes(8)), to: local))
+
+        XCTAssertEqual(try Data(contentsOf: local), Data("old photo".utf8))
+        XCTAssertEqual(locals.remaining, ["photo.jpg"])
+    }
+
+    // MARK: - The URL and the errors
+
+    /// Only a file URL with an absolute path that isn't a directory's can be a download's local file.
+    ///
+    /// - Given: an `https` URL, two file URLs with relative paths, a directory's file URL, and a file's
+    /// - When:
+    ///    - each is checked
+    /// - Then:
+    ///    - all but the last are `.validation`, with texts that name no URL, and the file's passes
+    ///
+    func testTheLocalURLMustBeAFilesURL() throws {
+        let directory = URL(fileURLWithPath: try LocalFiles(for: self).directory.path, isDirectory: true)
+
+        let notFile = try XCTUnwrap(DownloadDestination.validate(XCTUnwrap(URL(string: "https://example.com/photo.jpg"))))
+        let relative = try ["file:photo.jpg", "file:photos/photo.jpg"].map { text in
+            try XCTUnwrap(DownloadDestination.validate(XCTUnwrap(URL(string: text))), text)
+        }
+        let ofDirectory = try XCTUnwrap(DownloadDestination.validate(directory))
+
+        assertValidation(
+            notFile,
+            "The local URL is not a file URL.",
+            suggestion: "Pass a file URL, such as FileManager.default.temporaryDirectory.appendingPathComponent(\"photo.jpg\")."
+        )
+        for error in relative {
+            assertValidation(
+                error,
+                "The local URL's path is not absolute.",
+                suggestion: "Pass a file URL with an absolute path, such as "
+                    + "FileManager.default.temporaryDirectory.appendingPathComponent(\"photo.jpg\")."
+            )
+        }
+        assertValidation(
+            ofDirectory,
+            "The local URL names a directory.",
+            suggestion: "Pass the URL of the file to write, such as directory.appendingPathComponent(\"photo.jpg\")."
+        )
+        for error in [notFile, ofDirectory] + relative {
+            XCTAssertFalse(error.errorDescription.contains("example.com"))
+            XCTAssertFalse(error.errorDescription.contains("photo"))
+            XCTAssertFalse(error.errorDescription.contains(directory.lastPathComponent))
+        }
+        XCTAssertNil(DownloadDestination.validate(directory.appendingPathComponent("photo.jpg", isDirectory: false)))
+    }
+
+    /// A failed move is `.localFile`, with texts that name no path; the file system's own error stays underneath, and
+    /// an `S3Error` passes through.
+    ///
+    /// - Given: the two failures the move names, a POSIX error, and an `S3Error`
+    /// - When:
+    ///    - each is mapped
+    /// - Then:
+    ///    - the missing directory and the directory have their own texts, the POSIX error the general one with it
+    ///      underneath, and the `S3Error` is unchanged
+    ///
+    func testFailuresAreLocalFileErrors() {
+        assertS3Error(DownloadDestination.failure(DownloadDestination.Failure.missingDirectory), ExpectedS3Error(
+            caseName: "localFile",
+            description: "The local URL's directory does not exist.",
+            suggestion: "Create the directory, or pass a local URL in one that exists, then start the download again."
+        ))
+        assertS3Error(DownloadDestination.failure(DownloadDestination.Failure.directory), ExpectedS3Error(
+            caseName: "localFile",
+            description: "The local URL is a directory, which a download doesn't replace.",
+            suggestion: "Pass the URL of a file to write, then start the download again."
+        ))
+        let denied = DownloadDestination.failure(POSIXError(.EACCES))
+        assertS3Error(denied, ExpectedS3Error(
+            caseName: "localFile",
+            description: "The downloaded file could not be moved to the local URL.",
+            suggestion: "Check that the app can write there, and that the device has free storage, then start the download "
+                + "again."
+        ))
+        XCTAssertEqual((denied.underlyingError as? POSIXError)?.code, .EACCES)
+        let stopped = DownloadDestination.failure(TransferCoordinator.stoppedTransfers)
+        XCTAssertEqual(stopped.errorDescription, TransferCoordinator.stoppedTransfers.errorDescription)
+        XCTAssertEqual(stopped.caseName, "unknown")
+    }
+}

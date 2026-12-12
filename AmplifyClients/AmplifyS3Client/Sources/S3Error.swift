@@ -20,7 +20,7 @@ public enum S3Error {
     case notFound(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// Any other S3 service or HTTP error, such as a server error, a redirect or an archived object.
     case service(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// An invalid input: a configuration value, an option, a path, a bucket reference or a byte range.
+    /// An invalid input: a configuration value, an option, a path, a local URL, a bucket reference or a byte range.
     case validation(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// A local file is missing, unreadable or unwritable, or an upload's source changed.
     case localFile(ErrorDescription, RecoverySuggestion, Error? = nil)

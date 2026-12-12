@@ -8,7 +8,8 @@
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import XCTest
 
-/// The coordinator's blocking-I/O queue: work runs there, off the caller's thread, and reads delete what they read.
+/// The coordinator's blocking-I/O queue: work runs there, off the caller's thread, reads delete what they read, and
+/// moves delete what they can't move.
 final class BlockingIOTests: XCTestCase {
 
     /// Work runs on the queue, not on the thread of the task that awaits it.
@@ -54,5 +55,35 @@ final class BlockingIOTests: XCTestCase {
 
         XCTAssertEqual(data, objectBytes(100))
         XCTAssertEqual(files.remaining, [])
+    }
+
+    /// A move puts its file at the destination on the queue, and a file it can't move is deleted.
+    ///
+    /// - Given: two staged files, a destination in an existing directory and one in a directory that doesn't exist
+    /// - When:
+    ///    - the first is moved to the first destination, and the second to the second
+    /// - Then:
+    ///    - the first move gives the file's size and the destination has its bytes; the second throws
+    ///      `.missingDirectory`, and both staged files are gone
+    ///
+    func testMoveOrRemoveDeletesAFileItCantMove() async throws {
+        let io = BlockingIO(label: "com.amazonaws.amplify.storage.test.io")
+        let files = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let moved = try files.stage(objectBytes(100))
+        let unmovable = try files.stage(objectBytes(10))
+
+        let size = try await io.moveOrRemove(moved, to: locals.url("photo.jpg"))
+        do {
+            _ = try await io.moveOrRemove(unmovable, to: locals.directory.appendingPathComponent("missing/photo.jpg"))
+            XCTFail("Expected the move to fail")
+        } catch {
+            XCTAssertEqual(error as? DownloadDestination.Failure, .missingDirectory)
+        }
+
+        XCTAssertEqual(size, 100)
+        XCTAssertEqual(try Data(contentsOf: locals.url("photo.jpg")), objectBytes(100))
+        XCTAssertEqual(files.remaining, [])
+        XCTAssertEqual(locals.remaining, ["photo.jpg"])
     }
 }

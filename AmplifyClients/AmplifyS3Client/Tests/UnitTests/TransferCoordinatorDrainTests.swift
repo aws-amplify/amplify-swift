@@ -289,6 +289,57 @@ final class TransferCoordinatorDrainTests: XCTestCase {
         withExtendedLifetime(client) {}
     }
 
+    /// A paused download whose task's completion is still to come keeps the coordinator, so a task that had finished
+    /// still gives the download its result (T7), and the drain comes after.
+    ///
+    /// - Given: a client with a running download to a local file, whose task has finished without URLSession having
+    ///   reported it, a store that records its writes, and a transport that holds the session's invalidation, which
+    ///   URLSession reports after every completion
+    /// - When:
+    ///    - the download is paused, which keeps no resume data, its operation and the client are released, and then
+    ///      the task's completion comes with the object
+    /// - Then:
+    ///    - the coordinator doesn't drain while the completion is to come; then the file is at its local URL, the store
+    ///      keeps the completed record, undelivered, and the coordinator drains, leaving no staged file
+    ///
+    func testAPausedTaskWhoseCompletionIsToComeKeepsTheCoordinator() async throws {
+        let invalidationGate = Gate()
+        let store = RecordingTransferStore()
+        let harness = CoordinatorHarness(transport: FakeTransport(invalidationGate: invalidationGate)) { _, _ in store }
+        var client: AmplifyS3Client? = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let local = try LocalFiles(for: self).url("video.mp4")
+        let coordinator = try XCTUnwrap(client).coordinator()
+        var operation: S3Operation<S3DownloadResult>? = try XCTUnwrap(client).downloadFile(path: .fromString("public/video.mp4"), local: local)
+        let tag = try XCTUnwrap(operation).tag()
+        await coordinator.quiesce()
+        harness.transport.finishWithoutReporting(tag)
+        operation?.pause()
+        await coordinator.quiesce()
+        XCTAssertEqual(operation?.state, .paused)
+
+        operation = nil
+        client = nil
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.registry.state(of: .test)?.isInvalidating, false)
+        harness.transport.emit(.completed(tag, downloaded(headers: ["Content-Length": "10"], file: try files.stage(objectBytes(10)))))
+        let draining = await waitUntil { harness.registry.state(of: .test)?.isInvalidating == true }
+
+        XCTAssertTrue(draining)
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(10))
+        let log = await store.log
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 completed"])
+        let saved = try await store.load()
+        XCTAssertEqual(saved.map(\.record.state), [.completed])
+        XCTAssertEqual(saved.map(\.record.delivered), [false])
+        await invalidationGate.open()
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        await coordinator.blockingIO.flush()
+        XCTAssertEqual(files.remaining, [])
+        withExtendedLifetime(client) {}
+    }
+
     /// A running transfer keeps the coordinator after the app has let go of its handle.
     ///
     /// - Given: a client with a running persisted transfer whose handle nothing holds

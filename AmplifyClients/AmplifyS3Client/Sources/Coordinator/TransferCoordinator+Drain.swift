@@ -17,7 +17,7 @@ import Foundation
 /// (probes C1 and C8).
 extension TransferCoordinator {
     /// Whether anything keeps the coordinator from draining: an effect in flight, its session opening, or a transfer
-    /// with a result to deliver, still running, or with a live handle.
+    /// with a result to deliver, still running, with a live handle, or with a paused task whose completion hasn't come.
     var isRetained: Bool {
         if !effects.isEmpty {
             return true
@@ -48,8 +48,8 @@ extension TransferCoordinator {
     }
 
     /// The drain after the mark, on the actor in a task of its own. Nothing still needs the session: every transfer has
-    /// ended or is paused with no handle. It closes the store before it resolves the signal, so a successor's store
-    /// never opens beside this one.
+    /// ended, or is paused with no handle and no task whose completion is to come. It closes the store before it
+    /// resolves the signal, so a successor's store never opens beside this one.
     private func finishDraining(_ signal: InvalidationSignal) async {
         await writer.close()
         if case .open(let open) = session {
