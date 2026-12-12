@@ -410,7 +410,7 @@ final class TransferCoordinatorDrainTests: XCTestCase {
 
     /// A drain refused for a paused transfer is decided again when its handle goes.
     ///
-    /// - Given: a client with a paused transfer whose handle is alive, which is then released
+    /// - Given: a client with a paused persisted transfer whose handle is alive, which is then released
     /// - When:
     ///    - the handle is released
     /// - Then:
@@ -419,7 +419,8 @@ final class TransferCoordinatorDrainTests: XCTestCase {
     func testARefusedDrainIsDecidedAgainWhenAPausedTransfersHandleGoes() async throws {
         let harness = CoordinatorHarness()
         var client: AmplifyS3Client? = try harness.makeClient()
-        var transfer: SubmittedTransfer? = try XCTUnwrap(client).submit(harness.machine())
+        // Persisted, so it waits in the store: one that isn't is cancelled once its handle is gone.
+        var transfer: SubmittedTransfer? = try XCTUnwrap(client).submit(harness.machine(), persisted: true)
         let coordinator = try XCTUnwrap(transfer).coordinator
         await coordinator.quiesce()
         try XCTUnwrap(transfer).handle.send(.pause)
@@ -437,7 +438,7 @@ final class TransferCoordinatorDrainTests: XCTestCase {
 
     /// A running transfer keeps the coordinator after the app has let go of its handle.
     ///
-    /// - Given: a client with a running transfer whose handle nothing holds
+    /// - Given: a client with a running persisted transfer whose handle nothing holds
     /// - When:
     ///    - the client is released, and later the transfer's task completes
     /// - Then:
@@ -449,7 +450,8 @@ final class TransferCoordinatorDrainTests: XCTestCase {
         weak var handle: TransferHandle<S3UploadResult>?
         // Built in a closure, so only the weak reference to the handle outlives it.
         let (coordinator, tag) = try { () throws -> (TransferCoordinator, TaskTag) in
-            let transfer = try XCTUnwrap(client).submit(harness.machine())
+            // Persisted: one that isn't is cancelled once its handle is gone.
+            let transfer = try XCTUnwrap(client).submit(harness.machine(), persisted: true)
             handle = transfer.handle
             return (transfer.coordinator, transfer.tag())
         }()

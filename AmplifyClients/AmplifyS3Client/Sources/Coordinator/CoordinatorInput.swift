@@ -54,19 +54,31 @@ struct EffectID: Hashable, Sendable {
 /// Work that suspends. It runs off the actor in a task of its own, reaches the coordinator only through its async
 /// methods, and yields one result.
 enum TransferEffect: Sendable {
+    /// Resolves transfer `id`'s path with `context`'s identity ID provider, that of the client that submitted it.
+    case resolveKey(TransferID, S3Path, ServiceContext)
     /// Presigns `request` with `context`, the credentials and SDK configurations of the client that submitted the
     /// transfer.
     case presign(TaskTag, PresignRequest, ServiceContext)
     /// Opens the session if it is not open, then makes a suspended task for `request`.
     case startTask(TaskTag, TransportRequest)
+    /// Cancels `tag`'s task, if it has one, for its resume data.
+    case pauseTask(TaskTag, (any TransferTask)?)
+    /// Reads a staged download into memory on the blocking-I/O queue, then deletes it.
+    case readFile(TaskTag, URL)
 
     /// The result of an effect refused because the coordinator is draining.
     func refused(with error: Error) -> EffectOutcome {
         switch self {
+        case .resolveKey(let id, _, _):
+            .resolveFailed(id, error)
         case .presign(let tag, _, _):
             .presignFailed(tag, error)
         case .startTask(let tag, _):
             .taskFailed(tag, error)
+        case .pauseTask(let tag, _):
+            .taskPaused(tag, resumeData: nil, eTag: nil)
+        case .readFile(let tag, _):
+            .readFailed(tag, error)
         }
     }
 }
@@ -79,6 +91,10 @@ struct EffectResult: Sendable {
 
 /// What an effect came back with.
 enum EffectOutcome: Sendable {
+    /// Transfer `id`'s path resolved to `key`.
+    case resolved(TransferID, key: String)
+    /// Transfer `id`'s path could not be resolved; the error is an `S3Error`.
+    case resolveFailed(TransferID, any Error)
     /// The URL presigned for `tag`.
     case presigned(TaskTag, URL)
     /// No URL could be presigned for `tag`; the error is an `S3Error`.
@@ -87,6 +103,37 @@ enum EffectOutcome: Sendable {
     case taskCreated(TaskTag, any TransferTask)
     /// No task could be made for `tag`.
     case taskFailed(TaskTag, any Error)
+    /// `tag`'s task was cancelled for its resume data, `nil` if URLSession kept none or there was no task, and `eTag`
+    /// is its response's.
+    case taskPaused(TaskTag, resumeData: Data?, eTag: String?)
+    /// The bytes of `tag`'s staged download.
+    case fileRead(TaskTag, Data)
+    /// `tag`'s staged download could not be read.
+    case readFailed(TaskTag, any Error)
+
+    /// The transfer the outcome is for, and the event its machine is given; `.taskCreated`'s once the task is kept.
+    var routed: (transfer: TransferID, event: TransferEvent) {
+        switch self {
+        case .resolved(let id, let key):
+            (id, .resolved(key: key))
+        case .resolveFailed(let id, let error):
+            (id, .resolveFailed(error))
+        case .presigned(let tag, let url):
+            (tag.transfer, .presigned(tag, url))
+        case .presignFailed(let tag, let error):
+            (tag.transfer, .presignFailed(tag, error))
+        case .taskCreated(let tag, _):
+            (tag.transfer, .taskCreated(tag))
+        case .taskFailed(let tag, let error):
+            (tag.transfer, .taskFailed(tag, error))
+        case .taskPaused(let tag, let resumeData, let eTag):
+            (tag.transfer, .taskPaused(tag, resumeData: resumeData, eTag: eTag))
+        case .fileRead(let tag, let data):
+            (tag.transfer, .fileRead(tag, data))
+        case .readFailed(let tag, let error):
+            (tag.transfer, .readFailed(tag, error))
+        }
+    }
 }
 
 /// Identifies a store write in its acknowledgement.

@@ -9,10 +9,76 @@ import Foundation
 
 @_spi(AmplifyExperimental)
 public extension AmplifyS3Client {
-    /// Downloads an object into memory. Not persisted: it does not survive an app restart.
+    /// Downloads an object, or a range of its bytes, into memory. For a large object, use `downloadFile`.
     ///
-    /// Errors, including validation errors, arrive through the returned operation's `value`.
+    /// It returns at once. The transfer runs on the bucket's transfer URLSession, which on iOS, tvOS and watchOS is a
+    /// background one, and its bytes are staged in a file, then read into memory off the cooperative thread pool. A
+    /// download is a GET with a URL presigned for 50 minutes. It is not persisted, so it does not survive an app
+    /// restart, and `listTransfers` never returns it. So once nothing holds its operation or one of its progress
+    /// streams, nothing could get its result, and it is cancelled.
+    ///
+    /// - A pause keeps what URLSession has downloaded, and a resume continues from there with the same URL; what comes
+    ///   back is taken only if it is of the version of the object the download first paused on. When the download
+    ///   can't continue, for example once the URL has expired, it starts again from its first byte, with a new URL, for
+    ///   that version. If the object has changed, the download starts again for the new version, once; the next time,
+    ///   it fails. A pause that comes after URLSession has finished the download does nothing: it completes.
+    /// - A failed attempt is retried up to 3 times, after a backoff, when S3 or the network may let the next one
+    ///   succeed, and a resume starts the count again. An expired URL is presigned again at once, which isn't counted
+    ///   the first time.
+    /// - `progress` counts the bytes received, which never decrease, out of the range's size when `bytesRange` is
+    ///   set, else out of the object's size once S3 sends it; once it has started over for a smaller version of the
+    ///   object, out of the bytes counted, which can be more than the result's. Its state is `.waiting` until bytes
+    ///   move, after a resume too, and while a retry waits.
+    ///
+    /// - Parameters:
+    ///   - path: The object's key, or a resolver that builds it from the identity ID.
+    ///   - options: The bucket, when it is not `clientConfiguration.bucket`; whether to use S3 Transfer Acceleration
+    ///     instead of the client's `useAccelerateEndpoint`; and the bytes to download, both ends included, such as
+    ///     `0...1_023` for the first KiB. S3 sends only the bytes the object has, so a range past its end gives fewer.
+    /// - Returns: The transfer's operation. Its `value` is the bytes, and the object as the response describes it:
+    ///   its key as `path`, its whole size even for a range, its last-modified date, its ETag, quotes included, its
+    ///   content type, its metadata without the `x-amz-meta-` prefix, and its version ID.
+    ///
+    /// Errors, including validation errors, arrive through the returned operation's `value`. The bucket is checked
+    /// first, and a bucket that is not valid fails the operation before it returns. The range is checked next, then
+    /// the path, so an invalid one presigns and sends nothing. `value` throws `S3Error.validation` for a `fromOutputs`
+    /// name that `buckets` does not have, a `fromBucketInfo` bucket whose name or region is empty or contains
+    /// whitespace, a range that starts below 0, or an empty key or one that starts with "/"; `S3Error.configuration`
+    /// for a `fromIdentityID` path on a client without an identity ID provider, for a region, bucket or acceleration
+    /// setting that S3's endpoint rules refuse, or in an app extension; `S3Error.credentials` if the credentials
+    /// provider or the identity ID provider fails; `S3Error.notFound` if the object or its bucket does not exist;
+    /// `S3Error.accessDenied` if the credentials may not read the object, which S3 also answers for a missing object
+    /// when they may not list the bucket; `S3Error.service` for other S3 errors, such as a range that starts past the
+    /// object's end, or S3's 412 `PreconditionFailed` for an object that changed again after the download started over
+    /// for it; `S3Error.localFile` if the downloaded bytes cannot be read into memory; `S3Error.cancelled` after
+    /// `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the last attempt.
     func downloadData(path: S3Path, options: S3DownloadDataOptions = S3DownloadDataOptions()) -> S3Operation<S3DownloadDataResult> {
-        S3Operation(failedWith: .notYetImplemented("downloadData"))
+        let context = core.context
+        let target: BucketTarget
+        do {
+            target = try context.target(for: options.bucket)
+        } catch {
+            return S3Operation(failedWith: DownloadMachine.map(error))
+        }
+        let machine = DownloadMachine(
+            path: path,
+            target: target,
+            accelerate: options.useAccelerateEndpoint ?? context.settings.useAccelerateEndpoint,
+            range: options.bytesRange
+        )
+        return core.withCoordinator(for: TransferScope(bucket: target.bucketName, region: target.region)) { coordinator in
+            let handle = TransferHandle<S3DownloadDataResult>(id: machine.id, initial: machine.progress, control: coordinator.control)
+            let operation = S3Operation(handle: handle)
+            let request = TransferRequest(
+                id: machine.id,
+                machine: machine,
+                handle: handle,
+                operation: operation,
+                context: context,
+                isPersisted: false
+            )
+            coordinator.inbox.yield(.submit(request))
+            return operation
+        }
     }
 }

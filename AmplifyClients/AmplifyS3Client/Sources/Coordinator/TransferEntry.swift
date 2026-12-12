@@ -14,7 +14,7 @@ struct TransferEntry {
     var machine: any TransferMachine
     /// The client that submitted it, whose credentials it runs with.
     let context: ServiceContext
-    /// Its handle. Once the app lets go of it, the transfer runs on unobserved.
+    /// Its handle. Once the app lets go of it, a persisted transfer runs on unobserved, and one that isn't is cancelled.
     weak var handle: (any TransferHandleRef)?
     /// The `S3Operation` around the handle, which `listTransfers` returns while it lives.
     weak var operation: (any AnyObject & Sendable)?
@@ -25,6 +25,8 @@ struct TransferEntry {
     var createdTasks: [TaskTag: any TransferTask] = [:]
     /// Its resumed tasks, by tag. Events of any other task are stale, and dropped (T5).
     var liveTasks: [TaskTag: any TransferTask] = [:]
+    /// Its tasks paused for their resume data whose completion hasn't come: a 2xx one still reaches the machine (T7).
+    var pausedTasks: Set<TaskTag> = []
     /// The progress its handle was last given.
     var reported: S3TransferProgress
     /// The revision of its latest record write.
