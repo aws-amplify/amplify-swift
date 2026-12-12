@@ -47,6 +47,10 @@ protocol TransferTask: Sendable {
     /// Cancels the task as `cancel()` does, keeping what a download received: its resume data, or `nil` for an upload
     /// or a download that can't resume.
     func cancelProducingResumeData() async -> Data?
+
+    /// The `ETag` of the response the task got, `nil` before one arrives. A task made from resume data has its own
+    /// response, which names only the bytes it brought: URLSession doesn't check that they are of the kept ones' version.
+    var responseETag: String? { get }
 }
 
 /// Which attempt of which transfer a task runs, so that the coordinator drops the events of any other attempt (T5).

@@ -127,9 +127,10 @@ final class TransferCoordinatorTests: XCTestCase {
         XCTAssertEqual(count, 1)
     }
 
-    /// The coordinator holds a transfer's handle and operation weakly, and a transfer whose handle is gone still runs.
+    /// The coordinator holds a transfer's handle and operation weakly, and a persisted transfer whose handle is gone
+    /// still runs.
     ///
-    /// - Given: a transfer submitted with a handle and an operation that nothing else holds
+    /// - Given: a persisted transfer submitted with a handle and an operation that nothing else holds
     /// - When:
     ///    - the coordinator takes it in, and later its task completes
     /// - Then:
@@ -147,13 +148,14 @@ final class TransferCoordinatorTests: XCTestCase {
             let operation = S3Operation(handle: handle)
             weakHandle = handle
             weakOperation = operation
+            // Persisted: one that isn't is cancelled once its handle is gone.
             let request = TransferRequest(
                 id: machine.id,
                 machine: machine,
                 handle: handle,
                 operation: operation,
                 context: client.core.context,
-                isPersisted: false
+                isPersisted: true
             )
             coordinator.inbox.yield(.submit(request))
         }
@@ -168,6 +170,34 @@ final class TransferCoordinatorTests: XCTestCase {
         count = await coordinator.transferCount
         XCTAssertEqual(count, 0)
         XCTAssertEqual(harness.log.lines(for: machine.id), ["start", "created 1", "completed 1 200"])
+    }
+
+    /// A transfer that isn't persisted is cancelled once its handle is gone: `listTransfers` never returns it, so
+    /// nothing could get its result.
+    ///
+    /// - Given: a running transfer that isn't persisted, whose handle only the test holds
+    /// - When:
+    ///    - the test lets go of the handle
+    /// - Then:
+    ///    - its machine is told to cancel, its task is cancelled, and the coordinator forgets it
+    ///
+    func testATransferThatIsNotPersistedIsCancelledOnceItsHandleIsGone() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let machine = harness.machine()
+        var handle: TransferHandle<S3UploadResult>? = TransferHandle(id: machine.id, initial: machine.progress, control: coordinator.control)
+        coordinator.submit(machine, handle: try XCTUnwrap(handle), context: client.core.context)
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.log.lines(for: machine.id), ["start", "created 1"])
+
+        handle = nil
+        await coordinator.quiesce()
+
+        let count = await coordinator.transferCount
+        XCTAssertEqual(count, 0)
+        XCTAssertEqual(harness.log.lines(for: machine.id), ["start", "created 1", "cancel"])
+        XCTAssertEqual(harness.transport.cancelledTags, [TaskTag(transfer: machine.id, part: 0, attempt: 1)])
     }
 
     /// A transfer's terminal result reaches its handle only after its writes are saved (T3), and a command that comes

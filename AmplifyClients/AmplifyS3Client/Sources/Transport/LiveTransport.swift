@@ -136,6 +136,11 @@ struct LiveTask: TransferTask {
         }
         return await download.cancelByProducingResumeData()
     }
+
+    // URLSessionTask's `response` is an atomic property, so any thread may read it.
+    var responseETag: String? {
+        (task.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
+    }
 }
 
 /// Whether a session may still make tasks. While a session invalidates, URLSession raises for a new task on a local

@@ -1,0 +1,383 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import XCTest
+
+/// The download machine on its own, given events in orders a coordinator test can't fix.
+final class DownloadMachineTests: XCTestCase {
+    private let context = TransferMachineContext(
+        now: 0,
+        date: Date(timeIntervalSinceReferenceDate: 0),
+        retryPolicy: RetryPolicy(random: { 0.5 })
+    )
+    private let url = URL(string: "https://my-app-bucket.s3.us-east-1.amazonaws.com/public/photo.jpg")!
+
+    /// A resume that comes before the paused task's resume data starts the next attempt from that data.
+    ///
+    /// - Given: a machine whose first task runs
+    /// - When:
+    ///    - it is paused, then resumed, then told its task was cancelled with resume data
+    /// - Then:
+    ///    - the pause asks for the task's resume data and shows paused; the resume asks for nothing and shows waiting;
+    ///      the resume data starts attempt 2, a task made from that data, with no presign
+    ///
+    func testAResumeBeforeTheResumeDataStartsFromIt() {
+        var machine = runningMachine()
+        let data = resumeData("attempt 1")
+
+        XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), ["pause task 1"])
+        XCTAssertEqual(machine.progress.state, .paused)
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), [])
+        XCTAssertEqual(machine.progress.state, .waiting)
+        let actions = machine.transition(.taskPaused(tag(1), resumeData: data, eTag: "\"etag-1\""), context: context)
+
+        XCTAssertEqual(describe(actions), ["start task 2 from resume data"])
+        guard case .startTask(_, .resumeDownload(let resumed))? = actions.first else {
+            return XCTFail("Expected a task from resume data: \(describe(actions))")
+        }
+        XCTAssertEqual(resumed, data)
+    }
+
+    /// Resume data a task was being made from stays for the next attempt when the download is paused before the task
+    /// runs.
+    ///
+    /// - Given: a machine whose second attempt is a task being made from resume data
+    /// - When:
+    ///    - it is paused, the task is made, which the paused machine doesn't resume, and then it is resumed
+    /// - Then:
+    ///    - the third attempt is a task from the same resume data
+    ///
+    func testResumeDataStaysWhenItsTaskIsPausedBeforeItRuns() {
+        var machine = runningMachine()
+        let data = resumeData("attempt 1")
+        _ = machine.transition(.command(.pause), context: context)
+        _ = machine.transition(.taskPaused(tag(1), resumeData: data, eTag: "\"etag-1\""), context: context)
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["start task 2 from resume data"])
+
+        _ = machine.transition(.command(.pause), context: context)
+        XCTAssertEqual(describe(machine.transition(.taskCreated(tag(2)), context: context)), [])
+        let actions = machine.transition(.command(.resume), context: context)
+
+        XCTAssertEqual(describe(actions), ["start task 3 from resume data"])
+        guard case .startTask(_, .resumeDownload(let resumed))? = actions.first else {
+            return XCTFail("Expected a task from resume data: \(describe(actions))")
+        }
+        XCTAssertEqual(resumed, data)
+    }
+
+    /// Events of an earlier attempt change nothing (T5), each given in the phase that handles its kind, where only the
+    /// attempt tells them apart.
+    ///
+    /// - Given: a machine walked through attempts 2 and 3, by pausing and resuming while attempt 1 presigned and made
+    ///   its task, and again while attempt 2 ran
+    /// - When:
+    ///    - attempt 1's URL and presign failure arrive while attempt 2 presigns, its task and task failure while
+    ///      attempt 2's task is made, its progress and completion while attempt 2 runs, its pause result while attempt 2
+    ///      pauses, and attempt 2's read results while attempt 3's file is read
+    /// - Then:
+    ///    - none asks for anything or changes the snapshot, and each current attempt then goes on as if they hadn't come
+    ///
+    func testEventsOfAnEarlierAttemptAreIgnored() throws {
+        var machine = makeMachine()
+        _ = machine.transition(.start, context: context)
+        XCTAssertEqual(describe(machine.transition(.resolved(key: "public/photo.jpg"), context: context)), ["presign 1"])
+        _ = machine.transition(.command(.pause), context: context)
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["presign 2"])
+        assertIgnored([.presigned(tag(1), url), .presignFailed(tag(1), FixtureError())], by: &machine)
+
+        XCTAssertEqual(describe(machine.transition(.presigned(tag(2), url), context: context)), ["start task 2"])
+        assertIgnored([.taskCreated(tag(1)), .taskFailed(tag(1), FixtureError())], by: &machine)
+
+        XCTAssertEqual(describe(machine.transition(.taskCreated(tag(2)), context: context)), ["resume task 2"])
+        assertIgnored([
+            .progress(tag(1), bytes: 90, total: 100),
+            .completed(tag(1), .success(TaskResponse(statusCode: 200, file: URL(fileURLWithPath: "/tmp/stale.download"))))
+        ], by: &machine)
+
+        XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), ["pause task 2"])
+        assertIgnored([.taskPaused(tag(1), resumeData: resumeData("stale"), eTag: "\"etag-0\"")], by: &machine)
+
+        _ = machine.transition(.taskPaused(tag(2), resumeData: nil, eTag: nil), context: context)
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["presign 3"])
+        _ = machine.transition(.presigned(tag(3), url), context: context)
+        _ = machine.transition(.taskCreated(tag(3)), context: context)
+        let done = TaskResponse(statusCode: 200, file: URL(fileURLWithPath: "/tmp/done.download"))
+        XCTAssertEqual(describe(machine.transition(.completed(tag(3), .success(done)), context: context)), ["read file 3"])
+        assertIgnored([.fileRead(tag(2), Data([1])), .readFailed(tag(2), FixtureError())], by: &machine)
+
+        XCTAssertEqual(describe(machine.transition(.fileRead(tag(3), Data([1, 2])), context: context)), ["finish completed"])
+    }
+
+    /// A pause while the staged file is read asks for nothing: reading is the download's last step (T7).
+    ///
+    /// - Given: a machine whose task completed with 200, so it reads the staged file
+    /// - When:
+    ///    - it is paused, and then the file's bytes arrive
+    /// - Then:
+    ///    - the pause asks for nothing and the machine stays in progress; the bytes finish it, completed
+    ///
+    func testAPauseWhileReadingAsksForNothing() {
+        var machine = runningMachine()
+        let done = TaskResponse(statusCode: 200, file: URL(fileURLWithPath: "/tmp/done.download"))
+        XCTAssertEqual(describe(machine.transition(.completed(tag(1), .success(done)), context: context)), ["read file 1"])
+
+        XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), [])
+        XCTAssertEqual(machine.progress.state, .inProgress)
+        XCTAssertEqual(describe(machine.transition(.fileRead(tag(1), Data([1])), context: context)), ["finish completed"])
+    }
+
+    /// A pause of a task made from resume data, whose response is of another version than the pinned one, keeps the pin
+    /// and drops the resume data, which may hold bytes of both.
+    ///
+    /// - Given: a machine paused on `ETag: "etag-1"` with resume data, and resumed from it
+    /// - When:
+    ///    - its second task is paused, giving resume data and its response's `ETag: "etag-2"`, and it is resumed
+    /// - Then:
+    ///    - the third attempt is a presign, not a task from the second resume data, and its download has
+    ///      `If-Match: "etag-1"`
+    ///
+    func testAPauseOfAnotherVersionDropsItsResumeData() {
+        var machine = runningMachine()
+        _ = machine.transition(.command(.pause), context: context)
+        _ = machine.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["start task 2 from resume data"])
+        _ = machine.transition(.taskCreated(tag(2)), context: context)
+
+        XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), ["pause task 2"])
+        _ = machine.transition(.taskPaused(tag(2), resumeData: resumeData("attempt 2"), eTag: "\"etag-2\""), context: context)
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["presign 3"])
+        let actions = machine.transition(.presigned(tag(3), url), context: context)
+
+        guard case .startTask(_, .download(let request))? = actions.first else {
+            return XCTFail("Expected a new download: \(describe(actions))")
+        }
+        XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
+    }
+
+    /// A paused task's own 2xx completion, which comes when the task finished before the pause could cancel it, is
+    /// taken if it is of the pinned version (T7); an error, another version, or a completion of a task an attempt has
+    /// replaced since, is not.
+    ///
+    /// - Given: machines whose running task is paused
+    /// - When:
+    ///    - one gets a 503, then a 200, for the paused task before its pause result; one gets a 200 after a pause
+    ///      result without resume data; one, resumed from resume data on `ETag: "etag-1"`, gets a 200 of `"etag-2"`
+    ///      after such a pause result; and one gets a 200 after it was resumed again
+    /// - Then:
+    ///    - the 503 asks for nothing, and each 200 of the pinned version is read; the 200 of `"etag-2"` asks for nothing
+    ///      and leaves it paused, its resume presigning; the 200 after the resume asks for nothing
+    ///
+    func testAPausedTasksOwnResultIsTakenOnlyIfOfThePinnedVersion() {
+        let done = TaskResponse(statusCode: 200, headers: ["ETag": "\"etag-1\""], file: URL(fileURLWithPath: "/tmp/done.download"))
+
+        var beforeItsPause = runningMachine()
+        _ = beforeItsPause.transition(.command(.pause), context: context)
+        let failed = TaskResponse(statusCode: 503, file: URL(fileURLWithPath: "/tmp/failed.download"))
+        XCTAssertEqual(describe(beforeItsPause.transition(.completed(tag(1), .success(failed)), context: context)), [])
+        XCTAssertEqual(beforeItsPause.progress.state, .paused)
+        XCTAssertEqual(describe(beforeItsPause.transition(.completed(tag(1), .success(done)), context: context)), ["read file 1"])
+        XCTAssertEqual(describe(beforeItsPause.transition(.taskPaused(tag(1), resumeData: nil, eTag: nil), context: context)), [])
+
+        var afterItsPause = runningMachine()
+        _ = afterItsPause.transition(.command(.pause), context: context)
+        _ = afterItsPause.transition(.taskPaused(tag(1), resumeData: nil, eTag: "\"etag-1\""), context: context)
+        XCTAssertEqual(describe(afterItsPause.transition(.completed(tag(1), .success(done)), context: context)), ["read file 1"])
+
+        var otherVersion = runningMachine()
+        _ = otherVersion.transition(.command(.pause), context: context)
+        _ = otherVersion.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
+        _ = otherVersion.transition(.command(.resume), context: context)
+        _ = otherVersion.transition(.taskCreated(tag(2)), context: context)
+        _ = otherVersion.transition(.command(.pause), context: context)
+        _ = otherVersion.transition(.taskPaused(tag(2), resumeData: nil, eTag: "\"etag-2\""), context: context)
+        let changed = TaskResponse(statusCode: 206, headers: ["ETag": "\"etag-2\""], file: URL(fileURLWithPath: "/tmp/changed.download"))
+        XCTAssertEqual(describe(otherVersion.transition(.completed(tag(2), .success(changed)), context: context)), [])
+        XCTAssertEqual(otherVersion.progress.state, .paused)
+        XCTAssertEqual(describe(otherVersion.transition(.command(.resume), context: context)), ["presign 3"])
+
+        var resumedSince = runningMachine()
+        _ = resumedSince.transition(.command(.pause), context: context)
+        _ = resumedSince.transition(.taskPaused(tag(1), resumeData: nil, eTag: "\"etag-1\""), context: context)
+        XCTAssertEqual(describe(resumedSince.transition(.command(.resume), context: context)), ["presign 2"])
+        XCTAssertEqual(describe(resumedSince.transition(.completed(tag(1), .success(done)), context: context)), [])
+    }
+
+    /// The state is waiting until bytes move, and while a retry waits; in progress while a task runs and its file is
+    /// read.
+    ///
+    /// - Given: a new machine, on a context whose retry jitter is one half
+    /// - When:
+    ///    - it starts, resolves, presigns and makes its task; the task gets a 503; the retry is due, and its task
+    ///      completes with 200
+    /// - Then:
+    ///    - it is waiting until its task runs, in progress while it runs, waiting until the retry's task runs, and in
+    ///      progress while it reads the file
+    ///
+    func testTheStateIsWaitingUntilBytesMove() throws {
+        var machine = makeMachine()
+        XCTAssertEqual(machine.progress.state, .waiting)
+        _ = machine.transition(.start, context: context)
+        XCTAssertEqual(machine.progress.state, .waiting)
+        _ = machine.transition(.resolved(key: "public/photo.jpg"), context: context)
+        XCTAssertEqual(machine.progress.state, .waiting)
+        _ = machine.transition(.presigned(tag(1), url), context: context)
+        XCTAssertEqual(machine.progress.state, .waiting)
+        _ = machine.transition(.taskCreated(tag(1)), context: context)
+        XCTAssertEqual(machine.progress.state, .inProgress)
+
+        let unavailable = TaskResponse(statusCode: 503, file: URL(fileURLWithPath: "/tmp/unavailable.download"))
+        _ = machine.transition(.completed(tag(1), .success(unavailable)), context: context)
+        XCTAssertEqual(machine.progress.state, .waiting)
+        let due = TransferMachineContext(now: try XCTUnwrap(machine.deadline), date: context.date, retryPolicy: context.retryPolicy)
+        XCTAssertEqual(describe(machine.transition(.due, context: due)), ["presign 2"])
+        XCTAssertEqual(machine.progress.state, .waiting)
+        _ = machine.transition(.presigned(tag(2), url), context: due)
+        _ = machine.transition(.taskCreated(tag(2)), context: due)
+        XCTAssertEqual(machine.progress.state, .inProgress)
+        let done = TaskResponse(statusCode: 200, file: URL(fileURLWithPath: "/tmp/done.download"))
+        XCTAssertEqual(describe(machine.transition(.completed(tag(2), .success(done)), context: due)), ["read file 2"])
+        XCTAssertEqual(machine.progress.state, .inProgress)
+    }
+
+    /// A finished machine absorbs every event (T1, T2): it asks for nothing more, and its snapshot stays final.
+    ///
+    /// - Given: a machine whose running download was cancelled
+    /// - When:
+    ///    - it is given every kind of event, for its attempt
+    /// - Then:
+    ///    - the cancel was its one finish; nothing after it asks for anything, and the snapshot stays cancelled
+    ///
+    func testAFinishedMachineAbsorbsEveryEvent() {
+        var machine = runningMachine()
+        XCTAssertEqual(describe(machine.transition(.command(.cancel), context: context)), ["finish cancelled"])
+        let final = machine.progress
+
+        let events: [TransferEvent] = [
+            .start,
+            .command(.pause),
+            .command(.resume),
+            .command(.cancel),
+            .resolved(key: "public/other.jpg"),
+            .resolveFailed(FixtureError()),
+            .presigned(tag(1), url),
+            .presignFailed(tag(1), FixtureError()),
+            .taskCreated(tag(1)),
+            .taskFailed(tag(1), FixtureError()),
+            .progress(tag(1), bytes: 90, total: 100),
+            .completed(tag(1), .success(TaskResponse(statusCode: 200, file: URL(fileURLWithPath: "/tmp/late.download")))),
+            .taskPaused(tag(1), resumeData: nil, eTag: nil),
+            .fileRead(tag(1), Data([1])),
+            .readFailed(tag(1), FixtureError()),
+            .due
+        ]
+        for event in events {
+            XCTAssertEqual(describe(machine.transition(event, context: context)), [], "\(event)")
+        }
+
+        XCTAssertEqual(final.state, .cancelled)
+        XCTAssertEqual(machine.progress, final)
+        XCTAssertNil(machine.deadline)
+    }
+
+    /// A range's size is its byte count, a single byte included, and one too large to count is `Int64.max`.
+    ///
+    /// - Given: the ranges 5...5, 0...999, 0...`Int64.max` and -1...10
+    /// - When:
+    ///    - their sizes are taken, and a machine of the one-byte range presigns
+    /// - Then:
+    ///    - the sizes are 1, 1,000, `Int64.max` and none; the one-byte range's request asks for `bytes=5-5`
+    ///
+    func testRangeSizes() {
+        XCTAssertEqual(DownloadMachine.size(of: 5 ... 5), 1)
+        XCTAssertEqual(DownloadMachine.size(of: 0 ... 999), 1_000)
+        XCTAssertEqual(DownloadMachine.size(of: 0 ... .max), .max)
+        XCTAssertNil(DownloadMachine.size(of: -1 ... 10))
+
+        var machine = makeMachine(range: 5 ... 5)
+        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 1, state: .waiting))
+        _ = machine.transition(.start, context: context)
+        _ = machine.transition(.resolved(key: "public/photo.jpg"), context: context)
+        let actions = machine.transition(.presigned(tag(1), url), context: context)
+
+        guard case .startTask(_, .download(let request))? = actions.first else {
+            return XCTFail("Expected a download task: \(describe(actions))")
+        }
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=5-5")
+    }
+
+    // MARK: - Helpers
+
+    private func makeMachine(range: ClosedRange<Int64>? = nil) -> DownloadMachine {
+        DownloadMachine(
+            id: TransferID("download-1"),
+            path: .fromString("public/photo.jpg"),
+            target: BucketTarget(bucketName: "my-app-bucket", region: "us-east-1"),
+            accelerate: false,
+            range: range
+        )
+    }
+
+    /// A machine whose first attempt's task runs.
+    private func runningMachine() -> DownloadMachine {
+        var machine = makeMachine()
+        XCTAssertEqual(describe(machine.transition(.start, context: context)), ["resolve key"])
+        XCTAssertEqual(describe(machine.transition(.resolved(key: "public/photo.jpg"), context: context)), ["presign 1"])
+        XCTAssertEqual(describe(machine.transition(.presigned(tag(1), url), context: context)), ["start task 1"])
+        XCTAssertEqual(describe(machine.transition(.taskCreated(tag(1)), context: context)), ["resume task 1"])
+        return machine
+    }
+
+    private func tag(_ attempt: Int) -> TaskTag {
+        TaskTag(transfer: TransferID("download-1"), part: 0, attempt: attempt)
+    }
+
+    /// Fails unless each of `events` asks `machine` for nothing and leaves its snapshot as it was.
+    private func assertIgnored(
+        _ events: [TransferEvent],
+        by machine: inout DownloadMachine,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let before = machine.progress
+        for event in events {
+            XCTAssertEqual(describe(machine.transition(event, context: context)), [], "\(event)", file: file, line: line)
+            XCTAssertEqual(machine.progress, before, "\(event)", file: file, line: line)
+        }
+    }
+
+    /// Each action as "resolve key", "presign 1", "start task 1", "start task 2 from resume data", "resume task 1",
+    /// "pause task 1", "cancel task 1", "read file 1", "persist", "finish completed" or "finish <S3Error case>".
+    private func describe(_ actions: [TransferAction]) -> [String] {
+        actions.map { action in
+            switch action {
+            case .resolveKey:
+                "resolve key"
+            case .presign(let tag, _):
+                "presign \(tag.attempt)"
+            case .startTask(let tag, .resumeDownload):
+                "start task \(tag.attempt) from resume data"
+            case .startTask(let tag, _):
+                "start task \(tag.attempt)"
+            case .resumeTask(let tag):
+                "resume task \(tag.attempt)"
+            case .pauseTask(let tag):
+                "pause task \(tag.attempt)"
+            case .cancelTask(let tag):
+                "cancel task \(tag.attempt)"
+            case .readFile(let tag, _):
+                "read file \(tag.attempt)"
+            case .persist:
+                "persist"
+            case .finish(.success):
+                "finish completed"
+            case .finish(.failure(let error)):
+                "finish \(error.caseName)"
+            }
+        }
+    }
+}

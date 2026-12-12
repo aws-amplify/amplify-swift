@@ -300,6 +300,32 @@ final class S3ErrorMapperTests: XCTestCase {
         }
     }
 
+    /// A failed precondition, which only a resumed download's `If-Match` asks for, says the object changed.
+    ///
+    /// - Given: a transfer's 412 with S3's `PreconditionFailed` XML, and an SDK GET that S3 answers the same way
+    /// - When:
+    ///    - each is mapped
+    /// - Then:
+    ///    - both are `.service` saying the object changed while it was being downloaded, with the status and code, and
+    ///      the transfer's keeps its failure underneath
+    ///
+    func testAFailedPreconditionSaysTheObjectChanged() async throws {
+        let expected = ExpectedS3Error(
+            caseName: "service",
+            description: "The object changed while it was being downloaded. S3 returned HTTP 412 PreconditionFailed.",
+            suggestion: "Start the download again.",
+            statusCode: 412,
+            s3ErrorCode: "PreconditionFailed"
+        )
+        let xml = S3Responses.errorXML(code: "PreconditionFailed", message: "At least one of the pre-conditions you specified did not hold")
+        let transfer = TransferResponseFailure(statusCode: 412, header: { _ in nil }, body: xml)
+
+        let mapped = S3ErrorMapper.map(transfer, action: "download the object")
+        assertS3Error(mapped, expected)
+        XCTAssertEqual((mapped as? S3Error)?.underlyingError as? TransferResponseFailure, transfer)
+        assertS3Error(try await failure(.get, S3Responses.respond(status: 412, body: xml)), expected)
+    }
+
     /// Failures without an S3 response map by what failed, keeping the error underneath.
     ///
     /// - Given: an engine that throws network failures in the URL, CFNetwork and POSIX domains, host-lookup failures in

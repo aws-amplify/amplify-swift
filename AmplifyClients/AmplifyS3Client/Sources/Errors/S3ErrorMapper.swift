@@ -105,7 +105,9 @@ enum S3ErrorMapper {
     static let archivedCodes: Set<String> = ["InvalidObjectState", "ObjectNotInActiveTierError"]
 
     private static func response(_ details: S3ResponseDetails, underlying: Error) -> S3Error {
-        byCode(details, underlying: underlying) ?? byStatus(details, underlying: underlying)
+        byPrecondition(details, underlying: underlying)
+            ?? byCode(details, underlying: underlying)
+            ?? byStatus(details, underlying: underlying)
     }
 
     /// The codes that say more than their status.
@@ -154,6 +156,14 @@ enum S3ErrorMapper {
         default:
             return nil
         }
+    }
+
+    /// A failed precondition. Only a resumed download sends one: `If-Match` on the version it paused with.
+    private static func byPrecondition(_ details: S3ResponseDetails, underlying: Error) -> S3Error? {
+        guard details.errorCode == "PreconditionFailed" else {
+            return nil
+        }
+        return .service("The object changed while it was being downloaded. \(details.summary)", "Start the download again.", underlying)
     }
 
     private static func byStatus(_ details: S3ResponseDetails, underlying: Error) -> S3Error {

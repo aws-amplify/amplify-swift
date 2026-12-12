@@ -251,17 +251,17 @@ final class TransferCoordinatorTransportTests: XCTestCase {
         XCTAssertEqual(fake.twoLiveViolations, 0)
     }
 
-    /// A download's staged file is deleted when its completion is stale, since no transfer takes it.
+    /// A download's staged file is deleted when its completion is stale, and when its machine doesn't take the file.
     ///
     /// - Given: a transfer whose first attempt's task is live, and two staged files
     /// - When:
     ///    - a completion of an attempt that isn't live arrives, carrying the first file, and then the live attempt's,
-    ///      carrying the second
+    ///      carrying the second, which the test machine, shaped like an upload, doesn't take
     /// - Then:
-    ///    - the first file is deleted; the machine sees only the live completion, and the second file, which its
-    ///      transfer took, is left to it
+    ///    - the machine sees only the live completion; once the coordinator's blocking-I/O queue has run, both files
+    ///      are deleted
     ///
-    func testAStaleCompletionsStagedFileIsDeleted() async throws {
+    func testAStaleOrUntakenStagedFileIsDeleted() async throws {
         let harness = CoordinatorHarness()
         let client = try harness.makeClient()
         let transfer = client.submit(harness.machine())
@@ -275,10 +275,10 @@ final class TransferCoordinatorTransportTests: XCTestCase {
         harness.transport.emit(.completed(transfer.tag(2), response(200, file: stale)))
         harness.transport.emit(.completed(transfer.tag(), response(200, file: live)))
         _ = try await transfer.handle.value
+        await transfer.coordinator.blockingIO.flush()
 
-        let deleted = await waitUntil { !FileManager.default.fileExists(atPath: stale.path) }
-        XCTAssertTrue(deleted)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: live.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: live.path))
         XCTAssertEqual(harness.log.lines(for: transfer.id), ["start", "created 1", "completed 1 200"])
     }
 

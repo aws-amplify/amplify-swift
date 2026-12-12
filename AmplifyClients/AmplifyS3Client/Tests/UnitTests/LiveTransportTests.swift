@@ -403,10 +403,10 @@ final class LiveTransportTests: XCTestCase {
     ///    - the download's task is cancelled for its resume data, and a task is made from that data for the next
     ///      attempt and resumed
     /// - Then:
-    ///    - the first task completes with `NSURLErrorCancelled`; the new task is suspended until resumed and has its
-    ///      own tag; the stub gets `Range: bytes=50000-` with the transfer user agent; the attempt's progress starts at
-    ///      the offset and ends at the whole object, counted from byte 0, and it completes with 206 and the whole
-    ///      object staged
+    ///    - the first task has no `ETag` before it is resumed, and its response's once cancelled; it completes with
+    ///      `NSURLErrorCancelled`; the new task is suspended until resumed and has its own tag; the stub gets
+    ///      `Range: bytes=50000-` with the transfer user agent; the attempt's progress starts at the offset and ends at
+    ///      the whole object, counted from byte 0, and it completes with 206 and the whole object staged
     ///
     func testAPausedDownloadResumesFromItsResumeData() async throws {
         let staging = try makeStaging()
@@ -429,9 +429,11 @@ final class LiveTransportTests: XCTestCase {
         )
         let first = tag(part: 0)
         let paused = try await session.makeTask(for: .download(URLRequest(url: url)), tag: first)
+        XCTAssertNil(paused.responseETag)
         paused.resume()
         await recorder.wait(for: "progress 0.1 50000/100000")
         let resumeData = await paused.cancelProducingResumeData()
+        XCTAssertEqual(paused.responseETag, "\"etag-1\"")
 
         let second = tag(part: 0, attempt: 2)
         let resumed = try await session.makeTask(for: .resumeDownload(try XCTUnwrap(resumeData)), tag: second)
