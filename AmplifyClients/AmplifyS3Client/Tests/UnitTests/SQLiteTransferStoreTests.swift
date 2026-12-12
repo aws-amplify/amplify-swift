@@ -1,0 +1,560 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import Foundation
+@preconcurrency import SQLite
+import SQLite3
+import XCTest
+
+final class SQLiteTransferStoreTests: XCTestCase {
+
+    private let notSaved = "Transfers for this bucket still run, but are not saved, so they won't resume after the app restarts."
+
+    /// A store creates nothing until its first call, which creates its directory, file and lock file.
+    ///
+    /// - Given: a store whose base directory does not exist
+    /// - When:
+    ///    - its location is read, and then it is loaded
+    /// - Then:
+    ///    - nothing exists before the load; after it, the base directory holds the scope's store and lock file, and
+    ///      at most SQLite's WAL files
+    ///
+    func testNothingIsCreatedBeforeTheFirstCall() async throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("amplify-s3", isDirectory: true)
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: testHome)
+        XCTAssertEqual(store.location.storeFile, base.appendingPathComponent("awss3transfer_7854079d79d63ca3.db"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: base.path))
+
+        let loaded = try await store.load()
+
+        XCTAssertTrue(loaded.isEmpty)
+        let names = try Set(FileManager.default.contentsOfDirectory(atPath: base.path))
+        let file = "awss3transfer_7854079d79d63ca3.db"
+        XCTAssertTrue(names.isSuperset(of: [file, "\(file).lock"]), "\(names)")
+        XCTAssertTrue(names.isSubset(of: [file, "\(file).lock", "\(file)-wal", "\(file)-shm"]), "\(names)")
+    }
+
+    /// The store's directory, and so everything in it, is excluded from backup.
+    ///
+    /// - Given: an opened store
+    /// - When:
+    ///    - the attributes of its directory, its file and its lock file are read
+    /// - Then:
+    ///    - each is excluded from backup; SQLite's WAL and shared-memory files may be made after open, as on the iOS,
+    ///      tvOS and watchOS simulators, so they are covered by the directory's exclusion, not a flag of their own
+    ///
+    func testTheStoreIsExcludedFromBackup() async throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("amplify-s3", isDirectory: true)
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: testHome)
+        try await store.open()
+
+        let file = store.location.storeFile.path
+        for path in [base.path, file, store.location.lockFile.path] {
+            let values = try URL(fileURLWithPath: path).resourceValues(forKeys: [.isExcludedFromBackupKey])
+            XCTAssertEqual(values.isExcludedFromBackup, true, path)
+        }
+    }
+
+    /// A new store has the schema, the settings and the scope's `meta` row.
+    ///
+    /// - Given: an opened store
+    /// - When:
+    ///    - its file is read through another connection
+    /// - Then:
+    ///    - it is in WAL mode at version 1, with the `meta`, `parts`, `tombstones` and `transfers` tables, and a `meta`
+    ///      row of version 1 with the scope's bucket and region
+    ///
+    func testANewStoreHasTheSchemaAndTheScope() async throws {
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        try await store.open()
+
+        let connection = try rawConnection(store)
+        XCTAssertEqual(try connection.scalar("PRAGMA journal_mode") as? String, "wal")
+        XCTAssertEqual(try connection.scalar("PRAGMA user_version") as? Int64, 1)
+        let tables = try allRows(connection, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        XCTAssertEqual(tables.map { $0[0] as? String }, ["meta", "parts", "tombstones", "transfers"])
+        let meta = try allRows(connection, "SELECT id, schema_version, bucket, region FROM meta")
+        XCTAssertEqual(meta.count, 1)
+        XCTAssertEqual(meta.first?[0] as? Int64, 1)
+        XCTAssertEqual(meta.first?[1] as? Int64, 1)
+        XCTAssertEqual(meta.first?[2] as? String, "my-photos")
+        XCTAssertEqual(meta.first?[3] as? String, "us-east-1")
+    }
+
+    /// The row format is pinned, so a later version can migrate it.
+    ///
+    /// - Given: a store holding a record with every field set, and one of its parts
+    /// - When:
+    ///    - the rows are read through another connection
+    /// - Then:
+    ///    - each column holds the value the schema documents: texts, flags as 0 and 1, the key and content type as
+    ///      UTF-8 BLOBs, dates as seconds since 2001, JSON with sorted keys, and paths in the home directory relative
+    ///
+    func testTheRowFormatIsPinned() async throws {
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self), homeDirectory: testHome)
+        let record = TransferRecord.everyField()
+        try await store.upsert(record)
+        try await store.upsert(.make("every-field", 2, eTag: "\"etag-2\""), revision: 8)
+
+        let connection = try rawConnection(store)
+        let row = try XCTUnwrap(connection.prepare("SELECT * FROM transfers").failableNext())
+        let columns = try connection.prepare("SELECT * FROM transfers").columnNames
+        let values = Dictionary(uniqueKeysWithValues: zip(columns, row))
+        XCTAssertEqual(values["id"] as? String, "every-field")
+        XCTAssertEqual(values["revision"] as? Int64, 8)
+        XCTAssertEqual(values["kind"] as? String, "uploadFile")
+        XCTAssertEqual(values["status"] as? String, "paused")
+        XCTAssertEqual(values["delivered"] as? Int64, 1)
+        XCTAssertEqual((values["object_key"] as? Blob)?.bytes, Array(record.key.utf8))
+        XCTAssertEqual(values["created_at"] as? Double, 786_000_000.123_456_7)
+        XCTAssertEqual(values["updated_at"] as? Double, 786_000_100.987_654_3)
+        XCTAssertEqual((values["content_type"] as? Blob)?.bytes, Array("image/jpeg; name=\"caf\u{E9}\"".utf8))
+        XCTAssertEqual(values["metadata"] as? String, "{\"Author\":\"Zo\u{EB}\",\"empty\":\"\",\"note\":\"a \\\"quoted\\\"\\u0000 value\"}")
+        XCTAssertEqual(values["sse_algorithm"] as? String, "aws:kms")
+        XCTAssertEqual(values["sse_kms_key_id"] as? String, "alias/transfers-key")
+        XCTAssertEqual(values["accelerate"] as? Int64, 1)
+        XCTAssertEqual(values["source"] as? String, "~/Documents/photo one.jpg")
+        XCTAssertEqual(values["destination"] as? String, "/Volumes/External/photo one.jpg")
+        XCTAssertEqual(values["size"] as? Int64, Int64.max)
+        XCTAssertEqual(values["source_modified_at"] as? Double, 785_999_000.5)
+        XCTAssertEqual(values["range_lower"] as? Int64, 100)
+        XCTAssertEqual(values["range_upper"] as? Int64, 199)
+        XCTAssertEqual(values["upload_id"] as? String, "upload-1")
+        XCTAssertEqual(values["part_size"] as? Int64, 5_242_880)
+        XCTAssertEqual(values["etag"] as? String, "\"etag-1\"")
+        XCTAssertEqual(values["version_id"] as? String, "version-1")
+        XCTAssertEqual(values["last_modified"] as? Double, 785_000_000.25)
+        XCTAssertEqual((values["resume_data"] as? Blob)?.bytes, [0, 1, 2, 255])
+        XCTAssertEqual(
+            values["last_error"] as? String,
+            "{\"case\":\"service\",\"code\":\"SlowDown\",\"description\":\"S3 is busy. S3 returned HTTP 503 SlowDown.\","
+                + "\"status\":503,\"suggestion\":\"Retry later.\"}"
+        )
+        XCTAssertEqual(values.count, 26)
+
+        let part = try XCTUnwrap(connection.prepare("SELECT transfer_id, number, size, etag FROM parts").failableNext())
+        XCTAssertEqual(part[0] as? String, "every-field")
+        XCTAssertEqual(part[1] as? Int64, 2)
+        XCTAssertEqual(part[2] as? Int64, 20)
+        XCTAssertEqual(part[3] as? String, "\"etag-2\"")
+    }
+
+    /// Records, parts and tombstones outlive the store that wrote them.
+    ///
+    /// - Given: a store holding a record with every field set and a part, and a deleted transfer, which is closed
+    /// - When:
+    ///    - a new store opens the same file
+    /// - Then:
+    ///    - it loads the record and its part, and refuses a stale write of the deleted transfer
+    ///
+    func testRecordsOutliveTheStore() async throws {
+        let base = try makeTemporaryDirectory(for: self)
+        let first = SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: testHome)
+        var record = TransferRecord.everyField()
+        try await first.upsert(record)
+        try await first.upsert(.make("every-field", 1, eTag: "\"etag-1\""), revision: 8)
+        try await first.upsert(.make("deleted", revision: 2))
+        try await first.delete(TransferID("deleted"))
+        await first.close()
+
+        let second = SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: testHome)
+        let mode = try await second.open()
+        let loaded = try await second.load()
+        let stale = try await second.upsert(.make("deleted", revision: 3))
+
+        XCTAssertEqual(mode, .persistent)
+        record.revision = 8
+        XCTAssertEqual(loaded, [StoredTransfer(record: record, parts: [.make("every-field", 1, eTag: "\"etag-1\"")])])
+        XCTAssertFalse(stale)
+    }
+
+    /// A store whose file another store has locked keeps its records in memory, says so, and never touches the file.
+    ///
+    /// - Given: a store that holds the scope's file, with a record in it
+    /// - When:
+    ///    - a second store of the scope opens, writes and loads; the first then closes, and a third store opens
+    /// - Then:
+    ///    - the second reports `.memoryOnly`, sees only its own record, and still does after the first closes, and it
+    ///      logs why, once; neither store sees the other's record; the third opens the file and loads the first's record
+    ///
+    func testASecondOpenerOfALockedStoreGoesMemoryOnly() async throws {
+        let sink = RecordingLogSink.shared
+        let base = try makeTemporaryDirectory(for: self)
+        let scope = TransferScope(bucket: "locked-\(UUID().uuidString.lowercased())", region: "us-east-1")
+        let first = SQLiteTransferStore(scope: scope, baseDirectory: base, homeDirectory: testHome)
+        let second = SQLiteTransferStore(scope: scope, baseDirectory: base, homeDirectory: testHome)
+        let firstMode = try await first.open()
+        try await first.upsert(.make("in-the-file"))
+
+        let secondMode = try await second.open()
+        try await second.upsert(.make("in-memory"))
+        let secondLoaded = try await second.load()
+        let firstLoaded = try await first.load()
+        await first.close()
+        let secondModeLater = try await second.open()
+        let secondLoadedLater = try await second.load()
+        let third = SQLiteTransferStore(scope: scope, baseDirectory: base, homeDirectory: testHome)
+        let thirdMode = try await third.open()
+        let thirdLoaded = try await third.load()
+
+        XCTAssertEqual([firstMode, secondMode, secondModeLater, thirdMode], [.persistent, .memoryOnly, .memoryOnly, .persistent])
+        XCTAssertEqual(secondLoaded.map(\.record.id), [TransferID("in-memory")])
+        XCTAssertEqual(secondLoadedLater.map(\.record.id), [TransferID("in-memory")])
+        XCTAssertEqual(firstLoaded.map(\.record.id), [TransferID("in-the-file")])
+        XCTAssertEqual(thirdLoaded.map(\.record.id), [TransferID("in-the-file")])
+        XCTAssertEqual(
+            sink.recorded.filter { $0.contains(scope.hash16) },
+            ["warn AmplifyS3Client: Another holder has transfer store \(scope.hash16) locked, so this one keeps its transfers in memory."]
+        )
+    }
+
+    /// Local files in the home directory are stored relative to it, so they follow the app's container when it moves.
+    ///
+    /// - Given: a store holding a record whose source is in the home directory and whose destination is outside it,
+    ///   and one whose source is reached through `..`
+    /// - When:
+    ///    - the rows are read, and a store with another home directory opens the file
+    /// - Then:
+    ///    - the first source is stored as `~/…` and the others as absolute paths; the new store finds the first source
+    ///      in its home directory, and the other paths where they were
+    ///
+    func testFilesInTheHomeDirectoryFollowIt() async throws {
+        let base = try makeTemporaryDirectory(for: self)
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: testHome)
+        var inHome = TransferRecord.make("in-home", created: 1)
+        inHome.source = testHome.appendingPathComponent("Library/Caches/clip.mov", isDirectory: false)
+        inHome.destination = URL(fileURLWithPath: "/private/var/tmp/clip.mov", isDirectory: false)
+        var dotted = TransferRecord.make("dotted", created: 2)
+        dotted.source = URL(fileURLWithPath: "/Users/tester/../other/clip.mov", isDirectory: false)
+        try await store.upsert(inHome)
+        try await store.upsert(dotted)
+
+        let rows = try allRows(rawConnection(store), "SELECT source, destination FROM transfers ORDER BY created_at")
+        await store.close()
+        let movedHome = URL(fileURLWithPath: "/Users/moved", isDirectory: true)
+        let moved = SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: movedHome)
+        let loaded = try await moved.load()
+
+        XCTAssertEqual(rows.map { $0[0] as? String }, ["~/Library/Caches/clip.mov", "/Users/tester/../other/clip.mov"])
+        XCTAssertEqual(rows.first?[1] as? String, "/private/var/tmp/clip.mov")
+        XCTAssertEqual(loaded.first?.record.source, movedHome.appendingPathComponent("Library/Caches/clip.mov", isDirectory: false))
+        XCTAssertEqual(loaded.first?.record.destination, inHome.destination)
+        XCTAssertEqual(loaded.last?.record.source, dotted.source)
+    }
+
+    /// Files in the home directory follow it whether the file's URL, or the home directory, spells `/var` as
+    /// `/private/var`, as Foundation does for some of a container's URLs on a device.
+    ///
+    /// - Given: a store whose home directory is spelled `/var/…`, holding records whose sources are in it, spelled
+    ///   `/private/var/…` and `/var/…`, and one in `/private/var/tmp`, outside it
+    /// - When:
+    ///    - the rows are read; a store whose moved home directory is spelled `/private/var/…` loads the file, and writes
+    ///      a record whose source is in that directory, spelled `/var/…`
+    /// - Then:
+    ///    - the sources in the home directories are stored as `~/…` and load from the moved one; the other is stored,
+    ///      and loads, by its absolute path
+    ///
+    func testFilesInTheHomeDirectoryFollowItInEitherSpellingOfVar() async throws {
+        let base = try makeTemporaryDirectory(for: self)
+        let containers = "mobile/Containers/Data/Application"
+        let store = SQLiteTransferStore(
+            scope: .photos,
+            baseDirectory: base,
+            homeDirectory: URL(fileURLWithPath: "/var/\(containers)/OLD", isDirectory: true)
+        )
+        let sources = ["/private/var/\(containers)/OLD/tmp/trim.mov", "/var/\(containers)/OLD/Documents/photo.jpg", "/private/var/tmp/outside.mov"]
+        for (index, path) in sources.enumerated() {
+            var record = TransferRecord.make("source-\(index)", created: Double(index))
+            record.source = URL(fileURLWithPath: path, isDirectory: false)
+            try await store.upsert(record)
+        }
+        let rows = try allRows(rawConnection(store), "SELECT source FROM transfers ORDER BY created_at")
+        await store.close()
+
+        let moved = SQLiteTransferStore(
+            scope: .photos,
+            baseDirectory: base,
+            homeDirectory: URL(fileURLWithPath: "/private/var/\(containers)/NEW", isDirectory: true)
+        )
+        let loaded = try await moved.load()
+        var inMovedHome = TransferRecord.make("in-moved-home", created: 3)
+        inMovedHome.source = URL(fileURLWithPath: "/var/\(containers)/NEW/tmp/clip.mov", isDirectory: false)
+        try await moved.upsert(inMovedHome)
+        let movedRows = try allRows(rawConnection(moved), "SELECT source FROM transfers WHERE id = 'in-moved-home'")
+
+        XCTAssertEqual(rows.map { $0[0] as? String }, ["~/tmp/trim.mov", "~/Documents/photo.jpg", "/private/var/tmp/outside.mov"])
+        XCTAssertEqual(
+            loaded.map { $0.record.source?.path },
+            ["/private/var/\(containers)/NEW/tmp/trim.mov", "/private/var/\(containers)/NEW/Documents/photo.jpg", "/private/var/tmp/outside.mov"]
+        )
+        XCTAssertEqual(movedRows.map { $0[0] as? String }, ["~/tmp/clip.mov"])
+    }
+
+    /// A local file's URL the store could not read back is refused, so it never reaches the file.
+    ///
+    /// - Given: an opened store holding a transfer
+    /// - When:
+    ///    - transfers are written whose destination is a relative file URL, whose source is a relative URL, and whose
+    ///      source is not a file URL
+    /// - Then:
+    ///    - each write throws `S3Error.transfer` with the save text, and logs the transfer's ID and why, with no path;
+    ///      the store then loads only the first transfer
+    ///
+    func testAURLTheStoreCouldNotReadBackIsRefused() async throws {
+        _ = RecordingLogSink.shared
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self), homeDirectory: testHome)
+        try await store.upsert(.make("stored"))
+        var relativeFile = TransferRecord.make(UUID().uuidString, kind: .downloadFile, created: 1)
+        relativeFile.destination = URL(string: "file:./out.bin")
+        var relative = TransferRecord.make(UUID().uuidString, created: 2)
+        relative.source = URL(string: "Documents/photo.jpg")
+        var remote = TransferRecord.make(UUID().uuidString, created: 3)
+        remote.source = URL(string: "https://example.com/photo.jpg")
+
+        for record in [relativeFile, relative, remote] {
+            await assertStoreFailure(
+                "The transfer store could not save the transfer.",
+                "The transfer continues, but won't resume after the app restarts.",
+                hiding: ["out.bin", "photo.jpg"]
+            ) {
+                try await store.upsert(record)
+            }
+            let id = record.id.stringValue
+            XCTAssertEqual(
+                loggedLines(containing: id),
+                ["warn AmplifyS3Client: Transfer store 7854079d79d63ca3 could not save transfer \(id): a URL that is not an absolute file URL."]
+            )
+        }
+
+        let loaded = try await store.load()
+        XCTAssertEqual(loaded.map(\.record.id), [TransferID("stored")])
+    }
+
+    /// A write that fails after the store opened is logged and thrown, and the store goes on working.
+    ///
+    /// - Given: an opened store holding a transfer, whose `parts` table another connection drops
+    /// - When:
+    ///    - a part of the transfer is written, then another transfer
+    /// - Then:
+    ///    - the part's write throws `S3Error.transfer`, with SQLite's error underneath, and logs the transfer's ID and
+    ///      SQLite's code, but not the key; the other write is taken
+    ///
+    func testAWriteFailureIsLoggedAndThrown() async throws {
+        _ = RecordingLogSink.shared
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let id = UUID().uuidString
+        try await store.upsert(.make(id, key: "public/secret-key.jpg"))
+        try rawConnection(store).execute("DROP TABLE parts")
+
+        await assertStoreFailure(
+            "The transfer store could not save the transfer.",
+            "The transfer continues, but won't resume after the app restarts.",
+            sqliteCode: SQLITE_ERROR
+        ) {
+            try await store.upsert(.make(id, 1, eTag: "\"etag-1\""), revision: 2)
+        }
+        let other = try await store.upsert(.make("other", created: 1))
+
+        XCTAssertTrue(other)
+        XCTAssertEqual(
+            loggedLines(containing: id),
+            ["warn AmplifyS3Client: Transfer store 7854079d79d63ca3 could not save a part of transfer \(id): SQLite error 1."]
+        )
+    }
+
+    /// Each kind of write that fails throws its own text, and writes that don't need the failing table still work.
+    ///
+    /// - Given: an opened store holding a transfer, whose `tombstones` table another connection drops
+    /// - When:
+    ///    - a new transfer is written, the stored one is deleted, the tombstones are purged, and the stored one is
+    ///      written at a newer revision
+    /// - Then:
+    ///    - the first three throw `S3Error.transfer` with the save, delete and purge texts, with SQLite's error
+    ///      underneath, and the last is taken
+    ///
+    func testEachFailedWriteSaysWhatFailed() async throws {
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        try await store.upsert(.make("stored"))
+        try rawConnection(store).execute("DROP TABLE tombstones")
+
+        await assertStoreFailure(
+            "The transfer store could not save the transfer.",
+            "The transfer continues, but won't resume after the app restarts.",
+            sqliteCode: SQLITE_ERROR
+        ) {
+            try await store.upsert(.make("new", created: 1))
+        }
+        await assertStoreFailure(
+            "The transfer store could not delete the transfer.",
+            "Its record stays in the store; the transfer itself is not affected.",
+            sqliteCode: SQLITE_ERROR
+        ) {
+            try await store.delete(TransferID("stored"))
+        }
+        await assertStoreFailure(
+            "The transfer store could not forget its deleted transfers.",
+            "Their tombstones stay in the store; transfers are not affected.",
+            sqliteCode: SQLITE_ERROR
+        ) {
+            try await store.purgeTombstones()
+        }
+        let updated = try await store.upsert(.make("stored", revision: 2, state: .paused))
+
+        XCTAssertTrue(updated)
+        let loaded = try await store.load()
+        XCTAssertEqual(loaded.map(\.record.state), [.paused])
+    }
+
+    /// A record this version can't read fails the load, which logs the column.
+    ///
+    /// - Given: a store holding a transfer, whose row another connection changes in one of three ways: a `kind` this
+    ///   version doesn't know, a byte range that ends before it starts, or a relative source path
+    /// - When:
+    ///    - the store is loaded
+    /// - Then:
+    ///    - the load throws `S3Error.transfer`, and logs the unreadable column
+    ///
+    func testAnUnreadableRecordFailsTheLoad() async throws {
+        let sink = RecordingLogSink.shared
+        let damages = [
+            ("UPDATE transfers SET kind = 'copy'", "kind"),
+            ("UPDATE transfers SET range_lower = 10, range_upper = 5", "range_lower"),
+            ("UPDATE transfers SET source = 'Documents/photo.jpg'", "path")
+        ]
+        for (sql, column) in damages {
+            let scope = TransferScope(bucket: "unreadable-\(UUID().uuidString.lowercased())", region: "us-east-1")
+            let store = SQLiteTransferStore(scope: scope, baseDirectory: try makeTemporaryDirectory(for: self))
+            try await store.upsert(.make("upload"))
+            try rawConnection(store).execute(sql)
+
+            await assertStoreFailure(
+                "The transfer store's records could not be read.",
+                "Transfers from earlier launches can't be resumed; new ones still run."
+            ) {
+                _ = try await store.load()
+            }
+
+            XCTAssertEqual(
+                sink.recorded.filter { $0.contains(scope.hash16) },
+                ["warn AmplifyS3Client: Transfer store \(scope.hash16) could not read its records: an unreadable \(column) value."]
+            )
+        }
+    }
+
+    /// Every kind and state is stored as its own text, which never changes, and loads back as it was.
+    ///
+    /// - Given: a store holding an undelivered record of each kind in each state
+    /// - When:
+    ///    - the rows are read through another connection, and the store is loaded
+    /// - Then:
+    ///    - each row's `kind` and `status` are the texts the schema documents, and each record loads as it was written
+    ///
+    func testEveryKindAndStateIsStoredByItsName() async throws {
+        let kinds: [(TransferKind, String)] = [(.uploadFile, "uploadFile"), (.uploadData, "uploadData"), (.downloadFile, "downloadFile")]
+        let states: [(S3TransferState, String)] = [
+            (.waiting, "waiting"),
+            (.inProgress, "inProgress"),
+            (.paused, "paused"),
+            (.completed, "completed"),
+            (.failed, "failed"),
+            (.cancelled, "cancelled")
+        ]
+        XCTAssertEqual(kinds.map { $0.0 }, TransferKind.allCases)
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self), homeDirectory: testHome)
+        var written: [TransferRecord] = []
+        var texts: [[String?]] = []
+        for (kind, kindText) in kinds {
+            for (state, stateText) in states {
+                let record = TransferRecord.make("\(kindText)-\(stateText)", kind: kind, state: state, created: Double(written.count))
+                try await store.upsert(record)
+                written.append(record)
+                texts.append([kindText, stateText])
+            }
+        }
+
+        let rows = try allRows(rawConnection(store), "SELECT kind, status FROM transfers ORDER BY created_at")
+        let loaded = try await store.load()
+
+        XCTAssertEqual(rows.map { $0.map { $0 as? String } }, texts)
+        XCTAssertEqual(loaded.map(\.record), written)
+    }
+
+    /// A base directory that can't be created fails the open, and the log names no path.
+    ///
+    /// - Given: a store whose base directory's path is taken by a file
+    /// - When:
+    ///    - it opens
+    /// - Then:
+    ///    - the open throws `S3Error.transfer` saying the directory could not be created, and logs the store's hash and
+    ///      Cocoa's error code, but no part of the path
+    ///
+    func testABaseDirectoryThatCantBeCreatedFailsTheOpen() async throws {
+        let sink = RecordingLogSink.shared
+        let parent = try makeTemporaryDirectory(for: self)
+        let base = parent.appendingPathComponent("amplify-s3", isDirectory: true)
+        XCTAssertTrue(FileManager.default.createFile(atPath: base.path, contents: Data()))
+        let scope = TransferScope(bucket: "no-directory-\(UUID().uuidString.lowercased())", region: "us-east-1")
+        let store = SQLiteTransferStore(scope: scope, baseDirectory: base)
+
+        await assertStoreFailure("The transfer store's directory could not be created.", notSaved, hiding: [parent.lastPathComponent]) {
+            try await store.open()
+        }
+
+        let lines = sink.recorded.filter { $0.contains(scope.hash16) }
+        XCTAssertEqual(
+            lines,
+            ["warn AmplifyS3Client: The transfer store's directory could not be created. Store \(scope.hash16), NSCocoaErrorDomain 516."]
+        )
+        XCTAssertFalse(lines.joined().contains(parent.lastPathComponent))
+    }
+
+    /// A lock file that can't be opened fails the open, before the store's file is made.
+    ///
+    /// - Given: a store whose lock file's path is taken by a directory
+    /// - When:
+    ///    - it opens
+    /// - Then:
+    ///    - the open throws `S3Error.transfer` saying the lock file could not be opened or locked, logs the store's hash
+    ///      and the POSIX error's code, and creates no store file
+    ///
+    func testALockFileThatCantBeOpenedFailsTheOpen() async throws {
+        let sink = RecordingLogSink.shared
+        let scope = TransferScope(bucket: "no-lock-\(UUID().uuidString.lowercased())", region: "us-east-1")
+        let store = SQLiteTransferStore(scope: scope, baseDirectory: try makeTemporaryDirectory(for: self))
+        try FileManager.default.createDirectory(at: store.location.lockFile, withIntermediateDirectories: false)
+
+        await assertStoreFailure("The transfer store's lock file could not be opened or locked.", notSaved) {
+            try await store.open()
+        }
+
+        XCTAssertEqual(
+            sink.recorded.filter { $0.contains(scope.hash16) },
+            ["warn AmplifyS3Client: The transfer store's lock file could not be opened or locked. Store \(scope.hash16), NSPOSIXErrorDomain 21."]
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.location.storeFile.path))
+    }
+
+    /// The store's own connection has the settings the store relies on, which another connection can't see.
+    ///
+    /// - Given: a store's file, opened
+    /// - When:
+    ///    - its connection's settings are read
+    /// - Then:
+    ///    - it is in WAL mode, with `synchronous = NORMAL`, foreign keys on and a 2 s busy timeout
+    ///
+    func testTheStoresConnectionHasItsSettings() throws {
+        let location = TransferStoreLocation(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let file = try XCTUnwrap(SQLiteTransferFile.open(location, scope: .photos, home: testHome))
+        defer { file.close() }
+
+        XCTAssertEqual(try file.pragma("journal_mode") as? String, "wal")
+        XCTAssertEqual(try file.pragma("synchronous") as? Int64, 1)
+        XCTAssertEqual(try file.pragma("foreign_keys") as? Int64, 1)
+        XCTAssertEqual(try file.pragma("busy_timeout") as? Int64, 2_000)
+    }
+}
