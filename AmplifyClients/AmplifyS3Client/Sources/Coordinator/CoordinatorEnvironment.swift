@@ -14,6 +14,10 @@ struct CoordinatorEnvironment: Sendable {
     let retryPolicy: RetryPolicy
     /// Builds a scope's transfer store, which opens nothing until its first call.
     let makeStore: @Sendable (TransferScope) -> any TransferStore
+    /// A scope's staging directory, in the stores' base directory; nothing creates it until a file is staged.
+    let stagingDirectory: @Sendable (TransferScope) -> StagingDirectory
+    /// The process's main bundle; in an app extension, no session opens.
+    let bundle: BundleFacts
 }
 
 extension CoordinatorEnvironment {
@@ -24,7 +28,11 @@ extension CoordinatorEnvironment {
             transport: dependencies.transport,
             clock: dependencies.clock,
             retryPolicy: RetryPolicy(random: dependencies.random),
-            makeStore: { makeStore($0, baseDirectory ?? TransferStoreLocation.defaultBaseDirectory) }
+            makeStore: { makeStore($0, baseDirectory ?? TransferStoreLocation.defaultBaseDirectory) },
+            stagingDirectory: {
+                StagingDirectory(scope: $0, baseDirectory: baseDirectory ?? TransferStoreLocation.defaultBaseDirectory)
+            },
+            bundle: dependencies.bundle
         )
     }
 }

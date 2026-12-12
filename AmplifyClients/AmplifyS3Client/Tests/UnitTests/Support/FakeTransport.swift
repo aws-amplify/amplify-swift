@@ -12,8 +12,9 @@ import Foundation
 /// identifier, so a test sees two at once, and records every task it makes, with its request, resumes and cancels.
 ///
 /// Like URLSession, a cancelled task reports its completion with `NSURLErrorCancelled`, and a session reports
-/// `.invalidated` after the completions of the tasks `invalidateAndCancel()` cancelled. Where URLSession would raise,
-/// for a task made on a session being invalidated, the fake throws and counts it (probe C2).
+/// `.invalidated` after the completions of the tasks `invalidateAndCancel()` cancelled. A session refuses a task as
+/// `LiveSession` does, with its errors: once it is being invalidated, which URLSession would raise for and the fake
+/// counts (probe C2), or has reported `.invalidated`; and for the resume data and upload files `LiveSession` refuses.
 ///
 /// - Note: `@unchecked Sendable`: every `var` is only touched while holding `lock`.
 final class FakeTransport: TransferTransport, @unchecked Sendable {
@@ -25,10 +26,13 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
     fileprivate let taskGate: Gate?
     /// The events a task reports as soon as it is resumed.
     private let onResume: @Sendable (TaskTag) -> [SessionEvent]
+    /// The resume data an unfinished download gives when it is cancelled for it; none by default.
+    fileprivate let resumeData: @Sendable (TaskTag) -> Data?
 
     private let lock = NSLock()
     private var live: [String: Int] = [:]
     private var opened = 0
+    private var stagings: [StagingDirectory] = []
     private var violations = 0
     private var allSessions: [FakeSession] = []
     private var made: [TaskTag] = []
@@ -42,30 +46,34 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         openGate: Gate? = nil,
         invalidationGate: Gate? = nil,
         taskGate: Gate? = nil,
-        onResume: @escaping @Sendable (TaskTag) -> [SessionEvent] = { _ in [] }
+        onResume: @escaping @Sendable (TaskTag) -> [SessionEvent] = { _ in [] },
+        resumeData: @escaping @Sendable (TaskTag) -> Data? = { _ in nil }
     ) {
         self.openGate = openGate
         self.invalidationGate = invalidationGate
         self.taskGate = taskGate
         self.onResume = onResume
+        self.resumeData = resumeData
     }
 
     /// A transport whose every task succeeds with HTTP 200 once it is resumed, as an upload does: with an ETag, and no
     /// body or file. A test that needs a download's response scripts one with `response(_:body:file:)`.
     static func completingEveryTask(openGate: Gate? = nil, invalidationGate: Gate? = nil) -> FakeTransport {
-        FakeTransport(openGate: openGate, invalidationGate: invalidationGate) { tag in
+        FakeTransport(openGate: openGate, invalidationGate: invalidationGate, onResume: { tag in
             [.completed(tag, .success(TaskResponse(statusCode: 200, headers: ["ETag": "\"etag\""])))]
-        }
+        })
     }
 
     func openSession(
         for scope: TransferScope,
+        staging: StagingDirectory,
         events: @escaping @Sendable (SessionEvent) -> Void
     ) async throws -> any TransferSession {
         await openGate?.wait()
         let session = FakeSession(identifier: scope.sessionIdentifier, events: events, transport: self)
         locked {
             opened += 1
+            stagings.append(staging)
             live[session.identifier, default: 0] += 1
             if live[session.identifier, default: 0] > 1 {
                 violations += 1
@@ -75,7 +83,7 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         return session
     }
 
-    /// Reports `event` from the newest session, as its delegate would.
+    /// Reports `event` from the newest session, as its delegate would; `.invalidated` there is a system invalidation.
     func emit(_ event: SessionEvent) {
         sessions.last?.emit(event)
     }
@@ -87,6 +95,11 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
 
     var openCount: Int {
         locked { opened }
+    }
+
+    /// The staging directory each session was opened with, oldest first.
+    var stagingDirectories: [StagingDirectory] {
+        locked { stagings }
     }
 
     /// The sessions opened and not invalid yet, on every identifier.
@@ -150,20 +163,20 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         locked { cancelled.append(tag) }
     }
 
-    /// Reports the session's `.invalidated` once the invalidation gate opens, and stops counting it as live then.
+    /// Reports the session's `.invalidated` once the invalidation gate opens.
     fileprivate func invalidate(_ session: FakeSession) {
-        let gate = invalidationGate
-        let finish: @Sendable () -> Void = { [self] in
-            locked { live[session.identifier, default: 0] -= 1 }
-            session.emitInvalidated()
-        }
-        guard let gate else {
-            return finish()
+        guard let gate = invalidationGate else {
+            return session.emit(.invalidated)
         }
         Task {
             await gate.wait()
-            finish()
+            session.emit(.invalidated)
         }
+    }
+
+    /// Stops counting `session` as live, as it reports `.invalidated`.
+    fileprivate func recordInvalidated(_ session: FakeSession) {
+        locked { live[session.identifier, default: 0] -= 1 }
     }
 
     private func locked<Value>(_ body: () -> Value) -> Value {
@@ -198,10 +211,13 @@ final class FakeSession: TransferSession, @unchecked Sendable {
             await gate.wait()
             transport?.recordWaiting(-1)
         }
+        if let refusal = LiveSession.refusal(of: request) {
+            throw refusal
+        }
         let task = FakeTask(tag: tag, request: request, session: self)
         guard add(task) else {
             transport?.recordMadeOnInvalidSession()
-            throw URLError(.unknown)
+            throw LiveSession.closing
         }
         transport?.recordMade(task)
         return task
@@ -219,35 +235,41 @@ final class FakeSession: TransferSession, @unchecked Sendable {
     }
 
     /// Reports `event`, as the session's delegate would. A completion finishes its task, so cancelling it later
-    /// reports nothing.
+    /// reports nothing. `.invalidated` ends the session: it stops being live and makes no more tasks.
     func emit(_ event: SessionEvent) {
         lock.lock()
         let isOver = hasReportedInvalidation
-        if case .completed(let tag, _) = event {
+        switch event {
+        case .completed(let tag, _):
             tasks[tag]?.markFinished()
+        case .invalidated:
+            hasReportedInvalidation = true
+        case .progress:
+            break
         }
         lock.unlock()
-        if !isOver {
-            events(event)
+        guard !isOver else {
+            return
         }
+        if case .invalidated = event {
+            transport?.recordInvalidated(self)
+        }
+        events(event)
     }
 
-    /// Keeps `task`, unless the session is being invalidated.
+    /// Keeps `task`, unless the session is being invalidated or is invalid.
     private func add(_ task: FakeTask) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard !isCancelling else {
+        guard !isCancelling, !hasReportedInvalidation else {
             return false
         }
         tasks[task.tag] = task
         return true
     }
 
-    fileprivate func emitInvalidated() {
-        emit(.invalidated)
-        lock.lock()
-        hasReportedInvalidation = true
-        lock.unlock()
+    fileprivate func resumeData(for tag: TaskTag) -> Data? {
+        transport?.resumeData(tag)
     }
 
     fileprivate func resumed(_ task: FakeTask) {
@@ -263,7 +285,7 @@ final class FakeSession: TransferSession, @unchecked Sendable {
 }
 
 /// A fake task: resuming it reports the transport's scripted events, and cancelling an unfinished one reports its
-/// completion with `NSURLErrorCancelled`.
+/// completion with `NSURLErrorCancelled`; an unfinished download cancelled for its resume data gives the transport's.
 ///
 /// - Note: `@unchecked Sendable`: `isFinished` is only touched while holding `lock`.
 final class FakeTask: TransferTask, @unchecked Sendable {
@@ -287,6 +309,15 @@ final class FakeTask: TransferTask, @unchecked Sendable {
         if markFinished() {
             session?.cancelled(self)
         }
+    }
+
+    func cancelProducingResumeData() async -> Data? {
+        guard markFinished() else {
+            return nil
+        }
+        let data: Data? = if case .upload = request { nil } else { session?.resumeData(for: tag) }
+        session?.cancelled(self)
+        return data
     }
 
     /// Marks the task finished; `false` if it already was.

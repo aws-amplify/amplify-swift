@@ -69,8 +69,8 @@ enum TransferStoreFiles {
     }
 
     /// Excludes `url` from backup and, where the platform has file protection, makes it readable from the device's
-    /// first unlock on, so a background launch on a locked device can open it. A store works without these, so a
-    /// failure is only logged.
+    /// first unlock on, so a background launch on a locked device can open it. A store, and a staging directory, work
+    /// without these, so a failure is only logged.
     static func protect(_ url: URL) {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return
@@ -86,7 +86,7 @@ enum TransferStoreFiles {
         do {
             try (url as NSURL).setResourceValue(value, forKey: key)
         } catch {
-            AmplifyLogging.logger(for: "AmplifyS3Client").debug("Could not set \(key.rawValue) on a transfer store file.")
+            AmplifyLogging.logger(for: "AmplifyS3Client").debug("Could not set \(key.rawValue) on a transfer file.")
         }
     }
 }

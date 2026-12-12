@@ -1,0 +1,188 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import XCTest
+
+final class StagingDirectoryTests: XCTestCase {
+
+    private let tag = TaskTag(transfer: TransferID("6F9619FF-8B86-D011-B42D-00C04FC964FF"), part: 0, attempt: 1)
+
+    /// Each scope stages in a directory of its own, named for its hash, beside the stores.
+    ///
+    /// - Given: two scopes of one base directory: `my-photos` in `us-east-1`, whose hash is PR 16's golden, and another
+    ///   bucket in that region
+    /// - When:
+    ///    - each stages a download of the same attempt
+    /// - Then:
+    ///    - their directories are `<base>/7854079d79d63ca3/` and `<base>/<its hash>/`, beside the stores' files, and
+    ///      neither is inside the other; each holds only its own file
+    ///
+    func testTwoScopesGetDisjointStagingDirectories() throws {
+        let base = try makeTemporaryDirectory(for: self)
+        let photos = StagingDirectory(scope: .photos, baseDirectory: base)
+        let videos = StagingDirectory(scope: .videos, baseDirectory: base)
+
+        XCTAssertEqual(photos.url, base.appendingPathComponent("7854079d79d63ca3", isDirectory: true))
+        XCTAssertEqual(videos.url, base.appendingPathComponent(TransferScope.videos.hash16, isDirectory: true))
+        XCTAssertNotEqual(photos.url, videos.url)
+        XCTAssertFalse(photos.url.path.hasPrefix(videos.url.path))
+        XCTAssertFalse(videos.url.path.hasPrefix(photos.url.path))
+        XCTAssertEqual(TransferStoreLocation(scope: .photos, baseDirectory: base).directory, base)
+
+        _ = try photos.stageDownload(from: try makeFile(Data("photo".utf8)), for: tag)
+        _ = try videos.stageDownload(from: try makeFile(Data("video".utf8)), for: tag)
+
+        let name = "6F9619FF-8B86-D011-B42D-00C04FC964FF.0.1.download"
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: photos.url.path), [name])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: videos.url.path), [name])
+        XCTAssertEqual(try Data(contentsOf: photos.downloadFile(for: tag)), Data("photo".utf8))
+        XCTAssertEqual(try Data(contentsOf: videos.downloadFile(for: tag)), Data("video".utf8))
+    }
+
+    /// Nothing is created until a file is staged; the directory is then excluded from backup, and so is the file.
+    ///
+    /// - Given: a staging directory whose base directory doesn't exist
+    /// - When:
+    ///    - its file names are read and an absent response body is taken, and then a download is staged
+    /// - Then:
+    ///    - nothing exists before the download; after it, the directory and the staged file exist, each excluded from
+    ///      backup, and the staged file is the one named for the tag
+    ///
+    func testNothingIsCreatedUntilAFileIsStaged() throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("amplify-s3", isDirectory: true)
+        let staging = StagingDirectory(scope: .photos, baseDirectory: base)
+        _ = staging.downloadFile(for: tag)
+        _ = staging.responseFile(for: tag)
+        XCTAssertNil(staging.takeResponseBody(for: tag))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: base.path))
+
+        let staged = try staging.stageDownload(from: try makeFile(Data("bytes".utf8)), for: tag)
+
+        XCTAssertEqual(staged, staging.downloadFile(for: tag))
+        for url in [staging.url, staged] {
+            XCTAssertEqual(try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true, url.path)
+        }
+    }
+
+    /// A staged download replaces an earlier file of its attempt.
+    ///
+    /// - Given: a staging directory that holds a file for an attempt
+    /// - When:
+    ///    - a download of that attempt is staged
+    /// - Then:
+    ///    - the file has the new download's bytes
+    ///
+    func testAStagedDownloadReplacesAnEarlierFileOfItsAttempt() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        _ = try staging.stageDownload(from: try makeFile(Data("earlier".utf8)), for: tag)
+
+        let staged = try staging.stageDownload(from: try makeFile(Data("later".utf8)), for: tag)
+
+        XCTAssertEqual(try Data(contentsOf: staged), Data("later".utf8))
+    }
+
+    /// An upload's response body is kept up to the size of the largest error body, and taken once.
+    ///
+    /// - Given: a staging directory
+    /// - When:
+    ///    - two pieces of 40,000 bytes of an upload's response body are appended, then one more once the file is full,
+    ///      and the body is taken twice
+    /// - Then:
+    ///    - the file on disk holds 65,536 bytes; the first take has them, in order, and deletes the file; the second
+    ///      has none
+    ///
+    func testAnUploadsResponseBodyIsCappedAndTakenOnce() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        try staging.appendResponseBody(Data(repeating: 1, count: 40_000), for: tag)
+        try staging.appendResponseBody(Data(repeating: 2, count: 40_000), for: tag)
+        try staging.appendResponseBody(Data(repeating: 3, count: 10), for: tag)
+
+        let size = try FileManager.default.attributesOfItem(atPath: staging.responseFile(for: tag).path)[.size] as? Int
+        XCTAssertEqual(size, S3ErrorBody.maximumSize)
+        let body = try XCTUnwrap(staging.takeResponseBody(for: tag))
+
+        XCTAssertEqual(body.count, S3ErrorBody.maximumSize)
+        XCTAssertEqual(body, Data(repeating: 1, count: 40_000) + Data(repeating: 2, count: S3ErrorBody.maximumSize - 40_000))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.responseFile(for: tag).path))
+        XCTAssertNil(staging.takeResponseBody(for: tag))
+    }
+
+    /// The start of a staged file, which carries an error status's body, is at most the size of the largest error body.
+    ///
+    /// - Given: a file of 100,000 bytes, an empty one, and a path with no file
+    /// - When:
+    ///    - the start of each is read
+    /// - Then:
+    ///    - the first gives its first 65,536 bytes; the others give none
+    ///
+    func testTheStartOfAFileIsAtMostTheLargestErrorBody() throws {
+        let large = Data((0 ..< 100_000).map { UInt8(truncatingIfNeeded: $0) })
+        let directory = try makeTemporaryDirectory(for: self)
+        let file = directory.appendingPathComponent("large.download", isDirectory: false)
+        let empty = directory.appendingPathComponent("empty.download", isDirectory: false)
+        try large.write(to: file)
+        try Data().write(to: empty)
+
+        XCTAssertEqual(StagingDirectory.start(of: file), large.prefix(S3ErrorBody.maximumSize))
+        XCTAssertNil(StagingDirectory.start(of: empty))
+        XCTAssertNil(StagingDirectory.start(of: directory.appendingPathComponent("missing.download", isDirectory: false)))
+    }
+
+    /// A staged download is excluded from backup, and protected as the store is, by itself as well as by its directory.
+    ///
+    /// - Given: a staging directory that already exists, so staging doesn't protect it
+    /// - When:
+    ///    - a download is staged
+    /// - Then:
+    ///    - the directory is not excluded from backup, and the staged file is; where the platform reports file
+    ///      protection, the file's is the store's, `completeUntilFirstUserAuthentication`
+    ///
+    func testAStagedDownloadIsProtectedByItself() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        try FileManager.default.createDirectory(at: staging.url, withIntermediateDirectories: true)
+
+        let staged = try staging.stageDownload(from: try makeFile(Data("bytes".utf8)), for: tag)
+
+        XCTAssertEqual(try staging.url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, false)
+        XCTAssertEqual(try staged.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        #if !os(macOS)
+        if let protection = try staged.resourceValues(forKeys: [.fileProtectionKey]).fileProtection {
+            XCTAssertEqual(protection, .completeUntilFirstUserAuthentication)
+        }
+        #endif
+    }
+
+    /// A transfer ID can't name a file outside the directory.
+    ///
+    /// - Given: tags whose transfer IDs hold `/` and `..`
+    /// - When:
+    ///    - their file names are made
+    /// - Then:
+    ///    - every file is directly in the staging directory, with the ID percent-encoded; a UUID is kept as it is
+    ///
+    func testFileNamesStayInsideTheDirectory() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        for id in ["../../escape", "a/b", "..", "."] {
+            let tag = TaskTag(transfer: TransferID(id), part: 1, attempt: 1)
+            for file in [staging.downloadFile(for: tag), staging.responseFile(for: tag)] {
+                XCTAssertEqual(file.deletingLastPathComponent().standardizedFileURL, staging.url.standardizedFileURL, id)
+                XCTAssertFalse(file.lastPathComponent.contains("/"), id)
+                XCTAssertFalse(file.lastPathComponent.hasPrefix("."), id)
+            }
+        }
+        XCTAssertEqual(staging.downloadFile(for: tag).lastPathComponent, "6F9619FF-8B86-D011-B42D-00C04FC964FF.0.1.download")
+        XCTAssertEqual(staging.responseFile(for: tag).lastPathComponent, "6F9619FF-8B86-D011-B42D-00C04FC964FF.0.1.response")
+    }
+
+    /// A file with `data`, outside any staging directory.
+    private func makeFile(_ data: Data) throws -> URL {
+        let file = try makeTemporaryDirectory(for: self).appendingPathComponent("download.tmp", isDirectory: false)
+        try data.write(to: file)
+        return file
+    }
+}

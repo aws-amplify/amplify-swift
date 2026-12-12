@@ -129,7 +129,8 @@ actor LegacyCoordinator {
             return session
         }
         let events = inbox
-        let opened = try? await transport.openSession(for: scope) { events.yield(.session($0)) }
+        let staging = StagingDirectory(scope: scope, baseDirectory: FileManager.default.temporaryDirectory)
+        let opened = try? await transport.openSession(for: scope, staging: staging) { events.yield(.session($0)) }
         session = session ?? opened
         return session
     }

@@ -153,18 +153,28 @@ actor TransferCoordinator {
     }
 
     private func submit(_ request: TransferRequest) {
+        // Before the transfer writes, presigns or resolves credentials, so the limitation is what it reports.
+        guard !environment.bundle.isAppExtension else {
+            refuse(request, with: Self.appExtensionTransfers, because: "this process is an app extension")
+            return
+        }
         guard phase == .live, transfers[request.id] == nil else {
             // Neither happens: a client submits under the lock its release takes, and an ID is a new UUID. The handle
             // fails rather than waits forever.
             let error = phase == .live ? Self.duplicateTransfer : Self.stoppedTransfers
-            let progress = request.machine.progress
-            let failed = S3TransferProgress(transferredBytes: progress.transferredBytes, totalBytes: progress.totalBytes, state: .failed)
-            request.handle.deliver(.failure(error), final: failed)
-            log("refused transfer \(request.id.stringValue): \(phase == .live ? "its ID is in use" : "it is draining").")
+            refuse(request, with: error, because: phase == .live ? "its ID is in use" : "it is draining")
             return
         }
         transfers[request.id] = TransferEntry(request, createdAt: environment.clock.date())
         step(.start, for: request.id, now: environment.clock.now())
+    }
+
+    /// Fails `request`'s handle with `error` and a failed final snapshot; its transfer never starts.
+    private func refuse(_ request: TransferRequest, with error: S3Error, because reason: String) {
+        let progress = request.machine.progress
+        let failed = S3TransferProgress(transferredBytes: progress.transferredBytes, totalBytes: progress.totalBytes, state: .failed)
+        request.handle.deliver(.failure(error), final: failed)
+        log("refused transfer \(request.id.stringValue): \(reason).")
     }
 
     // MARK: - Quiescence
@@ -234,6 +244,11 @@ actor TransferCoordinator {
     static let duplicateTransfer = S3Error.unknown(
         "The transfer could not start because another transfer has its ID.",
         "Start the transfer again."
+    )
+
+    static let appExtensionTransfers = S3Error.configuration(
+        "This process is an app extension, and AmplifyS3Client does not support transfers from app extensions.",
+        "Start the transfer from the containing app."
     )
 
     /// Logs `message` after "Transfer coordinator <hash16>"; it names no key and no path.

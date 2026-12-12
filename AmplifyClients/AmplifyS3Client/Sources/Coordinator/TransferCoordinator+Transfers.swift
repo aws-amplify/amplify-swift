@@ -45,11 +45,23 @@ extension TransferCoordinator {
             step(.progress(tag, bytes: bytes, total: total), for: tag.transfer, now: now)
         case .completed(let tag, let result):
             guard transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) != nil else {
+                deleteStagedFile(of: result)
                 return
             }
             step(.completed(tag, result), for: tag.transfer, now: now)
         case .invalidated:
             sessionDidBecomeInvalid()
+        }
+    }
+
+    /// Deletes the file a stale download staged, which no transfer takes, off the actor. Each attempt stages a file of
+    /// its own, so this never deletes a live attempt's.
+    private func deleteStagedFile(of result: Result<TaskResponse, any Error>) {
+        guard case .success(let response) = result, let file = response.file else {
+            return
+        }
+        Task.detached(priority: Self.taskPriority) {
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
