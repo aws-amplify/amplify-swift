@@ -1,0 +1,413 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) import AmplifyS3Client
+import AWSS3
+import ClientRuntime
+import Foundation
+import SmithyHTTPAPI
+import XCTest
+
+/// `uploadFile` as a multipart upload against the test bucket: three parts, pause and resume, a cancel that leaves no
+/// upload, server-side encryption, and non-ASCII metadata values. Each test registers the abort of any multipart upload
+/// S3 still lists under its prefix, and the removal of its object, before it uploads, so both run when it ends, whether
+/// it passes or fails.
+final class MultipartUploadTests: XCTestCase {
+
+    private let mebibyte = 1_024 * 1_024
+
+    // MARK: - Parts
+
+    /// A file of 12 MiB goes up in three parts, of 5, 5 and 2 MiB, which S3 joins in order.
+    ///
+    /// - Given: a client with the default threshold and part size, 5 MiB, and a local file of 12 MiB in a pattern whose
+    ///   period divides no mebibyte, so that a part cut at a wrong offset shows
+    /// - When:
+    ///    - `uploadFile` uploads it as `video/mp4` with the metadata `color: blue`, then `getProperties` reads the
+    ///      object and `downloadData` downloads it
+    /// - Then:
+    ///    - the item has the key, 12 MiB, the content type, the metadata and an ETag that names three parts; the object
+    ///      has the same size, ETag and version ID, the content type and the metadata, and the file's bytes; the final
+    ///      snapshot is every byte, completed
+    ///
+    func testAFileOf12MiBGoesUpInThreeParts() async throws {
+        let client = try makeClient()
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let key = prefix + "multipart.mp4"
+        try cleanUp(key, under: prefix, with: client)
+        let bytes = makeBytes(12 * mebibyte)
+        let local = try makeLocalFile(bytes)
+
+        let operation = client.uploadFile(
+            path: .fromString(key),
+            local: local,
+            options: S3UploadFileOptions(metadata: ["color": "blue"], contentType: "video/mp4")
+        )
+        let result = try await operation.value
+        let properties = try await client.getProperties(path: .fromString(key))
+        let downloaded = try await client.downloadData(path: .fromString(key)).value
+
+        XCTAssertEqual(result.item.path, key)
+        XCTAssertEqual(result.item.size, Int64(bytes.count))
+        XCTAssertEqual(result.item.contentType, "video/mp4")
+        XCTAssertEqual(result.item.metadata, ["color": "blue"])
+        XCTAssertEqual(result.item.eTag?.hasSuffix("-3\""), true, "\(String(describing: result.item.eTag))")
+        XCTAssertEqual(properties.size, Int64(bytes.count))
+        XCTAssertEqual(properties.eTag, result.item.eTag)
+        XCTAssertEqual(properties.versionId, result.item.versionId)
+        XCTAssertEqual(properties.contentType, "video/mp4")
+        XCTAssertEqual(properties.metadata["color"], "blue")
+        XCTAssertEqual(downloaded.data, bytes)
+        let final = await finalSnapshot(of: operation)
+        XCTAssertEqual(final, S3TransferProgress(transferredBytes: Int64(bytes.count), totalBytes: Int64(bytes.count), state: .completed))
+    }
+
+    /// A multipart upload paused once bytes are sent resumes, sends the parts S3 doesn't have yet, and completes with
+    /// the whole file.
+    ///
+    /// - Given: a local file of 12 MiB
+    /// - When:
+    ///    - `uploadFile` starts, is paused once its progress shows bytes, and resumed once it shows `.paused`
+    /// - Then:
+    ///    - the value has the file's size, and the object downloaded has its bytes and the item's ETag; the test is
+    ///      skipped if the upload finished before it paused
+    ///
+    func testAPausedMultipartUploadResumesAndCompletes() async throws {
+        let client = try makeClient()
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let key = prefix + "paused.bin"
+        try cleanUp(key, under: prefix, with: client)
+        let bytes = makeBytes(12 * mebibyte)
+        let local = try makeLocalFile(bytes)
+
+        let operation = client.uploadFile(path: .fromString(key), local: local)
+        guard await snapshot(of: operation, where: { $0.transferredBytes > 0 }) != nil else {
+            throw XCTSkip("The upload finished before it could be paused.")
+        }
+        operation.pause()
+        guard await snapshot(of: operation, where: { $0.state == .paused }) != nil else {
+            throw XCTSkip("The upload finished before it paused.")
+        }
+        operation.resume()
+        let result = try await operation.value
+        let downloaded = try await client.downloadData(path: .fromString(key)).value
+
+        XCTAssertEqual(result.item.size, Int64(bytes.count))
+        XCTAssertEqual(downloaded.data, bytes)
+        XCTAssertEqual(downloaded.item.eTag, result.item.eTag)
+    }
+
+    /// A cancelled multipart upload is aborted, so S3 keeps no parts of it, and stores no object.
+    ///
+    /// - Given: a local file of 12 MiB
+    /// - When:
+    ///    - `uploadFile` starts, and is cancelled once its progress shows bytes
+    /// - Then:
+    ///    - the value throws `.cancelled`; S3 soon lists no multipart upload under the test's prefix, and
+    ///      `getProperties` throws `.notFound`. The test is skipped if the upload finished before the cancel, or if the
+    ///      test role may not list multipart uploads, as under the Gen1 backend
+    ///
+    func testACancelledMultipartUploadLeavesNoUpload() async throws {
+        let client = try makeClient()
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let key = prefix + "cancelled.bin"
+        try cleanUp(key, under: prefix, with: client)
+        let local = try makeLocalFile(makeBytes(12 * mebibyte))
+
+        let operation = client.uploadFile(path: .fromString(key), local: local)
+        guard await snapshot(of: operation, where: { $0.transferredBytes > 0 }) != nil else {
+            throw XCTSkip("The upload finished before it could be cancelled.")
+        }
+        operation.cancel()
+        do {
+            let result = try await operation.value
+            // A cancel while CompleteMultipartUpload is in flight lets it decide.
+            throw XCTSkip("The upload completed before the cancel could stop it: \(result.item.path)")
+        } catch let error as S3Error {
+            guard case .cancelled = error else {
+                return XCTFail("Expected .cancelled, not \(error)")
+            }
+        }
+
+        let left = try await uploadsLeft(under: prefix, with: client)
+        XCTAssertEqual(left, [], "S3 still lists the cancelled upload, so its abort failed; can the test role s3:AbortMultipartUpload?")
+        do {
+            let item = try await client.getProperties(path: .fromString(key))
+            XCTFail("Expected .notFound, not \(item)")
+        } catch {
+            guard case .notFound = error as? S3Error else {
+                return XCTFail("Expected .notFound, not \(error)")
+            }
+        }
+    }
+
+    // MARK: - Server-side encryption
+
+    /// An upload with SSE-S3 at or below the threshold is one part, and S3 stores the object encrypted with AES256.
+    ///
+    /// - Given: a local file of 64 KiB, below the default threshold
+    /// - When:
+    ///    - `uploadFile` uploads it with `.aes256`, then `s3Client` reads the object's headers
+    /// - Then:
+    ///    - the object has the file's size, `AES256`, and the item's ETag, which names one part
+    ///
+    func testAnUploadWithSSES3IsOnePartEncryptedWithAES256() async throws {
+        let client = try makeClient()
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let key = prefix + "sse-s3.bin"
+        try cleanUp(key, under: prefix, with: client)
+        let local = try makeLocalFile(makeBytes(64 * 1_024))
+
+        let result = try await client.uploadFile(
+            path: .fromString(key),
+            local: local,
+            options: S3UploadFileOptions(serverSideEncryption: .aes256)
+        ).value
+        let head = try await headObject(key, with: client)
+
+        XCTAssertEqual(head.contentLength, 64 * 1_024)
+        XCTAssertEqual(head.serverSideEncryption, .aes256)
+        XCTAssertEqual(head.eTag, result.item.eTag)
+        XCTAssertEqual(result.item.eTag?.hasSuffix("-1\""), true, "\(String(describing: result.item.eTag))")
+    }
+
+    /// An empty file with SSE-S3 goes up as one empty part, which S3 takes: an upload with server-side encryption is
+    /// multipart whatever its size.
+    ///
+    /// - Given: an empty local file
+    /// - When:
+    ///    - `uploadFile` uploads it with `.aes256`, then `s3Client` reads the object's headers
+    /// - Then:
+    ///    - the item and the object have no bytes, and the object `AES256`
+    ///
+    func testAnEmptyUploadWithSSES3IsOneEmptyPart() async throws {
+        let client = try makeClient()
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let key = prefix + "empty.bin"
+        try cleanUp(key, under: prefix, with: client)
+        let local = try makeLocalFile(Data())
+
+        let result = try await client.uploadFile(
+            path: .fromString(key),
+            local: local,
+            options: S3UploadFileOptions(serverSideEncryption: .aes256)
+        ).value
+        let head = try await headObject(key, with: client)
+
+        XCTAssertEqual(result.item.size, 0)
+        XCTAssertEqual(head.contentLength, 0)
+        XCTAssertEqual(head.serverSideEncryption, .aes256)
+    }
+
+    /// An upload with SSE-KMS and the AWS managed key is stored encrypted with KMS.
+    ///
+    /// - Given: a local file of 64 KiB
+    /// - When:
+    ///    - `uploadFile` uploads it with `.awsKms`, then `s3Client` reads the object's headers
+    /// - Then:
+    ///    - the object has `aws:kms` and names the key it is encrypted with
+    ///
+    func testAnUploadWithSSEKMSIsEncryptedWithKMS() async throws {
+        let client = try makeClient()
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let key = prefix + "sse-kms.bin"
+        try cleanUp(key, under: prefix, with: client)
+        let local = try makeLocalFile(makeBytes(64 * 1_024))
+
+        _ = try await client.uploadFile(
+            path: .fromString(key),
+            local: local,
+            options: S3UploadFileOptions(serverSideEncryption: .awsKms)
+        ).value
+        let head = try await headObject(key, with: client)
+
+        XCTAssertEqual(head.serverSideEncryption, .awsKms)
+        XCTAssertNotNil(head.ssekmsKeyId)
+    }
+
+    /// An upload with SSE-KMS and a customer managed key is stored encrypted with that key. Only backend (a) has one.
+    ///
+    /// - Given: a customer managed KMS key on which the test role has `kms:GenerateDataKey` and `kms:Decrypt`, which
+    ///   any multipart upload with the key needs, and a local file of 64 KiB; the test is skipped without such a key
+    /// - When:
+    ///    - `uploadFile` uploads it with `.awsKms(keyId:)` and the key, then `s3Client` reads the object's headers
+    /// - Then:
+    ///    - the object has `aws:kms`, and its key's ARN names the key
+    ///
+    func testAnUploadWithSSEKMSAndACustomerManagedKeyIsEncryptedWithIt() async throws {
+        guard let keyId = try S3IntegrationEnvironment.shared().customerManagedKeyId else {
+            throw XCTSkip("Needs a customer managed KMS key, which the Gen1 test backend does not have.")
+        }
+        let client = try makeClient()
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let key = prefix + "sse-kms-customer.bin"
+        try cleanUp(key, under: prefix, with: client)
+        let local = try makeLocalFile(makeBytes(64 * 1_024))
+
+        _ = try await client.uploadFile(
+            path: .fromString(key),
+            local: local,
+            options: S3UploadFileOptions(serverSideEncryption: .awsKms(keyId: keyId))
+        ).value
+        let head = try await headObject(key, with: client)
+
+        XCTAssertEqual(head.serverSideEncryption, .awsKms)
+        XCTAssertEqual(head.ssekmsKeyId?.contains(keyId), true, "\(String(describing: head.ssekmsKeyId))")
+    }
+
+    // MARK: - Metadata
+
+    /// A multipart upload sends its metadata as headers of its CreateMultipartUpload, a value that isn't printable
+    /// ASCII as an RFC 2047 encoded word, which S3 decodes; sent as given, URLSession would put "Zürich" on the wire as
+    /// Latin-1 and "東京" as nothing. Each comes back as S3 returns it, verbatim or RFC 2047-encoded, and the test
+    /// records which (Q9).
+    ///
+    /// - Given: a local file of 6 MiB, over the threshold
+    /// - When:
+    ///    - `uploadFile` uploads it with the metadata `city: Zürich` and `tokyo: 東京`, then `getProperties` reads the
+    ///      object
+    /// - Then:
+    ///    - the item has the metadata as given; the object's `city` is "Zürich" and its `tokyo` "東京", either one
+    ///      verbatim or an RFC 2047 encoding of it, and the test attaches the values S3 returned
+    ///
+    func testAMultipartUploadStoresANonASCIIMetadataValue() async throws {
+        let client = try makeClient()
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let key = prefix + "metadata.bin"
+        try cleanUp(key, under: prefix, with: client)
+        let local = try makeLocalFile(makeBytes(6 * mebibyte))
+        let metadata = ["city": "Zürich", "tokyo": "東京"]
+
+        let result = try await client.uploadFile(
+            path: .fromString(key),
+            local: local,
+            options: S3UploadFileOptions(metadata: metadata)
+        ).value
+        let properties = try await client.getProperties(path: .fromString(key))
+
+        XCTAssertEqual(result.item.metadata, metadata)
+        let city = try XCTUnwrap(properties.metadata["city"])
+        let tokyo = try XCTUnwrap(properties.metadata["tokyo"])
+        // For the metadata-encoding question (Q9): how a value sent RFC 2047-encoded in a Create's header comes back.
+        let record = XCTAttachment(
+            string: "getProperties returned the multipart metadata values \"Zürich\" as: \(city), and \"東京\" as: \(tokyo)"
+        )
+        record.name = "Non-ASCII multipart metadata round trip"
+        record.lifetime = .keepAlways
+        add(record)
+        XCTAssertTrue(city == "Zürich" || decodingRFC2047(city) == "Zürich", "S3 returned \(city)")
+        XCTAssertTrue(tokyo == "東京" || decodingRFC2047(tokyo) == "東京", "S3 returned \(tokyo)")
+    }
+
+    // MARK: - Helpers
+
+    private func makeClient() throws -> AmplifyS3Client {
+        let environment = try S3IntegrationEnvironment.shared()
+        return try AmplifyS3Client(
+            credentialsProvider: environment.credentialsProvider,
+            clientConfiguration: environment.clientConfiguration
+        )
+    }
+
+    /// Registers the abort of each multipart upload S3 lists under `prefix`, and then the removal of `key`, with
+    /// `s3Client`, before anything is uploaded there, so both run when the test ends, whether it passes or fails: the
+    /// aborts first, so a removal that throws can't skip them. A role that may not list multipart uploads leaves them
+    /// to the bucket's lifecycle rule.
+    private func cleanUp(_ key: String, under prefix: String, with client: AmplifyS3Client) throws {
+        let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
+        addTeardownBlock {
+            let listed = try? await client.s3Client.listMultipartUploads(input: ListMultipartUploadsInput(bucket: bucket, prefix: prefix))
+            for upload in listed?.uploads ?? [] {
+                _ = try? await client.s3Client.abortMultipartUpload(input: AbortMultipartUploadInput(
+                    bucket: bucket,
+                    key: upload.key,
+                    uploadId: upload.uploadId
+                ))
+            }
+            _ = try await client.s3Client.deleteObject(input: DeleteObjectInput(bucket: bucket, key: key))
+        }
+    }
+
+    /// The keys of the multipart uploads S3 lists under `prefix`, once it lists none or `timeout` seconds have passed:
+    /// the abort follows the cancel.
+    ///
+    /// - Throws: `XCTSkip` if the test role may not list multipart uploads.
+    private func uploadsLeft(under prefix: String, with client: AmplifyS3Client, timeout: TimeInterval = 30) async throws -> [String] {
+        let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            let listed: ListMultipartUploadsOutput
+            do {
+                listed = try await client.s3Client.listMultipartUploads(input: ListMultipartUploadsInput(bucket: bucket, prefix: prefix))
+            } catch let error as HTTPError where error.httpResponse.statusCode == .forbidden {
+                throw XCTSkip("The test role may not list multipart uploads (s3:ListBucketMultipartUploads), so the abort can't be checked.")
+            }
+            let keys = (listed.uploads ?? []).compactMap(\.key)
+            if keys.isEmpty || Date() >= deadline {
+                return keys
+            }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+    }
+
+    private func headObject(_ key: String, with client: AmplifyS3Client) async throws -> HeadObjectOutput {
+        let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
+        return try await client.s3Client.headObject(input: HeadObjectInput(bucket: bucket, key: key))
+    }
+
+    /// A new file holding `bytes`, in a new directory whose removal is registered at once, so it runs when the test
+    /// ends, whether the test passes or fails.
+    private func makeLocalFile(_ bytes: Data) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("s3-client-integ-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("upload.bin", isDirectory: false)
+        try bytes.write(to: file)
+        return file
+    }
+
+    /// Iterates `operation`'s progress until a snapshot meets `condition`, and returns it; `nil` if the transfer ends
+    /// first.
+    private func snapshot(
+        of operation: S3Operation<S3UploadResult>,
+        where condition: (S3TransferProgress) -> Bool
+    ) async -> S3TransferProgress? {
+        for await snapshot in operation.progress {
+            if condition(snapshot) {
+                return snapshot
+            }
+            if [.completed, .failed, .cancelled].contains(snapshot.state) {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// `operation`'s last snapshot, once it has ended.
+    private func finalSnapshot(of operation: S3Operation<S3UploadResult>) async -> S3TransferProgress? {
+        var last: S3TransferProgress?
+        for await snapshot in operation.progress {
+            last = snapshot
+        }
+        return last
+    }
+
+    /// `count` bytes in a pattern of period 251, a prime, which divides no mebibyte, part size or copy step: bytes
+    /// read from an offset a whole number of those away from the right one differ from the right ones.
+    private func makeBytes(_ count: Int) -> Data {
+        var data = Data(count: count)
+        data.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            for index in 0 ..< count {
+                buffer[index] = UInt8(truncatingIfNeeded: index % 251)
+            }
+        }
+        return data
+    }
+}

@@ -191,6 +191,133 @@ final class UploadSourceTests: XCTestCase {
         XCTAssertEqual(attributes.size, 10)
     }
 
+    // MARK: - A part's copy
+
+    /// A part's copy holds exactly its slice of the file, copied a step at a time, each step at its place, and replaces
+    /// a longer file already at its URL; an empty slice is an empty file.
+    ///
+    /// - Given: a file of 2.5 MiB and 7 bytes in a pattern whose period divides no mebibyte, a file of 2 MiB already
+    ///   where the first copy goes, and the file's attributes
+    /// - When:
+    ///    - its slices from 0 of 1 MiB and 3 bytes, from there of 1.5 MiB and 4 bytes, and from its end of no bytes are
+    ///      copied in steps of 1 MiB, and the second slice again in one step of the default size
+    /// - Then:
+    ///    - each copy holds just its slice's bytes, the first two together the whole file, and the third is empty; they
+    ///      took 2, 2 and 1 steps of 1 MiB, and 1 step of the default size
+    ///
+    func testACopyHoldsItsSliceOfTheFile() throws {
+        let locals = try LocalFiles(for: self)
+        let mebibyte = 1_024 * 1_024
+        let bytes = offsetPattern(5 * mebibyte / 2 + 7)
+        let file = try locals.file("video.mov", holding: bytes)
+        let attributes = try UploadSource.inspect(file)
+        let first = try locals.file("part-1", holding: Data(repeating: 0xff, count: 2 * mebibyte))
+        let slices: [(Int, Int, URL, Int64, Int)] = [
+            (0, mebibyte + 3, first, Int64(mebibyte), 2),
+            (mebibyte + 3, 3 * mebibyte / 2 + 4, locals.url("part-2"), Int64(mebibyte), 2),
+            (bytes.count, 0, locals.url("part-3"), Int64(mebibyte), 1),
+            (mebibyte + 3, 3 * mebibyte / 2 + 4, locals.url("part-2-default"), UploadSource.copyStepSize, 1)
+        ]
+
+        for (offset, length, copy, stepSize, expectedSteps) in slices {
+            let slice = MultipartUploadMachine.PartSlice(source: file, offset: Int64(offset), length: Int64(length), attributes: attributes)
+            let steps = try copyInSteps(slice, to: copy, stepSize: stepSize)
+
+            XCTAssertEqual(try Data(contentsOf: copy), bytes.subdata(in: offset ..< offset + length), "from \(offset)")
+            XCTAssertEqual(steps, expectedSteps, "from \(offset), in steps of \(stepSize)")
+        }
+    }
+
+    /// Each step of a copy adds its bytes after the last step's, and only the last checks the file's attributes: a file
+    /// that changes between steps fails the last, and a copy whose staged file went between steps fails as the staging
+    /// directory's, and neither leaves a file.
+    ///
+    /// - Given: a file of 3 MiB in a pattern whose period divides no mebibyte, and its attributes
+    /// - When:
+    ///    - its copy runs one step of 1 MiB, and then a second; then a new copy runs one step, the file's date changes,
+    ///      and it runs on; then a third copy runs one step, its staged file is deleted, and it runs on
+    /// - Then:
+    ///    - the first copy holds 1 MiB, then 2 MiB, of the file's first bytes; the second throws `.changed` at its last
+    ///      step, and the third a `StagingFailure` of `ENOENT` at its second; neither left a file
+    ///
+    func testACopysStepsGoOnFromTheLastAndOnlyTheLastChecksTheFile() throws {
+        let locals = try LocalFiles(for: self)
+        let mebibyte: Int64 = 1_024 * 1_024
+        let bytes = offsetPattern(Int(3 * mebibyte))
+        let file = try locals.file("video.mov", holding: bytes)
+        let attributes = try UploadSource.inspect(file)
+        let slice = MultipartUploadMachine.PartSlice(source: file, offset: 0, length: 3 * mebibyte, attributes: attributes)
+
+        let copy = locals.url("part-1")
+        XCTAssertEqual(try UploadSource.copyStep(of: slice, from: 0, to: copy, stepSize: mebibyte), mebibyte)
+        XCTAssertEqual(try Data(contentsOf: copy), bytes.prefix(Int(mebibyte)))
+        XCTAssertEqual(try UploadSource.copyStep(of: slice, from: mebibyte, to: copy, stepSize: mebibyte), 2 * mebibyte)
+        XCTAssertEqual(try Data(contentsOf: copy), bytes.prefix(Int(2 * mebibyte)))
+
+        let changed = locals.url("part-2")
+        _ = try UploadSource.copyStep(of: slice, from: 0, to: changed, stepSize: mebibyte)
+        try FileManager.default.setAttributes(
+            [.modificationDate: attributes.modificationDate.addingTimeInterval(60)],
+            ofItemAtPath: file.path
+        )
+        XCTAssertEqual(try UploadSource.copyStep(of: slice, from: mebibyte, to: changed, stepSize: mebibyte), 2 * mebibyte)
+        XCTAssertThrowsError(try UploadSource.copyStep(of: slice, from: 2 * mebibyte, to: changed, stepSize: mebibyte)) { error in
+            XCTAssertEqual(error as? UploadSource.Failure, .changed, "\(error)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: changed.path))
+
+        let gone = locals.url("part-3")
+        _ = try UploadSource.copyStep(of: slice, from: 0, to: gone, stepSize: mebibyte)
+        try FileManager.default.removeItem(at: gone)
+        XCTAssertThrowsError(try UploadSource.copyStep(of: slice, from: mebibyte, to: gone, stepSize: mebibyte)) { error in
+            let underlying = (error as? UploadSource.StagingFailure)?.underlying as? POSIXError
+            XCTAssertEqual(underlying?.code, .ENOENT, "\(error)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: gone.path))
+    }
+
+    /// A copy of a file that changed since the upload started fails with `.changed`, and leaves no file: one with
+    /// another modification date, and one that ends before the slice does. A missing file fails as missing, and a
+    /// directory as one.
+    ///
+    /// - Given: a file of 100 bytes and its attributes; the same file with a later modification date; a file truncated
+    ///   to 50 bytes since; and URLs with nothing, and a directory, there
+    /// - When:
+    ///    - each is copied, the first two as their whole 100 bytes
+    /// - Then:
+    ///    - the changed and the truncated files throw `.changed`, the missing one `.missing` and the directory
+    ///      `.directory`; no copy is left
+    ///
+    func testACopyOfAFileThatChangedFailsAndLeavesNoFile() throws {
+        let locals = try LocalFiles(for: self)
+        let touched = try locals.file("touched.mov", holding: objectBytes(100))
+        let original = try UploadSource.inspect(touched)
+        try FileManager.default.setAttributes(
+            [.modificationDate: original.modificationDate.addingTimeInterval(60)],
+            ofItemAtPath: touched.path
+        )
+        let truncated = try locals.file("truncated.mov", holding: objectBytes(100))
+        let full = try UploadSource.inspect(truncated)
+        try FileHandle(forWritingTo: truncated).truncate(atOffset: 50)
+        let directory = locals.url("photos")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let cases: [(URL, UploadSource.Attributes, UploadSource.Failure)] = [
+            (touched, original, .changed),
+            (truncated, full, .changed),
+            (locals.url("missing.mov"), original, .missing),
+            (directory, original, .directory)
+        ]
+
+        for (source, attributes, failure) in cases {
+            let copy = locals.url("\(source.lastPathComponent).part")
+            let slice = MultipartUploadMachine.PartSlice(source: source, offset: 0, length: 100, attributes: attributes)
+            XCTAssertThrowsError(try copyInSteps(slice, to: copy), source.lastPathComponent) { error in
+                XCTAssertEqual(error as? UploadSource.Failure, failure, "\(error)")
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path), source.lastPathComponent)
+        }
+    }
+
     // MARK: - The URL
 
     /// A local URL that can't name a file to read is `.validation`, before the file is looked at; a file URL with an
@@ -280,30 +407,39 @@ final class UploadSourceTests: XCTestCase {
         XCTAssertEqual(passed.errorDescription, TransferCoordinator.stoppedTransfers.errorDescription)
     }
 
-    /// A part's copy that fails has the texts of the file's failures, but one that found no storage for the staged copy
-    /// has its own, with the error underneath.
+    /// A part's copy that fails has the texts of the file's failures, but the staged copy's failures have texts of
+    /// their own, with the error underneath: about free storage when the device had none, and otherwise to start the
+    /// upload again.
     ///
-    /// - Given: POSIX's `ENOSPC` and `EDQUOT`, Cocoa's out-of-space error, the four failures, POSIX's `EACCES`, and an
-    ///   `S3Error`
+    /// - Given: POSIX's `ENOSPC` and `EDQUOT` and Cocoa's out-of-space error, each bare and as a `StagingFailure`;
+    ///   POSIX's `EACCES`, `EROFS` and `EIO` and Cocoa's no-permission error as `StagingFailure`s; and the four failures,
+    ///   POSIX's `EACCES` and an `S3Error`, bare
     /// - When:
     ///    - each is mapped as a copy's failure
     /// - Then:
-    ///    - the first three are `.localFile` about the staging directory and free storage, each with its error
-    ///      underneath; the rest are as `failure(_:)` maps them
+    ///    - the out-of-storage errors are `.localFile` about the staging directory and free storage, the other staging
+    ///      failures `.localFile` about the staging directory and starting again, each with its error underneath; the
+    ///      rest are as `failure(_:)` maps them
     ///
-    func testAFailedCopyHasTheFilesTextsOrOneAboutFreeStorage() throws {
+    func testAFailedCopyHasTheFilesTextsOrTheStagingDirectorys() throws {
+        let description = "A part of the file to upload could not be copied into the transfer's staging directory."
         let storage = ExpectedS3Error(
             caseName: "localFile",
-            description: "A part of the file to upload could not be copied into the transfer's staging directory.",
+            description: description,
             suggestion: "Check that the device has free storage, then start the upload again."
         )
+        let staging = ExpectedS3Error(caseName: "localFile", description: description, suggestion: "Start the upload again.")
         let outOfStorage: [Error] = [POSIXError(.ENOSPC), POSIXError(.EDQUOT), CocoaError(.fileWriteOutOfSpace)]
-        for error in outOfStorage {
+        let otherStaging: [Error] = [POSIXError(.EACCES), POSIXError(.EROFS), POSIXError(.EIO), CocoaError(.fileWriteNoPermission)]
+        let cases: [(Error, Error, ExpectedS3Error)] = outOfStorage.map { ($0, $0, storage) }
+            + outOfStorage.map { (UploadSource.StagingFailure(underlying: $0), $0, storage) }
+            + otherStaging.map { (UploadSource.StagingFailure(underlying: $0), $0, staging) }
+        for (error, cause, expected) in cases {
             let mapped = UploadSource.copyFailure(error)
-            assertS3Error(mapped, storage)
+            assertS3Error(mapped, expected)
             let underlying = try XCTUnwrap(mapped.underlyingError) as NSError
-            XCTAssertEqual(underlying.domain, (error as NSError).domain)
-            XCTAssertEqual(underlying.code, (error as NSError).code)
+            XCTAssertEqual(underlying.domain, (cause as NSError).domain, "\(error)")
+            XCTAssertEqual(underlying.code, (cause as NSError).code, "\(error)")
         }
         let others: [Error] = [
             UploadSource.Failure.missing, UploadSource.Failure.directory, UploadSource.Failure.notAFile,
@@ -352,5 +488,23 @@ final class UploadSourceTests: XCTestCase {
         }
         XCTAssertNil(UploadSource.sendFailure(URLError(.notConnectedToInternet)))
         XCTAssertNil(UploadSource.sendFailure(POSIXError(.EACCES)))
+    }
+
+    // MARK: - Helpers
+
+    /// Copies all of `slice` to `file` a step at a time, as the coordinator's copy does, and returns how many steps it
+    /// took.
+    private func copyInSteps(
+        _ slice: MultipartUploadMachine.PartSlice,
+        to file: URL,
+        stepSize: Int64 = UploadSource.copyStepSize
+    ) throws -> Int {
+        var copied: Int64 = 0
+        var steps = 0
+        repeat {
+            copied = try UploadSource.copyStep(of: slice, from: copied, to: file, stepSize: stepSize)
+            steps += 1
+        } while copied < slice.length
+        return steps
     }
 }

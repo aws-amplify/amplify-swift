@@ -9,10 +9,13 @@ import Foundation
 
 extension TransferCoordinator {
     /// Gives `event` to the transfer's machine, carries out what it asks in order, and gives the handle its progress. A
-    /// finished transfer ignores every event (T2).
+    /// finished transfer ignores every event (T2), and the file a download staged or a part's copy made for it goes.
     func step(_ event: TransferEvent, for id: TransferID, now: UInt64) {
         guard transfers[id] != nil, transfers[id]?.outcome == nil else {
             removeStagedFile(of: event, unlessTakenBy: [])
+            if case .partSliced(_, let file) = event {
+                blockingIO.remove(file)
+            }
             return
         }
         if case .due = event {
@@ -47,8 +50,9 @@ extension TransferCoordinator {
         blockingIO.remove(file)
     }
 
-    /// Routes a session event to the transfer whose live task it is from, and a 2xx completion of a task paused for its
-    /// resume data, which had finished first (T7); any other task's is stale.
+    /// Routes a session event to the transfer whose live task it is from, the completion of a task a multipart upload
+    /// stopped, whatever it is (T6), and a 2xx completion of a task paused for its resume data, which had finished first
+    /// (T7); any other task's is stale.
     func apply(_ event: SessionEvent) {
         let now = environment.clock.now()
         switch event {
@@ -58,7 +62,8 @@ extension TransferCoordinator {
             }
             step(.progress(tag, bytes: bytes, total: total), for: tag.transfer, now: now)
         case .completed(let tag, let result):
-            if transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) != nil {
+            if transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) != nil
+                || transfers[tag.transfer]?.stoppingTasks.remove(tag) != nil {
                 step(.completed(tag, result), for: tag.transfer, now: now)
             } else if transfers[tag.transfer]?.pausedTasks.remove(tag) != nil, case .success(let response) = result,
                       (200 ..< 300).contains(response.statusCode) {
@@ -80,18 +85,33 @@ extension TransferCoordinator {
         blockingIO.remove(file)
     }
 
-    /// Forgets the effect and gives its result to the transfer it was for. A task made for a transfer that is gone is
-    /// cancelled.
+    /// Forgets the effect and gives its result to the transfer it was for; an abort's settles the abort. A task made for
+    /// a transfer that is gone is cancelled, and a part file whose removal waited for its task goes after it.
     func apply(_ result: EffectResult) {
         effects[result.id] = nil
-        if case .taskCreated(let tag, let task) = result.outcome {
+        let released = releaseStartingPartFile(of: result.outcome)
+        defer {
+            if let released {
+                blockingIO.remove(released)
+            }
+        }
+        switch result.outcome {
+        case .taskCreated(let tag, let task):
             guard transfers[tag.transfer] != nil, transfers[tag.transfer]?.outcome == nil else {
                 task.cancel()
                 return
             }
             transfers[tag.transfer]?.createdTasks[tag] = task
+        case .multipart(.aborted(let uploadId)):
+            return abortEnded(uploadId, cleared: true)
+        case .multipart(.abortFailed(let uploadId, _)):
+            return abortEnded(uploadId, cleared: false)
+        default:
+            break
         }
-        let routed = result.outcome.routed
+        guard let routed = result.outcome.routed else {
+            return
+        }
         step(routed.event, for: routed.transfer, now: environment.clock.now())
     }
 
@@ -132,7 +152,10 @@ extension TransferCoordinator {
             persist(record, for: id, date: date)
         case .finish(let outcome):
             finish(id, with: outcome)
-        case .inspectFile, .resolveKey, .presign, .startTask, .readFile, .moveFile:
+        case .stopTask, .removeFile, .persistPart, .abortUpload:
+            carryOutMultipart(action, for: id)
+        case .inspectFile, .resolveKey, .presign, .startTask, .readFile, .moveFile, .createUpload, .slicePart, .presignPart,
+             .completeUpload:
             launchEffect(of: action, for: id)
         }
     }
@@ -147,12 +170,17 @@ extension TransferCoordinator {
         case .presign(let tag, let request):
             launch(for: id) { .presign(tag, request, $0) }
         case .startTask(let tag, let request):
+            if tag.part > 0, case .upload(_, let file) = request {
+                startingPartFiles[tag] = file
+            }
             launch(.startTask(tag, request))
         case .readFile(let tag, let file):
             launch(.readFile(tag, file))
         case .moveFile(let tag, let file, let destination):
             launch(.moveFile(tag, file, destination: destination))
-        case .resumeTask, .cancelTask, .pauseTask, .persist, .finish:
+        case .createUpload, .slicePart, .presignPart, .completeUpload:
+            launchMultipartEffect(of: action, for: id)
+        case .resumeTask, .cancelTask, .pauseTask, .persist, .finish, .stopTask, .removeFile, .persistPart, .abortUpload:
             // `carryOut` carries these out itself.
             break
         }
@@ -190,8 +218,9 @@ extension TransferCoordinator {
     }
 
     /// Enqueues a write of `record` at the transfer's next revision, created when the transfer was submitted and updated
-    /// at `date`, unless the transfer isn't persisted or the coordinator is draining.
-    private func persist(_ record: TransferRecord, for id: TransferID, date: Date) {
+    /// at `date`, unless the transfer isn't persisted or the coordinator is draining. The transfer keeps it, for a write
+    /// after its result.
+    func persist(_ record: TransferRecord, for id: TransferID, date: Date) {
         guard record.id == id, let entry = transfers[id], entry.isPersisted, phase == .live else {
             return
         }
@@ -201,13 +230,14 @@ extension TransferCoordinator {
         record.updatedAt = date
         if enqueue(.upsert(record), of: id) {
             transfers[id]?.revision = record.revision
+            transfers[id]?.record = record
         }
     }
 
     /// Enqueues `write` of transfer `id`, counted until the writer acknowledges it.
     ///
     /// - Returns: `false` if the writer has closed.
-    private func enqueue(_ write: StoreWriter.Write, of id: TransferID) -> Bool {
+    func enqueue(_ write: StoreWriter.Write, of id: TransferID) -> Bool {
         lastWrite += 1
         guard writer.enqueue(write, token: StoreToken(transfer: id, write: lastWrite)) else {
             return false
@@ -228,6 +258,8 @@ extension TransferCoordinator {
         }
         entry.createdTasks = [:]
         entry.liveTasks = [:]
+        // Cancelled when they were stopped.
+        entry.stoppingTasks = []
         entry.outcome = outcome
         transfers[id] = entry
         if entry.unacknowledgedWrite == nil {
@@ -235,17 +267,14 @@ extension TransferCoordinator {
         }
     }
 
-    /// Gives the handle, if it is alive, the outcome with the final snapshot, and forgets the transfer. If a handle got
-    /// it, the record is deleted; if none did, the terminal record stays, undelivered, for `listTransfers`.
+    /// Gives the handle, if it is alive, the outcome with the final snapshot, once, then settles the record: see
+    /// `closeRecord(of:)`.
     private func deliver(_ id: TransferID) {
-        guard let entry = transfers.removeValue(forKey: id), let outcome = entry.outcome else {
+        guard let entry = transfers[id], let outcome = entry.outcome, entry.deliveredToHandle == nil else {
             return
         }
-        let delivered = entry.handle?.deliver(outcome, final: entry.machine.progress) ?? false
-        // A revision means a record was written. The writer skips this if the transfer's store failed.
-        if delivered, entry.revision > 0 {
-            _ = enqueue(.delete, of: id)
-        }
+        transfers[id]?.deliveredToHandle = entry.handle?.deliver(outcome, final: entry.machine.progress) ?? false
+        closeRecord(of: id)
     }
 
     private func reportProgress(of id: TransferID) {
@@ -254,136 +283,5 @@ extension TransferCoordinator {
         }
         transfers[id]?.reported = entry.machine.progress
         entry.handle?.update(entry.machine.progress)
-    }
-
-    // MARK: - Effects
-
-    /// Launches the effect `make` builds with the context of the client that submitted transfer `id`.
-    private func launch(for id: TransferID, _ make: (ServiceContext) -> TransferEffect) {
-        guard let context = transfers[id]?.context else {
-            return
-        }
-        launch(make(context))
-    }
-
-    /// Runs `effect` in a task of its own, tracked until its result is applied. A draining coordinator runs none: the
-    /// transfer hears it was refused, as it would have from the effect.
-    private func launch(_ effect: TransferEffect) {
-        lastEffectID += 1
-        let id = EffectID(rawValue: lastEffectID)
-        guard phase == .live else {
-            abandon(effect)
-            inbox.yield(.effect(EffectResult(id: id, outcome: effect.refused(with: Self.stoppedTransfers))))
-            return
-        }
-        effects[id] = Task {
-            await Self.perform(effect, id: id, on: self)
-        }
-    }
-
-    /// Lets go of what a refused effect would have taken: the task it was to pause, or the file it was to read or move.
-    private func abandon(_ effect: TransferEffect) {
-        switch effect {
-        case .pauseTask(_, let task):
-            task?.cancel()
-        case .readFile(_, let file), .moveFile(_, let file, _):
-            blockingIO.remove(file)
-        case .inspectFile, .resolveKey, .presign, .startTask:
-            break
-        }
-    }
-
-    /// Runs `effect` off the actor and yields its one result. Being static, it reaches the coordinator only through its
-    /// nonisolated members and its async methods.
-    private nonisolated static func perform(_ effect: TransferEffect, id: EffectID, on coordinator: TransferCoordinator) async {
-        let outcome: EffectOutcome = switch effect {
-        case .inspectFile(let transfer, let file):
-            await inspect(file, of: transfer, on: coordinator.blockingIO)
-        case .resolveKey(let transfer, let path, let context):
-            await resolve(path, of: transfer, with: context)
-        case .presign(let tag, let request, let context):
-            await presign(request, for: tag, with: context)
-        case .startTask(let tag, let request):
-            await startTask(request, for: tag, on: coordinator)
-        case .pauseTask(let tag, let task):
-            await pause(task, for: tag)
-        case .readFile(let tag, let file):
-            await read(file, for: tag, on: coordinator.blockingIO)
-        case .moveFile(let tag, let file, let destination):
-            await move(file, to: destination, for: tag, on: coordinator.blockingIO)
-        }
-        coordinator.inbox.yield(.effect(EffectResult(id: id, outcome: outcome)))
-    }
-
-    private nonisolated static func inspect(_ file: URL, of transfer: TransferID, on blockingIO: BlockingIO) async -> EffectOutcome {
-        do {
-            return try await .fileInspected(transfer, blockingIO.inspect(file))
-        } catch {
-            return .inspectFailed(transfer, error)
-        }
-    }
-
-    /// Resolves `path` as the request APIs do: the identity ID provider, user code, runs here and never in `apply`.
-    private nonisolated static func resolve(_ path: S3Path, of transfer: TransferID, with context: ServiceContext) async -> EffectOutcome {
-        do {
-            var paths = context.pathResolver()
-            return try await .resolved(transfer, key: paths.key(for: path))
-        } catch {
-            return .resolveFailed(transfer, error)
-        }
-    }
-
-    private nonisolated static func presign(_ request: PresignRequest, for tag: TaskTag, with context: ServiceContext) async -> EffectOutcome {
-        do {
-            let url = try await ClientCore.perform("presign the transfer request") {
-                try await context.presigner.url(
-                    request.method,
-                    key: request.key,
-                    in: request.target,
-                    seconds: presignedURLLifetime,
-                    accelerate: request.accelerate,
-                    metadata: request.metadata
-                )
-            }
-            return .presigned(tag, url)
-        } catch {
-            return .presignFailed(tag, error)
-        }
-    }
-
-    private nonisolated static func startTask(_ request: TransportRequest, for tag: TaskTag, on coordinator: TransferCoordinator) async -> EffectOutcome {
-        do {
-            let session = try await coordinator.ensureSession()
-            return try await .taskCreated(tag, session.makeTask(for: request, tag: tag))
-        } catch {
-            return .taskFailed(tag, error)
-        }
-    }
-
-    /// Cancels `task` for its resume data, then reads the `ETag` its response had, if one came.
-    private nonisolated static func pause(_ task: (any TransferTask)?, for tag: TaskTag) async -> EffectOutcome {
-        let resumeData = await task?.cancelProducingResumeData()
-        return .taskPaused(tag, resumeData: resumeData, eTag: task?.responseETag)
-    }
-
-    private nonisolated static func read(_ file: URL, for tag: TaskTag, on blockingIO: BlockingIO) async -> EffectOutcome {
-        do {
-            return try await .fileRead(tag, blockingIO.readAndRemove(file))
-        } catch {
-            return .readFailed(tag, error)
-        }
-    }
-
-    private nonisolated static func move(
-        _ file: URL,
-        to destination: URL,
-        for tag: TaskTag,
-        on blockingIO: BlockingIO
-    ) async -> EffectOutcome {
-        do {
-            return try await .fileMoved(tag, size: blockingIO.moveOrRemove(file, to: destination))
-        } catch {
-            return .moveFailed(tag, error)
-        }
     }
 }

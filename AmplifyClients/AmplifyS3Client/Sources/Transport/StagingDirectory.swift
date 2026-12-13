@@ -9,7 +9,8 @@ import Foundation
 
 /// A scope's staging directory, `<base>/<hash16>/`, beside its store. Its coordinator owns it, so two scopes never
 /// share one. The scope's session keeps each download's file there until the transfer takes it, and each upload's
-/// response body until the upload's completion is reported.
+/// response body until the upload's completion is reported; a multipart upload keeps each part's copy there until S3
+/// has the part or the attempt ends.
 ///
 /// Nothing creates it until a file is first staged. It is then excluded from backup and protected as the store is.
 /// Its file names come from task tags, so each attempt has its own.
@@ -28,6 +29,11 @@ struct StagingDirectory: Sendable, Equatable {
     /// Where an upload task's response body is collected: `<transferId>.<part>.<attempt>.response`.
     func responseFile(for tag: TaskTag) -> URL {
         file(for: tag, kind: "response")
+    }
+
+    /// Where a multipart upload's attempt copies its part: `<transferId>.<part>.<attempt>.part`.
+    func partFile(for tag: TaskTag) -> URL {
+        file(for: tag, kind: "part")
     }
 
     /// Moves a finished download's file in, replacing any earlier file of the attempt.

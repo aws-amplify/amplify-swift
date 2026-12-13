@@ -7,11 +7,12 @@
 
 import Foundation
 
-/// A single-part upload of a local file, `uploadFile`'s, as a pure and total `TransferMachine`.
+/// `uploadFile`'s upload of a local file, as a pure and total `TransferMachine`: one PUT, or a multipart upload.
 ///
 /// - The local file is checked first, on the coordinator's blocking-I/O queue: it must be a regular file the app can
 ///   read. Its size picks the route: a file larger than the multipart threshold, and any upload with server-side
-///   encryption, fail with `notYetImplemented` until multipart uploads land. Then its path resolves once.
+///   encryption, which a query-signed PUT can't carry, go to a `MultipartUploadMachine`, which then gets every event
+///   (`UploadMachine+Multipart.swift`). Otherwise its path resolves once, and one PUT uploads it, as follows.
 /// - Each attempt presigns a PUT of the key, with the metadata as `x-amz-meta-` query items, and uploads the file with
 ///   the content type as a header.
 /// - A pause cancels the task. An upload task keeps no resume data, so a resume sends the whole file again, from its
@@ -33,7 +34,8 @@ struct UploadMachine: TransferMachine {
         let metadata: [String: String]
         /// Whether the PUT, or a multipart upload's parts, go through S3 Transfer Acceleration.
         let accelerate: Bool
-        /// A single-part upload with it fails until multipart uploads land, since a query-signed PUT can't carry it.
+        /// Sent only on a multipart upload's CreateMultipartUpload: a query-signed PUT can't carry it, so an upload with
+        /// it is a multipart upload (D19).
         let serverSideEncryption: S3ServerSideEncryption?
     }
 
@@ -52,6 +54,8 @@ struct UploadMachine: TransferMachine {
         case pausing(TaskTag, resumes: Bool)
         case paused
         case finished(S3TransferState)
+        /// Handed to `multipart`, which gets every event from then on.
+        case multipart
     }
 
     /// The fixed phrase the error mapper's texts and logs use, after "could not".
@@ -66,7 +70,9 @@ struct UploadMachine: TransferMachine {
     let request: Request
     /// The largest file one PUT uploads; a larger one uses multipart upload.
     let multipartUploadThreshold: Int64
-    // Its state, which only its own handlers change, here and in `UploadMachine+Attempts.swift`.
+    /// The configured part size, which a multipart upload's parts start from.
+    let multipartUploadPartSize: Int64
+    // Its state, which only its own handlers change, here and in its `+Attempts` and `+Multipart` files.
     var phase = Phase.idle
     /// The local file's attributes, once inspected.
     var attributes: UploadSource.Attributes?
@@ -81,6 +87,8 @@ struct UploadMachine: TransferMachine {
     /// The uploaded object, once S3 has it.
     var item: S3Item?
     var transferred: Int64 = 0
+    /// The multipart upload the inspected file went to, if it did.
+    var multipart: MultipartUploadMachine?
 
     init(
         id: TransferID = .new(),
@@ -88,6 +96,7 @@ struct UploadMachine: TransferMachine {
         local: URL,
         request: Request,
         multipartUploadThreshold: Int64,
+        multipartUploadPartSize: Int64,
         watchdog: StallWatchdog? = nil
     ) {
         self.id = id
@@ -95,17 +104,33 @@ struct UploadMachine: TransferMachine {
         self.local = local
         self.request = request
         self.multipartUploadThreshold = multipartUploadThreshold
+        self.multipartUploadPartSize = multipartUploadPartSize
         self.watchdog = watchdog
     }
 
     /// The bytes sent, never fewer than before (T9): a resume sends the file again from its first byte. Of the file's
-    /// size once it is known, or of the bytes sent if they are more, as for a file that grew since.
+    /// size once it is known, or of the bytes sent if they are more, as for a file that grew since. A multipart
+    /// upload's own.
     var progress: S3TransferProgress {
-        S3TransferProgress(transferredBytes: transferred, totalBytes: attributes.map { max($0.size, transferred) }, state: state)
+        if let multipart {
+            return multipart.progress
+        }
+        return S3TransferProgress(transferredBytes: transferred, totalBytes: attributes.map { max($0.size, transferred) }, state: state)
+    }
+
+    var partSlots: Int {
+        multipart?.partSlots ?? 0
+    }
+
+    var wantsPartSlot: Bool {
+        multipart?.wantsPartSlot ?? false
     }
 
     var deadline: UInt64? {
-        switch phase {
+        if let multipart {
+            return multipart.deadline
+        }
+        return switch phase {
         case .backingOff(let until):
             until
         case .running:
@@ -125,7 +150,7 @@ struct UploadMachine: TransferMachine {
             .paused
         case .running:
             .inProgress
-        case .idle, .inspecting, .resolving, .presigning, .starting, .backingOff, .pausing:
+        case .idle, .inspecting, .resolving, .presigning, .starting, .backingOff, .pausing, .multipart:
             // No bytes move: it waits for its file's checks, the identity ID, credentials, a task or its next attempt.
             .waiting
         case .finished(let state):
@@ -134,6 +159,9 @@ struct UploadMachine: TransferMachine {
     }
 
     mutating func transition(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction] {
+        if phase == .multipart {
+            return multipartTransition(event, context: context)
+        }
         if case .finished = phase {
             return []
         }
@@ -143,13 +171,14 @@ struct UploadMachine: TransferMachine {
         case .command(let command):
             return apply(command)
         case .fileInspected, .inspectFailed, .resolved, .resolveFailed:
-            return prepare(event)
+            return prepare(event, context: context)
         case .due:
             return due(context)
         case .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed, .taskPaused:
             return attemptEvent(event, context: context)
-        case .fileRead, .readFailed, .fileMoved, .moveFailed:
-            // Only a download stages a file.
+        case .fileRead, .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed,
+             .uploadCompleted, .completeFailed:
+            // Only a download stages a file, and only a multipart upload has these.
             return []
         }
     }
@@ -212,7 +241,7 @@ private extension UploadMachine {
         case .pausing(let tag, _):
             phase = .pausing(tag, resumes: false)
             return []
-        case .idle, .paused, .finished:
+        case .idle, .paused, .finished, .multipart:
             return []
         }
     }
@@ -232,16 +261,16 @@ private extension UploadMachine {
         case .paused:
             budget = RetryBudget()
             return beginAttemptAndPersist()
-        case .idle, .inspecting, .resolving, .presigning, .starting, .running, .backingOff, .finished:
+        case .idle, .inspecting, .resolving, .presigning, .starting, .running, .backingOff, .finished, .multipart:
             return []
         }
     }
 
     /// The steps before the first attempt: the local file's checks, then the path.
-    mutating func prepare(_ event: TransferEvent) -> [TransferAction] {
+    mutating func prepare(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction] {
         switch event {
         case .fileInspected(let attributes):
-            inspected(attributes)
+            inspected(attributes, context: context)
         case .inspectFailed(let error):
             inspectFailed(error)
         case .resolved(let key):
@@ -253,16 +282,13 @@ private extension UploadMachine {
         }
     }
 
-    mutating func inspected(_ attributes: UploadSource.Attributes) -> [TransferAction] {
+    mutating func inspected(_ attributes: UploadSource.Attributes, context: TransferMachineContext) -> [TransferAction] {
         guard case .inspecting(let paused) = phase else {
             return []
         }
         self.attributes = attributes
-        if attributes.size > multipartUploadThreshold {
-            return finish(.failure(.notYetImplemented("multipart uploads")))
-        }
-        if request.serverSideEncryption != nil {
-            return finish(.failure(.notYetImplemented("SSE uploads")))
+        if isMultipart(attributes) {
+            return routeToMultipart(attributes, paused: paused, context: context)
         }
         phase = .resolving(paused: paused)
         return [.resolveKey(path)]

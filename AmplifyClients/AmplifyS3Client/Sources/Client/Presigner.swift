@@ -52,6 +52,26 @@ struct Presigner: Sendable {
         return url
     }
 
+    /// A URL for `request`'s UploadPart, normalised as `url(_:key:in:seconds:accelerate:metadata:)` normalises. It
+    /// carries none of the object's content type, metadata and server-side encryption, which only the Create sends.
+    ///
+    /// - Parameter seconds: How long the URL is valid, as for `url(_:key:in:seconds:accelerate:metadata:)`.
+    /// - Throws: What the SDK throws, or `UnreadableURL`.
+    func partURL(for request: MultipartUploadMachine.PartRequest, seconds: TimeInterval) async throws -> URL {
+        let configuration = clients.configuration(for: ServiceClientCache.Key(region: request.target.region, accelerate: request.accelerate))
+        let input = UploadPartInput(
+            bucket: request.target.bucketName,
+            key: request.key,
+            partNumber: request.partNumber,
+            uploadId: request.uploadId
+        )
+        guard let presigned = try await input.presignURL(config: configuration, expiration: seconds),
+              let url = Self.normalized(presigned) else {
+            throw UnreadableURL()
+        }
+        return url
+    }
+
     /// V2's normalisation: the session token re-encoded with `.alphanumerics`, so a `+`, `/` or `=` in it stays escaped
     /// whatever reads the URL, and an explicit port removed. Without a token only the port goes. `nil` if
     /// `URLComponents` cannot read `url`.

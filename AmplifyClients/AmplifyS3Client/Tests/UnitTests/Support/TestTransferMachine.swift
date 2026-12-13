@@ -130,8 +130,8 @@ struct TestTransferMachine: TransferMachine {
         case .due:
             return ignoresDue ? [] : due(context)
         case .fileInspected, .inspectFailed, .resolved, .resolveFailed, .taskPaused, .fileRead, .readFailed, .fileMoved,
-             .moveFailed:
-            // It has a fixed key and size, never pauses for resume data, and never reads or moves a file.
+             .moveFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed, .uploadCompleted, .completeFailed:
+            // It has a fixed key and size, never pauses for resume data, never reads or moves a file, and has one part.
             return []
         }
     }
@@ -275,7 +275,7 @@ struct TestTransferMachine: TransferMachine {
         case .due:
             "due"
         case .fileInspected, .inspectFailed, .resolved, .resolveFailed, .taskPaused, .fileRead, .readFailed, .fileMoved,
-             .moveFailed:
+             .moveFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed, .uploadCompleted, .completeFailed:
             "unexpected \(event)"
         }
     }

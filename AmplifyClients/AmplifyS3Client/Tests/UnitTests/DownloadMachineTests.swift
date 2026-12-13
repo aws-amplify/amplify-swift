@@ -277,6 +277,13 @@ final class DownloadMachineTests: XCTestCase {
             .readFailed(tag(1), FixtureError()),
             .fileMoved(tag(1), size: 1),
             .moveFailed(tag(1), FixtureError()),
+            .created(key: "public/photo.jpg", uploadId: "mpu-1"),
+            .createFailed(FixtureError()),
+            .slotGranted,
+            .partSliced(tag(1), URL(fileURLWithPath: "/tmp/part")),
+            .sliceFailed(tag(1), FixtureError()),
+            .uploadCompleted(eTag: "\"etag-1\"", versionId: nil),
+            .completeFailed(FixtureError()),
             .due
         ]
         for event in events {
@@ -663,6 +670,9 @@ final class DownloadMachineTests: XCTestCase {
                 "finish completed"
             case .finish(.failure(let error)):
                 "finish \(error.caseName)"
+            case .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload, .persistPart:
+                // Only a multipart upload asks for these.
+                "unexpected \(action)"
             }
         }
     }
