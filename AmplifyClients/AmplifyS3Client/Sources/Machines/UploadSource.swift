@@ -8,8 +8,8 @@
 import Foundation
 
 /// The local file `uploadFile` reads: the checks on its URL and on the file, its size, modification date and inode
-/// number when the upload starts, and the errors its checks and URLSession's reads of it fail with. No text names the
-/// file.
+/// number when the upload starts, and the errors its checks, its parts' copies and URLSession's reads of it fail with.
+/// No text names the file.
 enum UploadSource {
     /// What the file has when the upload inspects it.
     struct Attributes: Sendable, Equatable {
@@ -135,6 +135,32 @@ enum UploadSource {
             return unreadable(error)
         default:
             return nil
+        }
+    }
+
+    /// `S3Error.localFile` for what a part's copy threw: as `failure(_:)` maps it, but for a staged copy the device had
+    /// no storage for, which has a text of its own, with the error underneath.
+    static func copyFailure(_ error: Error) -> S3Error {
+        guard isOutOfStorage(error) else {
+            return failure(error)
+        }
+        return .localFile(
+            "A part of the file to upload could not be copied into the transfer's staging directory.",
+            "Check that the device has free storage, then start the upload again.",
+            error
+        )
+    }
+
+    /// Whether `error` is a write that found no storage left: POSIX's `ENOSPC` or `EDQUOT`, or Cocoa's out of space.
+    private static func isOutOfStorage(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        switch nsError.domain {
+        case NSPOSIXErrorDomain:
+            return nsError.code == Int(ENOSPC) || nsError.code == Int(EDQUOT)
+        case NSCocoaErrorDomain:
+            return nsError.code == NSFileWriteOutOfSpaceError
+        default:
+            return false
         }
     }
 
