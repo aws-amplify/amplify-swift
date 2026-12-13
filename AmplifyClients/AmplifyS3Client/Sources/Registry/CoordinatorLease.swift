@@ -8,7 +8,8 @@
 import Foundation
 
 /// One lease of a scope's coordinator. While any lease of the scope is held its coordinator can't drain; the last
-/// release lets it. A lease releases itself when it deinitializes, and that only takes the registry's lock.
+/// release lets it. A lease is released by `release()`, or else as it deinitializes; either only takes the registry's
+/// lock, and a second release does nothing.
 final class CoordinatorLease: Sendable {
     let scope: TransferScope
     let id: UInt64
@@ -22,7 +23,12 @@ final class CoordinatorLease: Sendable {
         self.registry = registry
     }
 
-    deinit {
+    /// Ends the lease now, as `close()` does; its `deinit` then does nothing.
+    func release() {
         registry.release(scope, leaseID: id)
+    }
+
+    deinit {
+        release()
     }
 }
