@@ -26,6 +26,8 @@ import Foundation
 ///   whatever the task ends with.
 /// - An upload's response body, which S3 sends only with an error, is collected in the staging directory, or in memory
 ///   once a write there fails, up to an error body's size, and goes with the upload's completion.
+/// - A task's error goes on without the request it holds, the presigned URL: see `withoutRequest(_:)`. A download's
+///   resume data, which holds the URL too, is read from the error first and goes beside the redacted error.
 /// - Invalidation is reported as `.invalidated`. The delegate never makes a session, as V2's does in that callback.
 final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloadDelegate, Sendable {
     let staging: StagingDirectory
@@ -167,15 +169,46 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
         return .success(TaskResponse(statusCode: response.statusCode, headers: headers, body: errorBody, file: file, fileSize: fileSize))
     }
 
-    /// `error`, wrapped as a `ResumableDownloadFailure` for a download of the object whose error holds resume data.
+    /// `error` without its request (`withoutRequest(_:)`), wrapped as a `ResumableDownloadFailure` for a download of the
+    /// object whose error holds resume data, which is read from `error` itself, since the redacted error keeps none.
     private static func failure(_ error: Error, of task: URLSessionTask) -> Error {
+        let cleaned = withoutRequest(error)
         guard task is URLSessionDownloadTask, isObject(task.response),
               let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data else {
-            return error
+            return cleaned
         }
         let eTag = (task.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
-        return ResumableDownloadFailure(error: error, resumeData: data, eTag: eTag)
+        return ResumableDownloadFailure(error: cleaned, resumeData: data, eTag: eTag)
     }
+
+    /// URLSession's `error` with its domain and code, but none of the request: its failing URL is the presigned one,
+    /// with the key, the credential and the signature, which a printed `S3Error` would show. Only keys that can't hold
+    /// it are kept, in its underlying error too; an error without others is passed on as it is.
+    static func withoutRequest(_ error: Error) -> Error {
+        redacted(error) ?? error
+    }
+
+    /// `error` without the keys it shouldn't keep, or `nil` if it has none.
+    private static func redacted(_ error: Error) -> NSError? {
+        let nsError = error as NSError
+        var userInfo = nsError.userInfo.filter { keptErrorKeys.contains($0.key) }
+        var isChanged = userInfo.count < nsError.userInfo.count
+        if let underlying = userInfo[NSUnderlyingErrorKey] as? Error, let cleaned = redacted(underlying) {
+            userInfo[NSUnderlyingErrorKey] = cleaned
+            isChanged = true
+        }
+        return isChanged ? NSError(domain: nsError.domain, code: nsError.code, userInfo: userInfo) : nil
+    }
+
+    /// The keys of URLSession's errors that hold nothing of the request.
+    private static let keptErrorKeys: Set<String> = [
+        NSLocalizedDescriptionKey,
+        NSUnderlyingErrorKey,
+        NSURLErrorBackgroundTaskCancelledReasonKey,
+        NSURLErrorNetworkUnavailableReasonKey,
+        "_kCFStreamErrorCodeKey",
+        "_kCFStreamErrorDomainKey"
+    ]
 
     /// Whether `response`'s body is the object: a 2xx status, or no response yet.
     private static func isObject(_ response: URLResponse?) -> Bool {

@@ -151,26 +151,39 @@ extension TransferCoordinator {
 
     private func carryOut(_ action: TransferAction, for id: TransferID, date: Date) {
         switch action {
-        case .resolveKey(let path):
-            launch(for: id) { .resolveKey(id, path, $0) }
-        case .presign(let tag, let request):
-            launch(for: id) { .presign(tag, request, $0) }
-        case .startTask(let tag, let request):
-            launch(.startTask(tag, request))
         case .resumeTask(let tag):
             resumeTask(tag)
         case .cancelTask(let tag):
             cancelTask(tag)
         case .pauseTask(let tag):
             pauseTask(tag)
-        case .readFile(let tag, let file):
-            launch(.readFile(tag, file))
-        case .moveFile(let tag, let file, let destination):
-            launch(.moveFile(tag, file, destination: destination))
         case .persist(let record):
             persist(record, for: id, date: date)
         case .finish(let outcome):
             finish(id, with: outcome)
+        case .inspectFile, .resolveKey, .presign, .startTask, .readFile, .moveFile:
+            launchEffect(of: action, for: id)
+        }
+    }
+
+    /// Launches the effect that `action`, of transfer `id`, asks for.
+    private func launchEffect(of action: TransferAction, for id: TransferID) {
+        switch action {
+        case .inspectFile(let file):
+            launch(.inspectFile(id, file))
+        case .resolveKey(let path):
+            launch(for: id) { .resolveKey(id, path, $0) }
+        case .presign(let tag, let request):
+            launch(for: id) { .presign(tag, request, $0) }
+        case .startTask(let tag, let request):
+            launch(.startTask(tag, request))
+        case .readFile(let tag, let file):
+            launch(.readFile(tag, file))
+        case .moveFile(let tag, let file, let destination):
+            launch(.moveFile(tag, file, destination: destination))
+        case .resumeTask, .cancelTask, .pauseTask, .persist, .finish:
+            // `carryOut` carries these out itself.
+            break
         }
     }
 
@@ -312,7 +325,7 @@ extension TransferCoordinator {
             task?.cancel()
         case .readFile(_, let file), .moveFile(_, let file, _):
             blockingIO.remove(file)
-        case .resolveKey, .presign, .startTask:
+        case .inspectFile, .resolveKey, .presign, .startTask:
             break
         }
     }
@@ -321,6 +334,8 @@ extension TransferCoordinator {
     /// nonisolated members and its async methods.
     private nonisolated static func perform(_ effect: TransferEffect, id: EffectID, on coordinator: TransferCoordinator) async {
         let outcome: EffectOutcome = switch effect {
+        case .inspectFile(let transfer, let file):
+            await inspect(file, of: transfer, on: coordinator.blockingIO)
         case .resolveKey(let transfer, let path, let context):
             await resolve(path, of: transfer, with: context)
         case .presign(let tag, let request, let context):
@@ -335,6 +350,14 @@ extension TransferCoordinator {
             await move(file, to: destination, for: tag, on: coordinator.blockingIO)
         }
         coordinator.inbox.yield(.effect(EffectResult(id: id, outcome: outcome)))
+    }
+
+    private nonisolated static func inspect(_ file: URL, of transfer: TransferID, on blockingIO: BlockingIO) async -> EffectOutcome {
+        do {
+            return try await .fileInspected(transfer, blockingIO.inspect(file))
+        } catch {
+            return .inspectFailed(transfer, error)
+        }
     }
 
     /// Resolves `path` as the request APIs do: the identity ID provider, user code, runs here and never in `apply`.
@@ -356,7 +379,8 @@ extension TransferCoordinator {
                     in: request.target,
                     seconds: presignedURLLifetime,
                     accelerate: request.accelerate,
-                    responseContentEncoding: request.responseContentEncoding
+                    responseContentEncoding: request.responseContentEncoding,
+                    metadata: request.metadata
                 )
             }
             return .presigned(tag, url)

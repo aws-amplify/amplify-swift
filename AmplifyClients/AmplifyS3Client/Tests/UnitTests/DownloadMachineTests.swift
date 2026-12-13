@@ -514,6 +514,8 @@ final class DownloadMachineTests: XCTestCase {
             .command(.pause),
             .command(.resume),
             .command(.cancel),
+            .fileInspected(UploadSource.Attributes(size: 10, modificationDate: Date(timeIntervalSinceReferenceDate: 0))),
+            .inspectFailed(FixtureError()),
             .resolved(key: "public/other.jpg"),
             .resolveFailed(FixtureError()),
             .presigned(tag(1), url),
@@ -1204,12 +1206,14 @@ final class DownloadMachineTests: XCTestCase {
         }
     }
 
-    /// Each action as "resolve key", "presign 1", "start task 1", "start task 2 from resume data", "resume task 1",
-    /// "pause task 1", "cancel task 1", "read file 1", "move file 1", "persist <state>", "finish completed" or
-    /// "finish <S3Error case>".
+    /// Each action as "inspect file", "resolve key", "presign 1", "start task 1", "start task 2 from resume data",
+    /// "resume task 1", "pause task 1", "cancel task 1", "read file 1", "move file 1", "persist <state>",
+    /// "finish completed" or "finish <S3Error case>".
     private func describe(_ actions: [TransferAction]) -> [String] {
         actions.map { action in
             switch action {
+            case .inspectFile:
+                "inspect file"
             case .resolveKey:
                 "resolve key"
             case .presign(let tag, _):

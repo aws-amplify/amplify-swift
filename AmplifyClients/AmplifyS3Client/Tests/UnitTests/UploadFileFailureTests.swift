@@ -1,0 +1,465 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import XCTest
+
+/// How `uploadFile`'s failures map to `S3Error` and are retried, on a fake transport and a manual clock, and how its
+/// stall watchdog stops an upload that makes no progress.
+final class UploadFileFailureTests: XCTestCase {
+
+    // MARK: - Errors and retries
+
+    /// S3's error responses map to `S3Error`, at once for those a retry wouldn't change; an upload's error body comes
+    /// with its completion.
+    ///
+    /// - Given: three uploads
+    /// - When:
+    ///    - their tasks complete with 403 `AccessDenied`, 404 `NoSuchBucket`, and a 400 `InvalidRequest` about Transfer
+    ///      Acceleration, each with S3's error body
+    /// - Then:
+    ///    - each fails after its first attempt: `.accessDenied`, `.notFound` naming the bucket, and `.service` naming
+    ///      acceleration, with S3's status and code
+    ///
+    func testErrorResponsesMapToS3ErrorsWithoutARetry() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let responses: [(Int, String, String, ExpectedS3Error)] = [
+            (403, "AccessDenied", "Access Denied", ExpectedS3Error(
+                caseName: "accessDenied",
+                description: "S3 denied access. S3 returned HTTP 403 AccessDenied.",
+                suggestion: "Check that the IAM policy of the credentials, and the bucket policy, allow this action on this "
+                    + "path. S3 also answers 403 to a read of an object that does not exist when the credentials cannot "
+                    + "list the bucket.",
+                statusCode: 403,
+                s3ErrorCode: "AccessDenied"
+            )),
+            (404, "NoSuchBucket", "The specified bucket does not exist", ExpectedS3Error(
+                caseName: "notFound",
+                description: "The bucket does not exist. S3 returned HTTP 404 NoSuchBucket.",
+                suggestion: "Check the bucket's name and region in AmplifyS3ClientConfiguration, or in the S3Bucket passed in "
+                    + "the options.",
+                statusCode: 404,
+                s3ErrorCode: "NoSuchBucket"
+            )),
+            (400, "InvalidRequest", "S3 Transfer Acceleration is not configured on this bucket", ExpectedS3Error(
+                caseName: "service",
+                description: "S3 Transfer Acceleration is not on for this bucket. S3 returned HTTP 400 InvalidRequest.",
+                suggestion: "Turn on Transfer Acceleration for the bucket, or turn off useAccelerateEndpoint.",
+                statusCode: 400,
+                s3ErrorCode: "InvalidRequest"
+            ))
+        ]
+
+        for (status, code, message, expected) in responses {
+            let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+            await coordinator.quiesce()
+            harness.transport.emit(.completed(operation.tag(), uploadFailed(status, code: code, message: message)))
+            do {
+                _ = try await operation.value
+                XCTFail("Expected HTTP \(status) to fail the upload")
+            } catch {
+                assertS3Error(error, expected)
+            }
+            await coordinator.quiesce()
+            XCTAssertEqual(harness.transport.madeTags.last, operation.tag(), "HTTP \(status) should not be retried")
+        }
+    }
+
+    /// A 503 is retried after a full-jitter backoff, three times, and the fourth fails the upload with the last
+    /// attempt's error; each attempt sends the whole file with a URL presigned for it.
+    ///
+    /// - Given: an upload, on a manual clock with a jitter of one half
+    /// - When:
+    ///    - every attempt completes with 503 `SlowDown`, while the clock moves on to each backoff's end
+    /// - Then:
+    ///    - each attempt after the first waits 0.25 s, 0.5 s, then 1 s, and is presigned again, asking the credentials
+    ///      provider each time; after the fourth the upload fails with `.service` naming `SlowDown`, and a failed final
+    ///      snapshot
+    ///
+    func testAServiceErrorIsRetriedWithBackoffThenFails() async throws {
+        let harness = CoordinatorHarness()
+        let credentials = ScriptedCredentialsProvider()
+        let client = try AmplifyS3Client.test(dependencies: harness.dependencies, credentialsProvider: credentials)
+        let coordinator = client.coordinator()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+        var now: UInt64 = 0
+
+        for (attempt, backoff) in zip(1 ... 4, [0.25, 0.5, 1, nil]) {
+            harness.transport.emit(.completed(operation.tag(attempt), uploadFailed(503, code: "SlowDown", message: "Please reduce your request rate.")))
+            guard let backoff else {
+                break
+            }
+            now += seconds(backoff)
+            await advance(harness, to: now, untilResumed: operation.tag(attempt + 1), on: coordinator)
+        }
+
+        do {
+            _ = try await operation.value
+            XCTFail("Expected the fourth 503 to fail the upload")
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "service",
+                description: "S3 could not complete the request. S3 returned HTTP 503 SlowDown.",
+                suggestion: "This is usually temporary. Retry the operation later.",
+                statusCode: 503,
+                s3ErrorCode: "SlowDown"
+            ))
+        }
+        XCTAssertEqual(harness.transport.madeTags, (1 ... 4).map { operation.tag($0) })
+        XCTAssertEqual(harness.transport.madeRequests.compactMap(\.upload?.file), Array(repeating: local, count: 4))
+        XCTAssertEqual(credentials.calls, 4)
+        XCTAssertEqual(operation.handle.snapshot.state, .failed)
+    }
+
+    /// A network failure is retried, and a later attempt that succeeds completes the upload.
+    ///
+    /// - Given: an upload on a manual clock with a jitter of one half
+    /// - When:
+    ///    - its first attempt fails without a response, as when the device is offline, and the clock moves 0.25 s on
+    ///    - its second attempt completes with 200
+    /// - Then:
+    ///    - the upload succeeds with the second attempt's `ETag`
+    ///
+    func testANetworkFailureIsRetried() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+
+        harness.transport.emit(.completed(operation.tag(), .failure(URLError(.notConnectedToInternet))))
+        await advance(harness, to: seconds(0.25), untilResumed: operation.tag(2), on: coordinator)
+        harness.transport.emit(.completed(operation.tag(2), uploaded(headers: ["ETag": "\"etag-2\""])))
+        let result = try await operation.value
+
+        XCTAssertEqual(result.item.eTag, "\"etag-2\"")
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2)])
+    }
+
+    /// An expired presigned URL is presigned again at once, and that attempt doesn't count.
+    ///
+    /// - Given: an upload
+    /// - When:
+    ///    - its first attempt gets S3's 403 `AccessDenied` "Request has expired", and its second 200
+    /// - Then:
+    ///    - the second attempt started without a backoff, presigned again, with the credentials provider asked again,
+    ///      and the upload succeeds
+    ///
+    func testAnExpiredURLIsPresignedAgainAtOnce() async throws {
+        let harness = CoordinatorHarness()
+        let credentials = ScriptedCredentialsProvider()
+        let client = try AmplifyS3Client.test(dependencies: harness.dependencies, credentialsProvider: credentials)
+        let coordinator = client.coordinator()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+
+        harness.transport.emit(.completed(operation.tag(), uploadFailed(403, code: "AccessDenied", message: "Request has expired")))
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.resumedTags, [operation.tag(1), operation.tag(2)])
+        XCTAssertEqual(harness.clock.deadlines, [])
+        harness.transport.emit(.completed(operation.tag(2), uploaded(headers: ["ETag": "\"etag-1\""])))
+        let result = try await operation.value
+
+        XCTAssertEqual(result.item.eTag, "\"etag-1\"")
+        XCTAssertEqual(harness.transport.madeRequests.compactMap(\.upload).count, 2)
+        XCTAssertEqual(credentials.calls, 2)
+    }
+
+    /// A file URLSession can't read while it uploads fails the upload with `.localFile`, with the texts the file's
+    /// check gives the same problem, and isn't tried again.
+    ///
+    /// - Given: three running uploads
+    /// - When:
+    ///    - their tasks fail with `NSURLErrorFileDoesNotExist`, `NSURLErrorFileIsDirectory` and
+    ///      `NSURLErrorNoPermissionsToReadFile`
+    /// - Then:
+    ///    - each value throws `.localFile` with the check's texts for a missing file, a directory and a file that
+    ///      can't be read, with the URL error underneath; no other task was made
+    ///
+    func testAFileURLSessionCantReadFailsWithLocalFile() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let cases: [(URLError.Code, ExpectedS3Error)] = [
+            (.fileDoesNotExist, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload is missing.",
+                suggestion: "Check that the file exists, then start the upload again."
+            )),
+            (.fileIsDirectory, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The local URL is a directory, which can't be uploaded.",
+                suggestion: "Pass the URL of a file, then start the upload again."
+            )),
+            (.noPermissionsToReadFile, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload could not be read.",
+                suggestion: "Check that the app can read the file, and that its protection lets it be read when the upload "
+                    + "runs, then start the upload again."
+            ))
+        ]
+
+        for (code, expected) in cases {
+            let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+            await coordinator.quiesce()
+
+            harness.transport.emit(.completed(operation.tag(), .failure(URLError(code))))
+
+            do {
+                _ = try await operation.value
+                XCTFail("Expected \(code.rawValue) to fail the upload")
+            } catch {
+                assertS3Error(error, expected)
+                XCTAssertEqual(((error as? S3Error)?.underlyingError as? URLError)?.code, code)
+            }
+            await coordinator.quiesce()
+            XCTAssertEqual(harness.transport.madeTags.last, operation.tag(), "\(code.rawValue) should not be retried")
+        }
+    }
+
+    /// A presign whose credentials provider fails fails the upload with `.credentials`, and nothing is sent.
+    ///
+    /// - Given: a client whose credentials provider throws
+    /// - When:
+    ///    - it uploads a file
+    /// - Then:
+    ///    - the value throws `.credentials`, with the provider's error underneath, and no task was made
+    ///
+    func testAFailedPresignFailsTheUploadWithCredentials() async throws {
+        let harness = CoordinatorHarness()
+        let client = try AmplifyS3Client.test(
+            dependencies: harness.dependencies,
+            credentialsProvider: FailingCredentialsProvider(error: FixtureError())
+        )
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+
+        let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+
+        do {
+            _ = try await operation.value
+            XCTFail("Expected the presign to fail")
+        } catch {
+            XCTAssertEqual((error as? S3Error)?.caseName, "credentials")
+            XCTAssertTrue((error as? S3Error)?.underlyingError is FixtureError, "\(error)")
+        }
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(operation.state, .failed)
+    }
+
+    // MARK: - The stall watchdog
+
+    /// An upload whose PUT sends no bytes for its stall timeout fails with `.transfer`, reason `.stall`; its task is
+    /// cancelled, and its terminal record has the error.
+    ///
+    /// - Given: a client with a 60 s stall timeout and a store that records its writes, and an upload whose task runs
+    ///   from 0 s
+    /// - When:
+    ///    - the clock reaches 50 s, where the watchdog's window opens, then 60 s
+    /// - Then:
+    ///    - the value throws `.transfer` naming 60 seconds, with reason `.stall`; the final snapshot is failed; the task
+    ///      was cancelled; the store saved the first record, then the failed one with the error, then deleted it
+    ///
+    func testAStallFailsTheUploadWithReasonStall() async throws {
+        let store = RecordingTransferStore()
+        let harness = CoordinatorHarness { _, _ in store }
+        let client = try AmplifyS3Client.test(options: .uploads(stallTimeout: 60), dependencies: harness.dependencies)
+        let coordinator = client.coordinator()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+        var wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertEqual(wakeDeadline, seconds(50))
+
+        harness.clock.advance(to: seconds(50))
+        let windowOpened = await waitFor { await coordinator.wakeDeadline == seconds(60) }
+        XCTAssertTrue(windowOpened)
+        XCTAssertEqual(operation.state, .inProgress)
+        harness.clock.advance(to: seconds(60))
+
+        do {
+            _ = try await operation.value
+            XCTFail("Expected a stall")
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "transfer",
+                description: "The upload made no progress for 60 seconds, so it was stopped.",
+                suggestion: "Check the network connection, then upload again. progressStallTimeout sets how long an upload "
+                    + "may go without progress."
+            ))
+            XCTAssertEqual(((error as? S3Error)?.underlyingError as? TransferFailure)?.reason, .stall)
+        }
+        XCTAssertEqual(operation.handle.snapshot.state, .failed)
+        XCTAssertEqual(harness.transport.cancelledTags, [operation.tag()])
+        await coordinator.quiesce()
+        let log = await store.log
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 failed", "delete"])
+        let failed = await store.upserts.last
+        XCTAssertEqual(failed?.lastError?.caseName, "transfer")
+        wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertNil(wakeDeadline)
+    }
+
+    /// The watchdog is armed only while the PUT runs: a paused upload never stalls, and a resumed one is watched again
+    /// from the new task's start.
+    ///
+    /// - Given: a client with a 60 s stall timeout, and an upload whose task runs from 0 s
+    /// - When:
+    ///    - it is paused at 10 s, the clock passes 50 s and reaches 200 s, it is resumed at 200 s, and the clock reaches
+    ///      250 s, then 260 s
+    /// - Then:
+    ///    - the wake that was armed for 50 s finds nothing due, and the upload stays paused until 200 s; once resumed,
+    ///      the new task is watched until 250 s, the window opens until 260 s, and the upload stalls then
+    ///
+    func testTheWatchdogIsDisarmedWhilePaused() async throws {
+        let harness = CoordinatorHarness()
+        let client = try AmplifyS3Client.test(options: .uploads(stallTimeout: 60), dependencies: harness.dependencies)
+        let coordinator = client.coordinator()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+
+        harness.clock.advance(to: seconds(10))
+        operation.pause()
+        await coordinator.quiesce()
+        harness.clock.advance(to: seconds(50))
+        let ticked = await waitFor { await coordinator.tickCount == 1 }
+        XCTAssertTrue(ticked)
+        var wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertNil(wakeDeadline)
+        harness.clock.advance(to: seconds(200))
+        await coordinator.barrier()
+        XCTAssertEqual(operation.state, .paused)
+
+        operation.resume()
+        await coordinator.quiesce()
+        wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertEqual(wakeDeadline, seconds(250))
+        XCTAssertEqual(operation.state, .inProgress)
+        harness.clock.advance(to: seconds(250))
+        let windowOpened = await waitFor { await coordinator.wakeDeadline == seconds(260) }
+        XCTAssertTrue(windowOpened)
+        harness.clock.advance(to: seconds(260))
+
+        do {
+            _ = try await operation.value
+            XCTFail("Expected a stall")
+        } catch {
+            XCTAssertEqual(((error as? S3Error)?.underlyingError as? TransferFailure)?.reason, .stall, "\(error)")
+        }
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2)])
+    }
+
+    /// Progress in an open observation window can move the upload's deadline earlier, and the wake follows it: with a
+    /// 15 s timeout the window opens 5 s after the task starts, and progress then waits only 5 s before the next.
+    ///
+    /// - Given: a client with a 15 s stall timeout, and an upload whose task runs from 0 s
+    /// - When:
+    ///    - the clock reaches 5 s, where the window opens until 15 s; the task reports progress at 6 s; the clock
+    ///      reaches 11 s, then 21 s
+    /// - Then:
+    ///    - the wake is armed for 5 s, 15 s, 11 s, then 21 s, and the upload stalls at 21 s, 15 s after its progress,
+    ///      with `.transfer` naming 15 seconds and reason `.stall`
+    ///
+    func testProgressInAnOpenWindowMovesTheWakeEarlier() async throws {
+        let harness = CoordinatorHarness()
+        let client = try AmplifyS3Client.test(options: .uploads(stallTimeout: 15), dependencies: harness.dependencies)
+        let coordinator = client.coordinator()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+        var wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertEqual(wakeDeadline, seconds(5))
+
+        harness.clock.advance(to: seconds(5))
+        let windowOpened = await waitFor { await coordinator.wakeDeadline == seconds(15) }
+        XCTAssertTrue(windowOpened)
+        harness.clock.advance(to: seconds(6))
+        harness.transport.emit(.progress(operation.tag(), bytes: 4, total: 10))
+        await coordinator.quiesce()
+        wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertEqual(wakeDeadline, seconds(11))
+        harness.clock.advance(to: seconds(11))
+        let reopened = await waitFor { await coordinator.wakeDeadline == seconds(21) }
+        XCTAssertTrue(reopened)
+        XCTAssertEqual(operation.state, .inProgress)
+        harness.clock.advance(to: seconds(21))
+        let stalled = await waitUntil { operation.state == .failed }
+        XCTAssertTrue(stalled, "\(operation.state)")
+        // A no-op once it has failed; on a regression it stops `value` waiting forever.
+        operation.cancel()
+
+        do {
+            _ = try await operation.value
+            XCTFail("Expected a stall")
+        } catch {
+            XCTAssertEqual((error as? S3Error)?.errorDescription, "The upload made no progress for 15 seconds, so it was stopped.")
+            XCTAssertEqual(((error as? S3Error)?.underlyingError as? TransferFailure)?.reason, .stall, "\(error)")
+        }
+    }
+
+    /// The upload's own stall timeout wins over the client's, and one of 0 or less turns the watchdog off.
+    ///
+    /// - Given: a client with a 60 s stall timeout
+    /// - When:
+    ///    - it uploads with a stall timeout of 20 s, and the clock reaches 10 s, then 20 s; it uploads another file
+    ///      with a stall timeout of 0
+    /// - Then:
+    ///    - the first upload stalls at 20 s, its error naming 20 seconds; the second's running task arms no wake
+    ///
+    func testTheUploadsStallTimeoutWinsOverTheClients() async throws {
+        let harness = CoordinatorHarness()
+        let client = try AmplifyS3Client.test(options: .uploads(stallTimeout: 60), dependencies: harness.dependencies)
+        let coordinator = client.coordinator()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let short = client.uploadFile(path: .fromString("public/short.jpg"), local: local, options: S3UploadFileOptions(progressStallTimeout: 20))
+        await coordinator.quiesce()
+
+        harness.clock.advance(to: seconds(10))
+        let windowOpened = await waitFor { await coordinator.wakeDeadline == seconds(20) }
+        XCTAssertTrue(windowOpened)
+        harness.clock.advance(to: seconds(20))
+        do {
+            _ = try await short.value
+            XCTFail("Expected a stall")
+        } catch {
+            XCTAssertEqual((error as? S3Error)?.errorDescription, "The upload made no progress for 20 seconds, so it was stopped.")
+        }
+
+        let unwatched = client.uploadFile(path: .fromString("public/unwatched.jpg"), local: local, options: S3UploadFileOptions(progressStallTimeout: 0))
+        await coordinator.quiesce()
+        XCTAssertEqual(unwatched.state, .inProgress)
+        let wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertNil(wakeDeadline)
+    }
+
+    // MARK: - Helpers
+
+    /// Moves the clock to `deadline` once the wake task sleeps until it, then waits for `tag`'s task to be resumed.
+    private func advance(
+        _ harness: CoordinatorHarness,
+        to deadline: UInt64,
+        untilResumed tag: TaskTag,
+        on coordinator: TransferCoordinator,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        let armed = await waitUntil { harness.clock.deadlines == [deadline] }
+        XCTAssertTrue(armed, "The wake should sleep until \(deadline): \(harness.clock.deadlines)", file: file, line: line)
+        harness.clock.advance(to: deadline)
+        let retried = await waitUntil { harness.transport.resumedTags.contains(tag) }
+        XCTAssertTrue(retried, "Attempt \(tag.attempt) should start", file: file, line: line)
+        await coordinator.quiesce()
+    }
+}
