@@ -1,0 +1,336 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+/// What the coordinator does for multipart uploads beyond what every transfer gets.
+///
+/// - **Part slots.** One cap, `partSlotLimit`, holds across the coordinator's multipart uploads: a part holds a slot
+///   from its copy until its task ends, and `settle` grants the free ones after every input.
+/// - **Stopped tasks.** A task the machine stops still reports its end to it, whatever it is (T6).
+/// - **Part files.** A part's copy is staged in the scope's staging directory; one whose task is being made is removed
+///   only once the task is made or refused.
+/// - **The abort (T4).** At most one AbortMultipartUpload is in flight per upload ID. A failed or cancelled upload's
+///   record keeps its upload ID until its abort clears.
+extension TransferCoordinator {
+    // MARK: - Actions
+
+    /// Carries out a multipart upload's action that launches no effect.
+    func carryOutMultipart(_ action: TransferAction, for id: TransferID) {
+        switch action {
+        case .stopTask(let tag):
+            stopTask(tag)
+        case .removeFile(let file):
+            removeFile(file)
+        case .persistPart(let part):
+            persistPart(part, for: id)
+        case .abortUpload(let request):
+            requestAbort(request, for: id)
+        default:
+            // `carryOut` carries out the rest.
+            break
+        }
+    }
+
+    /// Launches the multipart upload's effect that `action`, of transfer `id`, asks for.
+    func launchMultipartEffect(of action: TransferAction, for id: TransferID) {
+        switch action {
+        case .createUpload(let request):
+            launch(for: id) { .multipart(.create(id, request, $0)) }
+        case .slicePart(let tag, let slice):
+            launch(.multipart(.slice(tag, slice, environment.stagingDirectory(scope))))
+        case .presignPart(let tag, let request):
+            launch(for: id) { .multipart(.presignPart(tag, request, $0)) }
+        case .completeUpload(let request):
+            launch(for: id) { .multipart(.complete(id, request, $0)) }
+        default:
+            // `launchEffect` launches the rest.
+            break
+        }
+    }
+
+    /// Cancels `tag`'s running task and keeps it as stopping, so its completion, whatever it is, reaches the machine.
+    private func stopTask(_ tag: TaskTag) {
+        guard let task = transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) else {
+            return
+        }
+        transfers[tag.transfer]?.stoppingTasks.insert(tag)
+        task.cancel()
+    }
+
+    /// Deletes a staged part file on the blocking-I/O queue, or once the task being made from it is made or refused.
+    private func removeFile(_ file: URL) {
+        guard !startingPartFiles.values.contains(file) else {
+            deferredRemovals.insert(file)
+            return
+        }
+        blockingIO.remove(file)
+    }
+
+    /// Whether the copy of `tag`'s part is still wanted: its transfer hasn't ended, and its machine still waits for it.
+    func wantsCopy(for tag: TaskTag) -> Bool {
+        guard let entry = transfers[tag.transfer], entry.outcome == nil else {
+            return false
+        }
+        return entry.machine.wantsCopy(for: tag)
+    }
+
+    /// Forgets the part file of the task `outcome` made or refused, and returns it if its removal waited for the task.
+    func releaseStartingPartFile(of outcome: EffectOutcome) -> URL? {
+        let tag: TaskTag
+        switch outcome {
+        case .taskCreated(let made, _):
+            tag = made
+        case .taskFailed(let refused, _):
+            tag = refused
+        default:
+            return nil
+        }
+        guard let file = startingPartFiles.removeValue(forKey: tag) else {
+            return nil
+        }
+        return deferredRemovals.remove(file)
+    }
+
+    /// Enqueues a write of `part` at the transfer's next revision, unless the transfer isn't persisted or the coordinator
+    /// is draining.
+    private func persistPart(_ part: PartRecord, for id: TransferID) {
+        guard part.transferID == id, let entry = transfers[id], entry.isPersisted, phase == .live else {
+            return
+        }
+        let revision = entry.revision + 1
+        if enqueue(.part(part, revision: revision), of: id) {
+            transfers[id]?.revision = revision
+        }
+    }
+
+    // MARK: - Part slots
+
+    /// Grants each free part slot to the upload that wants one and holds fewest, then the earliest taken in, until the
+    /// coordinator's uploads hold `partSlotLimit`. A lone upload so runs that many parts, and as parts end, the slots
+    /// even out between uploads.
+    func grantPartSlots() {
+        guard phase == .live else {
+            return
+        }
+        while partSlotsHeld < Self.partSlotLimit, let id = nextPartSlotHolder() {
+            let held = transfers[id]?.machine.partSlots ?? 0
+            step(.slotGranted, for: id, now: environment.clock.now())
+            if let entry = transfers[id], entry.outcome == nil, entry.machine.partSlots <= held {
+                // A machine that wants a slot starts a part with it; one that didn't would be granted slots for ever.
+                log("transfer \(id.stringValue) took no part slot it wanted.")
+                return
+            }
+        }
+    }
+
+    /// The part slots the coordinator's unfinished uploads hold, a paused one's included.
+    var partSlotsHeld: Int {
+        transfers.values.reduce(0) { $0 + ($1.outcome == nil ? $1.machine.partSlots : 0) }
+    }
+
+    private func nextPartSlotHolder() -> TransferID? {
+        var next: (order: (slots: Int, sequence: UInt64), id: TransferID)?
+        for entry in transfers.values where entry.outcome == nil && entry.machine.wantsPartSlot {
+            let order = (slots: entry.machine.partSlots, sequence: entry.sequence)
+            if next.map({ order < $0.order }) ?? true {
+                next = (order, entry.id)
+            }
+        }
+        return next?.id
+    }
+
+    // MARK: - The abort
+
+    /// Sends the abort of `request`'s upload unless one is in flight (T4). When it is transfer `id`'s own upload, the
+    /// transfer's record waits for it; see `closeRecord(of:)`.
+    private func requestAbort(_ request: MultipartUploadMachine.AbortRequest, for id: TransferID) {
+        if transfers[id]?.record?.uploadId == request.uploadId {
+            transfers[id]?.abort = .pending(uploadId: request.uploadId)
+        }
+        guard !abortsInFlight.contains(request.uploadId), let context = transfers[id]?.context else {
+            return
+        }
+        abortsInFlight.insert(request.uploadId)
+        launch(.multipart(.abort(request, context)))
+    }
+
+    /// S3 answered the abort of `uploadId`: `cleared` if it aborted the upload or has no such upload. A record that
+    /// waits for it is settled once its transfer's result is delivered too.
+    func abortEnded(_ uploadId: String, cleared: Bool) {
+        abortsInFlight.remove(uploadId)
+        if !cleared {
+            warn("could not abort a multipart upload, whose parts S3 keeps; a record that names it keeps it for a later launch.")
+        }
+        let waiting = transfers.values.filter { $0.abort == .pending(uploadId: uploadId) }.map(\.id)
+        for id in waiting {
+            transfers[id]?.abort = cleared ? .cleared : .failed
+            closeRecord(of: id)
+        }
+    }
+
+    /// Settles a delivered transfer's record, then forgets the transfer. A record a handle got goes, and one none got
+    /// stays, undelivered, for `listTransfers`. A failed or cancelled multipart upload's record waits for its abort:
+    /// until then it keeps the upload's ID, and is marked delivered if a handle got it, so a relaunch meanwhile aborts the
+    /// upload and doesn't report it again. Once the abort clears, a delivered record goes and an undelivered one loses
+    /// the upload's ID; if it fails, the record keeps the ID for a later launch's cleanup.
+    func closeRecord(of id: TransferID) {
+        guard let entry = transfers[id], let delivered = entry.deliveredToHandle else {
+            return
+        }
+        switch entry.abort {
+        case .pending:
+            if delivered {
+                rewriteRecord(of: id) { $0.delivered = true }
+            }
+            // Kept until the abort ends.
+            return
+        case .failed:
+            if delivered {
+                rewriteRecord(of: id) { $0.delivered = true }
+            }
+        case .cleared where !delivered:
+            rewriteRecord(of: id) { $0.uploadId = nil }
+        case nil, .cleared:
+            // A revision means a record was written. The writer skips this if the transfer's store failed.
+            if delivered, entry.revision > 0 {
+                _ = enqueue(.delete, of: id)
+            }
+        }
+        transfers[id] = nil
+    }
+
+    /// Writes transfer `id`'s last record again, with `change`, unless that changes nothing.
+    private func rewriteRecord(of id: TransferID, _ change: (inout TransferRecord) -> Void) {
+        guard let record = transfers[id]?.record else {
+            return
+        }
+        var changed = record
+        change(&changed)
+        if changed != record {
+            persist(changed, for: id, date: environment.clock.date())
+        }
+    }
+
+    // MARK: - Effects
+
+    /// Runs `effect` off the actor and returns its one result.
+    nonisolated static func perform(_ effect: MultipartEffect, on coordinator: TransferCoordinator) async -> EffectOutcome {
+        switch effect {
+        case .create(let id, let request, let context):
+            await create(request, for: id, with: context)
+        case .slice(let tag, let slice, let staging):
+            await copy(slice, for: tag, into: staging, on: coordinator)
+        case .presignPart(let tag, let request, let context):
+            await presignPart(request, for: tag, with: context)
+        case .complete(let id, let request, let context):
+            await complete(request, for: id, with: context)
+        case .abort(let request, let context):
+            await abort(request, with: context)
+        }
+    }
+
+    private nonisolated static func create(
+        _ request: MultipartUploadMachine.CreateRequest,
+        for id: TransferID,
+        with context: ServiceContext
+    ) async -> EffectOutcome {
+        do {
+            let output = try await ClientCore.perform(MultipartEffect.createAction) {
+                try await context.client(for: request.target).createMultipartUpload(input: request.input)
+            }
+            guard let uploadId = output.uploadId, !uploadId.isEmpty else {
+                return .multipart(.createFailed(id, MultipartEffect.missingUploadId))
+            }
+            // The request's key, not S3's answer's: the abort of a Create result outside `creating` names it.
+            return .multipart(.created(id, key: request.key, uploadId: uploadId))
+        } catch {
+            return .multipart(.createFailed(id, error))
+        }
+    }
+
+    /// Copies the part to its attempt's file on the blocking-I/O queue, a step at a time, so the bucket's other file work
+    /// runs between steps. Before each step it asks whether the machine still wants the copy, and one it no longer
+    /// wants stops there: its outcome is stale. The last step checks the source's attributes. A copy that fails or
+    /// stops leaves no file.
+    private nonisolated static func copy(
+        _ slice: MultipartUploadMachine.PartSlice,
+        for tag: TaskTag,
+        into staging: StagingDirectory,
+        on coordinator: TransferCoordinator
+    ) async -> EffectOutcome {
+        let file = staging.partFile(for: tag)
+        var copied: Int64 = 0
+        do {
+            repeat {
+                guard await coordinator.wantsCopy(for: tag) else {
+                    coordinator.blockingIO.remove(file)
+                    return .multipart(.sliceFailed(tag, MultipartUploadMachine.cancelled))
+                }
+                let start = copied
+                copied = try await coordinator.blockingIO.run {
+                    if start == 0 {
+                        try UploadSource.staged { try staging.create() }
+                    }
+                    return try UploadSource.copyStep(of: slice, from: start, to: file)
+                }
+            } while copied < slice.length
+            return .multipart(.sliced(tag, file))
+        } catch {
+            return .multipart(.sliceFailed(tag, error))
+        }
+    }
+
+    private nonisolated static func presignPart(
+        _ request: MultipartUploadMachine.PartRequest,
+        for tag: TaskTag,
+        with context: ServiceContext
+    ) async -> EffectOutcome {
+        do {
+            let url = try await ClientCore.perform("presign the transfer request") {
+                try await context.presigner.partURL(for: request, seconds: presignedURLLifetime)
+            }
+            return .presigned(tag, url)
+        } catch {
+            return .presignFailed(tag, error)
+        }
+    }
+
+    private nonisolated static func complete(
+        _ request: MultipartUploadMachine.CompleteRequest,
+        for id: TransferID,
+        with context: ServiceContext
+    ) async -> EffectOutcome {
+        do {
+            let output = try await ClientCore.perform(MultipartEffect.completeAction) {
+                try await context.client(for: request.target).completeMultipartUpload(input: request.input)
+            }
+            return .multipart(.completed(id, eTag: output.eTag, versionId: output.versionId))
+        } catch {
+            return .multipart(.completeFailed(id, error))
+        }
+    }
+
+    /// Aborts the upload. Any `.notFound`, S3's `NoSuchUpload` or `NoSuchBucket` or a 404 without a code, means S3 has
+    /// no such upload, aborted or completed already, which clears the abort too.
+    private nonisolated static func abort(
+        _ request: MultipartUploadMachine.AbortRequest,
+        with context: ServiceContext
+    ) async -> EffectOutcome {
+        do {
+            _ = try await ClientCore.perform(MultipartEffect.abortAction) {
+                try await context.client(for: request.target).abortMultipartUpload(input: request.input)
+            }
+            return .multipart(.aborted(uploadId: request.uploadId))
+        } catch {
+            if case .notFound = error as? S3Error {
+                return .multipart(.aborted(uploadId: request.uploadId))
+            }
+            return .multipart(.abortFailed(uploadId: request.uploadId, error))
+        }
+    }
+}

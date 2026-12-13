@@ -28,8 +28,8 @@ public enum S3Error {
     case validation(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// A local file is missing, unreadable or unwritable, or an upload's source changed.
     case localFile(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// A transfer stalled, or its multipart upload was aborted. A transfer store that can't be read or written fails no
-    /// transfer: the transfer runs on in memory.
+    /// A transfer stalled, or a paused download's resume data could not be read. A transfer store that can't be read or
+    /// written fails no transfer: the transfer runs on in memory.
     case transfer(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// `S3Operation.cancel()` stopped the transfer.
     case cancelled(ErrorDescription, RecoverySuggestion, Error? = nil)

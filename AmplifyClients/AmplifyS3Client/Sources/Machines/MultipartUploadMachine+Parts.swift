@@ -258,7 +258,7 @@ extension MultipartUploadMachine {
                 parts.set(.pending, of: number)
                 actions.append(.removeFile(file))
             case .slicing?:
-                // A copy can't be stopped; a pause keeps it, so a resume doesn't queue a second.
+                // A dropped copy stops at its next step; a pause keeps it, so a resume doesn't queue a second.
                 if !keepingCopies {
                     parts.set(.pending, of: number)
                 }

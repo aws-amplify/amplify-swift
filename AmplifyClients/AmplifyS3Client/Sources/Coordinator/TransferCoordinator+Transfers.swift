@@ -9,11 +9,14 @@ import Foundation
 
 extension TransferCoordinator {
     /// Gives `event` to the transfer's machine, carries out what it asks in order, and gives the handle its progress. A
-    /// finished transfer ignores every event (T2).
+    /// finished transfer ignores every event (T2), and the file a download staged or a part's copy made for it goes.
     func step(_ event: TransferEvent, for id: TransferID, now: UInt64) {
         guard transfers[id] != nil, transfers[id]?.outcome == nil else {
             removeStagedFile(of: event, unlessTakenBy: [])
             discardResumeData(of: event)
+            if case .partSliced(_, let file) = event {
+                blockingIO.remove(file)
+            }
             return
         }
         if case .due = event {
@@ -71,8 +74,9 @@ extension TransferCoordinator {
         launch(.startTask(TaskTag(transfer: tag.transfer, part: tag.part, attempt: 0), .resumeDownload(data)))
     }
 
-    /// Routes a session event to the transfer whose live task it is from, and a 2xx completion of a task paused for its
-    /// resume data, which had finished first (T7); any other task's is stale.
+    /// Routes a session event to the transfer whose live task it is from, the completion of a task a multipart upload
+    /// stopped, whatever it is (T6), and a 2xx completion of a task paused for its resume data, which had finished first
+    /// (T7); any other task's is stale.
     func apply(_ event: SessionEvent) {
         let now = environment.clock.now()
         switch event {
@@ -82,7 +86,8 @@ extension TransferCoordinator {
             }
             step(.progress(tag, bytes: bytes, total: total), for: tag.transfer, now: now)
         case .completed(let tag, let result):
-            if transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) != nil {
+            if transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) != nil
+                || transfers[tag.transfer]?.stoppingTasks.remove(tag) != nil {
                 step(.completed(tag, result), for: tag.transfer, now: now)
             } else if transfers[tag.transfer]?.pausedTasks.remove(tag) != nil, case .success(let response) = result,
                       (200 ..< 300).contains(response.statusCode) {
@@ -104,19 +109,34 @@ extension TransferCoordinator {
         blockingIO.remove(file)
     }
 
-    /// Forgets the effect and gives its result to the transfer it was for. A task made for a transfer that is gone is
-    /// cancelled.
+    /// Forgets the effect and gives its result to the transfer it was for; an abort's settles the abort. A task made for
+    /// a transfer that is gone is cancelled, and a part file whose removal waited for its task goes after it.
     func apply(_ result: EffectResult) {
         effects[result.id] = nil
         let mayBeOnInvalidatedSession = effectsOnInvalidatedSession.remove(result.id) != nil
-        if case .taskCreated(let tag, let task) = result.outcome {
+        let released = releaseStartingPartFile(of: result.outcome)
+        defer {
+            if let released {
+                blockingIO.remove(released)
+            }
+        }
+        switch result.outcome {
+        case .taskCreated(let tag, let task):
             guard transfers[tag.transfer] != nil, transfers[tag.transfer]?.outcome == nil else {
                 task.cancel()
                 return
             }
             transfers[tag.transfer]?.createdTasks[tag] = task
+        case .multipart(.aborted(let uploadId)):
+            return abortEnded(uploadId, cleared: true)
+        case .multipart(.abortFailed(let uploadId, _)):
+            return abortEnded(uploadId, cleared: false)
+        default:
+            break
         }
-        let routed = result.outcome.routed
+        guard let routed = result.outcome.routed else {
+            return
+        }
         step(routed.event, for: routed.transfer, now: environment.clock.now())
         if mayBeOnInvalidatedSession, case .taskCreated(let tag, _) = result.outcome {
             // Asked of the session before its invalidation was applied, so possibly made on it, where it never ends.
@@ -161,7 +181,10 @@ extension TransferCoordinator {
             persist(record, for: id, date: date)
         case .finish(let outcome):
             finish(id, with: outcome)
-        case .inspectFile, .resolveKey, .presign, .startTask, .readFile, .moveFile:
+        case .stopTask, .removeFile, .persistPart, .abortUpload:
+            carryOutMultipart(action, for: id)
+        case .inspectFile, .resolveKey, .presign, .startTask, .readFile, .moveFile, .createUpload, .slicePart, .presignPart,
+             .completeUpload:
             launchEffect(of: action, for: id)
         }
     }
@@ -176,12 +199,17 @@ extension TransferCoordinator {
         case .presign(let tag, let request):
             launch(for: id) { .presign(tag, request, $0) }
         case .startTask(let tag, let request):
+            if tag.part > 0, case .upload(_, let file) = request {
+                startingPartFiles[tag] = file
+            }
             launch(.startTask(tag, request))
         case .readFile(let tag, let file):
             launch(.readFile(tag, file))
         case .moveFile(let tag, let file, let destination):
             launch(.moveFile(tag, file, destination: destination))
-        case .resumeTask, .cancelTask, .pauseTask, .persist, .finish:
+        case .createUpload, .slicePart, .presignPart, .completeUpload:
+            launchMultipartEffect(of: action, for: id)
+        case .resumeTask, .cancelTask, .pauseTask, .persist, .finish, .stopTask, .removeFile, .persistPart, .abortUpload:
             // `carryOut` carries these out itself.
             break
         }
@@ -219,8 +247,9 @@ extension TransferCoordinator {
     }
 
     /// Enqueues a write of `record` at the transfer's next revision, created when the transfer was submitted and updated
-    /// at `date`, unless the transfer isn't persisted or the coordinator is draining.
-    private func persist(_ record: TransferRecord, for id: TransferID, date: Date) {
+    /// at `date`, unless the transfer isn't persisted or the coordinator is draining. The transfer keeps it, for a write
+    /// after its result.
+    func persist(_ record: TransferRecord, for id: TransferID, date: Date) {
         guard record.id == id, let entry = transfers[id], entry.isPersisted, phase == .live else {
             return
         }
@@ -230,13 +259,14 @@ extension TransferCoordinator {
         record.updatedAt = date
         if enqueue(.upsert(record), of: id) {
             transfers[id]?.revision = record.revision
+            transfers[id]?.record = record
         }
     }
 
     /// Enqueues `write` of transfer `id`, counted until the writer acknowledges it.
     ///
     /// - Returns: `false` if the writer has closed.
-    private func enqueue(_ write: StoreWriter.Write, of id: TransferID) -> Bool {
+    func enqueue(_ write: StoreWriter.Write, of id: TransferID) -> Bool {
         lastWrite += 1
         guard writer.enqueue(write, token: StoreToken(transfer: id, write: lastWrite)) else {
             return false
@@ -257,6 +287,8 @@ extension TransferCoordinator {
         }
         entry.createdTasks = [:]
         entry.liveTasks = [:]
+        // Cancelled when they were stopped.
+        entry.stoppingTasks = []
         entry.outcome = outcome
         transfers[id] = entry
         if entry.unacknowledgedWrite == nil {
@@ -264,25 +296,21 @@ extension TransferCoordinator {
         }
     }
 
-    /// Gives the handle, if it is alive, the outcome with the final snapshot, and forgets the transfer. If its
-    /// `S3Operation` was alive then, the app has the result, and the record is deleted; otherwise the terminal record
-    /// stays, undelivered, for `listTransfers`, also when a progress stream holds the handle, since a stream can't read
-    /// the result.
+    /// Gives the handle, if it is alive, the outcome with the final snapshot, once, then settles the record: see
+    /// `closeRecord(of:)`. A handle got the result only if the transfer's `S3Operation` was alive then: a progress
+    /// stream can hold the handle without it, and can't read the result.
     private func deliver(_ id: TransferID) {
-        guard let entry = transfers.removeValue(forKey: id), let outcome = entry.outcome else {
+        guard let entry = transfers[id], let outcome = entry.outcome, entry.deliveredToHandle == nil else {
             return
         }
         // Read before the handle resumes the tasks awaiting `value`: each holds the operation only until it returns.
         let hasOperation = entry.operation != nil
         let took = entry.handle?.deliver(outcome, final: entry.machine.progress) ?? false
-        let delivered = took && hasOperation
+        transfers[id]?.deliveredToHandle = took && hasOperation
         if let file = entry.machine.ownedFile {
             blockingIO.remove(file)
         }
-        // A revision means a record was written. The writer skips this if the transfer's store failed.
-        if delivered, entry.revision > 0 {
-            _ = enqueue(.delete, of: id)
-        }
+        closeRecord(of: id)
     }
 
     private func reportProgress(of id: TransferID) {

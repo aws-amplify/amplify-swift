@@ -9,9 +9,9 @@ import AmplifyFoundation
 import Foundation
 
 /// A scope's staging directory, `<base>/<hash16>/`, beside its store. Its coordinator owns it, so two scopes never
-/// share one. The scope's session keeps each download's file there until the transfer takes it, each upload's
-/// response body until the upload's completion is reported, and each upload task's link to its file until the task's
-/// completion.
+/// share one. The scope's session keeps each download's file there until the transfer takes it, each upload's response
+/// body until the upload's completion is reported, and each upload task's link to its file until the task's completion;
+/// a multipart upload keeps each part's copy there until S3 has the part or the attempt ends.
 ///
 /// Nothing creates it until a file is first staged or an upload linked. It is then excluded from backup and protected
 /// as the store is. Its file names come from task tags, so each attempt has its own.
@@ -35,6 +35,11 @@ struct StagingDirectory: Sendable, Equatable {
     /// Where an upload task's link to its file is: `<transferID>.<part>.<attempt>.upload`.
     func uploadLink(for tag: TaskTag) -> URL {
         file(for: tag, kind: "upload")
+    }
+
+    /// Where a multipart upload's attempt copies its part: `<transferID>.<part>.<attempt>.part`.
+    func partFile(for tag: TaskTag) -> URL {
+        file(for: tag, kind: "part")
     }
 
     /// Whether `file` is directly in the directory, as the files the client stages are.

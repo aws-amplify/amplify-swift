@@ -17,12 +17,14 @@ import Foundation
 /// - **Effects.** A transfer's work that suspends runs off the actor in a task of its own, through a static `perform`
 ///   that reaches the coordinator only through its async methods, and yields its one result back. The effects map
 ///   tracks each effect until then. `ensureSession()` is one of those methods: it updates `session` on the actor
-///   across its await.
+///   across its await. A part's copy asks `wantsCopy(for:)` before each of its steps.
 /// - **Writes.** `apply` enqueues each store write on the `StoreWriter`, which applies them in order. A record goes once
-///   the app has its transfer's result, through a live `S3Operation`; one it didn't get stays for `listTransfers`, also
-///   when a progress stream held the handle.
-/// - **Files.** Uploads' local files are inspected, and staged downloads are read, moved and deleted, on `blockingIO`,
-///   off the cooperative pool.
+///   the app has its transfer's result, through a live `S3Operation`, and a failed or cancelled multipart upload's once
+///   its abort clears too; one it didn't get stays for `listTransfers`, also when a progress stream held the handle.
+/// - **Files.** Uploads' local files are inspected, multipart uploads' parts are copied, and staged files are read,
+///   moved and deleted, on `blockingIO`, off the cooperative pool.
+/// - **Part slots.** Its multipart uploads run at most `partSlotLimit` parts at once between them; see
+///   `TransferCoordinator+Multipart.swift`.
 /// - **Time.** One wake task sleeps until the earliest deadline of any transfer. Each step arms it for an earlier one,
 ///   and a tick scans every deadline once for the next.
 /// - **Drain.** Once its scope has no lease and nothing else keeps it, the coordinator closes its store and session
@@ -56,8 +58,8 @@ actor TransferCoordinator {
     nonisolated let inbox: AsyncStream<CoordinatorInput>.Continuation
     /// The control the coordinator's handles send through.
     nonisolated let control: CoordinatorControl
-    /// Where the coordinator inspects uploads' local files, and reads, moves and deletes staged files, off the
-    /// cooperative pool.
+    /// Where the coordinator inspects uploads' local files, copies multipart uploads' parts, and reads, moves and
+    /// deletes staged files, off the cooperative pool.
     nonisolated let blockingIO: BlockingIO
 
     let environment: CoordinatorEnvironment
@@ -90,6 +92,14 @@ actor TransferCoordinator {
     var lastWrite: UInt64 = 0
     /// Writes enqueued and not acknowledged yet.
     var pendingWrites = 0
+    var lastSequence: UInt64 = 0
+    /// The upload IDs whose abort is in flight, at most one each (T4).
+    var abortsInFlight: Set<String> = []
+    /// The part files of the tasks being made, by tag: a removal of one waits for its task, since a background session
+    /// raises for an upload of a missing file.
+    var startingPartFiles: [TaskTag: URL] = [:]
+    /// Part files to remove once their task is made or refused.
+    var deferredRemovals: Set<URL> = []
     private var settledWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// Builds the coordinator and starts its pump. It does no I/O and builds no store or session.
@@ -153,9 +163,10 @@ actor TransferCoordinator {
         settle()
     }
 
-    /// After every input: decides a pending drain again, and lets `quiesce` return once nothing is in flight. It scans
-    /// no deadline: each step arms the wake.
+    /// After every input: grants the free part slots, decides a pending drain again, and lets `quiesce` return once
+    /// nothing is in flight. It scans no deadline: each step arms the wake.
     private func settle() {
+        grantPartSlots()
         drainIfIdle()
         guard isSettled, !settledWaiters.isEmpty else {
             return
@@ -180,7 +191,8 @@ actor TransferCoordinator {
             refuse(request, with: error, because: phase == .live ? "its ID is in use" : "it is draining")
             return
         }
-        transfers[request.id] = TransferEntry(request, createdAt: environment.clock.date())
+        lastSequence += 1
+        transfers[request.id] = TransferEntry(request, createdAt: environment.clock.date(), sequence: lastSequence)
         step(.start, for: request.id, now: environment.clock.now())
     }
 
@@ -256,6 +268,10 @@ actor TransferCoordinator {
     /// again (`RetryPolicy`), uncounted when its task waited past it.
     static let presignedURLLifetime: TimeInterval = 3_000
 
+    /// How many parts the coordinator's multipart uploads run at once, together: from a part's copy until its task
+    /// ends. A starting value, to be measured (Q21).
+    static let partSlotLimit = 4
+
     static let stoppedTransfers = S3Error.unknown(
         "The transfer could not start because this bucket's transfers were stopping.",
         "Start the transfer again."
@@ -274,5 +290,10 @@ actor TransferCoordinator {
     /// Logs `message` after "Transfer coordinator <hash16>"; it names no key and no path.
     func log(_ message: String) {
         AmplifyLogging.logger(for: "AmplifyS3Client").debug("Transfer coordinator \(scope.hash16) \(message)")
+    }
+
+    /// Logs `message` as `log(_:)` does, as a warning: for what leaves something behind, such as stored parts.
+    func warn(_ message: String) {
+        AmplifyLogging.logger(for: "AmplifyS3Client").warn("Transfer coordinator \(scope.hash16) \(message)")
     }
 }
