@@ -1,0 +1,360 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+/// A single-part upload of a local file, `uploadFile`'s, as a pure and total `TransferMachine`.
+///
+/// - The local file is checked first, on the coordinator's blocking-I/O queue: it must be a regular file the app can
+///   read. Its size picks the route: a file larger than the multipart threshold, and any upload with server-side
+///   encryption, fail with `notYetImplemented` until multipart uploads land. Then its path resolves once.
+/// - Each attempt presigns a PUT of the key, with the metadata as `x-amz-meta-` query items, and uploads the file with
+///   the content type as a header.
+/// - A pause cancels the task. An upload task keeps no resume data, so a resume sends the whole file again, from its
+///   first byte, with a new URL. A pause that comes after the task finished can't stop it (T7): the upload shows
+///   paused until the task's 2xx comes, then takes it, even once a resume has started another attempt.
+/// - A failed attempt is retried as `RetryPolicy` says, and a resume starts the count again.
+/// - The stall watchdog, if the upload has one, is armed only while a task runs, from its start and on each progress
+///   report. A stall fails the upload with reason `.stall`.
+/// - It is persisted (D15): its record is written once its key is known, then when it pauses, when it resumes, and when
+///   it ends, before its handle gets the result (T3).
+struct UploadMachine: TransferMachine {
+    /// What the upload asks S3 to store with the file's bytes, and where.
+    struct Request: Sendable, Equatable {
+        let target: BucketTarget
+        /// Sent as the `Content-Type` header.
+        let contentType: String
+        /// Sent, as given, as `x-amz-meta-` query items of the presigned URL.
+        let metadata: [String: String]
+        let accelerate: Bool
+        /// An upload with it fails until multipart uploads land, since a query-signed PUT can't carry it.
+        let serverSideEncryption: S3ServerSideEncryption?
+    }
+
+    enum Phase: Equatable {
+        /// Not submitted yet.
+        case idle
+        /// Waiting for the local file's attributes; `paused` once paused meanwhile.
+        case inspecting(paused: Bool)
+        /// Waiting for the key; `paused` once paused meanwhile.
+        case resolving(paused: Bool)
+        case presigning(TaskTag)
+        case starting(TaskTag)
+        case running(TaskTag)
+        case backingOff(until: UInt64)
+        /// Waiting for the cancelled task's pause to be through; `resumes` once resumed meanwhile.
+        case pausing(TaskTag, resumes: Bool)
+        case paused
+        case finished(S3TransferState)
+    }
+
+    /// The fixed phrase the error mapper's texts and logs use, after "could not".
+    static let action = "upload the file"
+    /// The content type an upload sends when its options give none, as V2 does, with no inference (Q14).
+    static let defaultContentType = "application/octet-stream"
+
+    let id: TransferID
+    let path: S3Path
+    /// The file to upload.
+    let local: URL
+    let request: Request
+    /// The largest file one PUT uploads; a larger one uses multipart upload.
+    let multipartUploadThreshold: Int64
+    // Its state, which only its own handlers change, here and in `UploadMachine+Attempts.swift`.
+    var phase = Phase.idle
+    /// The local file's attributes, once inspected.
+    var attributes: UploadSource.Attributes?
+    /// The resolved key, once known.
+    var key: String?
+    var attempt = 0
+    var budget = RetryBudget()
+    /// Armed only while a task runs; `nil` for an upload with no stall timeout.
+    var watchdog: StallWatchdog?
+    /// The tasks paused while they ran, any of which may have finished first: its 2xx completes the upload (T7).
+    var pausedTasks: Set<TaskTag> = []
+    /// The uploaded object, once S3 has it.
+    var item: S3Item?
+    var transferred: Int64 = 0
+
+    init(
+        id: TransferID = .new(),
+        path: S3Path,
+        local: URL,
+        request: Request,
+        multipartUploadThreshold: Int64,
+        watchdog: StallWatchdog? = nil
+    ) {
+        self.id = id
+        self.path = path
+        self.local = local
+        self.request = request
+        self.multipartUploadThreshold = multipartUploadThreshold
+        self.watchdog = watchdog
+    }
+
+    /// The bytes sent, never fewer than before (T9): a resume sends the file again from its first byte. Of the file's
+    /// size once it is known, or of the bytes sent if they are more, as for a file that grew since.
+    var progress: S3TransferProgress {
+        S3TransferProgress(transferredBytes: transferred, totalBytes: attributes.map { max($0.size, transferred) }, state: state)
+    }
+
+    var deadline: UInt64? {
+        switch phase {
+        case .backingOff(let until):
+            until
+        case .running:
+            watchdog?.deadline
+        default:
+            nil
+        }
+    }
+
+    var currentTag: TaskTag {
+        TaskTag(transfer: id, part: 0, attempt: attempt)
+    }
+
+    private var state: S3TransferState {
+        switch phase {
+        case .inspecting(paused: true), .resolving(paused: true), .pausing(_, resumes: false), .paused:
+            .paused
+        case .running:
+            .inProgress
+        case .idle, .inspecting, .resolving, .presigning, .starting, .backingOff, .pausing:
+            // No bytes move: it waits for its file's checks, the identity ID, credentials, a task or its next attempt.
+            .waiting
+        case .finished(let state):
+            state
+        }
+    }
+
+    mutating func transition(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction] {
+        if case .finished = phase {
+            return []
+        }
+        switch event {
+        case .start:
+            return start()
+        case .command(let command):
+            return apply(command)
+        case .fileInspected, .inspectFailed, .resolved, .resolveFailed:
+            return prepare(event)
+        case .due:
+            return due(context)
+        case .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed, .taskPaused:
+            return attemptEvent(event, context: context)
+        case .fileRead, .readFailed, .fileMoved, .moveFailed:
+            // Only a download stages a file.
+            return []
+        }
+    }
+
+    /// `error` as an `S3Error`; the mapper passes an `S3Error` through. URLSession's error for a file it couldn't send
+    /// has the texts the inspection gives the same problem.
+    static func map(_ error: Error) -> S3Error {
+        if let unsent = UploadSource.sendFailure(error) {
+            return unsent
+        }
+        return S3ErrorMapper.map(error, action: action) as? S3Error
+            ?? .unknown("The client could not \(action).", S3ErrorMapper.Text.retry, error)
+    }
+}
+
+// MARK: - Commands, the local file and the path
+
+private extension UploadMachine {
+    mutating func start() -> [TransferAction] {
+        guard phase == .idle else {
+            return []
+        }
+        if let invalid = UploadSource.validate(local) {
+            return finish(.failure(invalid))
+        }
+        phase = .inspecting(paused: false)
+        return [.inspectFile(local)]
+    }
+
+    mutating func apply(_ command: TransferCommand) -> [TransferAction] {
+        switch command {
+        case .pause:
+            pause()
+        case .resume:
+            resume()
+        case .cancel:
+            // The coordinator cancels the transfer's tasks.
+            finish(.failure(Self.cancelled))
+        }
+    }
+
+    mutating func pause() -> [TransferAction] {
+        switch phase {
+        case .inspecting:
+            phase = .inspecting(paused: true)
+            return []
+        case .resolving:
+            phase = .resolving(paused: true)
+            return []
+        case .presigning, .starting, .backingOff:
+            // No task is made for the attempt; one already being made isn't resumed, so the coordinator cancels it.
+            phase = .paused
+            return persist()
+        case .running(let tag):
+            // An upload task keeps no resume data, so the pause is saved at once.
+            watchdog?.disarm()
+            pausedTasks.insert(tag)
+            phase = .pausing(tag, resumes: false)
+            return persist() + [.pauseTask(tag)]
+        case .pausing(let tag, _):
+            phase = .pausing(tag, resumes: false)
+            return []
+        case .idle, .paused, .finished:
+            return []
+        }
+    }
+
+    mutating func resume() -> [TransferAction] {
+        switch phase {
+        case .inspecting(paused: true):
+            phase = .inspecting(paused: false)
+            return []
+        case .resolving(paused: true):
+            phase = .resolving(paused: false)
+            return []
+        case .pausing(let tag, _):
+            // Saved as the next attempt starts, once the pause is through.
+            phase = .pausing(tag, resumes: true)
+            return []
+        case .paused:
+            budget = RetryBudget()
+            return beginAttemptAndPersist()
+        case .idle, .inspecting, .resolving, .presigning, .starting, .running, .backingOff, .finished:
+            return []
+        }
+    }
+
+    /// The steps before the first attempt: the local file's checks, then the path.
+    mutating func prepare(_ event: TransferEvent) -> [TransferAction] {
+        switch event {
+        case .fileInspected(let attributes):
+            inspected(attributes)
+        case .inspectFailed(let error):
+            inspectFailed(error)
+        case .resolved(let key):
+            resolved(key)
+        case .resolveFailed(let error):
+            resolveFailed(error)
+        default:
+            []
+        }
+    }
+
+    mutating func inspected(_ attributes: UploadSource.Attributes) -> [TransferAction] {
+        guard case .inspecting(let paused) = phase else {
+            return []
+        }
+        self.attributes = attributes
+        if attributes.size > multipartUploadThreshold {
+            return finish(.failure(.notYetImplemented("multipart uploads")))
+        }
+        if request.serverSideEncryption != nil {
+            return finish(.failure(.notYetImplemented("SSE uploads")))
+        }
+        phase = .resolving(paused: paused)
+        return [.resolveKey(path)]
+    }
+
+    mutating func inspectFailed(_ error: Error) -> [TransferAction] {
+        guard case .inspecting = phase else {
+            return []
+        }
+        return finish(.failure(UploadSource.failure(error)))
+    }
+
+    mutating func resolved(_ key: String) -> [TransferAction] {
+        guard case .resolving(let paused) = phase else {
+            return []
+        }
+        // The key is known, so the first record can be written.
+        self.key = key
+        guard !paused else {
+            phase = .paused
+            return persist()
+        }
+        return beginAttemptAndPersist()
+    }
+
+    mutating func resolveFailed(_ error: Error) -> [TransferAction] {
+        guard case .resolving = phase else {
+            return []
+        }
+        return fail(with: error)
+    }
+
+    mutating func due(_ context: TransferMachineContext) -> [TransferAction] {
+        switch phase {
+        case .backingOff(let until) where context.now >= until:
+            return beginAttempt()
+        case .running:
+            guard watchdog?.check(now: context.now) == true, let interval = watchdog?.interval else {
+                return []
+            }
+            // The coordinator cancels the task as the upload finishes.
+            return finish(.failure(.stalled(after: TimeInterval(interval) / 1_000_000_000)))
+        default:
+            return []
+        }
+    }
+}
+
+// MARK: - Shared with the attempt handlers
+
+extension UploadMachine {
+    /// Starts the next attempt with a presign of the PUT; a resume or a retry sends the whole file again.
+    mutating func beginAttempt() -> [TransferAction] {
+        watchdog?.disarm()
+        guard let key else {
+            phase = .resolving(paused: false)
+            return [.resolveKey(path)]
+        }
+        attempt += 1
+        let tag = currentTag
+        phase = .presigning(tag)
+        let presign = PresignRequest(
+            method: .put,
+            key: key,
+            target: request.target,
+            accelerate: request.accelerate,
+            metadata: request.metadata
+        )
+        return [.presign(tag, presign)]
+    }
+
+    /// Starts the next attempt, the first or one after a pause, and saves the record with the state it starts in.
+    mutating func beginAttemptAndPersist() -> [TransferAction] {
+        let attempt = beginAttempt()
+        return persist() + attempt
+    }
+
+    mutating func fail(with error: Error) -> [TransferAction] {
+        finish(.failure(Self.map(error)))
+    }
+
+    /// Ends the upload, after saving its terminal record, so its handle gets the outcome only once that is saved (T3).
+    mutating func finish(_ outcome: TransferOutcome) -> [TransferAction] {
+        let state: S3TransferState = switch outcome {
+        case .success: .completed
+        case .failure(.cancelled): .cancelled
+        case .failure: .failed
+        }
+        let error: S3Error? = switch outcome {
+        case .success: nil
+        case .failure(let error): error
+        }
+        watchdog?.disarm()
+        phase = .finished(state)
+        return persist(error: error) + [.finish(outcome)]
+    }
+}

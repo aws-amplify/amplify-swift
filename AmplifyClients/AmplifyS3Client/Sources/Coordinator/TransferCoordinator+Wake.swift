@@ -25,8 +25,9 @@ extension TransferCoordinator {
         transfers.values.compactMap(\.activeDeadline).min()
     }
 
-    /// Arms the wake task for the earliest deadline, unless it is armed for that one or an earlier one. Progress only
-    /// moves deadlines later, so it never arms it; a wake that comes early finds nothing due and arms it again.
+    /// Arms the wake task for the earliest deadline, unless it is armed for that one or an earlier one. Progress
+    /// usually moves a deadline later, and a wake that comes early finds nothing due and arms it again. It moves one
+    /// earlier when it closes an open stall window, as with a timeout between 10 and 20 s, and this arms the wake.
     func armWake() {
         guard phase == .live, let earliest = earliestDeadline, wake.map({ $0.deadline > earliest }) ?? true else {
             return

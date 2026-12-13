@@ -148,6 +148,66 @@ final class SessionDelegateTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.responseFile(for: tag).path))
     }
 
+    /// A task's error goes on with its domain, code and description, but without the request it holds: the presigned
+    /// URL, with the key, the credential and the signature, and the task, in it and in its underlying error.
+    ///
+    /// - Given: a tagged upload task of a presigned PUT of an identity path, and an error shaped as URLSession's for a
+    ///   refused connection, whose failing URL is that PUT's, as is its underlying error's
+    /// - When:
+    ///    - the task completes with it
+    /// - Then:
+    ///    - the completion's error is `cannotConnectToHost` with the same description and stream error, and an
+    ///      underlying error of the same domain and code; neither it nor the `S3Error` it maps to prints `X-Amz-`, the
+    ///      key or the identity ID, which the error itself did
+    ///
+    func testATasksErrorGoesOnWithoutTheRequest() throws {
+        let recorder = SessionEventRecorder()
+        let delegate = SessionDelegate(
+            staging: StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self)),
+            events: recorder.sink
+        )
+        let session = makeSession()
+        let tag = TaskTag(transfer: .new(), part: 0, attempt: 1)
+        let presigned = "https://my-photos.s3.us-east-1.amazonaws.com/private/us-east-1%3Aidentity-1/photo.jpg"
+            + "?X-Amz-Credential=AKIDEXAMPLE&X-Amz-Security-Token=TOKEN&X-Amz-Signature=SIGNATURE"
+        let url = try XCTUnwrap(URL(string: presigned))
+        let upload = session.uploadTask(with: URLRequest(url: url), from: Data())
+        upload.taskDescription = tag.taskDescription
+        let underlying = NSError(domain: "kCFErrorDomainCFNetwork", code: NSURLErrorCannotConnectToHost, userInfo: [
+            NSURLErrorFailingURLStringErrorKey: presigned,
+            "_kCFStreamErrorCodeKey": 61,
+            "_kCFStreamErrorDomainKey": 1
+        ])
+        let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost, userInfo: [
+            NSLocalizedDescriptionKey: "Could not connect to the server.",
+            NSUnderlyingErrorKey: underlying,
+            NSURLErrorFailingURLErrorKey: url,
+            NSURLErrorFailingURLStringErrorKey: presigned,
+            "_NSURLErrorFailingURLSessionTaskErrorKey": upload,
+            "_NSURLErrorRelatedURLSessionTaskErrorKey": [upload],
+            "_kCFStreamErrorCodeKey": 61,
+            "_kCFStreamErrorDomainKey": 1
+        ])
+        XCTAssertTrue("\(error)".contains("X-Amz-Signature"))
+
+        delegate.urlSession(session, task: upload, didCompleteWithError: error)
+
+        XCTAssertEqual(recorder.descriptions, ["completed 0.1 error NSURLErrorDomain -1004"])
+        let passed = try XCTUnwrap(recorder.error(of: tag))
+        XCTAssertEqual((passed as? URLError)?.code, .cannotConnectToHost)
+        XCTAssertEqual(passed.localizedDescription, "Could not connect to the server.")
+        XCTAssertEqual((passed as NSError).userInfo["_kCFStreamErrorCodeKey"] as? Int, 61)
+        let passedUnderlying = try XCTUnwrap((passed as NSError).userInfo[NSUnderlyingErrorKey] as? NSError)
+        XCTAssertEqual(passedUnderlying.domain, "kCFErrorDomainCFNetwork")
+        XCTAssertEqual(passedUnderlying.code, NSURLErrorCannotConnectToHost)
+        let mapped = UploadMachine.map(passed)
+        for text in ["\(passed)", String(reflecting: passed), "\(mapped)", String(reflecting: mapped)] {
+            for secret in ["X-Amz-", "photo.jpg", "identity-1"] {
+                XCTAssertFalse(text.contains(secret), "\(secret) in \(text)")
+            }
+        }
+    }
+
     /// The delegate ignores tasks that carry no transfer's tag.
     ///
     /// - Given: a task with no description and one with another's

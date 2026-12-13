@@ -20,7 +20,8 @@ public struct S3UploadFileOptions: Sendable, Equatable {
     public let useAccelerateEndpoint: Bool?
     /// Server-side encryption; `nil` uses the bucket's default.
     public let serverSideEncryption: S3ServerSideEncryption?
-    /// Overrides the client's stall timeout, in seconds; `nil` inherits it, `<= 0` disables it.
+    /// Overrides the client's stall timeout, in seconds; `nil` inherits it, `<= 0` disables it. As there, a request
+    /// URLSession holds back counts as making no progress.
     public let progressStallTimeout: TimeInterval?
 
     public init(

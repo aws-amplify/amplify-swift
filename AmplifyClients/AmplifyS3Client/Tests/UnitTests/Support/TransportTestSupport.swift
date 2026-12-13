@@ -69,7 +69,7 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
     /// Answers the next requests to `url` with `replies` in order; the last one answers every request after them. It
     /// forgets the requests `url` got before, so a test that reuses a URL sees only its own. A request to a URL with no
-    /// reply fails with `URLError(.unsupportedURL)`.
+    /// reply, on a host with none, fails with `URLError(.unsupportedURL)`.
     static func reply(to url: URL, with replies: Reply...) {
         StubTable.shared.setReplies(replies, for: url)
     }
@@ -77,6 +77,17 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     /// The requests made to `url`, oldest first.
     static func received(at url: URL) -> [Received] {
         StubTable.shared.received(at: url)
+    }
+
+    /// Answers every request to `host` that has no reply for its URL with `reply`, whatever its path and query: a
+    /// presigned URL, which a test can't know in advance. It forgets the requests `host` got before.
+    static func reply(toHost host: String, with reply: Reply) {
+        StubTable.shared.setReply(reply, forHost: host)
+    }
+
+    /// The requests made to `host`, oldest first.
+    static func received(atHost host: String) -> [Received] {
+        StubTable.shared.received(atHost: host)
     }
 
     override class func canInit(with request: URLRequest) -> Bool {
@@ -128,14 +139,17 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     }
 }
 
-/// The stub's replies and the requests it got, by URL.
+/// The stub's replies and the requests it got, by URL and by host.
 ///
-/// - Note: `@unchecked Sendable`: `replies` and `requests` are only touched while holding `lock`.
+/// - Note: `@unchecked Sendable`: `replies`, `requests`, `hostReplies` and `hostRequests` are only touched while
+///   holding `lock`.
 private final class StubTable: @unchecked Sendable {
     static let shared = StubTable()
     private let lock = NSLock()
     private var replies: [String: [StubURLProtocol.Reply]] = [:]
     private var requests: [String: [StubURLProtocol.Received]] = [:]
+    private var hostReplies: [String: StubURLProtocol.Reply] = [:]
+    private var hostRequests: [String: [StubURLProtocol.Received]] = [:]
 
     func setReplies(_ replies: [StubURLProtocol.Reply], for url: URL) {
         lock.lock()
@@ -144,12 +158,22 @@ private final class StubTable: @unchecked Sendable {
         lock.unlock()
     }
 
+    func setReply(_ reply: StubURLProtocol.Reply, forHost host: String) {
+        lock.lock()
+        hostReplies[host] = reply
+        hostRequests[host] = nil
+        lock.unlock()
+    }
+
     func nextReply(recording received: StubURLProtocol.Received, for url: URL) -> StubURLProtocol.Reply? {
         lock.lock()
         defer { lock.unlock() }
         requests[url.absoluteString, default: []].append(received)
+        if let host = url.host {
+            hostRequests[host, default: []].append(received)
+        }
         guard var queued = replies[url.absoluteString], let next = queued.first else {
-            return nil
+            return url.host.flatMap { hostReplies[$0] }
         }
         if queued.count > 1 {
             queued.removeFirst()
@@ -162,6 +186,12 @@ private final class StubTable: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return requests[url.absoluteString] ?? []
+    }
+
+    func received(atHost host: String) -> [StubURLProtocol.Received] {
+        lock.lock()
+        defer { lock.unlock() }
+        return hostRequests[host] ?? []
     }
 }
 

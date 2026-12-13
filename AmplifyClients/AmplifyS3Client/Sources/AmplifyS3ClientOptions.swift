@@ -25,6 +25,8 @@ public struct AmplifyS3ClientOptions {
     /// The multipart part size in bytes, from 5 MiB to 5 GiB; it doubles while an upload would need 10,000 parts or more.
     public let multipartUploadPartSize: Int64
     /// Fails an upload that makes no progress for this many seconds; finite and greater than 0, or `nil` to turn it off.
+    /// It counts from when the upload's request is handed to URLSession, so a request URLSession holds back, such as
+    /// one past its connections per host, counts as making no progress.
     public let progressStallTimeout: TimeInterval?
     /// Customizes the S3 SDK client configuration.
     ///

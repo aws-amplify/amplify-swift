@@ -18,6 +18,7 @@ import Foundation
 ///   the task's completion.
 /// - An upload's response body, which S3 sends only with an error, is collected in the staging directory, since the
 ///   delegate keeps nothing in memory, and goes with the upload's completion.
+/// - A task's error goes on without the request it holds, the presigned URL: see `withoutRequest(_:)`.
 /// - Invalidation is reported as `.invalidated`. The delegate never makes a session, as V2's does in that callback.
 final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloadDelegate, Sendable {
     let staging: StagingDirectory
@@ -115,7 +116,7 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
         let isDownload = task is URLSessionDownloadTask
         let body = isDownload ? nil : staging.takeResponseBody(for: tag)
         if let error {
-            return .failure(error)
+            return .failure(Self.withoutRequest(error))
         }
         guard let response = task.response as? HTTPURLResponse else {
             return .failure(URLError(.badServerResponse))
@@ -132,6 +133,35 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
         let errorBody = Self.isObject(response) ? nil : StagingDirectory.start(of: file)
         return .success(TaskResponse(statusCode: response.statusCode, headers: headers, body: errorBody, file: file))
     }
+
+    /// URLSession's `error` with its domain and code, but none of the request: its failing URL is the presigned one,
+    /// with the key, the credential and the signature, which a printed `S3Error` would show. Only keys that can't hold
+    /// it are kept, in its underlying error too; an error without others is passed on as it is.
+    static func withoutRequest(_ error: Error) -> Error {
+        redacted(error) ?? error
+    }
+
+    /// `error` without the keys it shouldn't keep, or `nil` if it has none.
+    private static func redacted(_ error: Error) -> NSError? {
+        let nsError = error as NSError
+        var userInfo = nsError.userInfo.filter { keptErrorKeys.contains($0.key) }
+        var isChanged = userInfo.count < nsError.userInfo.count
+        if let underlying = userInfo[NSUnderlyingErrorKey] as? Error, let cleaned = redacted(underlying) {
+            userInfo[NSUnderlyingErrorKey] = cleaned
+            isChanged = true
+        }
+        return isChanged ? NSError(domain: nsError.domain, code: nsError.code, userInfo: userInfo) : nil
+    }
+
+    /// The keys of URLSession's errors that hold nothing of the request.
+    private static let keptErrorKeys: Set<String> = [
+        NSLocalizedDescriptionKey,
+        NSUnderlyingErrorKey,
+        NSURLErrorBackgroundTaskCancelledReasonKey,
+        NSURLErrorNetworkUnavailableReasonKey,
+        "_kCFStreamErrorCodeKey",
+        "_kCFStreamErrorDomainKey"
+    ]
 
     /// Whether `response`'s body is the object: a 2xx status, or no response yet.
     private static func isObject(_ response: URLResponse?) -> Bool {

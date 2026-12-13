@@ -44,6 +44,10 @@ enum TransferEvent: Sendable {
     case start
     /// Its handle paused, resumed or cancelled it.
     case command(TransferCommand)
+    /// The upload's local file is a regular file the app can read, with these attributes.
+    case fileInspected(UploadSource.Attributes)
+    /// The upload's local file failed its checks, or could not be inspected.
+    case inspectFailed(any Error)
     /// The transfer's path resolved to `key`.
     case resolved(key: String)
     /// The transfer's path could not be resolved; the error is an `S3Error`.
@@ -78,6 +82,9 @@ enum TransferEvent: Sendable {
 
 /// What a machine asks of the coordinator.
 enum TransferAction: Sendable {
+    /// Checks that `file`, an upload's local file, is a regular file the app can read, and reads its size and
+    /// modification date, on the coordinator's blocking-I/O queue; `.fileInspected` or `.inspectFailed` follows.
+    case inspectFile(URL)
     /// Resolves `path` to its object key with the identity ID provider of the client that submitted the transfer;
     /// `.resolved` or `.resolveFailed` follows.
     case resolveKey(S3Path)
@@ -111,7 +118,7 @@ extension TransferAction {
         switch self {
         case .readFile(_, let taken), .moveFile(_, let taken, _):
             taken == file
-        case .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist, .finish:
+        case .inspectFile, .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist, .finish:
             false
         }
     }
@@ -123,4 +130,14 @@ struct PresignRequest: Sendable, Equatable {
     let key: String
     let target: BucketTarget
     let accelerate: Bool
+    /// A PUT's user metadata, which the URL carries as `x-amz-meta-` query items; a GET has none.
+    let metadata: [String: String]
+
+    init(method: S3AccessMethod, key: String, target: BucketTarget, accelerate: Bool, metadata: [String: String] = [:]) {
+        self.method = method
+        self.key = key
+        self.target = target
+        self.accelerate = accelerate
+        self.metadata = metadata
+    }
 }

@@ -160,6 +160,9 @@ struct DownloadMachine: TransferMachine {
         case .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed, .taskPaused, .fileRead,
              .readFailed, .fileMoved, .moveFailed:
             return attemptEvent(event, context: context)
+        case .fileInspected, .inspectFailed:
+            // Only an upload inspects a local file.
+            return []
         }
     }
 
