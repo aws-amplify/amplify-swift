@@ -10,10 +10,11 @@ import Foundation
 /// A scope's staging directory, `<base>/<hash16>/`, beside its store. Its coordinator owns it, so two scopes never
 /// share one. The scope's session keeps each download's file there until the transfer takes it, and each upload's
 /// response body until the upload's completion is reported; a multipart upload keeps each part's copy there until S3
-/// has the part or the attempt ends.
+/// has the part or the attempt ends; and an `uploadData` transfer keeps its bytes there until its result is delivered.
 ///
 /// Nothing creates it until a file is first staged. It is then excluded from backup and protected as the store is.
-/// Its file names come from task tags, so each attempt has its own.
+/// Its file names come from task tags, so each attempt has its own, but for an `uploadData` transfer's bytes, which
+/// are one file for the whole transfer.
 struct StagingDirectory: Sendable, Equatable {
     let url: URL
 
@@ -34,6 +35,40 @@ struct StagingDirectory: Sendable, Equatable {
     /// Where a multipart upload's attempt copies its part: `<transferId>.<part>.<attempt>.part`.
     func partFile(for tag: TaskTag) -> URL {
         file(for: tag, kind: "part")
+    }
+
+    /// Where an `uploadData` transfer's bytes are staged, for the whole transfer: `<transferId>.data`.
+    func dataFile(for transfer: TransferID) -> URL {
+        url.appendingPathComponent("\(Self.fileName(of: transfer)).data", isDirectory: false)
+    }
+
+    /// Writes the next step of `data`, from `start` bytes into it, to the same place in `transfer`'s data file, and
+    /// returns how many of its bytes the file then holds. The first step, from 0, creates the directory if needed, and
+    /// the file, or empties one there, readable and writable by its owner only. Run it on the blocking-I/O queue. A file
+    /// it can't finish is deleted.
+    ///
+    /// - Parameter stepSize: The most bytes it writes; more than 0, and at most `Int32.max`, the most Darwin writes in
+    ///   one call.
+    /// - Throws: What creating the directory threw, or the `POSIXError` of a write that failed, such as `ENOSPC` for
+    ///   a device with no storage left.
+    func stageData(_ data: Data, for transfer: TransferID, from start: Int, stepSize: Int = Int(UploadSource.copyStepSize)) throws -> Int {
+        let file = dataFile(for: transfer)
+        do {
+            if start == 0 {
+                try create()
+            }
+            let end = start + min(stepSize, data.count - start)
+            try Self.write(data, from: start, to: end, into: file)
+            if start == 0 {
+                // As a staged download: the directory's exclusion covers it. It takes the store's protection class
+                // before its next steps, which may run while the device is locked.
+                TransferStoreFiles.protect(file, excludingFromBackup: false)
+            }
+            return end
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
     }
 
     /// Moves a finished download's file in, replacing any earlier file of the attempt.
@@ -103,17 +138,72 @@ struct StagingDirectory: Sendable, Equatable {
         TransferStoreFiles.protect(url)
     }
 
-    /// `<transferId>.<part>.<attempt>.<kind>`, with every character of the ID but ASCII letters, digits and `-`
-    /// percent-encoded, so that no ID can name a file outside the directory.
+    /// `<transferId>.<part>.<attempt>.<kind>`.
     private func file(for tag: TaskTag, kind: String) -> URL {
-        let id = tag.transfer.stringValue.addingPercentEncoding(withAllowedCharacters: Self.fileNameCharacters)
-            ?? tag.transfer.stringValue
-        return url.appendingPathComponent("\(id).\(tag.part).\(tag.attempt).\(kind)", isDirectory: false)
+        url.appendingPathComponent("\(Self.fileName(of: tag.transfer)).\(tag.part).\(tag.attempt).\(kind)", isDirectory: false)
+    }
+
+    /// The transfer's ID, with every character but ASCII letters, digits and `-` percent-encoded, so that no ID can name
+    /// a file outside the directory.
+    private static func fileName(of transfer: TransferID) -> String {
+        transfer.stringValue.addingPercentEncoding(withAllowedCharacters: fileNameCharacters) ?? transfer.stringValue
     }
 
     private static let fileNameCharacters = CharacterSet(
         charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
     )
+
+    /// Writes `data`'s bytes from `start` to `end` to the same place in `file`, however many calls that takes. From 0 it
+    /// creates `file`, or empties one there, with mode `0600`; after that the file must be there.
+    ///
+    /// - Throws: The `POSIXError` a call failed with.
+    private static func write(_ data: Data, from start: Int, to end: Int, into file: URL) throws {
+        let flags = start == 0 ? O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC : O_WRONLY | O_CLOEXEC
+        var code: Int32 = 0
+        let descriptor = file.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else {
+                code = EINVAL
+                return -1
+            }
+            let descriptor = open(path, flags, 0o600)
+            if descriptor < 0 {
+                code = errno
+            }
+            return descriptor
+        }
+        guard descriptor >= 0 else {
+            throw posixError(code)
+        }
+        do {
+            try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                guard let base = bytes.baseAddress else {
+                    return
+                }
+                var offset = start
+                while offset < end {
+                    let result = pwrite(descriptor, base + offset, end - offset, off_t(offset))
+                    guard result >= 0 else {
+                        let code = errno
+                        if code == EINTR {
+                            continue
+                        }
+                        throw posixError(code)
+                    }
+                    offset += result
+                }
+            }
+        } catch {
+            close(descriptor)
+            throw error
+        }
+        guard close(descriptor) == 0 else {
+            throw posixError(errno)
+        }
+    }
+
+    private static func posixError(_ code: Int32) -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
 
     /// A finished download's file could not be moved in.
     static func stagingFailure(_ error: Error) -> S3Error {

@@ -37,6 +37,13 @@ protocol TransferMachine: Sendable {
     /// Whether it still waits for the copy of `tag`'s part, which otherwise stops before its next step.
     func wantsCopy(for tag: TaskTag) -> Bool
 
+    /// Whether it still waits for `uploadData`'s bytes to be written, which otherwise stop before their next step.
+    var wantsStaging: Bool { get }
+
+    /// The file the client wrote for the transfer, `uploadData`'s staged bytes, which the coordinator deletes once it
+    /// has delivered the result, whatever it is; `nil` for none.
+    var ownedFile: URL? { get }
+
     mutating func transition(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction]
 }
 
@@ -51,6 +58,14 @@ extension TransferMachine {
 
     func wantsCopy(for tag: TaskTag) -> Bool {
         false
+    }
+
+    var wantsStaging: Bool {
+        false
+    }
+
+    var ownedFile: URL? {
+        nil
     }
 }
 
@@ -73,6 +88,10 @@ enum TransferEvent: Sendable {
     case fileInspected(UploadSource.Attributes)
     /// The upload's local file failed its checks, or could not be inspected.
     case inspectFailed(any Error)
+    /// `uploadData`'s bytes were written to `file` in the scope's staging directory.
+    case dataStaged(URL)
+    /// `uploadData`'s bytes could not be written; no file is left.
+    case stageFailed(any Error)
     /// The transfer's path resolved to `key`.
     case resolved(key: String)
     /// The transfer's path could not be resolved; the error is an `S3Error`.
@@ -124,6 +143,10 @@ enum TransferAction: Sendable {
     /// Checks that `file`, an upload's local file, is a regular file the app can read, and reads its size and
     /// modification date, on the coordinator's blocking-I/O queue; `.fileInspected` or `.inspectFailed` follows.
     case inspectFile(URL)
+    /// Writes `uploadData`'s bytes to a file of the transfer's own in the scope's staging directory, on the
+    /// coordinator's blocking-I/O queue, a step at a time while `wantsStaging`; `.dataStaged` or `.stageFailed`
+    /// follows.
+    case stageData(Data)
     /// Resolves `path` to its object key with the identity ID provider of the client that submitted the transfer;
     /// `.resolved` or `.resolveFailed` follows.
     case resolveKey(S3Path)
@@ -176,8 +199,9 @@ extension TransferAction {
         switch self {
         case .readFile(_, let taken), .moveFile(_, let taken, _):
             taken == file
-        case .inspectFile, .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist, .finish,
-             .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload, .persistPart:
+        case .inspectFile, .stageData, .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist,
+             .finish, .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload,
+             .persistPart:
             false
         }
     }

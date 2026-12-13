@@ -39,8 +39,8 @@ extension TransferCoordinator {
             task?.cancel()
         case .readFile(_, let file), .moveFile(_, let file, _):
             blockingIO.remove(file)
-        case .inspectFile, .resolveKey, .presign, .startTask, .multipart:
-            // A refused part copy made no file.
+        case .inspectFile, .stageData, .resolveKey, .presign, .startTask, .multipart:
+            // A refused staging or part copy made no file.
             break
         }
     }
@@ -51,6 +51,8 @@ extension TransferCoordinator {
         let outcome: EffectOutcome = switch effect {
         case .inspectFile(let transfer, let file):
             await inspect(file, of: transfer, on: coordinator.blockingIO)
+        case .stageData(let transfer, let data, let staging):
+            await stage(data, of: transfer, in: staging, on: coordinator)
         case .resolveKey(let transfer, let path, let context):
             await resolve(path, of: transfer, with: context)
         case .presign(let tag, let request, let context):
@@ -75,6 +77,46 @@ extension TransferCoordinator {
         } catch {
             return .inspectFailed(transfer, error)
         }
+    }
+
+    /// Writes `data` to the transfer's data file on the blocking-I/O queue a step at a time, as a part's copy is
+    /// written, so the bucket's other file work runs between steps. Before each step it asks whether the machine still
+    /// wants the bytes, and a staging it no longer wants stops there and deletes its file: its outcome is stale. A step
+    /// that fails leaves no file.
+    ///
+    /// - Parameter stepSize: The most bytes a step writes; more than 0.
+    nonisolated static func stage(
+        _ data: Data,
+        of transfer: TransferID,
+        in staging: StagingDirectory,
+        on coordinator: TransferCoordinator,
+        stepSize: Int = Int(UploadSource.copyStepSize)
+    ) async -> EffectOutcome {
+        let file = staging.dataFile(for: transfer)
+        var written = 0
+        do {
+            repeat {
+                guard await coordinator.wantsStaging(for: transfer) else {
+                    coordinator.blockingIO.remove(file)
+                    return .stageFailed(transfer, UploadMachine.cancelled)
+                }
+                let start = written
+                written = try await coordinator.blockingIO.run {
+                    try staging.stageData(data, for: transfer, from: start, stepSize: stepSize)
+                }
+            } while written < data.count
+            return .dataStaged(transfer, file)
+        } catch {
+            return .stageFailed(transfer, error)
+        }
+    }
+
+    /// Whether transfer `id`'s staging is still wanted: it hasn't ended, and its machine still waits for its bytes.
+    func wantsStaging(for id: TransferID) -> Bool {
+        guard let entry = transfers[id], entry.outcome == nil else {
+            return false
+        }
+        return entry.machine.wantsStaging
     }
 
     /// Resolves `path` as the request APIs do: the identity ID provider, user code, runs here and never in `apply`.

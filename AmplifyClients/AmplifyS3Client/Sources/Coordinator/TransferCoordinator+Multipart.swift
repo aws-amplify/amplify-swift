@@ -7,13 +7,15 @@
 
 import Foundation
 
-/// What the coordinator does for multipart uploads beyond what every transfer gets.
+/// What the coordinator does for multipart uploads beyond what every transfer gets, and the guard on every upload's
+/// staged files.
 ///
 /// - **Part slots.** One cap, `partSlotLimit`, holds across the coordinator's multipart uploads: a part holds a slot
 ///   from its copy until its task ends, and `settle` grants the free ones after every input.
 /// - **Stopped tasks.** A task the machine stops still reports its end to it, whatever it is (T6).
-/// - **Part files.** A part's copy is staged in the scope's staging directory; one whose task is being made is removed
-///   only once the task is made or refused.
+/// - **Staged files.** A part's copy is staged in the scope's staging directory, as are `uploadData`'s bytes. Either,
+///   once an upload task is being made from it, is removed only after every task being made from it is made or
+///   refused: a background session raises for an upload of a missing file.
 /// - **The abort (T4).** At most one AbortMultipartUpload is in flight per upload ID. A failed or cancelled upload's
 ///   record keeps its upload ID until its abort clears.
 extension TransferCoordinator {
@@ -62,9 +64,10 @@ extension TransferCoordinator {
         task.cancel()
     }
 
-    /// Deletes a staged part file on the blocking-I/O queue, or once the task being made from it is made or refused.
-    private func removeFile(_ file: URL) {
-        guard !startingPartFiles.values.contains(file) else {
+    /// Deletes a staged file, a part's copy or `uploadData`'s bytes, on the blocking-I/O queue, or once every task being
+    /// made from it is made or refused.
+    func removeFile(_ file: URL) {
+        guard !startingUploadFiles.values.contains(file) else {
             deferredRemovals.insert(file)
             return
         }
@@ -79,8 +82,9 @@ extension TransferCoordinator {
         return entry.machine.wantsCopy(for: tag)
     }
 
-    /// Forgets the part file of the task `outcome` made or refused, and returns it if its removal waited for the task.
-    func releaseStartingPartFile(of outcome: EffectOutcome) -> URL? {
+    /// Forgets the file of the upload task `outcome` made or refused, and returns it if its removal waited for its tasks
+    /// and this was the last one being made from it.
+    func releaseStartingFile(of outcome: EffectOutcome) -> URL? {
         let tag: TaskTag
         switch outcome {
         case .taskCreated(let made, _):
@@ -90,7 +94,7 @@ extension TransferCoordinator {
         default:
             return nil
         }
-        guard let file = startingPartFiles.removeValue(forKey: tag) else {
+        guard let file = startingUploadFiles.removeValue(forKey: tag), !startingUploadFiles.values.contains(file) else {
             return nil
         }
         return deferredRemovals.remove(file)

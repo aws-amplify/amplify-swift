@@ -78,7 +78,7 @@ private extension MultipartUploadMachine {
             return []
         }
         // Such as for a file that changed or went missing since the upload started; while paused too.
-        return end(with: UploadSource.copyFailure(error), context)
+        return end(with: UploadSource.copyFailure(error, of: kind), context)
     }
 
     mutating func presigned(_ tag: TaskTag, _ url: URL) -> [Action] {
@@ -114,7 +114,7 @@ private extension MultipartUploadMachine {
             return []
         }
         // Such as for a part file the session can't find.
-        return end(with: UploadMachine.map(error), context)
+        return end(with: UploadMachine.map(error, of: kind), context)
     }
 
     mutating func progressed(_ tag: TaskTag, bytes: Int64, _ context: TransferMachineContext) -> [Action] {
@@ -183,7 +183,7 @@ private extension MultipartUploadMachine {
             return [.removeFile(file)]
         case .fail(let last)?:
             parts.set(.pending, of: number)
-            return [.removeFile(file)] + end(with: UploadMachine.map(last), context)
+            return [.removeFile(file)] + end(with: UploadMachine.map(last, of: kind), context)
         case nil:
             return []
         }

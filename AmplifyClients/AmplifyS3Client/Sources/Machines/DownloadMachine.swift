@@ -160,9 +160,9 @@ struct DownloadMachine: TransferMachine {
         case .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed, .taskPaused, .fileRead,
              .readFailed, .fileMoved, .moveFailed:
             return attemptEvent(event, context: context)
-        case .fileInspected, .inspectFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed,
-             .uploadCompleted, .completeFailed:
-            // Only an upload inspects a local file, and only a multipart upload has the rest.
+        case .fileInspected, .inspectFailed, .dataStaged, .stageFailed, .created, .createFailed, .slotGranted, .partSliced,
+             .sliceFailed, .uploadCompleted, .completeFailed:
+            // Only an upload inspects or stages a local file, and only a multipart upload has the rest.
             return []
         }
     }

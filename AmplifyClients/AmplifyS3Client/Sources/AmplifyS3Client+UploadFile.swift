@@ -22,10 +22,12 @@ public extension AmplifyS3Client {
     ///   its UTF-8, which S3 decodes; no part carries them. Its parts are `multipartUploadPartSize` bytes, doubled
     ///   while the file would need 10,000 parts or more; with server-side encryption, a file at or below the threshold
     ///   is one part. Each part's bytes are first copied to a file in the client's staging directory, which needs that
-    ///   much room on the device, then sent with a PUT presigned for that part. A bucket's uploads run at most 4 parts
-    ///   at once between them, and only the parts go through S3 Transfer Acceleration. CompleteMultipartUpload then
-    ///   makes the object from the parts. With SSE-KMS and a customer managed key, the credentials need
-    ///   `kms:GenerateDataKey` and `kms:Decrypt` on the key, as for any multipart upload with it.
+    ///   much room on the device, is excluded from backup and, off macOS, is protected with
+    ///   `completeUntilFirstUserAuthentication`, whatever the app's default; the copy is then sent with a PUT presigned
+    ///   for that part. A bucket's uploads run at most 4 parts at once between them, and only the parts go through S3
+    ///   Transfer Acceleration. CompleteMultipartUpload then makes the object from the parts. With SSE-KMS and a
+    ///   customer managed key, the credentials need `kms:GenerateDataKey` and `kms:Decrypt` on the key, as for any
+    ///   multipart upload with it.
     /// - It is saved in the bucket's transfer store once its key is known, and again when it pauses, resumes and ends,
     ///   a multipart upload also with S3's upload ID and each part's ETag as S3 takes it, so that `listTransfers` can
     ///   return it after the app restarts. If the store can't save it, it runs on in memory only. Once its operation,

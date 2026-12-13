@@ -1,0 +1,457 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import XCTest
+
+/// The `uploadData` machine on its own: it stages the bytes, then gives every event to an `UploadMachine` of the staged
+/// file, whose records are `uploadData`'s and whose deadline is its own; what a pause, a resume, a cancel or a failed
+/// write does meanwhile; and the texts of the staged file's failures.
+final class UploadDataMachineTests: XCTestCase {
+    private let context = TransferMachineContext(
+        now: 0,
+        date: Date(timeIntervalSinceReferenceDate: 0),
+        retryPolicy: RetryPolicy(random: { 0.5 })
+    )
+    private let staged = URL(fileURLWithPath: "/tmp/staging/upload-1.data")
+    private let url = URL(string: "https://my-app-bucket.s3.us-east-1.amazonaws.com/public/notes.txt")!
+
+    /// An upload stages its bytes, then uploads the staged file as `uploadFile` uploads a file: it checks the file,
+    /// resolves the key, and saves `uploadData` records whose source is the staged file, which it then owns.
+    ///
+    /// - Given: a machine uploading 100 bytes to `public/notes.txt` as `text/plain`
+    /// - When:
+    ///    - it starts, its bytes are staged, the staged file is inspected and its key resolves
+    /// - Then:
+    ///    - it asks to stage the 100 bytes, and holds them no longer; then to inspect the staged file; then to resolve
+    ///      the key; then to persist a waiting `uploadData` record of the staged file, with its size and modification
+    ///      date and the content type, and to presign a PUT; it shows 0 of 100 bytes, waiting, throughout; it wants the
+    ///      staging only while the bytes are written, and owns the staged file once it is staged, and no file before
+    ///
+    func testAnUploadStagesItsBytesThenUploadsTheStagedFile() throws {
+        var machine = makeMachine(size: 100)
+        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 100, state: .waiting))
+        XCTAssertFalse(machine.wantsStaging)
+
+        let start = machine.transition(.start, context: context)
+        XCTAssertEqual(describe(start), ["stage data"])
+        guard case .stageData(let data)? = start.first else {
+            return XCTFail("Expected the bytes' staging: \(describe(start))")
+        }
+        XCTAssertEqual(data, objectBytes(100))
+        XCTAssertNil(machine.data)
+        XCTAssertTrue(machine.wantsStaging)
+        XCTAssertNil(machine.ownedFile)
+        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 100, state: .waiting))
+        let stagedActions = machine.transition(.dataStaged(staged), context: context)
+        XCTAssertEqual(describe(stagedActions), ["inspect file"])
+        guard case .inspectFile(let inspected)? = stagedActions.first else {
+            return XCTFail("Expected an inspection: \(describe(stagedActions))")
+        }
+        XCTAssertEqual(inspected, staged)
+        XCTAssertFalse(machine.wantsStaging)
+        XCTAssertEqual(machine.ownedFile, staged)
+        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 100, state: .waiting))
+        let inspectedActions = machine.transition(.fileInspected(attributes(size: 100, modified: 7)), context: context)
+        XCTAssertEqual(describe(inspectedActions), ["resolve key"])
+        let resolved = machine.transition(.resolved(key: "public/notes.txt"), context: context)
+
+        XCTAssertEqual(describe(resolved), ["persist waiting", "presign 1"])
+        let record = try XCTUnwrap(records(resolved).first)
+        XCTAssertEqual(record.kind, .uploadData)
+        XCTAssertEqual(record.key, "public/notes.txt")
+        XCTAssertEqual(record.source, staged)
+        XCTAssertEqual(record.size, 100)
+        XCTAssertEqual(record.sourceModificationDate, Date(timeIntervalSinceReferenceDate: 7))
+        XCTAssertEqual(record.contentType, "text/plain")
+        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 100, state: .waiting))
+    }
+
+    /// A pause while the bytes are written carries over to the upload of the staged file, which is checked and resolved,
+    /// then saved as paused until a resume; a resume while they are written undoes the pause.
+    ///
+    /// - Given: two machines whose bytes are being written
+    /// - When:
+    ///    - the first is paused, its bytes are staged, its file inspected and its key resolved, then it is resumed; the
+    ///      second is paused and resumed, then its bytes are staged
+    /// - Then:
+    ///    - the first shows 0 of 100 bytes paused while its bytes are written, and still wants them written; it asks to
+    ///      inspect the staged file, to resolve the key and then only to persist a paused record, and on the resume to
+    ///      persist a waiting record and presign a PUT; the second shows waiting once resumed, and asks to inspect its
+    ///      staged file
+    ///
+    func testAPauseWhileTheBytesAreWrittenCarriesOverToTheUpload() {
+        var paused = makeMachine(size: 100)
+        _ = paused.transition(.start, context: context)
+        XCTAssertEqual(describe(paused.transition(.command(.pause), context: context)), [])
+        XCTAssertEqual(paused.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 100, state: .paused))
+        XCTAssertTrue(paused.wantsStaging)
+
+        XCTAssertEqual(describe(paused.transition(.dataStaged(staged), context: context)), ["inspect file"])
+        XCTAssertEqual(paused.progress.state, .paused)
+        XCTAssertEqual(describe(paused.transition(.fileInspected(attributes(size: 100)), context: context)), ["resolve key"])
+        XCTAssertEqual(describe(paused.transition(.resolved(key: "public/notes.txt"), context: context)), ["persist paused"])
+        XCTAssertEqual(describe(paused.transition(.command(.resume), context: context)), ["persist waiting", "presign 1"])
+
+        var resumed = makeMachine(size: 100)
+        _ = resumed.transition(.start, context: context)
+        _ = resumed.transition(.command(.pause), context: context)
+        XCTAssertEqual(describe(resumed.transition(.command(.resume), context: context)), [])
+        XCTAssertEqual(resumed.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 100, state: .waiting))
+        XCTAssertEqual(describe(resumed.transition(.dataStaged(staged), context: context)), ["inspect file"])
+        XCTAssertEqual(resumed.progress.state, .waiting)
+    }
+
+    /// A cancel while the bytes are written ends the upload at once, as cancelled, with no record, since no key is
+    /// known, and the write stops before its next step; a staged file that comes back afterwards is the coordinator's
+    /// to delete.
+    ///
+    /// - Given: a machine whose bytes are being written
+    /// - When:
+    ///    - it is cancelled, then its bytes are staged
+    /// - Then:
+    ///    - the cancel asks only to finish with the upload's `.cancelled`, and the machine no longer wants the bytes
+    ///      written; the staged file asks for nothing, and the machine shows 0 of 100 bytes, cancelled, and owns no file
+    ///
+    func testACancelWhileTheBytesAreWrittenEndsTheUploadAtOnce() {
+        var machine = makeMachine(size: 100)
+        _ = machine.transition(.start, context: context)
+
+        let cancel = machine.transition(.command(.cancel), context: context)
+        XCTAssertEqual(describe(cancel), ["finish cancelled"])
+        XCTAssertFalse(machine.wantsStaging)
+        guard case .finish(.failure(let error))? = cancel.first else {
+            return XCTFail("Expected a finish: \(describe(cancel))")
+        }
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "cancelled",
+            description: "The upload was cancelled.",
+            suggestion: "Start the upload again."
+        ))
+        XCTAssertEqual(describe(machine.transition(.dataStaged(staged), context: context)), [])
+
+        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 100, state: .cancelled))
+        XCTAssertNil(machine.ownedFile)
+    }
+
+    /// A write that fails ends the upload with `.localFile`, whose suggestion is to free storage when the device had
+    /// none left, with the error underneath; an `S3Error` passes through.
+    ///
+    /// - Given: machines whose bytes are being written
+    /// - When:
+    ///    - their writes fail with POSIX's `ENOSPC` and `EDQUOT`, Cocoa's out-of-space error, POSIX's `EACCES`, and an
+    ///      `S3Error`
+    /// - Then:
+    ///    - each asks only to finish: the first four with `.localFile`, saying the data could not be written to the
+    ///      staging directory, the first three suggesting to free storage and the fourth to start again, each with its
+    ///      error underneath; the last with the `S3Error` as it is; each shows 0 of 100 bytes, failed, and no longer
+    ///      wants the bytes written
+    ///
+    func testAWriteThatFailsEndsTheUploadWithLocalFile() {
+        let description = "The data to upload could not be written to the transfer's staging directory."
+        let noStorage = "Check that the device has free storage, then start the upload again."
+        let cases: [(Error, ExpectedS3Error)] = [
+            (POSIXError(.ENOSPC), ExpectedS3Error(caseName: "localFile", description: description, suggestion: noStorage)),
+            (POSIXError(.EDQUOT), ExpectedS3Error(caseName: "localFile", description: description, suggestion: noStorage)),
+            (CocoaError(.fileWriteOutOfSpace), ExpectedS3Error(caseName: "localFile", description: description, suggestion: noStorage)),
+            (POSIXError(.EACCES), ExpectedS3Error(caseName: "localFile", description: description, suggestion: "Start the upload again.")),
+            (S3Error.unknown("A fixture's error.", "Try again."), ExpectedS3Error(
+                caseName: "unknown",
+                description: "A fixture's error.",
+                suggestion: "Try again."
+            ))
+        ]
+
+        for (written, expected) in cases {
+            var machine = makeMachine(size: 100)
+            _ = machine.transition(.start, context: context)
+
+            let actions = machine.transition(.stageFailed(written), context: context)
+
+            XCTAssertEqual(describe(actions), ["finish \(expected.caseName)"], "\(written)")
+            guard case .finish(.failure(let error))? = actions.first else {
+                XCTFail("Expected a finish for \(written): \(describe(actions))")
+                continue
+            }
+            assertS3Error(error, expected)
+            if expected.caseName == "localFile" {
+                XCTAssertEqual((error.underlyingError as NSError?)?.code, (written as NSError).code, "\(written)")
+            }
+            XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 100, state: .failed))
+            XCTAssertFalse(machine.wantsStaging)
+        }
+    }
+
+    /// The staged file is the client's copy of the data, which the app never had, so its failures have texts of their
+    /// own, which suggest only starting again: when its inspection, its PUT's task, its PUT or a part's copy fails.
+    ///
+    /// - Given: machines uploading the staged bytes: three of 100 bytes, and one of 101 bytes, over a threshold of 100,
+    ///   whose part 1 is being copied
+    /// - When:
+    ///    - the first's inspection fails with POSIX's `EACCES`; the second's task is refused, as for a missing file; the
+    ///      third's PUT fails with URLSession's missing file; the fourth's part copy finds the file changed
+    /// - Then:
+    ///    - each finishes with `.localFile` and "Start the upload again.": the client's copy of the data to upload could
+    ///      not be read, with `EACCES` underneath; is missing; is missing, with the URL error underneath; and changed
+    ///      after the upload started
+    ///
+    func testTheStagedFilesFailuresHaveTheTextsOfTheClientsCopy() {
+        let missing = "The client's copy of the data to upload is missing."
+        var inspecting = stagedMachine(size: 100)
+        let unreadable = inspecting.transition(.inspectFailed(POSIXError(.EACCES)), context: context)
+        var starting = presignedMachine()
+        let refused = starting.transition(.taskFailed(tag(1), LiveSession.missingUploadFile), context: context)
+        var running = presignedMachine()
+        _ = running.transition(.taskCreated(tag(1)), context: context)
+        let unsent = running.transition(.completed(tag(1), .failure(URLError(.fileDoesNotExist))), context: context)
+        var copying = stagedMachine(size: 101, threshold: 100)
+        _ = copying.transition(.fileInspected(attributes(size: 101)), context: context)
+        XCTAssertEqual(describe(copying.transition(.resolved(key: "public/notes.txt"), context: context)), ["persist waiting", "create"])
+        _ = copying.transition(.created(key: "public/notes.txt", uploadId: "mpu-1"), context: context)
+        XCTAssertEqual(describe(copying.transition(.slotGranted, context: context)), ["slice 1.1"])
+        let part = TaskTag(transfer: TransferID("upload-1"), part: 1, attempt: 1)
+        let changed = copying.transition(.sliceFailed(part, UploadSource.Failure.changed), context: context)
+
+        let failures: [(UploadDataMachine, [TransferAction], String, Int?)] = [
+            (inspecting, unreadable, "The client's copy of the data to upload could not be read.", Int(EACCES)),
+            (starting, refused, missing, nil),
+            (running, unsent, missing, NSURLErrorFileDoesNotExist),
+            (copying, changed, "The client's copy of the data to upload changed after the upload started.", nil)
+        ]
+        for (machine, actions, description, underlying) in failures {
+            guard case .finish(.failure(let error))? = actions.last else {
+                XCTFail("Expected a finish for \(description): \(describe(actions))")
+                continue
+            }
+            assertS3Error(error, ExpectedS3Error(caseName: "localFile", description: description, suggestion: "Start the upload again."))
+            XCTAssertEqual((error.underlyingError as NSError?)?.code, underlying, description)
+            XCTAssertEqual(machine.progress.state, .failed, description)
+        }
+    }
+
+    // MARK: - Deadlines
+
+    /// The machine's deadline is its upload's, so the coordinator wakes it: none while the bytes are written, the stall
+    /// watchdog's while the PUT runs, and a backoff's end after a failure that is retried, when `.due` starts the next
+    /// attempt.
+    ///
+    /// - Given: a machine with a 60 s stall timeout uploading 100 bytes
+    /// - When:
+    ///    - it starts, its bytes are staged, its file inspected and its key resolved; its PUT is presigned, and its task
+    ///      made at 0 s; the task gets S3's 503 `SlowDown` at 10 s; `.due` comes at the backoff's end
+    /// - Then:
+    ///    - it has no deadline until the task runs; then 50 s, the watchdog's interval less its 10 s window; after the
+    ///      503, 10.25 s; `.due` then asks to presign attempt 2, and leaves no deadline
+    ///
+    func testTheDeadlineIsTheUploadsWatchdogsOrBackoffs() {
+        var machine = makeMachine(size: 100, watchdog: StallWatchdog(timeout: 60))
+        _ = machine.transition(.start, context: context)
+        XCTAssertNil(machine.deadline)
+        _ = machine.transition(.dataStaged(staged), context: context)
+        _ = machine.transition(.fileInspected(attributes(size: 100)), context: context)
+        XCTAssertEqual(describe(machine.transition(.resolved(key: "public/notes.txt"), context: context)), ["persist waiting", "presign 1"])
+        XCTAssertEqual(describe(machine.transition(.presigned(tag(1), url), context: context)), ["start task 1"])
+        XCTAssertNil(machine.deadline)
+
+        XCTAssertEqual(describe(machine.transition(.taskCreated(tag(1)), context: at(0))), ["resume task 1"])
+        XCTAssertEqual(machine.deadline, seconds(50))
+        let slowDown = uploadFailed(503, code: "SlowDown", message: "Please reduce your request rate.")
+        XCTAssertEqual(describe(machine.transition(.completed(tag(1), slowDown), context: at(10))), [])
+        XCTAssertEqual(machine.deadline, seconds(10.25))
+        XCTAssertEqual(describe(machine.transition(.due, context: at(10.25))), ["presign 2"])
+        XCTAssertNil(machine.deadline)
+    }
+
+    /// Staged bytes over the threshold go to a multipart upload of the staged file, whose records are `uploadData`'s.
+    ///
+    /// - Given: a machine with a threshold of 100 bytes uploading 101 bytes
+    /// - When:
+    ///    - its bytes are staged, the staged file is inspected at 101 bytes, its key resolves, S3 creates upload `mpu-1`,
+    ///      and it is granted a part slot
+    /// - Then:
+    ///    - it asks to resolve the key; then to persist a waiting record and send a Create; then to persist the record
+    ///      with the upload ID and the 5 MiB part size, each an `uploadData` record of the staged file; then to copy
+    ///      part 1 from the staged file; it shows 0 of 101 bytes, waiting
+    ///
+    func testStagedBytesOverTheThresholdGoToAMultipartUploadOfThem() throws {
+        var machine = makeMachine(size: 101, threshold: 100)
+        _ = machine.transition(.start, context: context)
+        _ = machine.transition(.dataStaged(staged), context: context)
+
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 101)), context: context)), ["resolve key"])
+        let resolved = machine.transition(.resolved(key: "public/notes.txt"), context: context)
+        XCTAssertEqual(describe(resolved), ["persist waiting", "create"])
+        let created = machine.transition(.created(key: "public/notes.txt", uploadId: "mpu-1"), context: context)
+        XCTAssertEqual(describe(created), ["persist waiting"])
+        let saved = records(resolved) + records(created)
+        XCTAssertEqual(saved.map(\.kind), [.uploadData, .uploadData])
+        XCTAssertEqual(saved.map(\.source), [staged, staged])
+        XCTAssertEqual(saved.map(\.uploadId), [nil, "mpu-1"])
+        XCTAssertEqual(saved.map(\.partSize), [5 * 1_024 * 1_024, 5 * 1_024 * 1_024])
+        XCTAssertTrue(machine.wantsPartSlot)
+        let granted = machine.transition(.slotGranted, context: context)
+
+        XCTAssertEqual(describe(granted), ["slice 1.1"])
+        guard case .slicePart(_, let slice)? = granted.first else {
+            return XCTFail("Expected a part's copy: \(describe(granted))")
+        }
+        XCTAssertEqual(slice.source, staged)
+        XCTAssertEqual(slice.length, 101)
+        XCTAssertEqual(machine.partSlots, 1)
+        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 101, state: .waiting))
+    }
+
+    /// A finished machine absorbs every event (T1, T2): it asks for nothing more, and its snapshot stays final.
+    ///
+    /// - Given: a machine cancelled while its bytes were written
+    /// - When:
+    ///    - it is given every kind of event
+    /// - Then:
+    ///    - nothing asks for anything, the snapshot stays cancelled, and it has no deadline, wants no staging and owns no
+    ///      file
+    ///
+    func testAFinishedMachineAbsorbsEveryEvent() {
+        var machine = makeMachine(size: 100)
+        _ = machine.transition(.start, context: context)
+        XCTAssertEqual(describe(machine.transition(.command(.cancel), context: context)), ["finish cancelled"])
+        let final = machine.progress
+        let first = tag(1)
+
+        let events: [TransferEvent] = [
+            .start,
+            .command(.pause),
+            .command(.resume),
+            .command(.cancel),
+            .fileInspected(attributes(size: 10)),
+            .inspectFailed(FixtureError()),
+            .dataStaged(staged),
+            .stageFailed(FixtureError()),
+            .resolved(key: "public/other.txt"),
+            .resolveFailed(FixtureError()),
+            .presigned(first, url),
+            .presignFailed(first, FixtureError()),
+            .taskCreated(first),
+            .taskFailed(first, FixtureError()),
+            .progress(first, bytes: 90, total: 100),
+            .completed(first, uploaded()),
+            .taskPaused(first, resumeData: nil, eTag: nil),
+            .fileRead(first, Data([1])),
+            .readFailed(first, FixtureError()),
+            .fileMoved(first, size: 1),
+            .moveFailed(first, FixtureError()),
+            .created(key: "public/notes.txt", uploadId: "mpu-1"),
+            .createFailed(FixtureError()),
+            .slotGranted,
+            .partSliced(first, staged),
+            .sliceFailed(first, FixtureError()),
+            .uploadCompleted(eTag: "\"etag-1\"", versionId: nil),
+            .completeFailed(FixtureError()),
+            .due
+        ]
+        for event in events {
+            XCTAssertEqual(describe(machine.transition(event, context: context)), [], "\(event)")
+        }
+
+        XCTAssertEqual(final.state, .cancelled)
+        XCTAssertEqual(machine.progress, final)
+        XCTAssertNil(machine.deadline)
+        XCTAssertFalse(machine.wantsStaging)
+        XCTAssertNil(machine.ownedFile)
+    }
+
+    // MARK: - Helpers
+
+    /// A machine uploading `size` bytes to `public/notes.txt` as `text/plain`, with 5 MiB parts.
+    private func makeMachine(size: Int, threshold: Int64 = 5 * 1_024 * 1_024, watchdog: StallWatchdog? = nil) -> UploadDataMachine {
+        UploadDataMachine(
+            id: TransferID("upload-1"),
+            path: .fromString("public/notes.txt"),
+            data: objectBytes(size),
+            request: UploadMachine.Request(
+                target: BucketTarget(bucketName: "my-app-bucket", region: "us-east-1"),
+                contentType: "text/plain",
+                metadata: [:],
+                accelerate: false,
+                serverSideEncryption: nil
+            ),
+            multipartUploadThreshold: threshold,
+            multipartUploadPartSize: 5 * 1_024 * 1_024,
+            watchdog: watchdog
+        )
+    }
+
+    /// A machine whose `size` bytes are staged, waiting for the staged file's inspection.
+    private func stagedMachine(size: Int, threshold: Int64 = 5 * 1_024 * 1_024) -> UploadDataMachine {
+        var machine = makeMachine(size: size, threshold: threshold)
+        XCTAssertEqual(describe(machine.transition(.start, context: context)), ["stage data"])
+        XCTAssertEqual(describe(machine.transition(.dataStaged(staged), context: context)), ["inspect file"])
+        return machine
+    }
+
+    /// A machine uploading 100 staged bytes whose PUT's first task is being made.
+    private func presignedMachine() -> UploadDataMachine {
+        var machine = stagedMachine(size: 100)
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: context)), ["resolve key"])
+        XCTAssertEqual(describe(machine.transition(.resolved(key: "public/notes.txt"), context: context)), ["persist waiting", "presign 1"])
+        XCTAssertEqual(describe(machine.transition(.presigned(tag(1), url), context: context)), ["start task 1"])
+        return machine
+    }
+
+    private func tag(_ attempt: Int) -> TaskTag {
+        TaskTag(transfer: TransferID("upload-1"), part: 0, attempt: attempt)
+    }
+
+    /// The context at `time` seconds on the clock.
+    private func at(_ time: TimeInterval) -> TransferMachineContext {
+        TransferMachineContext(now: seconds(time), date: context.date, retryPolicy: context.retryPolicy)
+    }
+
+    /// The records `actions` asks to persist.
+    private func records(_ actions: [TransferAction]) -> [TransferRecord] {
+        actions.compactMap { action in
+            guard case .persist(let record) = action else {
+                return nil
+            }
+            return record
+        }
+    }
+
+    /// Each action as "stage data", "inspect file", "resolve key", "presign 1", "start task 1", "resume task 1",
+    /// "persist <state>", "create", "slice 1.1" (part 1's attempt 1), "finish completed" or "finish <S3Error case>"; any
+    /// other as "other <action>".
+    private func describe(_ actions: [TransferAction]) -> [String] {
+        actions.map { action in
+            switch action {
+            case .stageData:
+                "stage data"
+            case .inspectFile:
+                "inspect file"
+            case .resolveKey:
+                "resolve key"
+            case .presign(let tag, _):
+                "presign \(tag.attempt)"
+            case .startTask(let tag, _):
+                "start task \(tag.attempt)"
+            case .resumeTask(let tag):
+                "resume task \(tag.attempt)"
+            case .persist(let record):
+                "persist \(record.state.storedName)"
+            case .createUpload:
+                "create"
+            case .slicePart(let tag, _):
+                "slice \(tag.part).\(tag.attempt)"
+            case .finish(.success):
+                "finish completed"
+            case .finish(.failure(let error)):
+                "finish \(error.caseName)"
+            case .cancelTask, .pauseTask, .readFile, .moveFile, .presignPart, .stopTask, .removeFile, .completeUpload,
+                 .abortUpload, .persistPart:
+                "other \(action)"
+            }
+        }
+    }
+}

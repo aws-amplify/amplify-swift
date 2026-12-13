@@ -17,12 +17,14 @@ import Foundation
 /// - **Effects.** A transfer's work that suspends runs off the actor in a task of its own, through a static `perform`
 ///   that reaches the coordinator only through its async methods, and yields its one result back. The effects map
 ///   tracks each effect until then. `ensureSession()` is one of those methods: it updates `session` on the actor
-///   across its await. A part's copy asks `wantsCopy(for:)` before each of its steps.
+///   across its await. A part's copy asks `wantsCopy(for:)` before each of its steps, and `uploadData`'s staging
+///   `wantsStaging(for:)`.
 /// - **Writes.** `apply` enqueues each store write on the `StoreWriter`, which applies them in order. A record goes once
 ///   its transfer's handle has the result, a failed or cancelled multipart upload's once its abort clears too; one no
 ///   handle got stays for `listTransfers`.
-/// - **Files.** Uploads' local files are inspected, multipart uploads' parts are copied, and staged files are read,
-///   moved and deleted, on `blockingIO`, off the cooperative pool.
+/// - **Files.** `uploadData`'s bytes are staged and multipart uploads' parts are copied, a step at a time, uploads'
+///   local files are inspected, and staged files are read, moved and deleted, on `blockingIO`, off the cooperative
+///   pool. A transfer's own staged file goes once its result is delivered.
 /// - **Part slots.** Its multipart uploads run at most `partSlotLimit` parts at once between them; see
 ///   `TransferCoordinator+Multipart.swift`.
 /// - **Time.** One wake task sleeps until the earliest deadline of any transfer.
@@ -57,8 +59,8 @@ actor TransferCoordinator {
     nonisolated let inbox: AsyncStream<CoordinatorInput>.Continuation
     /// The control the coordinator's handles send through.
     nonisolated let control: CoordinatorControl
-    /// Where the coordinator inspects uploads' local files, copies multipart uploads' parts, and reads, moves and
-    /// deletes staged files, off the cooperative pool.
+    /// Where the coordinator stages `uploadData`'s bytes, inspects uploads' local files, copies multipart uploads'
+    /// parts, and reads, moves and deletes staged files, off the cooperative pool.
     nonisolated let blockingIO: BlockingIO
 
     let environment: CoordinatorEnvironment
@@ -88,10 +90,10 @@ actor TransferCoordinator {
     var lastSequence: UInt64 = 0
     /// The upload IDs whose abort is in flight, at most one each (T4).
     var abortsInFlight: Set<String> = []
-    /// The part files of the tasks being made, by tag: a removal of one waits for its task, since a background session
-    /// raises for an upload of a missing file.
-    var startingPartFiles: [TaskTag: URL] = [:]
-    /// Part files to remove once their task is made or refused.
+    /// The files of the upload tasks being made, by tag: a removal of a staged one, a part's copy or `uploadData`'s
+    /// bytes, waits for its tasks, since a background session raises for an upload of a missing file.
+    var startingUploadFiles: [TaskTag: URL] = [:]
+    /// Staged files to remove once every task being made from them is made or refused.
     var deferredRemovals: Set<URL> = []
     private var settledWaiters: [CheckedContinuation<Void, Never>] = []
 

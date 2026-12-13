@@ -7,9 +7,9 @@
 
 import Foundation
 
-/// The local file `uploadFile` reads: the checks on its URL and on the file, its size and modification date when the
-/// upload starts, and the errors its checks, its parts' copies and URLSession's reads of it fail with. No text names
-/// the file.
+/// The local file `uploadFile` reads, or `uploadData`'s staged copy of its data: the checks on its URL and on the file,
+/// its size and modification date when the upload starts, and the errors its checks, its parts' copies and URLSession's
+/// reads of it fail with. No text names the file.
 enum UploadSource {
     /// What the file has when the upload inspects it.
     struct Attributes: Sendable, Equatable {
@@ -86,10 +86,14 @@ enum UploadSource {
         )
     }
 
-    /// `S3Error.localFile` for what `inspect` threw; an `S3Error` passes through.
-    static func failure(_ error: Error) -> S3Error {
+    /// `S3Error.localFile` for what `inspect` threw, with the texts of `kind`'s file (`dataCopyFailure(_:)` for
+    /// `uploadData`'s); an `S3Error` passes through.
+    static func failure(_ error: Error, of kind: TransferKind = .uploadFile) -> S3Error {
         if let error = error as? S3Error {
             return error
+        }
+        if kind == .uploadData {
+            return dataCopyFailure(error)
         }
         switch error as? Failure {
         case .missing:
@@ -112,12 +116,21 @@ enum UploadSource {
         }
     }
 
-    /// `S3Error.localFile` for URLSession's error for a file it couldn't send, with the texts the inspection gives the
-    /// same problem and the URL error underneath; `nil` for any other error.
-    static func sendFailure(_ error: Error) -> S3Error? {
+    /// `S3Error.localFile` for URLSession's error for a file it couldn't send, with the texts the inspection gives `kind`'s
+    /// file for the same problem and the URL error underneath; `nil` for any other error. For `uploadData`, the session's
+    /// refusal of a missing file is one too.
+    static func sendFailure(_ error: Error, of kind: TransferKind = .uploadFile) -> S3Error? {
+        if kind == .uploadData, case .localFile? = error as? S3Error {
+            // An upload's only such refusal (`TransferSession.makeTask`).
+            return dataCopyFailure(Failure.missing)
+        }
         let nsError = error as NSError
-        guard nsError.domain == NSURLErrorDomain else {
+        let fileCodes = [NSURLErrorFileDoesNotExist, NSURLErrorFileIsDirectory, NSURLErrorNoPermissionsToReadFile]
+        guard nsError.domain == NSURLErrorDomain, fileCodes.contains(nsError.code) else {
             return nil
+        }
+        if kind == .uploadData {
+            return dataCopyFailure(error)
         }
         switch nsError.code {
         case NSURLErrorFileDoesNotExist:
@@ -125,28 +138,54 @@ enum UploadSource {
             return .localFile(missing.errorDescription, missing.recoverySuggestion, error)
         case NSURLErrorFileIsDirectory:
             return directory(error)
-        case NSURLErrorNoPermissionsToReadFile:
-            return unreadable(error)
         default:
-            return nil
+            return unreadable(error)
         }
     }
 
-    /// `S3Error.localFile` for what a part's copy threw: as `failure(_:)` maps the file's errors, but the staged copy's,
-    /// a `StagingFailure` or a write that found no storage, have a text of their own, with the error underneath.
-    static func copyFailure(_ error: Error) -> S3Error {
+    /// `S3Error.localFile` for what a part's copy threw: as `failure(_:of:)` maps the file's errors, but the staged
+    /// copy's, a `StagingFailure` or a write that found no storage, have a text of their own, with the error underneath.
+    static func copyFailure(_ error: Error, of kind: TransferKind = .uploadFile) -> S3Error {
         let staged = (error as? StagingFailure)?.underlying
         guard staged != nil || isOutOfStorage(error) else {
-            return failure(error)
+            return failure(error, of: kind)
         }
         let underlying = staged ?? error
         return .localFile(
-            "A part of the file to upload could not be copied into the transfer's staging directory.",
-            isOutOfStorage(underlying)
-                ? "Check that the device has free storage, then start the upload again."
-                : "Start the upload again.",
+            kind == .uploadData
+                ? "A part of the data to upload could not be copied into the transfer's staging directory."
+                : "A part of the file to upload could not be copied into the transfer's staging directory.",
+            stagingSuggestion(for: underlying),
             underlying
         )
+    }
+
+    /// `uploadData`'s `S3Error.localFile` for a failure of its file or of a part's copy of it: the client's copies of
+    /// the data, which the app never had, so the texts name them, and only starting again helps. The error stays
+    /// underneath, but a `Failure`.
+    private static func dataCopyFailure(_ error: Error) -> S3Error {
+        let nsError = error as NSError
+        switch error as? Failure {
+        case .changed:
+            return .localFile("The client's copy of the data to upload changed after the upload started.", "Start the upload again.")
+        case .missing, .directory, .notAFile:
+            return dataCopyMissing
+        case nil where nsError.domain == NSURLErrorDomain && nsError.code != NSURLErrorNoPermissionsToReadFile:
+            // URLSession found no file, or a directory, in its place.
+            return .localFile(dataCopyMissing.errorDescription, dataCopyMissing.recoverySuggestion, error)
+        case nil:
+            return .localFile("The client's copy of the data to upload could not be read.", "Start the upload again.", error)
+        }
+    }
+
+    private static let dataCopyMissing = S3Error.localFile(
+        "The client's copy of the data to upload is missing.",
+        "Start the upload again."
+    )
+
+    /// The suggestion for a staged file that could not be written: to free storage if `error` found none left.
+    static func stagingSuggestion(for error: Error) -> String {
+        isOutOfStorage(error) ? "Check that the device has free storage, then start the upload again." : "Start the upload again."
     }
 
     /// Whether `error` is a write that found no storage left: POSIX's `ENOSPC` or `EDQUOT`, or Cocoa's out of space.

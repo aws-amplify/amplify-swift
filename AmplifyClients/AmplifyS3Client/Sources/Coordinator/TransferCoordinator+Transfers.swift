@@ -9,12 +9,16 @@ import Foundation
 
 extension TransferCoordinator {
     /// Gives `event` to the transfer's machine, carries out what it asks in order, and gives the handle its progress. A
-    /// finished transfer ignores every event (T2), and the file a download staged or a part's copy made for it goes.
+    /// finished transfer ignores every event (T2), and the file a download staged, a part's copy or `uploadData`'s
+    /// staging made for it goes.
     func step(_ event: TransferEvent, for id: TransferID, now: UInt64) {
         guard transfers[id] != nil, transfers[id]?.outcome == nil else {
             removeStagedFile(of: event, unlessTakenBy: [])
-            if case .partSliced(_, let file) = event {
+            switch event {
+            case .partSliced(_, let file), .dataStaged(let file):
                 blockingIO.remove(file)
+            default:
+                break
             }
             return
         }
@@ -86,10 +90,10 @@ extension TransferCoordinator {
     }
 
     /// Forgets the effect and gives its result to the transfer it was for; an abort's settles the abort. A task made for
-    /// a transfer that is gone is cancelled, and a part file whose removal waited for its task goes after it.
+    /// a transfer that is gone is cancelled, and a staged file whose removal waited for its tasks goes after the last.
     func apply(_ result: EffectResult) {
         effects[result.id] = nil
-        let released = releaseStartingPartFile(of: result.outcome)
+        let released = releaseStartingFile(of: result.outcome)
         defer {
             if let released {
                 blockingIO.remove(released)
@@ -154,8 +158,8 @@ extension TransferCoordinator {
             finish(id, with: outcome)
         case .stopTask, .removeFile, .persistPart, .abortUpload:
             carryOutMultipart(action, for: id)
-        case .inspectFile, .resolveKey, .presign, .startTask, .readFile, .moveFile, .createUpload, .slicePart, .presignPart,
-             .completeUpload:
+        case .inspectFile, .stageData, .resolveKey, .presign, .startTask, .readFile, .moveFile, .createUpload, .slicePart,
+             .presignPart, .completeUpload:
             launchEffect(of: action, for: id)
         }
     }
@@ -165,13 +169,15 @@ extension TransferCoordinator {
         switch action {
         case .inspectFile(let file):
             launch(.inspectFile(id, file))
+        case .stageData(let data):
+            launch(.stageData(id, data, environment.stagingDirectory(scope)))
         case .resolveKey(let path):
             launch(for: id) { .resolveKey(id, path, $0) }
         case .presign(let tag, let request):
             launch(for: id) { .presign(tag, request, $0) }
         case .startTask(let tag, let request):
-            if tag.part > 0, case .upload(_, let file) = request {
-                startingPartFiles[tag] = file
+            if case .upload(_, let file) = request {
+                startingUploadFiles[tag] = file
             }
             launch(.startTask(tag, request))
         case .readFile(let tag, let file):
@@ -267,13 +273,17 @@ extension TransferCoordinator {
         }
     }
 
-    /// Gives the handle, if it is alive, the outcome with the final snapshot, once, then settles the record: see
-    /// `closeRecord(of:)`.
+    /// Gives the handle, if it is alive, the outcome with the final snapshot, once, deletes the file the transfer owns,
+    /// then settles the record: see `closeRecord(of:)`. The file goes only now, once the terminal record is saved (T3),
+    /// so a relaunch never finds an unfinished record whose file is gone, and only once no task is being made from it.
     private func deliver(_ id: TransferID) {
         guard let entry = transfers[id], let outcome = entry.outcome, entry.deliveredToHandle == nil else {
             return
         }
         transfers[id]?.deliveredToHandle = entry.handle?.deliver(outcome, final: entry.machine.progress) ?? false
+        if let file = entry.machine.ownedFile {
+            removeFile(file)
+        }
         closeRecord(of: id)
     }
 

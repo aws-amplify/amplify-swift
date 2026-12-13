@@ -35,6 +35,7 @@ extension UploadMachine {
             local: local,
             attributes: attributes,
             request: request,
+            kind: kind,
             partSize: partSize,
             watchdog: watchdog
         )
@@ -155,7 +156,8 @@ extension TransferEvent {
             .completeFailed(error)
         case .due:
             .due
-        case .fileInspected, .inspectFailed, .taskPaused, .fileRead, .readFailed, .fileMoved, .moveFailed:
+        case .fileInspected, .inspectFailed, .dataStaged, .stageFailed, .taskPaused, .fileRead, .readFailed, .fileMoved,
+             .moveFailed:
             nil
         }
     }

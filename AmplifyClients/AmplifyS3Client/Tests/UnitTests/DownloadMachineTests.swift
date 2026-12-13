@@ -264,6 +264,8 @@ final class DownloadMachineTests: XCTestCase {
             .command(.cancel),
             .fileInspected(UploadSource.Attributes(size: 10, modificationDate: Date(timeIntervalSinceReferenceDate: 0))),
             .inspectFailed(FixtureError()),
+            .dataStaged(URL(fileURLWithPath: "/tmp/data")),
+            .stageFailed(FixtureError()),
             .resolved(key: "public/other.jpg"),
             .resolveFailed(FixtureError()),
             .presigned(tag(1), url),
@@ -670,8 +672,9 @@ final class DownloadMachineTests: XCTestCase {
                 "finish completed"
             case .finish(.failure(let error)):
                 "finish \(error.caseName)"
-            case .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload, .persistPart:
-                // Only a multipart upload asks for these.
+            case .stageData, .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload,
+                 .persistPart:
+                // Only `uploadData` and a multipart upload ask for these.
                 "unexpected \(action)"
             }
         }

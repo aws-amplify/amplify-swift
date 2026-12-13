@@ -333,7 +333,7 @@ final class MultipartUploadFailureTests: XCTestCase {
         XCTAssertEqual(copies.filter { FileManager.default.fileExists(atPath: $0.path) }, [])
         XCTAssertEqual(harness.transport.madeTags, [])
         XCTAssertEqual(harness.transport.tasksMadeOnInvalidSessions, 2)
-        let starting = await harness.coordinator.startingPartFiles
+        let starting = await harness.coordinator.startingUploadFiles
         XCTAssertEqual(starting, [:])
         let deferred = await harness.coordinator.deferredRemovals
         XCTAssertEqual(deferred, [])

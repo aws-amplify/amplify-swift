@@ -55,6 +55,8 @@ struct EffectID: Hashable, Sendable {
 enum TransferEffect: Sendable {
     /// Checks and reads the attributes of transfer `id`'s local file on the blocking-I/O queue.
     case inspectFile(TransferID, URL)
+    /// Writes transfer `id`'s bytes to its file in `staging` on the blocking-I/O queue, a step at a time.
+    case stageData(TransferID, Data, StagingDirectory)
     /// Resolves transfer `id`'s path with `context`'s identity ID provider, that of the client that submitted it.
     case resolveKey(TransferID, S3Path, ServiceContext)
     /// Presigns `request` with `context`, the credentials and SDK configurations of the client that submitted the
@@ -76,6 +78,8 @@ enum TransferEffect: Sendable {
         switch self {
         case .inspectFile(let id, _):
             .inspectFailed(id, error)
+        case .stageData(let id, _, _):
+            .stageFailed(id, error)
         case .resolveKey(let id, _, _):
             .resolveFailed(id, error)
         case .presign(let tag, _, _):
@@ -106,6 +110,10 @@ enum EffectOutcome: Sendable {
     case fileInspected(TransferID, UploadSource.Attributes)
     /// Transfer `id`'s local file failed its checks, or could not be inspected.
     case inspectFailed(TransferID, any Error)
+    /// Transfer `id`'s bytes are in `file`.
+    case dataStaged(TransferID, URL)
+    /// Transfer `id`'s bytes could not be written; no file is left.
+    case stageFailed(TransferID, any Error)
     /// Transfer `id`'s path resolved to `key`.
     case resolved(TransferID, key: String)
     /// Transfer `id`'s path could not be resolved; the error is an `S3Error`.
@@ -140,6 +148,10 @@ enum EffectOutcome: Sendable {
             (id, .fileInspected(attributes))
         case .inspectFailed(let id, let error):
             (id, .inspectFailed(error))
+        case .dataStaged(let id, let file):
+            (id, .dataStaged(file))
+        case .stageFailed(let id, let error):
+            (id, .stageFailed(error))
         case .resolved(let id, let key):
             (id, .resolved(key: key))
         case .resolveFailed(let id, let error):
