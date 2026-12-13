@@ -35,6 +35,7 @@ extension UploadMachine {
             local: local,
             attributes: attributes,
             request: request,
+            kind: kind,
             partSize: partSize,
             watchdog: watchdog
         )
@@ -205,7 +206,8 @@ extension TransferEvent {
             .objectHeaded(object)
         case .headFailed(let error):
             .headFailed(error)
-        case .fileInspected, .inspectFailed, .taskPaused, .fileRead, .readFailed, .fileMoved, .moveFailed:
+        case .fileInspected, .inspectFailed, .dataStaged, .stageFailed, .taskPaused, .fileRead, .readFailed, .fileMoved,
+             .moveFailed:
             nil
         }
     }

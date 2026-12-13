@@ -25,7 +25,7 @@ import Foundation
 ///   each later one, until the task has sent its whole body: a task URLSession holds back sends nothing, and isn't a
 ///   stall. A stall fails the upload with reason `.stall`.
 /// - It is persisted (D15): its record is written once its key is known, then when it pauses, when it resumes, and when
-///   it ends, before its handle gets the result (T3).
+///   it ends, before its handle gets the result (T3). `uploadData`'s upload of its staged file owns that file.
 struct UploadMachine: TransferMachine {
     /// What the upload asks S3 to store with the file's bytes, and where. A multipart upload sends the content type,
     /// the metadata and the server-side encryption only as headers of its CreateMultipartUpload (D19).
@@ -74,6 +74,8 @@ struct UploadMachine: TransferMachine {
     /// The file to upload.
     let local: URL
     let request: Request
+    /// The API it came from, which its records name.
+    let kind: TransferKind
     /// The largest file one PUT uploads; a larger one uses multipart upload.
     let multipartUploadThreshold: Int64
     /// The configured part size, which a multipart upload's parts start from.
@@ -101,6 +103,7 @@ struct UploadMachine: TransferMachine {
         path: S3Path,
         local: URL,
         request: Request,
+        kind: TransferKind = .uploadFile,
         multipartUploadThreshold: Int64,
         multipartUploadPartSize: Int64,
         watchdog: StallWatchdog? = nil
@@ -109,6 +112,7 @@ struct UploadMachine: TransferMachine {
         self.path = path
         self.local = local
         self.request = request
+        self.kind = kind
         self.multipartUploadThreshold = multipartUploadThreshold
         self.multipartUploadPartSize = multipartUploadPartSize
         self.watchdog = watchdog
@@ -130,6 +134,11 @@ struct UploadMachine: TransferMachine {
 
     var wantsPartSlot: Bool {
         multipart?.wantsPartSlot ?? false
+    }
+
+    /// `uploadData`'s staged file; the app's own file is never deleted.
+    var ownedFile: URL? {
+        kind == .uploadData ? local : nil
     }
 
     var deadline: UInt64? {
@@ -182,17 +191,18 @@ struct UploadMachine: TransferMachine {
             return due(context)
         case .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed, .taskPaused:
             return attemptEvent(event, context: context)
-        case .fileRead, .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed,
-             .uploadCompleted, .completeFailed, .objectHeaded, .headFailed:
-            // Only a download stages a file, and only a multipart upload has these.
+        case .dataStaged, .stageFailed, .fileRead, .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted,
+             .partSliced, .sliceFailed, .uploadCompleted, .completeFailed, .objectHeaded, .headFailed:
+            // `uploadData` stages its file before it starts, only a download reads or moves a staged file, and only a
+            // multipart upload has the rest.
             return []
         }
     }
 
     /// `error` as an `S3Error`; the mapper passes an `S3Error` through. URLSession's error for a file it couldn't send
-    /// has the texts the inspection gives the same problem.
-    static func map(_ error: Error) -> S3Error {
-        if let unsent = UploadSource.sendFailure(error) {
+    /// has the texts the inspection gives `kind`'s file for the same problem.
+    static func map(_ error: Error, of kind: TransferKind = .uploadFile) -> S3Error {
+        if let unsent = UploadSource.sendFailure(error, of: kind) {
             return unsent
         }
         return S3ErrorMapper.map(error, action: action) as? S3Error
@@ -309,7 +319,7 @@ private extension UploadMachine {
         guard case .inspecting = phase else {
             return []
         }
-        return finish(.failure(UploadSource.failure(error)))
+        return finish(.failure(UploadSource.failure(error, of: kind)))
     }
 
     mutating func resolved(_ key: String) -> [TransferAction] {
@@ -368,7 +378,7 @@ extension UploadMachine {
     }
 
     mutating func fail(with error: Error) -> [TransferAction] {
-        finish(.failure(Self.map(error)))
+        finish(.failure(Self.map(error, of: kind)))
     }
 
     /// Ends the upload, after saving its terminal record, so its handle gets the outcome only once that is saved (T3).

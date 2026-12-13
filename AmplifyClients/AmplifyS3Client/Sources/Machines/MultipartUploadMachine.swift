@@ -71,6 +71,8 @@ struct MultipartUploadMachine: Sendable {
     /// The file's attributes when the upload started: a part's copy fails if the file no longer has them.
     let attributes: UploadSource.Attributes
     let request: UploadMachine.Request
+    /// The API it came from, which its records name.
+    let kind: TransferKind
     /// `nil` if 10,000 parts of 5 GiB can't hold the file.
     let plan: PartPlan?
     // Its state, which only its own handlers change, here and in its `+Parts`, `+Ending` and `+Confirm` files.
@@ -101,6 +103,7 @@ struct MultipartUploadMachine: Sendable {
         local: URL,
         attributes: UploadSource.Attributes,
         request: UploadMachine.Request,
+        kind: TransferKind = .uploadFile,
         partSize: Int64,
         watchdog: StallWatchdog? = nil
     ) {
@@ -110,6 +113,7 @@ struct MultipartUploadMachine: Sendable {
         self.local = local
         self.attributes = attributes
         self.request = request
+        self.kind = kind
         self.plan = plan
         self.parts = MultipartParts(plan: plan)
         self.watchdog = watchdog

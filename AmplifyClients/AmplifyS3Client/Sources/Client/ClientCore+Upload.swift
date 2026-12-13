@@ -13,31 +13,88 @@ extension ClientCore {
     /// timeout that is not, fails the operation before it returns, with no coordinator; the upload checks everything
     /// else itself. It is persisted (D15).
     func upload(_ path: S3Path, from local: URL, options: S3UploadFileOptions) -> S3Operation<S3UploadResult> {
+        upload(path, .file(local), options: options)
+    }
+
+    /// Starts an upload of `data` as `upload(_:from:options:)` starts one of a file, and returns its operation at once:
+    /// the transfer behind `uploadData`. Its coordinator first writes the bytes to a file of the transfer's own in the
+    /// bucket's staging directory; the upload then sends that file, names it in its records, and deletes it once its
+    /// result is delivered (D15).
+    func upload(_ path: S3Path, data: Data, options: S3UploadDataOptions) -> S3Operation<S3UploadResult> {
+        upload(path, .data(data), options: S3UploadFileOptions(options))
+    }
+
+    /// What an upload sends: the app's file, or bytes the coordinator stages first.
+    private enum Payload {
+        case file(URL)
+        case data(Data)
+
+        /// The upload's total from its first snapshot: the bytes' count; a file's size is known once it is inspected.
+        var totalBytes: Int64? {
+            if case .data(let data) = self {
+                return Int64(data.count)
+            }
+            return nil
+        }
+    }
+
+    private func upload(_ path: S3Path, _ payload: Payload, options: S3UploadFileOptions) -> S3Operation<S3UploadResult> {
         let target: BucketTarget
         do {
             target = try context.target(for: options.bucket)
         } catch {
-            return S3Operation(failedWith: UploadMachine.map(error))
+            return S3Operation(failedWith: UploadMachine.map(error), totalBytes: payload.totalBytes)
         }
         if let invalid = options.progressStallTimeout?.validationError(suggestion: S3StallTimeout.uploadSuggestion) {
             return S3Operation(failedWith: invalid)
         }
         let settings = context.settings
-        let machine = UploadMachine(
-            path: path,
-            local: local,
-            request: UploadMachine.Request(
-                target: target,
-                contentType: options.contentType ?? UploadMachine.defaultContentType,
-                metadata: options.metadata,
-                accelerate: options.useAccelerateEndpoint ?? settings.useAccelerateEndpoint,
-                serverSideEncryption: options.serverSideEncryption
-            ),
-            multipartUploadThreshold: settings.multipartUploadThreshold,
-            multipartUploadPartSize: settings.multipartUploadPartSize,
-            watchdog: StallWatchdog(clientTimeout: settings.progressStallTimeout, uploadTimeout: options.progressStallTimeout)
+        let request = UploadMachine.Request(
+            target: target,
+            contentType: options.contentType ?? UploadMachine.defaultContentType,
+            metadata: options.metadata,
+            accelerate: options.useAccelerateEndpoint ?? settings.useAccelerateEndpoint,
+            serverSideEncryption: options.serverSideEncryption
         )
-        return submit(machine, id: machine.id, to: target, isPersisted: true)
+        let watchdog = StallWatchdog(clientTimeout: settings.progressStallTimeout, uploadTimeout: options.progressStallTimeout)
+        let id = TransferID.new()
+        let machine: any TransferMachine = switch payload {
+        case .file(let local):
+            UploadMachine(
+                id: id,
+                path: path,
+                local: local,
+                request: request,
+                multipartUploadThreshold: settings.multipartUploadThreshold,
+                multipartUploadPartSize: settings.multipartUploadPartSize,
+                watchdog: watchdog
+            )
+        case .data(let data):
+            UploadDataMachine(
+                id: id,
+                path: path,
+                data: data,
+                request: request,
+                multipartUploadThreshold: settings.multipartUploadThreshold,
+                multipartUploadPartSize: settings.multipartUploadPartSize,
+                watchdog: watchdog
+            )
+        }
+        return submit(machine, id: id, to: target, isPersisted: true)
+    }
+}
+
+private extension S3UploadFileOptions {
+    /// `uploadData`'s options, which have the same fields.
+    init(_ options: S3UploadDataOptions) {
+        self.init(
+            metadata: options.metadata,
+            bucket: options.bucket,
+            contentType: options.contentType,
+            useAccelerateEndpoint: options.useAccelerateEndpoint,
+            serverSideEncryption: options.serverSideEncryption,
+            progressStallTimeout: options.progressStallTimeout
+        )
     }
 }
 

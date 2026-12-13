@@ -1039,6 +1039,8 @@ final class UploadMachineTests: XCTestCase {
             .command(.cancel),
             .fileInspected(attributes(size: 10)),
             .inspectFailed(FixtureError()),
+            .dataStaged(local),
+            .stageFailed(FixtureError()),
             .resolved(key: "public/other.jpg"),
             .resolveFailed(FixtureError()),
             .presigned(tag(1), url),
@@ -1389,15 +1391,17 @@ final class UploadMachineTests: XCTestCase {
         }
     }
 
-    /// Each action as "inspect file", "resolve key", "presign 1", "start task 1", "resume task 1", "pause task 1",
-    /// "cancel task 1", "read file 1", "move file 1", "persist <state>", "finish completed" or "finish <S3Error case>";
-    /// a multipart upload's as "create", "slice 1.1" (part 1's attempt 1), "presign part 1.1", "stop task 1.1",
-    /// "remove part-1.1", "complete 1,2", "abort mpu-1" or "persist part 1".
+    /// Each action as "inspect file", "stage data", "resolve key", "presign 1", "start task 1", "resume task 1",
+    /// "pause task 1", "cancel task 1", "read file 1", "move file 1", "persist <state>", "finish completed" or
+    /// "finish <S3Error case>"; a multipart upload's as "create", "slice 1.1" (part 1's attempt 1), "presign part 1.1",
+    /// "stop task 1.1", "remove part-1.1", "complete 1,2", "abort mpu-1" or "persist part 1".
     private func describe(_ actions: [TransferAction]) -> [String] {
         actions.map { action in
             switch action {
             case .inspectFile:
                 "inspect file"
+            case .stageData:
+                "stage data"
             case .resolveKey:
                 "resolve key"
             case .presign(let tag, _):

@@ -9,13 +9,17 @@ import Foundation
 
 extension TransferCoordinator {
     /// Gives `event` to the transfer's machine, carries out what it asks in order, and gives the handle its progress. A
-    /// finished transfer ignores every event (T2), and the file a download staged or a part's copy made for it goes.
+    /// finished transfer ignores every event (T2), and the file a download staged, a part's copy or `uploadData`'s
+    /// staging made for it goes.
     func step(_ event: TransferEvent, for id: TransferID, now: UInt64) {
         guard transfers[id] != nil, transfers[id]?.outcome == nil else {
             removeStagedFile(of: event, unlessTakenBy: [])
             discardResumeData(of: event)
-            if case .partSliced(_, let file) = event {
+            switch event {
+            case .partSliced(_, let file), .dataStaged(let file):
                 blockingIO.remove(file)
+            default:
+                break
             }
             return
         }
@@ -124,11 +128,11 @@ extension TransferCoordinator {
     }
 
     /// Forgets the effect and gives its result to the transfer it was for; an abort's settles the abort. A task made for
-    /// a transfer that is gone is cancelled, and a part file whose removal waited for its task goes after it.
+    /// a transfer that is gone is cancelled, and a staged file whose removal waited for its tasks goes after the last.
     func apply(_ result: EffectResult) {
         effects[result.id] = nil
         let mayBeOnInvalidatedSession = effectsOnInvalidatedSession.remove(result.id) != nil
-        let released = releaseStartingPartFile(of: result.outcome)
+        let released = releaseStartingFile(of: result.outcome)
         defer {
             if let released {
                 blockingIO.remove(released)
@@ -197,8 +201,8 @@ extension TransferCoordinator {
             finish(id, with: outcome)
         case .stopTask, .removeFile, .persistPart, .abortUpload:
             carryOutMultipart(action, for: id)
-        case .inspectFile, .resolveKey, .presign, .startTask, .readFile, .moveFile, .createUpload, .slicePart, .presignPart,
-             .completeUpload, .headObject:
+        case .inspectFile, .stageData, .resolveKey, .presign, .startTask, .readFile, .moveFile, .createUpload, .slicePart,
+             .presignPart, .completeUpload, .headObject:
             launchEffect(of: action, for: id)
         }
     }
@@ -208,13 +212,15 @@ extension TransferCoordinator {
         switch action {
         case .inspectFile(let file):
             launch(.inspectFile(id, file))
+        case .stageData(let data):
+            launch(.stageData(id, data, environment.stagingDirectory(scope)))
         case .resolveKey(let path):
             launch(for: id) { .resolveKey(id, path, $0) }
         case .presign(let tag, let request):
             launch(for: id) { .presign(tag, request, $0) }
         case .startTask(let tag, let request):
-            if tag.part > 0, case .upload(_, let file) = request {
-                startingPartFiles[tag] = file
+            if case .upload(_, let file) = request {
+                startingUploadFiles[tag] = file
             }
             launch(.startTask(tag, request))
         case .readFile(let tag, let file):
@@ -310,9 +316,11 @@ extension TransferCoordinator {
         }
     }
 
-    /// Gives the handle, if it is alive, the outcome with the final snapshot, once, then settles the record: see
-    /// `closeRecord(of:)`. A handle got the result only if the transfer's `S3Operation` was alive then: a progress
-    /// stream can hold the handle without it, and can't read the result.
+    /// Gives the handle, if it is alive, the outcome with the final snapshot, once, deletes the file the transfer owns,
+    /// then settles the record: see `closeRecord(of:)`. A handle got the result only if the transfer's `S3Operation` was
+    /// alive then: a progress stream can hold the handle without it, and can't read the result. The file goes only now,
+    /// once the terminal record is saved (T3), so a relaunch never finds an unfinished record whose file is gone, and
+    /// only once no task is being made from it.
     private func deliver(_ id: TransferID) {
         guard let entry = transfers[id], let outcome = entry.outcome, entry.deliveredToHandle == nil else {
             return
@@ -322,7 +330,7 @@ extension TransferCoordinator {
         let took = entry.handle?.deliver(outcome, final: entry.machine.progress) ?? false
         transfers[id]?.deliveredToHandle = took && hasOperation
         if let file = entry.machine.ownedFile {
-            blockingIO.remove(file)
+            removeFile(file)
         }
         closeRecord(of: id)
     }

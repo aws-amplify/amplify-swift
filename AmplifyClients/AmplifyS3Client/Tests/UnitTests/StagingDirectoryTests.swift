@@ -273,7 +273,13 @@ final class StagingDirectoryTests: XCTestCase {
         let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
         for id in ["../../escape", "a/b", "..", "."] {
             let tag = TaskTag(transfer: TransferID(id), part: 1, attempt: 1)
-            for file in [staging.downloadFile(for: tag), staging.responseFile(for: tag)] {
+            let files = [
+                staging.downloadFile(for: tag),
+                staging.responseFile(for: tag),
+                staging.partFile(for: tag),
+                staging.dataFile(for: tag.transfer)
+            ]
+            for file in files {
                 XCTAssertEqual(file.deletingLastPathComponent().standardizedFileURL, staging.url.standardizedFileURL, id)
                 XCTAssertFalse(file.lastPathComponent.contains("/"), id)
                 XCTAssertFalse(file.lastPathComponent.hasPrefix("."), id)
@@ -281,6 +287,163 @@ final class StagingDirectoryTests: XCTestCase {
         }
         XCTAssertEqual(staging.downloadFile(for: tag).lastPathComponent, "6F9619FF-8B86-D011-B42D-00C04FC964FF.0.1.download")
         XCTAssertEqual(staging.responseFile(for: tag).lastPathComponent, "6F9619FF-8B86-D011-B42D-00C04FC964FF.0.1.response")
+        XCTAssertEqual(staging.dataFile(for: tag.transfer).lastPathComponent, "6F9619FF-8B86-D011-B42D-00C04FC964FF.data")
+    }
+
+    // MARK: - uploadData's bytes
+
+    /// An `uploadData` transfer's bytes are staged in a file of its own, named for its ID, which only its owner can read
+    /// and write, and which another write for the transfer replaces; the directory is created for it.
+    ///
+    /// - Given: a staging directory whose base directory doesn't exist
+    /// - When:
+    ///    - 100 bytes are staged for a transfer, then 10 others for the same transfer
+    /// - Then:
+    ///    - each takes one step, which returns its count; the directory now exists, is excluded from backup and holds
+    ///      only `<transferId>.data`, which holds the 10 bytes, with mode `0600`
+    ///
+    func testATransfersBytesAreStagedInAFileOfItsOwn() throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("amplify-s3", isDirectory: true)
+        let staging = StagingDirectory(scope: .photos, baseDirectory: base)
+
+        let first = try staging.stageData(objectBytes(100), for: tag.transfer, from: 0)
+        let second = try staging.stageData(Data(repeating: 7, count: 10), for: tag.transfer, from: 0)
+
+        XCTAssertEqual(first, 100)
+        XCTAssertEqual(second, 10)
+        let file = staging.dataFile(for: tag.transfer)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.url.path), ["6F9619FF-8B86-D011-B42D-00C04FC964FF.data"])
+        XCTAssertEqual(try staging.url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        XCTAssertEqual(try Data(contentsOf: file), Data(repeating: 7, count: 10))
+        let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        XCTAssertEqual(permissions, 0o600)
+    }
+
+    /// Bytes are staged a step at a time, each step's at their place in the file, so no write is larger than a step:
+    /// Darwin refuses one of more than `Int32.max` bytes with `EINVAL`, and writes nothing.
+    ///
+    /// - Given: 10 bytes, and 8 MiB and 1 byte in a pattern whose period divides no mebibyte
+    /// - When:
+    ///    - the first are staged in steps of 3 bytes, and the second in steps of the default size
+    /// - Then:
+    ///    - the first take 4 steps, which return 3, 6, 9 and 10; the second 2, of 8 MiB and 1 byte; each file holds its
+    ///      bytes, in order; the default step is the parts' copies' 8 MiB, under `Int32.max`
+    ///
+    func testBytesAreStagedAStepAtATime() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let small = objectBytes(10)
+        let large = offsetPattern(8 * 1_024 * 1_024 + 1)
+        let largeTransfer = TransferID("large")
+
+        var counts: [Int] = []
+        var written = 0
+        repeat {
+            written = try staging.stageData(small, for: tag.transfer, from: written, stepSize: 3)
+            counts.append(written)
+        } while written < small.count
+        let steps = try stageInSteps(large, for: largeTransfer, in: staging)
+
+        XCTAssertEqual(counts, [3, 6, 9, 10])
+        XCTAssertEqual(steps, 2)
+        XCTAssertEqual(try Data(contentsOf: staging.dataFile(for: tag.transfer)), small)
+        XCTAssertEqual(try Data(contentsOf: staging.dataFile(for: largeTransfer)), large)
+        XCTAssertEqual(UploadSource.copyStepSize, 8 * 1_024 * 1_024)
+        XCTAssertLessThan(UploadSource.copyStepSize, Int64(Int32.max))
+    }
+
+    /// A step that fails once the file exists deletes it, and throws the file system's error.
+    ///
+    /// - Given: 10 bytes whose first step of 4 is staged
+    /// - When:
+    ///    - the staged file is made read-only, and the next step is staged
+    /// - Then:
+    ///    - the step throws POSIX's `EACCES`, and the staging directory is then empty
+    ///
+    func testAStepThatFailsDeletesTheFileItWasWriting() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let bytes = objectBytes(10)
+        XCTAssertEqual(try staging.stageData(bytes, for: tag.transfer, from: 0, stepSize: 4), 4)
+        let file = staging.dataFile(for: tag.transfer)
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file.path)
+
+        XCTAssertThrowsError(try staging.stageData(bytes, for: tag.transfer, from: 4, stepSize: 4)) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .EACCES, "\(error)")
+        }
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.url.path), [])
+    }
+
+    /// Staged bytes have no backup flag of their own, as a staged download has none: the staging directory's exclusion
+    /// covers them. They are protected as the store is, by themselves.
+    ///
+    /// - Given: a staging directory that already exists, so staging doesn't protect it
+    /// - When:
+    ///    - a transfer's bytes are staged, and so are no bytes for another
+    /// - Then:
+    ///    - neither the directory nor either file is flagged; the second file is empty; where the platform reports file
+    ///      protection, each file's is the store's, `completeUntilFirstUserAuthentication`
+    ///
+    func testStagedBytesAreProtectedByThemselves() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        try FileManager.default.createDirectory(at: staging.url, withIntermediateDirectories: true)
+
+        let transfers = [tag.transfer, TransferID("empty")]
+        XCTAssertEqual(try stageInSteps(objectBytes(100), for: transfers[0], in: staging), 1)
+        XCTAssertEqual(try stageInSteps(Data(), for: transfers[1], in: staging), 1)
+        let files = transfers.map { staging.dataFile(for: $0) }
+
+        XCTAssertEqual(try staging.url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, false)
+        XCTAssertEqual(try Data(contentsOf: files[1]), Data())
+        for file in files {
+            XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, false)
+            #if !os(macOS)
+            if let protection = try file.resourceValues(forKeys: [.fileProtectionKey]).fileProtection {
+                XCTAssertEqual(protection, .completeUntilFirstUserAuthentication)
+            }
+            #endif
+        }
+    }
+
+    /// Bytes that can't be staged leave no file, and the write throws the file system's error.
+    ///
+    /// - Given: a staging directory with mode `0500`, which the app can't write in, and one whose path is a file's
+    /// - When:
+    ///    - a transfer's bytes are staged in each
+    /// - Then:
+    ///    - the first throws POSIX's `EACCES`, and the second a Cocoa error from creating the directory; neither leaves
+    ///      a data file, and the file in the second's place is as it was
+    ///
+    func testBytesThatCantBeStagedLeaveNoFile() throws {
+        let locked = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        try FileManager.default.createDirectory(at: locked.url, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: locked.url.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.url.path)
+        }
+        let blocked = StagingDirectory(scope: .videos, baseDirectory: try makeTemporaryDirectory(for: self))
+        try Data("not a directory".utf8).write(to: blocked.url)
+
+        XCTAssertThrowsError(try locked.stageData(objectBytes(100), for: tag.transfer, from: 0)) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .EACCES, "\(error)")
+        }
+        XCTAssertThrowsError(try blocked.stageData(objectBytes(100), for: tag.transfer, from: 0)) { error in
+            XCTAssertEqual((error as NSError).domain, NSCocoaErrorDomain, "\(error)")
+        }
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: locked.url.path), [])
+        XCTAssertEqual(try Data(contentsOf: blocked.url), Data("not a directory".utf8))
+    }
+
+    /// Stages all of `data` for `transfer` a step at a time, as the coordinator's staging does, and returns how many
+    /// steps it took.
+    private func stageInSteps(_ data: Data, for transfer: TransferID, in staging: StagingDirectory) throws -> Int {
+        var written = 0
+        var steps = 0
+        repeat {
+            written = try staging.stageData(data, for: transfer, from: written)
+            steps += 1
+        } while written < data.count
+        return steps
     }
 
     /// A file with `data`, outside any staging directory.

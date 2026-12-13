@@ -12,8 +12,8 @@ import Foundation
 extension UploadSource {
     /// The bytes a part's copy reads and writes at a time.
     static let copyChunkSize = 1_024 * 1_024
-    /// The bytes one step of a part's copy moves on the blocking-I/O queue: the bucket's other file work runs between
-    /// steps, and a copy its upload no longer wants stops before its next.
+    /// The bytes one step of a part's copy, or of `uploadData`'s staging, moves on the blocking-I/O queue: the bucket's
+    /// other file work runs between steps, and a copy or a staging its upload no longer wants stops before its next.
     static let copyStepSize: Int64 = 8 * 1_024 * 1_024
 
     /// What the staged side of a part's copy threw, its directory's or its file's, which `copyFailure` reports as the

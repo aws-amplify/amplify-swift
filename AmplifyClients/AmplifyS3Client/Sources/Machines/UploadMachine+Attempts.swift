@@ -59,9 +59,9 @@ extension UploadMachine {
         case .fileInspected(let found) where found == attributes:
             presignAttempt()
         case .fileInspected:
-            finish(.failure(UploadSource.failure(UploadSource.Failure.changed)))
+            finish(.failure(UploadSource.failure(UploadSource.Failure.changed, of: kind)))
         case .inspectFailed(let error):
-            finish(.failure(UploadSource.failure(error)))
+            finish(.failure(UploadSource.failure(error, of: kind)))
         default:
             // No path is resolved while it checks.
             []

@@ -11,9 +11,9 @@ import Foundation
 
 extension MultipartUploadMachine {
     /// A write of the transfer's record as it stands now, once its key is known; nothing before. It holds what a
-    /// single-part upload's does, the source's size, modification date and inode number included, and the part size,
-    /// and S3's upload ID once it is created. A failed or cancelled upload's keeps that ID until its abort clears. Its parts' records
-    /// are written apart, as S3 gets each part.
+    /// single-part upload's does, its kind and the source's size, modification date and inode number included, and the
+    /// part size, and S3's upload ID once it is created. A failed or cancelled upload's keeps that ID until its abort
+    /// clears. Its parts' records are written apart, as S3 gets each part.
     ///
     /// - Parameters:
     ///   - state: The state to save in place of the snapshot's: an abort saves the outcome it decided.
@@ -25,7 +25,7 @@ extension MultipartUploadMachine {
         // The coordinator sets the revision and the dates.
         var record = TransferRecord(
             id: id,
-            kind: .uploadFile,
+            kind: kind,
             state: state ?? progress.state,
             revision: 0,
             key: key,

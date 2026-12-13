@@ -82,10 +82,10 @@ public final class S3Operation<Value: Sendable>: Sendable {
         self.handle = handle
     }
 
-    // A handle that has already failed with `error`: a transfer that can't start, such as one whose bucket is not
-    // valid, or one of the transfer APIs that are not implemented yet.
-    convenience init(failedWith error: S3Error) {
-        let failed = S3TransferProgress(transferredBytes: 0, totalBytes: nil, state: .failed)
+    // A handle that has already failed with `error`, at 0 of `totalBytes`: a transfer that can't start, such as one
+    // whose bucket is not valid, or one of the transfer APIs that are not implemented yet.
+    convenience init(failedWith error: S3Error, totalBytes: Int64? = nil) {
+        let failed = S3TransferProgress(transferredBytes: 0, totalBytes: totalBytes, state: .failed)
         let handle = TransferHandle<Value>(id: .new(), initial: failed, control: NoOpTransferControl())
         handle.finish(.failure(error), final: failed)
         self.init(handle: handle)
