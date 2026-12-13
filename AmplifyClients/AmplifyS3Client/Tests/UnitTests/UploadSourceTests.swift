@@ -235,12 +235,12 @@ final class UploadSourceTests: XCTestCase {
     /// Each failure is `.localFile` with its own texts, which name no path; the file system's error stays underneath,
     /// and an `S3Error` passes through.
     ///
-    /// - Given: the three failures, POSIX's `EACCES`, and an `S3Error`
+    /// - Given: the four failures, POSIX's `EACCES`, and an `S3Error`
     /// - When:
     ///    - each is mapped
     /// - Then:
-    ///    - a missing file has the texts of one the session refuses; a directory, a file that isn't a regular file and
-    ///      the `EACCES`, which is underneath, have theirs; the `S3Error` is unchanged
+    ///    - a missing file has the texts of one the session refuses; a directory, a file that isn't a regular file, a
+    ///      file that changed and the `EACCES`, which is underneath, have theirs; the `S3Error` is unchanged
     ///
     func testEachFailuresTexts() {
         let cases: [(Error, ExpectedS3Error)] = [
@@ -259,6 +259,11 @@ final class UploadSourceTests: XCTestCase {
                 description: "The local URL is not a regular file.",
                 suggestion: "Pass the URL of a regular file, such as one the app wrote, then start the upload again."
             )),
+            (UploadSource.Failure.changed, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload changed after the upload started.",
+                suggestion: "Start the upload again once nothing is writing to the file."
+            )),
             (POSIXError(.EACCES), ExpectedS3Error(
                 caseName: "localFile",
                 description: "The file to upload could not be read.",
@@ -273,6 +278,45 @@ final class UploadSourceTests: XCTestCase {
         XCTAssertEqual((UploadSource.failure(POSIXError(.EACCES)).underlyingError as? POSIXError)?.code, .EACCES)
         let passed = UploadSource.failure(TransferCoordinator.stoppedTransfers)
         XCTAssertEqual(passed.errorDescription, TransferCoordinator.stoppedTransfers.errorDescription)
+    }
+
+    /// A part's copy that fails has the texts of the file's failures, but one that found no storage for the staged copy
+    /// has its own, with the error underneath.
+    ///
+    /// - Given: POSIX's `ENOSPC` and `EDQUOT`, Cocoa's out-of-space error, the four failures, POSIX's `EACCES`, and an
+    ///   `S3Error`
+    /// - When:
+    ///    - each is mapped as a copy's failure
+    /// - Then:
+    ///    - the first three are `.localFile` about the staging directory and free storage, each with its error
+    ///      underneath; the rest are as `failure(_:)` maps them
+    ///
+    func testAFailedCopyHasTheFilesTextsOrOneAboutFreeStorage() throws {
+        let storage = ExpectedS3Error(
+            caseName: "localFile",
+            description: "A part of the file to upload could not be copied into the transfer's staging directory.",
+            suggestion: "Check that the device has free storage, then start the upload again."
+        )
+        let outOfStorage: [Error] = [POSIXError(.ENOSPC), POSIXError(.EDQUOT), CocoaError(.fileWriteOutOfSpace)]
+        for error in outOfStorage {
+            let mapped = UploadSource.copyFailure(error)
+            assertS3Error(mapped, storage)
+            let underlying = try XCTUnwrap(mapped.underlyingError) as NSError
+            XCTAssertEqual(underlying.domain, (error as NSError).domain)
+            XCTAssertEqual(underlying.code, (error as NSError).code)
+        }
+        let others: [Error] = [
+            UploadSource.Failure.missing, UploadSource.Failure.directory, UploadSource.Failure.notAFile,
+            UploadSource.Failure.changed, POSIXError(.EACCES), TransferCoordinator.stoppedTransfers
+        ]
+        for error in others {
+            let expected = UploadSource.failure(error)
+            assertS3Error(UploadSource.copyFailure(error), ExpectedS3Error(
+                caseName: expected.caseName,
+                description: expected.errorDescription,
+                suggestion: expected.recoverySuggestion
+            ))
+        }
     }
 
     /// URLSession's errors for a file it couldn't send have the texts the inspection gives the same problem, with the

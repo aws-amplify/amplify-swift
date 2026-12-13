@@ -1,0 +1,79 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+// MARK: - Ending
+
+extension MultipartUploadMachine {
+    /// Sends CompleteMultipartUpload, naming every part by its number, in number order.
+    mutating func complete() -> [Action] {
+        guard let key, let uploadId else {
+            return []
+        }
+        watchdog?.disarm()
+        phase = .completing(cancelRequested: false)
+        let request = CompleteRequest(key: key, target: request.target, uploadId: uploadId, parts: parts.uploadedParts)
+        return [.completeUpload(request)]
+    }
+
+    /// Ends the upload with `error`. It takes the stopped tasks whose time is up as ended, and stops the running parts'
+    /// tasks; once each has reported its end, or run out of time, the upload is aborted (T6). The record is saved with
+    /// the outcome at once, so that a relaunch meanwhile aborts the upload instead of resuming it.
+    mutating func end(with error: S3Error, _ context: TransferMachineContext) -> [Action] {
+        watchdog?.disarm()
+        ending = error
+        // So that the abort waits for no bound that has passed, even after a `.due`.
+        let expired = expireStops(context)
+        let stops = stopParts(context)
+        guard parts.isStopping else {
+            return expired + stops + finish(.failure(error))
+        }
+        phase = .aborting(awaitingCreate: false)
+        let state: S3TransferState = if case .cancelled = error { .cancelled } else { .failed }
+        return expired + persist(state: state, error: error) + stops
+    }
+
+    /// Ends the upload, after saving its terminal record, so its handle gets the outcome only once that is saved (T3).
+    /// The staged files still held go, and an upload S3 made that ends without the object is aborted: its record keeps
+    /// the upload's ID until the abort clears.
+    mutating func finish(_ outcome: TransferOutcome) -> [Action] {
+        let state: S3TransferState = switch outcome {
+        case .success: .completed
+        case .failure(.cancelled): .cancelled
+        case .failure: .failed
+        }
+        let error: S3Error? = switch outcome {
+        case .success: nil
+        case .failure(let error): error
+        }
+        watchdog?.disarm()
+        let files = releaseFiles()
+        phase = .finished(state)
+        var actions = files + persist(error: error)
+        if error != nil, let key, let uploadId {
+            actions.append(.abortUpload(AbortRequest(key: key, target: request.target, uploadId: uploadId)))
+        }
+        return actions + [.finish(outcome)]
+    }
+}
+
+// MARK: - Errors
+
+extension MultipartUploadMachine {
+    static let cancelled = UploadMachine.cancelled
+
+    static let tooLarge = S3Error.validation(
+        "The file is too large to upload: a multipart upload holds at most 10,000 parts of 5 GiB.",
+        "Upload a file of at most 53,687,091,200,000 bytes."
+    )
+
+    static let missingETag = S3Error.unknown(
+        "S3 took a part of the upload without returning its ETag.",
+        "Start the upload again."
+    )
+}

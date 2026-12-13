@@ -23,15 +23,17 @@ import Foundation
 /// - It is persisted (D15): its record is written once its key is known, then when it pauses, when it resumes, and when
 ///   it ends, before its handle gets the result (T3).
 struct UploadMachine: TransferMachine {
-    /// What the upload asks S3 to store with the file's bytes, and where.
+    /// What the upload asks S3 to store with the file's bytes, and where. A multipart upload sends the content type,
+    /// the metadata and the server-side encryption only as headers of its CreateMultipartUpload (D19).
     struct Request: Sendable, Equatable {
         let target: BucketTarget
-        /// Sent as the `Content-Type` header.
+        /// Sent as the PUT's `Content-Type` header.
         let contentType: String
-        /// Sent, as given, as `x-amz-meta-` query items of the presigned URL.
+        /// Sent, as given, as `x-amz-meta-` query items of the presigned PUT.
         let metadata: [String: String]
+        /// Whether the PUT, or a multipart upload's parts, go through S3 Transfer Acceleration.
         let accelerate: Bool
-        /// An upload with it fails until multipart uploads land, since a query-signed PUT can't carry it.
+        /// A single-part upload with it fails until multipart uploads land, since a query-signed PUT can't carry it.
         let serverSideEncryption: S3ServerSideEncryption?
     }
 
