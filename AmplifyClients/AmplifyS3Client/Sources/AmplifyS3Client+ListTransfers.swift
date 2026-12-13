@@ -11,7 +11,10 @@ import Foundation
 public extension AmplifyS3Client {
     /// Returns a bucket's unfinished uploads and file downloads, including those started by earlier app sessions,
     /// and finished ones no handle has seen yet. `downloadData` transfers are never listed.
+    ///
+    /// - Throws: `S3Error.configuration` after `close()`.
     func listTransfers(options: S3ListTransfersOptions = S3ListTransfersOptions()) async throws -> [S3Transfer] {
+        try core.checkOpen()
         throw S3Error.notYetImplemented("listTransfers")
     }
 }

@@ -74,7 +74,8 @@ public extension AmplifyS3Client {
     ///   `nil`, since S3's response has none. `getProperties` reads the object as S3 stores it: with its date, and the
     ///   metadata names in lowercase.
     ///
-    /// Errors, including validation errors, arrive through the returned operation's `value`. The bucket is checked
+    /// Errors, including validation errors, arrive through the returned operation's `value`. After `close()`, the
+    /// operation has already failed when it returns, and nothing is checked or sent. Otherwise the bucket is checked
     /// first, and a bucket that is not valid fails the operation before it returns. `local` is checked next, then the
     /// file there, then a multipart upload's metadata names and content type, then the path, so an invalid one
     /// presigns and sends nothing. `value` throws `S3Error.validation` for a `fromOutputs` name that `buckets` does not
@@ -84,15 +85,15 @@ public extension AmplifyS3Client {
     /// 10,000 parts of 5 GiB; `S3Error.localFile` if nothing is at `local`, a directory, whether or not `local` ends in
     /// "/", or something else that is not a regular file is there, the app can't read it, it can't be read during the
     /// upload, it changed during a multipart upload, or a part's copy could not be written to the staging directory,
-    /// as on a device with no room left; `S3Error.configuration` for a `fromIdentityID` path on a client without an
-    /// identity ID provider, for a region, bucket or acceleration setting that S3's endpoint rules refuse, or in an app
-    /// extension; `S3Error.credentials` if the credentials provider or the identity ID provider fails;
-    /// `S3Error.accessDenied` if the credentials may not write the object, or, with SSE-KMS and a customer managed key,
-    /// may not use the key with `kms:GenerateDataKey` and `kms:Decrypt`; `S3Error.notFound` if the bucket does not
-    /// exist, or if S3 no longer has a multipart upload's upload, as after a lifecycle rule aborted it while it was
-    /// paused, and the upload must start again; `S3Error.service` for other S3 errors, such as an accelerated upload to
-    /// a bucket without Transfer Acceleration; `S3Error.transfer` if the upload stalled; `S3Error.cancelled` after
-    /// `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the last attempt.
+    /// as on a device with no room left; `S3Error.configuration` after `close()`, for a `fromIdentityID` path on a
+    /// client without an identity ID provider, for a region, bucket or acceleration setting that S3's endpoint rules
+    /// refuse, or in an app extension; `S3Error.credentials` if the credentials provider or the identity ID provider
+    /// fails; `S3Error.accessDenied` if the credentials may not write the object, or, with SSE-KMS and a customer
+    /// managed key, may not use the key with `kms:GenerateDataKey` and `kms:Decrypt`; `S3Error.notFound` if the bucket
+    /// does not exist, or if S3 no longer has a multipart upload's upload, as after a lifecycle rule aborted it while
+    /// it was paused, and the upload must start again; `S3Error.service` for other S3 errors, such as an accelerated
+    /// upload to a bucket without Transfer Acceleration; `S3Error.transfer` if the upload stalled; `S3Error.cancelled`
+    /// after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the last attempt.
     @discardableResult
     func uploadFile(path: S3Path, local: URL, options: S3UploadFileOptions = S3UploadFileOptions()) -> S3Operation<S3UploadResult> {
         core.upload(path, from: local, options: options)

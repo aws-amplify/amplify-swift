@@ -15,7 +15,8 @@ public extension AmplifyS3Client {
     /// It makes one ListObjectsV2 call. The path is a key prefix, used as given: "photos/" lists what is under that
     /// folder, while "photos" also lists "photos2/a.jpg". A directory bucket takes only a prefix that ends in "/", and
     /// only the "/" delimiter; S3 refuses others with `S3Error.service`. A prefix with no objects gives an empty page.
-    /// The options are checked first, then the bucket and the path, so an invalid one sends nothing.
+    /// After `close()` it throws at once; otherwise the options are checked first, then the bucket and the path, so an
+    /// invalid one sends nothing.
     ///
     /// S3 sends keys as XML, so a page with a key that XML 1.0 cannot carry, such as one with U+0001, cannot be read:
     /// every call for it throws `S3Error.unknown`, and retrying does not help.
@@ -33,14 +34,15 @@ public extension AmplifyS3Client {
     /// - Throws: `S3Error.validation` for a negative `pageSize`, an empty `S3SubpathStrategy.exclude` delimiter, an
     ///   empty path or one that starts with "/", a `fromOutputs` name that `buckets` does not have, or a
     ///   `fromBucketInfo` bucket whose name or region is empty or contains whitespace; `S3Error.notFound` if the bucket
-    ///   does not exist; `S3Error.accessDenied` if the credentials may not list the bucket; `S3Error.configuration` for
-    ///   a `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket or
-    ///   `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region that is not a valid DNS
-    ///   name; `S3Error.credentials` if the credentials provider or the identity ID provider fails; `S3Error.unknown`
-    ///   if S3's response has an object without a key, or a key that XML 1.0 cannot carry; `S3Error.service` or
-    ///   `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before the request is sent,
-    ///   or before it fails.
+    ///   does not exist; `S3Error.accessDenied` if the credentials may not list the bucket; `S3Error.configuration`
+    ///   after `close()`, for a `fromIdentityID` path on a client without an identity ID provider, or for a region,
+    ///   bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region that is not a
+    ///   valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID provider fails;
+    ///   `S3Error.unknown` if S3's response has an object without a key, or a key that XML 1.0 cannot carry;
+    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before
+    ///   the request is sent, or before it fails.
     func list(path: S3Path, options: S3ListOptions = S3ListOptions()) async throws -> S3ListResult {
+        try core.checkOpen()
         let delimiter = try options.subpathStrategy.delimiter
         try Self.validate(pageSize: options.pageSize)
         let context = core.context

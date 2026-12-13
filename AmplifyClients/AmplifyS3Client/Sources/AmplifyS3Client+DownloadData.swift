@@ -39,19 +39,20 @@ public extension AmplifyS3Client {
     ///   its key as `path`, its whole size even for a range, its last-modified date, its ETag, quotes included, its
     ///   content type, its metadata without the `x-amz-meta-` prefix, and its version ID.
     ///
-    /// Errors, including validation errors, arrive through the returned operation's `value`. The bucket is checked
+    /// Errors, including validation errors, arrive through the returned operation's `value`. After `close()`, the
+    /// operation has already failed when it returns, and nothing is checked or sent. Otherwise the bucket is checked
     /// first, and a bucket that is not valid fails the operation before it returns. The range is checked next, then
     /// the path, so an invalid one presigns and sends nothing. `value` throws `S3Error.validation` for a `fromOutputs`
     /// name that `buckets` does not have, a `fromBucketInfo` bucket whose name or region is empty or contains
     /// whitespace, a range that starts below 0, or an empty key or one that starts with "/"; `S3Error.configuration`
-    /// for a `fromIdentityID` path on a client without an identity ID provider, for a region, bucket or acceleration
-    /// setting that S3's endpoint rules refuse, or in an app extension; `S3Error.credentials` if the credentials
-    /// provider or the identity ID provider fails; `S3Error.notFound` if the object or its bucket does not exist;
-    /// `S3Error.accessDenied` if the credentials may not read the object, which S3 also answers for a missing object
-    /// when they may not list the bucket; `S3Error.service` for other S3 errors, such as a range that starts past the
-    /// object's end, or S3's 412 `PreconditionFailed` for an object that changed again after the download started over
-    /// for it; `S3Error.localFile` if the downloaded bytes cannot be read into memory; `S3Error.cancelled` after
-    /// `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the last attempt.
+    /// after `close()`, for a `fromIdentityID` path on a client without an identity ID provider, for a region, bucket
+    /// or acceleration setting that S3's endpoint rules refuse, or in an app extension; `S3Error.credentials` if the
+    /// credentials provider or the identity ID provider fails; `S3Error.notFound` if the object or its bucket does not
+    /// exist; `S3Error.accessDenied` if the credentials may not read the object, which S3 also answers for a missing
+    /// object when they may not list the bucket; `S3Error.service` for other S3 errors, such as a range that starts
+    /// past the object's end, or S3's 412 `PreconditionFailed` for an object that changed again after the download
+    /// started over for it; `S3Error.localFile` if the downloaded bytes cannot be read into memory; `S3Error.cancelled`
+    /// after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the last attempt.
     func downloadData(path: S3Path, options: S3DownloadDataOptions = S3DownloadDataOptions()) -> S3Operation<S3DownloadDataResult> {
         core.download(
             path,

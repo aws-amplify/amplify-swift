@@ -14,9 +14,10 @@ public extension AmplifyS3Client {
     ///
     /// It makes one CopyObject call, through the SDK client for the destination bucket's region, never with Transfer
     /// Acceleration, which S3 does not offer for a copy between regions. S3 reads the source itself, so no data passes
-    /// through the device, and the source bucket's region is not used: a copy between regions is one request too. The
-    /// buckets are checked first, the source's and then the destination's, then the paths in the same order, so an
-    /// invalid one sends nothing, and the identity ID provider is asked once for both `fromIdentityID` paths.
+    /// through the device, and the source bucket's region is not used: a copy between regions is one request too. After
+    /// `close()` it throws at once; otherwise the buckets are checked first, the source's and then the destination's,
+    /// then the paths in the same order, so an invalid one sends nothing, and the identity ID provider is asked once
+    /// for both `fromIdentityID` paths.
     ///
     /// S3 copies the source's current version, if it is 5 GB or less; it refuses a larger one. Like an upload, the copy
     /// replaces an object at the destination key, but S3 refuses a copy onto the source itself, the same bucket and
@@ -44,14 +45,15 @@ public extension AmplifyS3Client {
     ///   source, one larger than 5 GB, a copy onto the source itself, or a tagged source copied to a directory bucket;
     ///   `S3Error.validation` for an empty key or one that starts with "/", a `fromOutputs` name that `buckets` does
     ///   not have, or a `fromBucketInfo` bucket whose name or region is empty or contains whitespace;
-    ///   `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or for a
-    ///   destination region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a
-    ///   region that is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID
-    ///   provider fails; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is
-    ///   cancelled before the request is sent, or before it fails. A request that succeeds after a cancel returns the
-    ///   item, since S3 made the copy.
+    ///   `S3Error.configuration` after `close()`, for a `fromIdentityID` path on a client without an identity ID
+    ///   provider, or for a destination region, bucket or `configureClient` endpoint setting that S3's endpoint rules
+    ///   refuse, such as a region that is not a valid DNS name; `S3Error.credentials` if the credentials provider or
+    ///   the identity ID provider fails; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError`
+    ///   if the task is cancelled before the request is sent, or before it fails. A request that succeeds after a
+    ///   cancel returns the item, since S3 made the copy.
     @discardableResult
     func copy(source: S3Path, destination: S3Path, options: S3CopyOptions = S3CopyOptions()) async throws -> S3Item {
+        try core.checkOpen()
         let context = core.context
         let sourceTarget = try context.target(for: options.sourceBucket)
         let destinationTarget = try context.target(for: options.destinationBucket)

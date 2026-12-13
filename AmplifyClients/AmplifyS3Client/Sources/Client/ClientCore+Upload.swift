@@ -9,9 +9,9 @@ import Foundation
 
 extension ClientCore {
     /// Starts an upload of the file at `local` on its bucket's coordinator, and returns its operation at once: the
-    /// transfer behind `uploadFile`, with one PUT or as a multipart upload. A bucket that is not valid fails the
-    /// operation before it returns, with no coordinator; the upload checks everything else itself. It is persisted
-    /// (D15).
+    /// transfer behind `uploadFile`, with one PUT or as a multipart upload. A closed client, then a bucket that is not
+    /// valid, fails the operation before it returns, with no coordinator; the upload checks everything else itself. It
+    /// is persisted (D15).
     func upload(_ path: S3Path, from local: URL, options: S3UploadFileOptions) -> S3Operation<S3UploadResult> {
         upload(path, .file(local), options: options)
     }
@@ -39,6 +39,10 @@ extension ClientCore {
     }
 
     private func upload(_ path: S3Path, _ payload: Payload, options: S3UploadFileOptions) -> S3Operation<S3UploadResult> {
+        let closed = { S3Operation<S3UploadResult>(failedWith: ClientLifecycle.closedClient, totalBytes: payload.totalBytes) }
+        guard !lifecycle.isClosed else {
+            return closed()
+        }
         let target: BucketTarget
         do {
             target = try context.target(for: options.bucket)
@@ -77,7 +81,8 @@ extension ClientCore {
                 watchdog: watchdog
             )
         }
-        return submit(machine, id: id, to: target, isPersisted: true)
+        // `nil` if `close()` came after the check above.
+        return submit(machine, id: id, to: target, isPersisted: true) ?? closed()
     }
 }
 

@@ -12,7 +12,8 @@ import Foundation
 public extension AmplifyS3Client {
     /// Reads an object's size, last-modified date, ETag, content type, metadata and version ID without downloading it.
     ///
-    /// It makes one HeadObject call. The bucket and the path are checked first, so an invalid one sends nothing.
+    /// It makes one HeadObject call. After `close()` it throws at once; otherwise the bucket and the path are checked
+    /// first, so an invalid one sends nothing.
     ///
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
@@ -24,12 +25,13 @@ public extension AmplifyS3Client {
     ///   credentials may not read the object, which S3 also answers for a missing object when they may not list the
     ///   bucket; `S3Error.validation` for an empty key or one that starts with "/", a `fromOutputs` name that `buckets`
     ///   does not have, or a `fromBucketInfo` bucket whose name or region is empty or contains whitespace;
-    ///   `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or for a
-    ///   region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region that is
-    ///   not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID provider fails;
-    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before
-    ///   the request is sent, or before it fails.
+    ///   `S3Error.configuration` after `close()`, for a `fromIdentityID` path on a client without an identity ID
+    ///   provider, or for a region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such
+    ///   as a region that is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID
+    ///   provider fails; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is
+    ///   cancelled before the request is sent, or before it fails.
     func getProperties(path: S3Path, options: S3GetPropertiesOptions = S3GetPropertiesOptions()) async throws -> S3Item {
+        try core.checkOpen()
         let context = core.context
         let target = try context.target(for: options.bucket)
         var paths = context.pathResolver()

@@ -15,8 +15,9 @@ public extension AmplifyS3Client {
     ///
     /// Signing sends nothing to S3, so a URL is returned whether or not the object exists. With
     /// `validateObjectExistence`, a GET URL is presigned only after one HeadObject finds the object; a PUT URL never
-    /// checks. The expiry is checked before anything else, then the bucket and the path, so an invalid one signs and
-    /// sends nothing. An explicit port, such as a `configureClient` endpoint's, is removed from the URL, as V2 does.
+    /// checks. After `close()` it throws at once; otherwise the expiry is checked before anything else, then the bucket
+    /// and the path, so an invalid one signs and sends nothing. An explicit port, such as a `configureClient`
+    /// endpoint's, is removed from the URL, as V2 does.
     ///
     /// The URL is valid for `expires`, or `defaultURLExpiration` when that is `nil`, in whole seconds rounded down, so it
     /// never lasts longer than asked. Anyone who has it can use it until then. It stops working when the credentials
@@ -31,7 +32,7 @@ public extension AmplifyS3Client {
     /// - Returns: The URL, and `expiresAt`: the time just before signing plus the seconds it was signed for.
     /// - Throws: `S3Error.validation` for an expiry below 1 second, above `Int64.max` seconds or NaN, an empty key or
     ///   one that starts with "/", a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket whose
-    ///   name or region is empty or contains whitespace; `S3Error.configuration` for a
+    ///   name or region is empty or contains whitespace; `S3Error.configuration` after `close()`, for a
     ///   `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket, acceleration or
     ///   `configureClient` endpoint setting that S3's endpoint rules refuse, such as acceleration for a bucket name
     ///   that contains a dot; `S3Error.credentials` if the credentials provider or the identity ID provider fails; for
@@ -42,6 +43,7 @@ public extension AmplifyS3Client {
     ///   once the HeadObject is sent; a later cancel, or, when `configureClient` replaces the credentials, any cancel
     ///   after signing starts, can still return the URL.
     func getURL(path: S3Path, options: S3GetURLOptions = S3GetURLOptions()) async throws -> S3GetURLResult {
+        try core.checkOpen()
         let context = core.context
         let seconds = try Self.signedSeconds(for: options.expires ?? context.settings.defaultURLExpiration)
         let target = try context.target(for: options.bucket)

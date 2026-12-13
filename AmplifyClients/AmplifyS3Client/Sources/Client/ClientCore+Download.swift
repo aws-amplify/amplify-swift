@@ -9,8 +9,8 @@ import Foundation
 
 extension ClientCore {
     /// Starts a download to `destination` on its bucket's coordinator, and returns its operation at once: the transfer
-    /// behind `downloadData` and `downloadFile`. A bucket that is not valid fails the operation before it returns, with
-    /// no coordinator; the download checks everything else itself.
+    /// behind `downloadData` and `downloadFile`. A closed client, then a bucket that is not valid, fails the operation
+    /// before it returns, with no coordinator; the download checks everything else itself.
     func download<Value: TransferResultValue>(
         _ path: S3Path,
         bucket: S3Bucket?,
@@ -18,6 +18,10 @@ extension ClientCore {
         range: ClosedRange<Int64>?,
         to destination: DownloadMachine.Destination
     ) -> S3Operation<Value> {
+        let closed = { S3Operation<Value>(failedWith: ClientLifecycle.closedClient) }
+        guard !lifecycle.isClosed else {
+            return closed()
+        }
         let target: BucketTarget
         do {
             target = try context.target(for: bucket)
@@ -31,6 +35,7 @@ extension ClientCore {
             range: range,
             destination: destination
         )
-        return submit(machine, id: machine.id, to: target, isPersisted: machine.isPersisted)
+        // `nil` if `close()` came after the check above.
+        return submit(machine, id: machine.id, to: target, isPersisted: machine.isPersisted) ?? closed()
     }
 }
