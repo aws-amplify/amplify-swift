@@ -798,7 +798,11 @@ let s3ClientTargets: [Target] = [
         dependencies: [
             "AmplifyS3Client",
             .target(name: "AmplifyFoundation"),
+            .target(name: "AmplifyFoundationBridge"),
             .product(name: "AWSS3", package: "aws-sdk-swift"),
+            .product(name: "SmithyHTTPAPI", package: "smithy-swift"),
+            .product(name: "SmithyRetries", package: "smithy-swift"),
+            .product(name: "SmithyRetriesAPI", package: "smithy-swift"),
         ],
         path: "AmplifyClients/AmplifyS3Client/Tests/UnitTests"
     ),
