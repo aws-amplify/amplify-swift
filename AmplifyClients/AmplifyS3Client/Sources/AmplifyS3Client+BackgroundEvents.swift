@@ -20,12 +20,16 @@ public extension AmplifyS3Client {
         nil
     }
 
-    /// Delivers a relaunched app's background `URLSession` events.
+    /// Handles the events the system delivers to an `AmplifyS3Client` background `URLSession` after it relaunches or
+    /// wakes the app.
     ///
-    /// Call it from `application(_:handleEventsForBackgroundURLSession:completionHandler:)`, then call the completion handler.
-    /// - Returns: `false` if the identifier is not this client's.
-    static func handleBackgroundEvents(identifier: String) async -> Bool {
-        false
+    /// Call it for each identifier `isBackgroundSessionIdentifier(_:)` accepts, from
+    /// `application(_:handleEventsForBackgroundURLSession:completionHandler:)`, then call the completion handler,
+    /// whatever it returns.
+    /// - Returns: `.unrecognized` if the identifier isn't an `AmplifyS3Client` session's.
+    @discardableResult
+    static func handleBackgroundEvents(identifier: String) async -> S3BackgroundEventsResult {
+        isBackgroundSessionIdentifier(identifier) ? .deferred : .unrecognized
     }
 }
 

@@ -32,15 +32,25 @@ public struct AmplifyS3ClientConfiguration: Sendable, Equatable {
     ///     `"amplify_outputs.staging"` for `amplify_outputs.staging.json`, and `"test/amplify_outputs"` for the one in a
     ///     `test` folder.
     ///   - bundle: The bundle containing it.
-    /// - Throws: `S3Error.configuration` naming the problem: an empty name, a name ending in `.json`, a missing or
-    ///   unreadable file, a document that is not a JSON object, a Gen1 configuration, a missing `storage` section, a
-    ///   missing, empty or invalid key, or two different buckets with one name.
+    /// - Throws: `S3Error.configuration` naming the problem: a name that is empty, has whitespace at either end or ends
+    ///   in `.json`, a missing or unreadable file, a document that is not a JSON object, a Gen1 configuration, a
+    ///   missing `storage` section, a missing, empty or invalid key, or two different buckets with one name.
     public init(from resource: String = "amplify_outputs", bundle: Bundle = .main) throws {
+        let trimmed = resource.trimmingCharacters(in: .whitespacesAndNewlines)
         // `Bundle` takes an empty name as "any", and would return the first `.json` file in the bundle.
-        guard !resource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !trimmed.isEmpty else {
             throw S3Error.configuration(
                 "The resource name is empty.",
                 "Pass the file name without .json, e.g. \"amplify_outputs\"."
+            )
+        }
+        // Refused rather than trimmed, like a ".json" name, so a call never loads a file other than the one it named.
+        guard resource == trimmed else {
+            let path = trimmed as NSString
+            let suggested = path.pathExtension.lowercased() == "json" ? path.deletingPathExtension : trimmed
+            throw S3Error.configuration(
+                "Resource name \(resource.debugDescription) must not start or end with whitespace.",
+                "Pass the file name without the whitespace, e.g. \"\(suggested)\"."
             )
         }
         // A name ending in ".json" would look for "amplify_outputs.json.json"; any other dot is part of the name.

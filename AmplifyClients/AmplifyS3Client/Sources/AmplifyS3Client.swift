@@ -16,7 +16,7 @@ public typealias AmplifyS3ClientSDKConfigurationProvider = (inout S3Client.S3Cli
 
 /// Returns the identity ID that `S3Path.fromIdentityID` paths are resolved with.
 @_spi(AmplifyExperimental)
-public typealias AmplifyS3ClientIdentityIdProvider = @Sendable () async throws -> String
+public typealias AmplifyS3ClientIdentityIDProvider = @Sendable () async throws -> String
 
 /// A client for one S3 bucket and region, whose uploads and file downloads survive app restarts.
 @_spi(AmplifyExperimental)

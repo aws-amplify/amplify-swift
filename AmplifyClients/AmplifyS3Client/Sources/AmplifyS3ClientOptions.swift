@@ -13,7 +13,7 @@ import Foundation
 @_spi(AmplifyExperimental)
 public struct AmplifyS3ClientOptions {
     /// Resolves `S3Path.fromIdentityID` paths; required only by them.
-    public let identityIdProvider: AmplifyS3ClientIdentityIdProvider?
+    public let identityIDProvider: AmplifyS3ClientIdentityIDProvider?
     /// How long a `getURL` URL is valid when its options set no expiry, in seconds, from 1 to `Int64.max`; URLs are
     /// signed in whole seconds.
     public let defaultURLExpiration: TimeInterval
@@ -23,8 +23,9 @@ public struct AmplifyS3ClientOptions {
     public let multipartUploadThreshold: Int64
     /// The multipart part size in bytes, from 5 MiB to 5 GiB; it doubles while an upload would need 10,000 parts or more.
     public let multipartUploadPartSize: Int64
-    /// Fails an upload that makes no progress for this many seconds; finite and greater than 0, or `nil` to turn it off.
-    public let progressStallTimeout: TimeInterval?
+    /// Fails an upload that makes no progress for this long; `.disabled`, the default, turns it off. An upload's
+    /// options can override it.
+    public let progressStallTimeout: S3StallTimeout
     /// Customizes the S3 SDK client configuration.
     ///
     /// It runs once, in `AmplifyS3Client.init`, after the region, signing region and credentials are set, so it can
@@ -38,15 +39,15 @@ public struct AmplifyS3ClientOptions {
     public let configureClient: AmplifyS3ClientSDKConfigurationProvider?
 
     public init(
-        identityIdProvider: AmplifyS3ClientIdentityIdProvider? = nil,
+        identityIDProvider: AmplifyS3ClientIdentityIDProvider? = nil,
         defaultURLExpiration: TimeInterval = 900,
         useAccelerateEndpoint: Bool = false,
         multipartUploadThreshold: Int64 = 5 * 1_024 * 1_024,
         multipartUploadPartSize: Int64 = 5 * 1_024 * 1_024,
-        progressStallTimeout: TimeInterval? = nil,
+        progressStallTimeout: S3StallTimeout = .disabled,
         configureClient: AmplifyS3ClientSDKConfigurationProvider? = nil
     ) {
-        self.identityIdProvider = identityIdProvider
+        self.identityIDProvider = identityIDProvider
         self.defaultURLExpiration = defaultURLExpiration
         self.useAccelerateEndpoint = useAccelerateEndpoint
         self.multipartUploadThreshold = multipartUploadThreshold
