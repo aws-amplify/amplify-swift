@@ -36,8 +36,9 @@ extension DownloadMachine {
     }
 
     /// Adopts the task of the latest attempt if the session still has it, or reported its end; otherwise starts the next
-    /// attempt, past every one seen, from its first byte with `If-Match` on the pinned `ETag`. A pause meanwhile then
-    /// applies. A paused download adopts nothing.
+    /// attempt, past every one seen, from its first byte with `If-Match` on the pinned `ETag`, and saves the record, so
+    /// startup cleanup counts its age from this launch. A pause meanwhile then applies. A paused download adopts
+    /// nothing.
     mutating func linked(_ tasks: LinkedTasks, context: TransferMachineContext) -> [TransferAction] {
         attempt = max(attempt, tasks.lastAttempts[0] ?? 0)
         guard case .reattaching(let paused) = phase else {
@@ -49,11 +50,22 @@ extension DownloadMachine {
             phase = .running(tag, fromResumeData: eTag != nil)
             actions = [.resumeTask(tag)]
         } else {
-            actions = beginAttempt()
+            // A pause meanwhile saves the record itself.
+            actions = paused ? beginAttempt() : beginAttemptAndPersist()
         }
         if paused {
             actions += transition(.command(.pause), context: context)
         }
         return actions
+    }
+
+    /// Startup cleanup ends the download with `error`, as a cancel ends it: at once, but while its staged file is moved,
+    /// which ends it as the move does.
+    mutating func end(with error: S3Error) -> [TransferAction] {
+        if case .moving = phase {
+            return []
+        }
+        // The coordinator cancels the transfer's tasks.
+        return finish(.failure(error))
     }
 }

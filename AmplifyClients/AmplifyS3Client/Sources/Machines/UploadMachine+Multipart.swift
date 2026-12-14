@@ -166,6 +166,8 @@ extension TransferEvent {
             .objectHeaded(object)
         case .headFailed(let error):
             .headFailed(error)
+        case .fail(let error):
+            .fail(error)
         case .fileInspected, .inspectFailed, .dataStaged, .stageFailed, .taskPaused, .fileRead, .readFailed, .fileMoved,
              .moveFailed:
             nil

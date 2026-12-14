@@ -61,6 +61,9 @@ extension MultipartUploadMachine {
         case objectHeaded(HeadedObject)
         /// HeadObject failed.
         case headFailed(any Error)
+        /// Startup cleanup ends the upload, found in the store, with `error`, as a cancel ends it; S3's answer to a
+        /// ListParts, Complete or HeadObject in flight decides first.
+        case fail(S3Error)
     }
 
     /// What the machine asks of the coordinator. The cases a single-part upload also has mean what `TransferAction`'s

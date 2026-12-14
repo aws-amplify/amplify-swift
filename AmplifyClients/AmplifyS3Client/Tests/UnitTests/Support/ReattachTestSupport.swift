@@ -149,8 +149,8 @@ actor UnreadableTransferStore: TransferStore {
         table.upsert(record)
     }
 
-    func upsert(_ part: PartRecord, revision: Int64) throws -> Bool {
-        table.upsert(part, revision: revision)
+    func upsert(_ part: PartRecord, revision: Int64, updatedAt: Date) throws -> Bool {
+        table.upsert(part, revision: revision, updatedAt: updatedAt)
     }
 
     func delete(_ id: TransferID) throws -> Int64 {

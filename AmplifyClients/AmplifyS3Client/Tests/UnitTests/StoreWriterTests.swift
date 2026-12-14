@@ -182,6 +182,39 @@ final class StoreWriterTests: XCTestCase {
         XCTAssertFalse(writer.enqueue(.delete, token: StoreToken(transfer: TransferID("a"), write: 2)))
         await writer.flush()
     }
+
+    /// A store that holds its file forgets its tombstones as the writer first uses it, before any write: they are of
+    /// earlier coordinators' deletes, whose stores are closed, so none of their writes can still arrive.
+    ///
+    /// - Given: a store's file holding the tombstone of a transfer deleted at revision 2, for which it refuses a write
+    ///   at revision 1
+    /// - When:
+    ///    - a writer over a new store of that file writes the transfer at revision 1, then loads the records
+    /// - Then:
+    ///    - the write is taken: the load has the transfer
+    ///
+    func testAStoreThatHoldsItsFileForgetsItsTombstonesFirst() async throws {
+        let base = try makeTemporaryDirectory(for: self)
+        let earlier = SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: testHome)
+        try await earlier.upsert(.make("deleted", revision: 1))
+        try await earlier.delete(TransferID("deleted"))
+        let refused = try await earlier.upsert(.make("deleted", revision: 1))
+        XCTAssertFalse(refused)
+        await earlier.close()
+        let writer = StoreWriter(
+            predecessor: nil,
+            makeStore: { SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: testHome) },
+            acknowledge: { _ in }
+        )
+        let loaded = Locked<[StoredTransfer]?>(nil)
+
+        XCTAssertTrue(writer.enqueue(.upsert(.make("deleted", revision: 1)), token: StoreToken(transfer: TransferID("deleted"), write: 1)))
+        writer.load { records in loaded.update { $0 = records } }
+        await writer.flush()
+
+        XCTAssertEqual(loaded.value?.map(\.record.id), [TransferID("deleted")])
+        await writer.close()
+    }
 }
 
 /// The acknowledgements a writer made, in order.
@@ -233,9 +266,9 @@ actor ScriptedTransferStore: TransferStore {
         return table.upsert(record)
     }
 
-    func upsert(_ part: PartRecord, revision: Int64) throws -> Bool {
+    func upsert(_ part: PartRecord, revision: Int64, updatedAt: Date) throws -> Bool {
         calls.append("part \(part.transferID.stringValue) \(part.number) \(revision)")
-        return table.upsert(part, revision: revision)
+        return table.upsert(part, revision: revision, updatedAt: updatedAt)
     }
 
     func delete(_ id: TransferID) throws -> Int64 {

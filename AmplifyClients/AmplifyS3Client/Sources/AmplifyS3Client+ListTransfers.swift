@@ -26,7 +26,8 @@ public extension AmplifyS3Client {
     ///   returns. Of a result saved by an earlier launch, an error keeps its case, its texts and S3's status and code,
     ///   but not the error underneath. The bucket keeps at most 1,000 such results in memory for the list, those read
     ///   from its store included; past that, a result waits in the store, for a later launch, or for a client of the
-    ///   bucket created once the bucket's store has closed, as `close()` describes.
+    ///   bucket created once the bucket's store has closed, as `close()` describes. A result no call has listed is kept
+    ///   for 7 days after it was last saved: once the store is read again after that, it is removed, and never listed.
     /// - The first call, or transfer, for a bucket in a launch reads the bucket's store and opens its transfer
     ///   URLSession, which on iOS, tvOS and watchOS is a background one that may have kept the earlier launch's tasks
     ///   running. The call returns once the tasks are matched to their transfers. A transfer that was running goes on
@@ -34,9 +35,10 @@ public extension AmplifyS3Client {
     ///   first byte; a download asks for its bytes again from the first, with `If-Match` on the version it was pinned
     ///   to if it was paused before, and otherwise for the object as it is now; and a multipart upload sends the parts
     ///   S3 doesn't have. Any other task of the session is cancelled.
-    /// - A paused transfer stays paused until its operation's `resume()`, but a paused multipart upload of an earlier
-    ///   launch is still checked, as the next item says: it completes if S3 has every part, and if S3 no longer has the
-    ///   upload, it completes or fails as the HeadObject decides.
+    /// - A paused transfer stays paused until its operation's `resume()`, but a paused upload whose file is missing or
+    ///   changed fails, as below, and a paused multipart upload of an earlier launch is still checked, as the next item
+    ///   says: it completes if S3 has every part, and if S3 no longer has the upload, it completes or fails as the
+    ///   HeadObject decides.
     /// - A multipart upload of an earlier launch is first checked against S3 with ListParts, which needs
     ///   `s3:ListMultipartUploadParts`; without it, or if the check fails, the parts saved in the store stand. If S3 no
     ///   longer has the upload, a HeadObject tells whether it completed: an object whose ETag names as many parts, of
@@ -49,9 +51,27 @@ public extension AmplifyS3Client {
     ///   closed, and an upload takes that client's `progressStallTimeout`, since its own isn't saved. An upload that
     ///   goes on with its earlier task takes them as soon as there is such a client, so that timeout watches the task.
     /// - An upload found in the store whose local file, or `uploadData`'s staged copy, is missing, or has another size
-    ///   or modification date than when the upload started, fails with `S3Error.localFile` when it next reads the file.
+    ///   or modification date than when the upload started, fails with `S3Error.localFile`, paused or not: as the store
+    ///   is cleaned up, below, or when it next reads the file, if that comes first. But a multipart upload that S3 has
+    ///   every part of, as the check with ListParts above finds, completes, unless a part's earlier task still runs
+    ///   once both checks are through, and one S3 no longer has completes or fails as the HeadObject decides: neither
+    ///   reads the file again. A file the app can't reach then, as one in a folder it may not search, fails the upload
+    ///   only when it reads the file; one the device's lock keeps closed is still checked by its size and modification
+    ///   date.
+    /// - A transfer found in the store that isn't paused, has no task left to go on with, and was last saved more than 7
+    ///   days before fails with `S3Error.transfer` instead of starting again, and AbortMultipartUpload is sent for a
+    ///   multipart upload's parts, as for a cancel. A transfer is saved as it starts, pauses, resumes, starts again
+    ///   after a restart, and ends, and a multipart upload also as S3 takes each part. A paused transfer, one whose task
+    ///   still runs, and a multipart upload whose every part's ETag was saved are never failed for their age.
+    /// - Once the tasks are matched and an open client of the bucket gives its credentials, the store is cleaned up,
+    ///   once each time it is read. AbortMultipartUpload is sent, at most 4 at a time, for each failed or cancelled
+    ///   multipart upload whose record the store held as it was read, which needs `s3:AbortMultipartUpload`, and a
+    ///   record that waits only for its abort then goes; one whose abort fails stays, for the next time. A multipart
+    ///   upload that fails for its file or its age has its abort sent as for a cancel, outside that limit. The client's
+    ///   staged files that no transfer needs, as those an ended launch left, are deleted, unless another process of the
+    ///   app, as a second copy of a Mac app, uses the bucket's staging directory then.
     /// - The store is the process's: if another process has it open, as a second copy of a Mac app may, or it can't be
-    ///   read, only this launch's transfers are listed.
+    ///   read, only this launch's transfers are listed, and nothing is cleaned up.
     ///
     /// An earlier launch's transfers go on once this launch first calls `listTransfers`, or starts a transfer, for their
     /// bucket, so call it at launch for each bucket the app transfers in, and handle the finished transfers it returns.

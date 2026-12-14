@@ -15,11 +15,14 @@ public extension AmplifyS3Client {
     /// background one, and its bytes are staged in a file of the client's, then moved to `local` off the cooperative
     /// thread pool. A download is a GET with a URL presigned for 50 minutes.
     ///
-    /// - It is saved in the bucket's transfer store once its key is known, and again when it pauses, resumes and ends,
-    ///   so that `listTransfers` can return it after the app restarts. If the store can't save it, it runs on in memory
-    ///   only. Once its operation, or a progress stream that outlives it, has the result, it is forgotten; a stream
-    ///   gets only the final snapshot. While neither is held it runs on, and its result stays in the store for
-    ///   `listTransfers`.
+    /// - It is saved in the bucket's transfer store once its key is known, and again when it pauses, resumes, starts
+    ///   again after a restart, and ends, so that `listTransfers` can return it after the app restarts. If the store
+    ///   can't save it, it runs on in memory only. Once its operation, or a progress stream that outlives it, has the
+    ///   result, it is forgotten; a stream gets only the final snapshot. While neither is held it runs on, and its
+    ///   result stays in the store for `listTransfers`, for 7 days after it was saved. After a restart, a download that
+    ///   isn't paused, whose task no longer runs, and that was last saved more than 7 days before fails with
+    ///   `S3Error.transfer` instead of starting again, as `listTransfers` describes; a paused one waits for `resume()`,
+    ///   however long.
     /// - `local` is written only once every byte has arrived, and a file there is replaced in one step, so a failed
     ///   download leaves it as it was. On another volume than the client's staging directory, such as a Mac's external
     ///   drive, the download is first copied beside `local`. A replaced file's own attributes are not kept: the new
@@ -58,8 +61,9 @@ public extension AmplifyS3Client {
     /// when they may not list the bucket; `S3Error.service` for other S3 errors, such as a range that starts past the
     /// object's end, or S3's 412 `PreconditionFailed` for an object that changed again after the download started over
     /// for it; `S3Error.localFile` if `local`'s directory does not exist, a directory is at `local`, or the downloaded
-    /// file can't be moved there; `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such
-    /// as a network failure on the last attempt.
+    /// file can't be moved there; `S3Error.transfer` if, after the app restarts, the download had not run for more than
+    /// 7 days; `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure
+    /// on the last attempt.
     @discardableResult
     func downloadFile(path: S3Path, local: URL, options: S3DownloadFileOptions = S3DownloadFileOptions()) -> S3Operation<S3DownloadResult> {
         core.download(

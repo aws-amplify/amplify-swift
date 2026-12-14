@@ -21,15 +21,15 @@ import Foundation
 extension TransferCoordinator {
     // MARK: - Actions
 
-    /// Carries out a multipart upload's action that launches no effect.
-    func carryOutMultipart(_ action: TransferAction, for id: TransferID) {
+    /// Carries out a multipart upload's action that launches no effect; a part's write is dated `date`.
+    func carryOutMultipart(_ action: TransferAction, for id: TransferID, date: Date) {
         switch action {
         case .stopTask(let tag):
             stopTask(tag)
         case .removeFile(let file):
             removeFile(file)
         case .persistPart(let part):
-            persistPart(part, for: id)
+            persistPart(part, for: id, date: date)
         case .abortUpload(let request):
             requestAbort(request, for: id)
         default:
@@ -47,7 +47,7 @@ extension TransferCoordinator {
                 .multipart(.create(id, request, $0))
             }
         case .slicePart(let tag, let slice):
-            launch(.multipart(.slice(tag, slice, environment.stagingDirectory(scope))))
+            launch(.multipart(.slice(tag, slice, staging)))
         case .presignPart(let tag, let request):
             launch(for: id) { .multipart(.presignPart(tag, request, $0)) }
         case .completeUpload(let request):
@@ -108,15 +108,16 @@ extension TransferCoordinator {
         return deferredRemovals.remove(file)
     }
 
-    /// Enqueues a write of `part` at the transfer's next revision, unless the transfer isn't persisted or the coordinator
-    /// is draining.
-    private func persistPart(_ part: PartRecord, for id: TransferID) {
+    /// Enqueues a write of `part` at the transfer's next revision, which dates the transfer's record `date`, as startup
+    /// cleanup reads a record's age, unless the transfer isn't persisted or the coordinator is draining.
+    private func persistPart(_ part: PartRecord, for id: TransferID, date: Date) {
         guard part.transferID == id, let entry = transfers[id], entry.isPersisted, phase == .live else {
             return
         }
         let revision = entry.revision + 1
-        if enqueue(.part(part, revision: revision), of: id) {
+        if enqueue(.part(part, revision: revision, updatedAt: date), of: id) {
             transfers[id]?.revision = revision
+            transfers[id]?.record?.updatedAt = date
         }
     }
 
@@ -173,7 +174,8 @@ extension TransferCoordinator {
     }
 
     /// S3 answered the abort of `uploadId`: `cleared` if it aborted the upload or has no such upload. A record that
-    /// waits for it is settled once its transfer's result is delivered too.
+    /// waits for it is settled once its transfer's result is delivered too, and a finished one startup cleanup aborted
+    /// at once.
     func abortEnded(_ uploadId: String, cleared: Bool) {
         abortsInFlight.remove(uploadId)
         if !cleared {
@@ -184,6 +186,7 @@ extension TransferCoordinator {
             transfers[id]?.abort = cleared ? .cleared : .failed
             closeRecord(of: id)
         }
+        cleanupAbortEnded(uploadId, cleared: cleared)
     }
 
     /// Settles a delivered transfer's record, then forgets the transfer. A record a handle got goes, and one none got

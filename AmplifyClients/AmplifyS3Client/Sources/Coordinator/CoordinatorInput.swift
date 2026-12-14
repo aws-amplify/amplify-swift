@@ -81,6 +81,8 @@ enum TransferEffect: Sendable {
     case moveFile(TaskTag, URL, destination: URL)
     /// A multipart upload's SDK call, or its part's copy or presign.
     case multipart(MultipartEffect)
+    /// Startup cleanup's file work on the blocking-I/O queue.
+    case cleanup(CleanupEffect)
 
     /// The result of an effect refused because the coordinator is draining.
     func refused(with error: Error) -> EffectOutcome {
@@ -103,6 +105,9 @@ enum TransferEffect: Sendable {
             .moveFailed(tag, error)
         case .multipart(let effect):
             effect.refused(with: error)
+        case .cleanup(let effect):
+            // A refused cleanup checks and deletes nothing.
+            .cleanup(effect.nothingFound)
         }
     }
 }
@@ -148,9 +153,11 @@ enum EffectOutcome: Sendable {
     case moveFailed(TaskTag, any Error)
     /// What a multipart upload's SDK call or part copy came back with.
     case multipart(MultipartOutcome)
+    /// What startup cleanup's file work found.
+    case cleanup(CleanupOutcome)
 
     /// The transfer the outcome is for, and the event its machine is given; `.taskCreated`'s once the task is kept.
-    /// `nil` for an abort's, which the coordinator settles itself.
+    /// `nil` for an abort's or startup cleanup's, which the coordinator settles itself.
     var routed: (transfer: TransferID, event: TransferEvent)? {
         switch self {
         case .fileInspected(let id, let attributes):
@@ -185,6 +192,8 @@ enum EffectOutcome: Sendable {
             (tag.transfer, .moveFailed(tag, error))
         case .multipart(let outcome):
             outcome.routed
+        case .cleanup:
+            nil
         }
     }
 }

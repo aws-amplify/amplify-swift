@@ -18,11 +18,12 @@ import Foundation
 ///    coordinator. A delivered one that only waits for its abort is left to startup cleanup. A record of a transfer this
 ///    coordinator took in before is never reattached, though it may have finished since the writer read it.
 /// 3. The session's first opening waits for that, lists the session's tasks and links them by tag: each loaded
-///    transfer adopts its latest attempt's task, if the session has it, and starts over, or stays paused, otherwise.
-///    The rest are cancelled: one with no tag, and one whose transfer isn't live or whose attempt isn't current, checked
-///    against the live transfers, so one submitted meanwhile is never cancelled. The session reports the ends of tasks
-///    that finished while the app was gone as soon as it opens, so until the link a loaded transfer's events wait, and
-///    are applied after it, in order. `ensureSession()` returns to no caller before.
+///    transfer adopts its latest attempt's task, if the session has it, and starts over, or stays paused, otherwise;
+///    one startup cleanup finds stale fails instead of starting over. The rest are cancelled: one with no tag, and one
+///    whose transfer isn't live or whose attempt isn't current, checked against the live transfers, so one submitted
+///    meanwhile is never cancelled. The session reports the ends of tasks that finished while the app was gone as soon
+///    as it opens, so until the link a loaded transfer's events wait, and are applied after it, in order.
+///    `ensureSession()` returns to no caller before. Startup cleanup follows, once a client's context is available.
 ///
 /// A loaded transfer takes a client's context the first time an effect of it needs credentials: the first open client
 /// bound to the coordinator, then the first registered for the scope; never a closed or released client's. It keeps
@@ -86,7 +87,7 @@ extension TransferCoordinator {
     }
 
     /// Binds `context`, once. Then each loaded upload that runs an adopted task without a context takes the first open
-    /// one, and the effects that waited for a client's context launch.
+    /// one, the effects that waited for a client's context launch, and startup cleanup starts if it waited for one.
     private func bind(_ context: ServiceContext) {
         boundContexts.removeAll { $0.context == nil }
         if !boundContexts.contains(where: { $0.context === context }) {
@@ -96,6 +97,7 @@ extension TransferCoordinator {
             takeContextForAdoptedTask(of: id)
         }
         launchEffectsWaitingForContext()
+        startCleanupIfDue()
     }
 
     // MARK: - The store's records
@@ -165,6 +167,7 @@ extension TransferCoordinator {
                 awaitingLink.insert(record.id)
             }
         }
+        prepareCleanup(records, skipping: takenIn)
         let skippedNote = skipped > 0 ? ", and skipped \(skipped) it can't resume" : ""
         let leftNote = left > 0 ? "; it left \(left) finished ones in its store, past the \(Self.undeliveredLimit) it keeps" : ""
         log("loaded \(awaitingLink.count) unfinished and \(undelivered.count) finished transfers from its store\(skippedNote)\(leftNote).")
@@ -201,8 +204,9 @@ extension TransferCoordinator {
 
     // MARK: - The session's tasks
 
-    /// Links the session's tasks to the loaded transfers (step 5), cancels the rest, and then applies the events that
-    /// waited for the link, in order. `partCopies` names the part copies staged as the session opened.
+    /// Links the session's tasks to the loaded transfers (step 5), cancels the rest, applies the events that waited for
+    /// the link, in order, and then starts startup cleanup if a client's context is available. `partCopies` names the
+    /// part copies staged as the session opened.
     func link(_ tasks: [SessionTask], partCopies: Set<String>) {
         guard reattach == .linking else {
             return
@@ -229,27 +233,33 @@ extension TransferCoordinator {
         let linking = awaitingLink.sorted { (transfers[$0]?.sequence ?? 0) < (transfers[$1]?.sequence ?? 0) }
         heldEvents = []
         awaitingLink = []
+        var stale = 0
         for id in linking {
-            link(id, listed: listed[id] ?? [], held: held, partCopies: partCopies)
+            stale += link(id, listed: listed[id] ?? [], held: held, partCopies: partCopies) ? 1 : 0
         }
         for event in held {
             apply(event)
         }
-        log("linked \(linking.count) loaded transfers to the session's \(tasks.count) tasks, \(cancelled) of which were of no transfer.")
+        log("linked \(linking.count) loaded transfers to the session's \(tasks.count) tasks, \(cancelled) of which were of no transfer; "
+            + "\(stale) that had not run for more than \(Self.staleDays) days failed.")
+        startCleanupIfDue()
     }
 
     /// Gives transfer `id` the tasks the session listed for it, and those whose end the session reported before it
     /// listed them, each as made: the step cancels any its machine doesn't adopt. A part's task sends the newest copy of
     /// its part staged for its attempt or an earlier one, since an attempt that presigns its URL again keeps the copy.
+    /// A stale one fails instead, before it starts over (`staleFailure(of:linking:)`).
+    ///
+    /// - Returns: Whether it failed as stale.
     private func link(
         _ id: TransferID,
         listed: [(tag: TaskTag, task: any TransferTask)],
         held: [SessionEvent],
         partCopies: Set<String>
-    ) {
+    ) -> Bool {
         guard transfers[id]?.outcome == nil, transfers[id] != nil else {
             listed.forEach { $0.task.cancel() }
-            return
+            return false
         }
         let staging = environment.stagingDirectory(scope)
         var tags: Set<TaskTag> = []
@@ -278,8 +288,11 @@ extension TransferCoordinator {
         for tag in tags {
             lastAttempts[tag.part] = max(lastAttempts[tag.part] ?? 0, tag.attempt)
         }
-        step(.linked(LinkedTasks(tags: tags, lastAttempts: lastAttempts, partFiles: partFiles)), for: id, now: environment.clock.now())
+        let linked = LinkedTasks(tags: tags, lastAttempts: lastAttempts, partFiles: partFiles)
+        let stale = staleFailure(of: id, linking: linked)
+        step(stale.map(TransferEvent.fail) ?? .linked(linked), for: id, now: environment.clock.now())
         takeContextForAdoptedTask(of: id)
+        return stale != nil
     }
 
     /// Gives loaded upload `id`, if it runs a task it adopted and has no context, the first available, with its
@@ -316,7 +329,7 @@ extension TransferCoordinator {
 
     /// The first open context bound to the coordinator, then the first registered for its scope. A client bound by a
     /// lease, or registered while the coordinator runs, is bound; one released or closed is skipped.
-    private var availableContext: ServiceContext? {
+    var availableContext: ServiceContext? {
         if let bound = boundContexts.lazy.compactMap(\.context).first(where: { !$0.isClosed }) {
             return bound
         }
@@ -348,9 +361,9 @@ extension TransferCoordinator {
         awaitingContext.removeAll { $0.transfer == id && !$0.outlivesTransfer }
     }
 
-    /// After transfer `id`'s cancel: drops each effect of it that waits for a context and whose result the cancel waits
-    /// for, never sent, and gives the machine what it would hear in its place. So a multipart upload whose
-    /// CreateMultipartUpload waits for a context ends at once, with no upload to abort.
+    /// After transfer `id`'s cancel, or startup cleanup's `.fail`: drops each effect of it that waits for a context and
+    /// whose result the cancel waits for, never sent, and gives the machine what it would hear in its place. So a
+    /// multipart upload whose CreateMultipartUpload waits for a context ends at once, with no upload to abort.
     func cancelEffectsWaitingForContext(of id: TransferID) {
         let cancelled = awaitingContext.filter { $0.transfer == id && $0.ifCancelled != nil }
         guard !cancelled.isEmpty else {
@@ -360,17 +373,6 @@ extension TransferCoordinator {
         for routed in cancelled.compactMap({ $0.ifCancelled?.routed }) {
             step(routed.event, for: routed.transfer, now: environment.clock.now())
         }
-    }
-}
-
-extension TransferCoordinator.UndeliveredTransfer {
-    /// A finished record an earlier launch saved, which no handle got, with the result it holds; `nil` for one that
-    /// doesn't hold one, as a completed download without its local file.
-    init?(loaded record: TransferRecord, sequence: UInt64) {
-        guard let outcome = record.outcome else {
-            return nil
-        }
-        self.init(record: record, outcome: outcome, final: record.finalProgress, revision: record.revision, sequence: sequence)
     }
 }
 

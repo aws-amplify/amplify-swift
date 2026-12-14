@@ -159,6 +159,17 @@ extension TransferCoordinator {
     }
 }
 
+extension TransferCoordinator.UndeliveredTransfer {
+    /// A finished record an earlier launch saved, which no handle got, with the result it holds; `nil` for one that
+    /// doesn't hold one, as a completed download without its local file.
+    init?(loaded record: TransferRecord, sequence: UInt64) {
+        guard let outcome = record.outcome else {
+            return nil
+        }
+        self.init(record: record, outcome: outcome, final: record.finalProgress, revision: record.revision, sequence: sequence)
+    }
+}
+
 extension S3Transfer {
     /// `record`'s transfer in `bucket`: its key, its local file, `uploadData`'s none, and its creation date.
     init(_ record: TransferRecord, kind: Kind, in bucket: S3BucketInfo) {

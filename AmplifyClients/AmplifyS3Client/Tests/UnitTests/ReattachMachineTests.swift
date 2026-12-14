@@ -23,15 +23,17 @@ final class ReattachMachineTests: XCTestCase {
 
     // MARK: - A single-part upload
 
-    /// A rebuilt upload adopts its latest attempt's task if the session has it; otherwise it checks its file against its
-    /// record first, then starts its next attempt past every one seen.
+    /// A rebuilt upload adopts its latest attempt's task if the session has it; otherwise it saves its record, so its age
+    /// counts from this launch, and checks its file against the record first, then starts its next attempt past every
+    /// one seen.
     ///
     /// - Given: two uploads saved in progress
     /// - When:
     ///    - one is linked with its attempt 2's task; the other with none, attempt 3 seen, and its file is then found as
     ///      the record has it
     /// - Then:
-    ///    - the first resumes attempt 2's task and runs; the second checks its file, then presigns attempt 4
+    ///    - the first resumes attempt 2's task and runs, saving nothing; the second saves itself waiting and checks its
+    ///      file, then presigns attempt 4
     ///
     func testARebuiltUploadAdoptsItsTaskOrChecksItsFileFirst() throws {
         var adopting = try rebuiltUpload()
@@ -39,7 +41,7 @@ final class ReattachMachineTests: XCTestCase {
 
         XCTAssertEqual(describe(adopting.transition(.linked(linked(tag(uploadId, 2))), context: context)), ["resume task 2"])
         XCTAssertEqual(adopting.progress.state, .inProgress)
-        XCTAssertEqual(describe(restarting.transition(.linked(linked(lastAttempt: 3)), context: context)), ["inspect file"])
+        XCTAssertEqual(describe(restarting.transition(.linked(linked(lastAttempt: 3)), context: context)), ["persist waiting", "inspect file"])
         XCTAssertEqual(describe(restarting.transition(.fileInspected(attributes(size: 100, modified: 7)), context: context)), ["presign 4"])
     }
 
@@ -162,8 +164,8 @@ final class ReattachMachineTests: XCTestCase {
 
     /// A rebuilt download adopts its latest attempt's task. One pinned to a version may have been made from resume data,
     /// so its failure starts the download again at once, as such a task's does; an unpinned one's is retried after a
-    /// backoff. With no task, a pinned download presigns its next attempt past every one seen, with `If-Match` on its
-    /// version and its range.
+    /// backoff. With no task, a pinned download saves its record, so its age counts from this launch, and presigns its
+    /// next attempt past every one seen, with `If-Match` on its version and its range.
     ///
     /// - Given: a download pinned to `etag-1` and one not pinned, saved in progress, and a pinned download of bytes 0 to
     ///   1,023 with no task
@@ -172,8 +174,8 @@ final class ReattachMachineTests: XCTestCase {
     ///      none, attempt 3 seen, and its URL is presigned
     /// - Then:
     ///    - each adopted task is resumed; the pinned download's failure presigns attempt 3, and the other's asks for
-    ///      nothing and waits out a backoff; the third presigns attempt 4, a GET with `If-Match: "etag-1"` and
-    ///      `Range: bytes=0-1023`
+    ///      nothing and waits out a backoff; the third saves itself waiting and presigns attempt 4, a GET with
+    ///      `If-Match: "etag-1"` and `Range: bytes=0-1023`
     ///
     func testARebuiltDownloadAdoptsItsTaskOrStartsAgainWithIfMatch() throws {
         var pinned = try rebuiltDownload(eTag: "\"etag-1\"")
@@ -186,7 +188,7 @@ final class ReattachMachineTests: XCTestCase {
         XCTAssertEqual(describe(pinned.transition(.completed(tag(downloadId, 2), lost), context: context)), ["presign 3"])
         XCTAssertEqual(describe(unpinned.transition(.completed(tag(downloadId, 2), lost), context: context)), [])
         XCTAssertNotNil(unpinned.deadline)
-        XCTAssertEqual(describe(restarting.transition(.linked(linked(lastAttempt: 3)), context: context)), ["presign 4"])
+        XCTAssertEqual(describe(restarting.transition(.linked(linked(lastAttempt: 3)), context: context)), ["persist waiting", "presign 4"])
         let presigned = restarting.transition(.presigned(tag(downloadId, 4), URL(string: "https://my-app-bucket.s3.amazonaws.com/x")!), context: context)
         guard case .startTask(_, .download(let request))? = presigned.first else {
             return XCTFail("Expected a download task: \(describe(presigned))")
@@ -214,6 +216,62 @@ final class ReattachMachineTests: XCTestCase {
         XCTAssertEqual(describe(adopting.transition(.linked(linked(tag(downloadId, 1))), context: context)), ["resume task 1", "pause task 1"])
         XCTAssertEqual(describe(restarting.transition(.linked(linked()), context: context)), ["presign 1", "persist paused"])
         XCTAssertEqual(restarting.progress.state, .paused)
+    }
+
+    // MARK: - Startup cleanup
+
+    /// Whether a link adopts a task is asked of a copy, so the question leaves the machine as it was.
+    ///
+    /// - Given: a rebuilt upload and a rebuilt download
+    /// - When:
+    ///    - each is asked about a link with its attempt 2's task, and about one with none, then linked with none
+    /// - Then:
+    ///    - each adopts only with the task; the link then saves each and checks the upload's file and presigns the
+    ///      download's attempt 1, as with no question before
+    ///
+    func testAdoptsAsksACopyWhetherTheLinkAdoptsATask() throws {
+        var upload = try rebuiltUpload()
+        var download = try rebuiltDownload()
+
+        XCTAssertTrue(upload.adopts(linked(tag(uploadId, 2)), context: context))
+        XCTAssertFalse(upload.adopts(linked(), context: context))
+        XCTAssertTrue(download.adopts(linked(tag(downloadId, 2)), context: context))
+        XCTAssertFalse(download.adopts(linked(), context: context))
+
+        XCTAssertEqual(describe(upload.transition(.linked(linked()), context: context)), ["persist waiting", "inspect file"])
+        XCTAssertEqual(describe(download.transition(.linked(linked()), context: context)), ["persist waiting", "presign 1"])
+    }
+
+    /// Startup cleanup's `.fail` ends a rebuilt upload or download with its error, in place of its link or later, paused
+    /// or not, and saves it failed; a download whose staged file is being moved ends as the move does.
+    ///
+    /// - Given: an upload in place of its link, a paused upload, an upload running its adopted task, a download in place
+    ///   of its link, and a download moving its staged file
+    /// - When:
+    ///    - each is given `.fail` with `.localFile`
+    /// - Then:
+    ///    - each upload, and the first download, save themselves failed and finish with `.localFile`; the moving download
+    ///      asks for nothing, and completes with its move
+    ///
+    func testFailEndsARebuiltUploadOrDownloadButAMove() throws {
+        let failure = UploadSource.failure(UploadSource.Failure.changed)
+        var unlinked = try rebuiltUpload()
+        var paused = try rebuiltUpload(state: .paused)
+        var running = try rebuiltUpload()
+        XCTAssertEqual(describe(running.transition(.linked(linked(tag(uploadId, 1))), context: context)), ["resume task 1"])
+        var download = try rebuiltDownload()
+        var moving = try rebuiltDownload()
+        XCTAssertEqual(describe(moving.transition(.linked(linked(tag(downloadId, 1))), context: context)), ["resume task 1"])
+        let staged = URL(fileURLWithPath: "/tmp/staged.download")
+        let headers = ["ETag": "\"etag-1\"", "Content-Length": "10"]
+        XCTAssertEqual(describe(moving.transition(.completed(tag(downloadId, 1), downloaded(headers: headers, file: staged)), context: context)), ["move file 1"])
+
+        XCTAssertEqual(describe(unlinked.transition(.fail(failure), context: context)), ["persist failed", "finish localFile"])
+        XCTAssertEqual(describe(paused.transition(.fail(failure), context: context)), ["persist failed", "finish localFile"])
+        XCTAssertEqual(describe(running.transition(.fail(failure), context: context)), ["persist failed", "finish localFile"])
+        XCTAssertEqual(describe(download.transition(.fail(failure), context: context)), ["persist failed", "finish localFile"])
+        XCTAssertEqual(describe(moving.transition(.fail(failure), context: context)), [])
+        XCTAssertEqual(describe(moving.transition(.fileMoved(tag(downloadId, 1), size: 10), context: context)), ["persist completed", "finish completed"])
     }
 
     // MARK: - Helpers

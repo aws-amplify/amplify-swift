@@ -62,8 +62,8 @@ extension UploadMachine {
     }
 
     /// Adopts the task of the latest attempt if the session still has it, or reported its end; otherwise starts the next
-    /// attempt, past every one seen, with the check of the local file. A pause meanwhile then applies. A paused upload
-    /// adopts nothing.
+    /// attempt, past every one seen, with the check of the local file, and saves the record, so startup cleanup counts
+    /// its age from this launch. A pause meanwhile then applies. A paused upload adopts nothing.
     mutating func linked(_ tasks: LinkedTasks, context: TransferMachineContext) -> [TransferAction] {
         attempt = max(attempt, tasks.lastAttempts[0] ?? 0)
         guard case .reattaching(let paused) = phase else {
@@ -75,7 +75,8 @@ extension UploadMachine {
             watchdog?.arm(now: context.now)
             actions = [.resumeTask(tag)]
         } else {
-            actions = beginAttempt()
+            // A pause meanwhile saves the record itself.
+            actions = paused ? beginAttempt() : beginAttemptAndPersist()
         }
         if paused {
             actions += transition(.command(.pause), context: context)

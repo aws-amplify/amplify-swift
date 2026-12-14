@@ -88,18 +88,19 @@ final class SQLiteTransferStoreTests: XCTestCase {
 
     /// The row format is pinned, so a later version can migrate it.
     ///
-    /// - Given: a store holding a record with every field set, and one of its parts
+    /// - Given: a store holding a record with every field set, and one of its parts, written later
     /// - When:
     ///    - the rows are read through another connection
     /// - Then:
     ///    - each column holds the value the schema documents: texts, flags as 0 and 1, the key and content type as
-    ///      UTF-8 BLOBs, dates as seconds since 2001, JSON with sorted keys, and paths in the home directory relative
+    ///      UTF-8 BLOBs, dates as seconds since 2001, the part's write dating the transfer, JSON with sorted keys, and
+    ///      paths in the home directory relative
     ///
     func testTheRowFormatIsPinned() async throws {
         let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self), homeDirectory: testHome)
         let record = TransferRecord.everyField()
         try await store.upsert(record)
-        try await store.upsert(.make("every-field", 2, eTag: "\"etag-2\""), revision: 8)
+        try await store.upsert(.make("every-field", 2, eTag: "\"etag-2\""), revision: 8, updatedAt: Date(timeIntervalSinceReferenceDate: 786_000_200.5))
 
         let connection = try rawConnection(store)
         let row = try XCTUnwrap(connection.prepare("SELECT * FROM transfers").failableNext())
@@ -112,7 +113,8 @@ final class SQLiteTransferStoreTests: XCTestCase {
         XCTAssertEqual(values["delivered"] as? Int64, 1)
         XCTAssertEqual((values["object_key"] as? Blob)?.bytes, Array(record.key.utf8))
         XCTAssertEqual(values["created_at"] as? Double, 786_000_000.123_456_7)
-        XCTAssertEqual(values["updated_at"] as? Double, 786_000_100.987_654_3)
+        // The part's write dates its transfer.
+        XCTAssertEqual(values["updated_at"] as? Double, 786_000_200.5)
         XCTAssertEqual((values["content_type"] as? Blob)?.bytes, Array("image/jpeg; name=\"caf\u{E9}\"".utf8))
         XCTAssertEqual(values["metadata"] as? String, "{\"Author\":\"Zo\u{EB}\",\"empty\":\"\",\"note\":\"a \\\"quoted\\\"\\u0000 value\"}")
         XCTAssertEqual(values["sse_algorithm"] as? String, "aws:kms")
@@ -150,14 +152,15 @@ final class SQLiteTransferStoreTests: XCTestCase {
     /// - When:
     ///    - a new store opens the same file
     /// - Then:
-    ///    - it loads the record and its part, and refuses a stale write of the deleted transfer
+    ///    - it loads the record, dated by its part's write, and its part, and refuses a stale write of the deleted
+    ///      transfer
     ///
     func testRecordsOutliveTheStore() async throws {
         let base = try makeTemporaryDirectory(for: self)
         let first = SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: testHome)
         var record = TransferRecord.everyField()
         try await first.upsert(record)
-        try await first.upsert(.make("every-field", 1, eTag: "\"etag-1\""), revision: 8)
+        try await first.upsert(.make("every-field", 1, eTag: "\"etag-1\""), revision: 8, updatedAt: partWritten)
         try await first.upsert(.make("deleted", revision: 2))
         try await first.delete(TransferID("deleted"))
         await first.close()
@@ -169,6 +172,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
 
         XCTAssertEqual(mode, .persistent)
         record.revision = 8
+        record.updatedAt = partWritten
         XCTAssertEqual(loaded, [StoredTransfer(record: record, parts: [.make("every-field", 1, eTag: "\"etag-1\"")])])
         XCTAssertFalse(stale)
     }
@@ -356,7 +360,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
             "The transfer continues, but won't resume after the app restarts.",
             sqliteCode: SQLITE_ERROR
         ) {
-            try await store.upsert(.make(id, 1, eTag: "\"etag-1\""), revision: 2)
+            try await store.upsert(.make(id, 1, eTag: "\"etag-1\""), revision: 2, updatedAt: partWritten)
         }
         let other = try await store.upsert(.make("other", created: 1))
 

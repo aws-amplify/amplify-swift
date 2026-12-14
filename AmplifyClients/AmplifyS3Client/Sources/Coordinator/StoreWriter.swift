@@ -13,14 +13,16 @@ import Foundation
 /// delete and bring it back (probe C9). It also reads the store's records once, for reattach, in that same order.
 ///
 /// - It builds the store, which opens itself, only for its first load or write, and only once the predecessor's store
-///   is closed, so two coordinators never hold one store file.
+///   is closed, so two coordinators never hold one store file. A store that holds its file then forgets its tombstones
+///   before anything else: no earlier coordinator's write can still arrive.
 /// - A store failure never fails a transfer. After a failed write the transfer runs memory-only: the writer deletes its
 ///   record, so no stale one is left to resume, and skips its later writes. The store logs the failure.
 final class StoreWriter: Sendable {
     /// One write of one transfer.
     enum Write: Sendable {
         case upsert(TransferRecord)
-        case part(PartRecord, revision: Int64)
+        /// A part's record, as revision `revision` of its transfer, written at `updatedAt`.
+        case part(PartRecord, revision: Int64, updatedAt: Date)
         case delete
     }
 
@@ -103,7 +105,7 @@ final class StoreWriter: Sendable {
         await task.value
     }
 
-    /// `store`, built on first use, once the predecessor's store is closed.
+    /// `store`, built on first use, once the predecessor's store is closed, with its tombstones forgotten.
     private static func store(
         _ store: inout (any TransferStore)?,
         after predecessor: InvalidationSignal?,
@@ -115,7 +117,18 @@ final class StoreWriter: Sendable {
         await predecessor?.wait()
         let made = makeStore()
         store = made
+        await purgeTombstones(of: made)
         return made
+    }
+
+    /// Forgets the tombstones of earlier coordinators' deletes, if `store` holds its file, so the store doesn't keep a
+    /// row for each delete for ever. Their stores are closed, so none of their writes can still arrive. A failure is the
+    /// store's to log.
+    private static func purgeTombstones(of store: any TransferStore) async {
+        guard (try? await store.open()) == .persistent else {
+            return
+        }
+        _ = try? await store.purgeTombstones()
     }
 
     /// The store's records if it holds its file; `nil` if it is memory-only, or can't be opened or read, which the store
@@ -138,8 +151,8 @@ final class StoreWriter: Sendable {
             switch write {
             case .upsert(let record):
                 try await store.upsert(record)
-            case .part(let part, let revision):
-                try await store.upsert(part, revision: revision)
+            case .part(let part, let revision, let updatedAt):
+                try await store.upsert(part, revision: revision, updatedAt: updatedAt)
             case .delete:
                 try await store.delete(id)
             }

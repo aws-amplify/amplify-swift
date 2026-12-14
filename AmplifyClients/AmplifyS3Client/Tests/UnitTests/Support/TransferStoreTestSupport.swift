@@ -20,6 +20,10 @@ extension TransferScope {
 /// A home directory that exists on no machine, so tests never depend on the real one.
 let testHome = URL(fileURLWithPath: "/Users/tester", isDirectory: true)
 
+/// When a test writes a part, unless it needs a date of its own: 100 seconds after the reference date, later than
+/// `TransferRecord.make`'s.
+let partWritten = Date(timeIntervalSinceReferenceDate: 100)
+
 /// A fresh store of each kind, named for failure messages: an SQLite one that holds its file, an SQLite one that
 /// keeps its records in memory, each in a new temporary directory, and an in-memory one.
 func makeStores(for test: XCTestCase) async throws -> [(name: String, store: any TransferStore)] {

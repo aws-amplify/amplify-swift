@@ -144,6 +144,10 @@ struct UploadMachine: TransferMachine {
         kind == .uploadData ? local : nil
     }
 
+    var hasEveryPart: Bool {
+        multipart?.parts.allUploaded ?? false
+    }
+
     var deadline: UInt64? {
         if let multipart {
             return multipart.deadline
@@ -196,6 +200,9 @@ struct UploadMachine: TransferMachine {
             return attemptEvent(event, context: context)
         case .linked(let tasks):
             return linked(tasks, context: context)
+        case .fail(let error):
+            // The coordinator cancels the transfer's tasks.
+            return finish(.failure(error))
         case .dataStaged, .stageFailed, .fileRead, .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted,
              .partSliced, .sliceFailed, .uploadCompleted, .completeFailed, .partsListed, .listPartsFailed, .objectHeaded,
              .headFailed:

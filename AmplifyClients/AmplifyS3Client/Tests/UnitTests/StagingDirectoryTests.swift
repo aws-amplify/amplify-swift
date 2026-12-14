@@ -186,6 +186,35 @@ final class StagingDirectoryTests: XCTestCase {
         XCTAssertEqual(staging.dataFile(for: tag.transfer).lastPathComponent, "6F9619FF-8B86-D011-B42D-00C04FC964FF.data")
     }
 
+    /// A staged file's name gives back its transfer, as the directory spells it, and a name of any other form gives
+    /// none, which startup cleanup's sweep deletes.
+    ///
+    /// - Given: the names of each kind of staged file, of a UUID and of IDs the directory percent-encodes, and other
+    ///   names: a hidden file's, a text file's, one without an attempt, one with a leading 0 or a sign in its numbers,
+    ///   one of another kind, one with a suffix, one whose ID isn't spelled as the directory spells it, and one with no ID
+    /// - When:
+    ///    - each is parsed
+    /// - Then:
+    ///    - each staged file's name gives its transfer, and every other name gives `nil`
+    ///
+    func testAStagedFilesNameGivesItsTransfer() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        for id in ["6F9619FF-8B86-D011-B42D-00C04FC964FF", "../../escape", "a.b", "caf\u{E9}"] {
+            let tag = TaskTag(transfer: TransferID(id), part: 12, attempt: 3)
+            let files = [staging.downloadFile(for: tag), staging.responseFile(for: tag), staging.partFile(for: tag), staging.dataFile(for: tag.transfer)]
+            for file in files {
+                XCTAssertEqual(StagingDirectory.transfer(ofFileNamed: file.lastPathComponent), TransferID(id), file.lastPathComponent)
+            }
+        }
+        let others = [
+            ".DS_Store", "notes.txt", "upload-1.1.part", "upload-1.01.1.part", "upload-1.1.+1.part", "upload-1.-1.1.part",
+            "upload-1.1.1.copy", "upload-1.1.1.part.tmp", "upload-1.data.tmp", "%75pload-1.data", ".data", "upload-1"
+        ]
+        for name in others {
+            XCTAssertNil(StagingDirectory.transfer(ofFileNamed: name), name)
+        }
+    }
+
     // MARK: - uploadData's bytes
 
     /// An `uploadData` transfer's bytes are staged in a file of its own, named for its ID, which only its owner can read
@@ -328,6 +357,39 @@ final class StagingDirectoryTests: XCTestCase {
 
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: locked.url.path), [])
         XCTAssertEqual(try Data(contentsOf: blocked.url), Data("not a directory".utf8))
+    }
+
+    /// A staging directory's lock has one sole holder at most, which startup cleanup's sweep needs: a directory held by
+    /// a lock takes it as it is created, neither of two holders is the sole one, and the other is once one lets go,
+    /// for good.
+    ///
+    /// - Given: two locks of one staging directory, in a base directory that doesn't exist yet
+    /// - When:
+    ///    - the directory, held by the first, is created; each is asked whether it is the sole holder; the first lets go,
+    ///      and the second is asked; then the first is told to take it again, and both are asked
+    /// - Then:
+    ///    - the lock file is `<hash16>.lock` beside the directory, and a held directory is the same directory; neither
+    ///      is the sole holder while both hold it; once the first lets go, the second is, and still is after the first
+    ///      is told to take it again, which it doesn't
+    ///
+    func testAStagingLockHasOneSoleHolderAtMost() throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("amplify-s3", isDirectory: true)
+        let staging = StagingDirectory(scope: .photos, baseDirectory: base)
+        let first = StagingLock(file: staging.lockFile)
+        let second = StagingLock(file: staging.lockFile)
+
+        try staging.held(by: first).create()
+
+        XCTAssertEqual(staging.lockFile, base.appendingPathComponent("7854079d79d63ca3.lock", isDirectory: false))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staging.lockFile.path))
+        XCTAssertEqual(staging.held(by: first), staging)
+        XCTAssertFalse(second.isSoleHolder())
+        XCTAssertFalse(first.isSoleHolder())
+        first.release()
+        XCTAssertTrue(second.isSoleHolder())
+        first.hold()
+        XCTAssertTrue(second.isSoleHolder())
+        XCTAssertFalse(first.isSoleHolder())
     }
 
     /// Stages all of `data` for `transfer` a step at a time, as the coordinator's staging does, and returns how many

@@ -94,8 +94,9 @@ extension TransferCoordinator {
         blockingIO.remove(file)
     }
 
-    /// Forgets the effect and gives its result to the transfer it was for; an abort's settles the abort. A task made for
-    /// a transfer that is gone is cancelled, and a staged file whose removal waited for its tasks goes after the last.
+    /// Forgets the effect and gives its result to the transfer it was for; an abort's settles the abort, and startup
+    /// cleanup's goes to the cleanup. A task made for a transfer that is gone is cancelled, and a staged file whose
+    /// removal waited for its tasks goes after the last.
     func apply(_ result: EffectResult) {
         effects[result.id] = nil
         let released = releaseStartingFile(of: result.outcome)
@@ -115,6 +116,8 @@ extension TransferCoordinator {
             return abortEnded(uploadId, cleared: true)
         case .multipart(.abortFailed(let uploadId, _)):
             return abortEnded(uploadId, cleared: false)
+        case .cleanup(let outcome):
+            return applyCleanup(outcome)
         default:
             break
         }
@@ -162,7 +165,7 @@ extension TransferCoordinator {
         case .finish(let outcome):
             finish(id, with: outcome)
         case .stopTask, .removeFile, .persistPart, .abortUpload:
-            carryOutMultipart(action, for: id)
+            carryOutMultipart(action, for: id, date: date)
         case .inspectFile, .stageData, .resolveKey, .presign, .startTask, .readFile, .moveFile, .createUpload, .slicePart,
              .presignPart, .completeUpload, .listParts, .headObject:
             launchEffect(of: action, for: id)
@@ -175,7 +178,7 @@ extension TransferCoordinator {
         case .inspectFile(let file):
             launch(.inspectFile(id, file))
         case .stageData(let data):
-            launch(.stageData(id, data, environment.stagingDirectory(scope)))
+            launch(.stageData(id, data, staging))
         case .resolveKey(let path):
             launch(for: id) { .resolveKey(id, path, $0) }
         case .presign(let tag, let request):

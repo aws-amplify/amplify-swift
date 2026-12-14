@@ -131,7 +131,7 @@ struct TestTransferMachine: TransferMachine {
             return ignoresDue ? [] : due(context)
         case .fileInspected, .inspectFailed, .dataStaged, .stageFailed, .resolved, .resolveFailed, .taskPaused, .fileRead,
              .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed,
-             .uploadCompleted, .completeFailed, .linked, .partsListed, .listPartsFailed, .objectHeaded, .headFailed:
+             .uploadCompleted, .completeFailed, .linked, .partsListed, .listPartsFailed, .objectHeaded, .headFailed, .fail:
             // It has a fixed key and size, never pauses for resume data, never stages, reads or moves a file, has one
             // part, and is never loaded from a store.
             return []
@@ -278,7 +278,7 @@ struct TestTransferMachine: TransferMachine {
             "due"
         case .fileInspected, .inspectFailed, .dataStaged, .stageFailed, .resolved, .resolveFailed, .taskPaused, .fileRead,
              .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed,
-             .uploadCompleted, .completeFailed, .linked, .partsListed, .listPartsFailed, .objectHeaded, .headFailed:
+             .uploadCompleted, .completeFailed, .linked, .partsListed, .listPartsFailed, .objectHeaded, .headFailed, .fail:
             "unexpected \(event)"
         }
     }

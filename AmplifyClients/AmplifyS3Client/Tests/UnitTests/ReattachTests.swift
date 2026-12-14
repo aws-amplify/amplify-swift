@@ -305,22 +305,24 @@ final class ReattachTests: XCTestCase {
         XCTAssertEqual(log, ["delete"])
     }
 
-    /// A cancelled multipart upload no handle got, still to be aborted, is listed once; its record stays, marked
-    /// delivered with its upload ID, for startup cleanup to abort, and no abort is sent now.
+    /// A cancelled multipart upload no handle got, still to be aborted, is listed once. Startup cleanup's abort of it
+    /// fails, so its record stays, marked delivered with its upload ID, for a later launch's cleanup to abort.
     ///
-    /// - Given: a multipart upload saved cancelled with its upload ID `mpu-1`, not delivered
+    /// - Given: a multipart upload saved cancelled with its upload ID `mpu-1`, not delivered, whose abort S3 answers with
+    ///   a 503
     /// - When:
     ///    - the transfers are listed, and listed again
     /// - Then:
     ///    - its `value` throws `.cancelled`; its record is written again at the next revision, delivered, with the
-    ///      upload ID; S3 got no call, and the second list is empty
+    ///      upload ID; S3 got the one abort, and the second list is empty
     ///
-    func testACancelledMultipartUploadStillToBeAbortedIsKeptMarkedDelivered() async throws {
+    func testACancelledMultipartUploadWhoseAbortFailsIsKeptMarkedDelivered() async throws {
         let harness = try ReattachHarness(for: self)
         let local = try harness.locals.file("video.mov", holding: objectBytes(100))
         let record = try TransferRecord.upload("upload-1", of: local, partSize: MultipartFixture.partSize, uploadId: "mpu-1")
             .finished(.cancelled, error: UploadMachine.cancelled)
         await harness.seed([record])
+        harness.s3.refusesEveryAbort()
         let client = try harness.makeClient()
 
         let listed = try await client.listTransfers()
@@ -333,7 +335,7 @@ final class ReattachTests: XCTestCase {
         XCTAssertEqual(upserts.map(\.delivered), [true])
         XCTAssertEqual(upserts.map(\.uploadId), ["mpu-1"])
         XCTAssertEqual(upserts.map(\.state), [.cancelled])
-        XCTAssertEqual(harness.s3.operations, [])
+        XCTAssertEqual(harness.s3.operations, ["AbortMultipartUpload"])
         let again = try await client.listTransfers()
         XCTAssertEqual(again.map(\.transferId), [])
     }
@@ -341,14 +343,14 @@ final class ReattachTests: XCTestCase {
     /// A failed or cancelled multipart upload whose result a handle already got only waits for its abort, which startup
     /// cleanup sends: reattach leaves it alone, neither listing it nor writing it, and cancels its task.
     ///
-    /// - Given: a multipart upload saved cancelled and delivered, with its upload ID `mpu-1`, and a session that still
-    ///   has its part 1's task
+    /// - Given: a multipart upload saved cancelled and delivered, with its upload ID `mpu-1`, whose abort S3 answers with
+    ///   a 503, and a session that still has its part 1's task
     /// - When:
     ///    - the transfers are listed
     /// - Then:
-    ///    - none is listed, the store gets no write, S3 gets no call, and the task was cancelled
+    ///    - none is listed, the store gets no write, the task was cancelled, and S3 got only the abort of `mpu-1`
     ///
-    func testADeliveredRecordThatOnlyAwaitsItsAbortIsLeftAlone() async throws {
+    func testADeliveredRecordThatOnlyAwaitsItsAbortIsLeftToCleanup() async throws {
         let id = "upload-1"
         let harness = try ReattachHarness(for: self, transport: FakeTransport(earlierTasks: [earlierTag(id, part: 1).taskDescription]))
         let local = try harness.locals.file("video.mov", holding: objectBytes(100))
@@ -356,6 +358,7 @@ final class ReattachTests: XCTestCase {
             .finished(.cancelled, error: UploadMachine.cancelled)
         record.delivered = true
         await harness.seed([record])
+        harness.s3.refusesEveryAbort()
         let client = try harness.makeClient()
 
         let listed = try await client.listTransfers()
@@ -364,8 +367,9 @@ final class ReattachTests: XCTestCase {
         XCTAssertEqual(listed.map(\.transferId), [])
         let writes = await harness.store.writes
         XCTAssertEqual(writes, [])
-        XCTAssertEqual(harness.s3.operations, [])
         XCTAssertEqual(harness.transport.earlierLaunchTasks.map(\.wasCancelled), [true])
+        XCTAssertEqual(harness.s3.operations, ["AbortMultipartUpload"])
+        XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1"])
     }
 
     // MARK: - Tasks of no transfer

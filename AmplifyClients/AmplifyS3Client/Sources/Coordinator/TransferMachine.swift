@@ -23,7 +23,7 @@ import Foundation
 ///   its uploads hold fewer than its cap; a machine that wants one starts a part with it.
 /// - a machine rebuilt from a record, after a relaunch, starts from its record instead of `.start`, and is given
 ///   `.linked` once, with the tasks of its earlier launch: it resumes those it adopts, and its new attempts go past
-///   every one the link names.
+///   every one the link names. Startup cleanup may give it `.fail` in place of `.linked`, or later.
 protocol TransferMachine: Sendable {
     /// What the transfer's handle shows.
     var progress: S3TransferProgress { get }
@@ -46,6 +46,10 @@ protocol TransferMachine: Sendable {
     /// The file the client wrote for the transfer, `uploadData`'s staged bytes, which the coordinator deletes once it
     /// has delivered the result, whatever it is; `nil` for none.
     var ownedFile: URL? { get }
+
+    /// Whether S3 has every part of its multipart upload, by the ETags it holds: only a Complete, or the HeadObject of
+    /// an upload S3 no longer has, is left to send. Startup cleanup never fails such an upload by age.
+    var hasEveryPart: Bool { get }
 
     /// A machine rebuilt from a record, as it takes a client's context: an upload takes that client's stall watchdog,
     /// armed at `now` if its task runs. Only uploads have one (D14).
@@ -73,6 +77,10 @@ extension TransferMachine {
 
     var ownedFile: URL? {
         nil
+    }
+
+    var hasEveryPart: Bool {
+        false
     }
 
     mutating func takeStallWatchdog(_ watchdog: StallWatchdog, now: UInt64) {}
@@ -156,6 +164,23 @@ enum TransferEvent: Sendable {
     case objectHeaded(MultipartUploadMachine.HeadedObject)
     /// HeadObject failed.
     case headFailed(any Error)
+    /// Startup cleanup ends a transfer loaded from the store with `error`: one that had not run for 7 days, or an
+    /// upload whose local file is missing or changed (§5.9). A multipart upload ends as for a cancel, with its abort,
+    /// but one whose ListParts, Complete or HeadObject is in flight ends as S3's answer decides.
+    case fail(S3Error)
+}
+
+extension TransferMachine {
+    /// Whether `.linked(tasks)` has it adopt a task: asked of a copy, since `transition` changes only the machine.
+    func adopts(_ tasks: LinkedTasks, context: TransferMachineContext) -> Bool {
+        var copy = self
+        return copy.transition(.linked(tasks), context: context).contains { action in
+            if case .resumeTask = action {
+                return true
+            }
+            return false
+        }
+    }
 }
 
 /// The tasks of a transfer's earlier launch, as its session first opens after a relaunch (§5.9).

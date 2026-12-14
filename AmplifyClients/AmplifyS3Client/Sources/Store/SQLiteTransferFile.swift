@@ -129,7 +129,7 @@ final class SQLiteTransferFile {
         return written
     }
 
-    func upsert(_ part: PartRecord, revision: Int64) throws -> Bool {
+    func upsert(_ part: PartRecord, revision: Int64, updatedAt: Date) throws -> Bool {
         let connection = try openConnection()
         let id = part.transferID.stringValue
         var written = false
@@ -137,7 +137,12 @@ final class SQLiteTransferFile {
             guard let stored = try storedTransfer(part.transferID, in: connection), revision > stored.revision else {
                 return
             }
-            try connection.run("UPDATE transfers SET revision = ? WHERE id = ?", revision, id)
+            try connection.run(
+                "UPDATE transfers SET revision = ?, updated_at = ? WHERE id = ?",
+                revision,
+                updatedAt.timeIntervalSinceReferenceDate,
+                id
+            )
             try connection.run(
                 "INSERT OR REPLACE INTO parts (transfer_id, number, size, etag) VALUES (?, ?, ?, ?)",
                 id,

@@ -166,6 +166,8 @@ struct DownloadMachine: TransferMachine {
             return attemptEvent(event, context: context)
         case .linked(let tasks):
             return linked(tasks, context: context)
+        case .fail(let error):
+            return end(with: error)
         case .fileInspected, .inspectFailed, .dataStaged, .stageFailed, .created, .createFailed, .slotGranted, .partSliced,
              .sliceFailed, .uploadCompleted, .completeFailed, .partsListed, .listPartsFailed, .objectHeaded, .headFailed:
             // Only an upload inspects or stages a local file, and only a multipart upload has the rest.

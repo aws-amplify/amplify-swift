@@ -21,17 +21,19 @@ public extension AmplifyS3Client {
     ///   or a part, and its operation keeps working, `pause()`, `resume()` and `cancel()` included. To stop the
     ///   transfers, cancel their operations before calling `close()`. A cancelled multipart upload still sends
     ///   AbortMultipartUpload after its `value` throws, signed with this client's credentials provider, retries
-    ///   included, and `close()` doesn't wait for it.
+    ///   included, and `close()` doesn't wait for it. If that abort fails, it is sent again the next time the bucket's
+    ///   store is read, in a later launch or by a client created once the store has closed, with that client's
+    ///   credentials.
     /// - A paused transfer whose operation and progress streams the app has released doesn't keep the bucket's store
     ///   and session open. Once they close, it waits in the store, and a client of the bucket created later lists it
     ///   with `listTransfers` and resumes it with its own credentials. To keep one user's transfers from the next,
     ///   cancel them before calling `close()`.
     /// - It returns once the client has let go, without waiting for a request or a transfer to end, or for a bucket's
-    ///   store and session to close. They close once no client uses them and none of the bucket's transfers is running,
-    ///   has a result to deliver or a multipart upload to abort, or is paused while its operation, or one of its
-    ///   progress streams, is still held. Another client that has started a transfer, or listed transfers, in the bucket
-    ///   keeps them open until it is closed or released, and a client that uses the bucket later shares them, or opens
-    ///   them again.
+    ///   store and session to close. They close once no client uses them, the store's cleanup, which `listTransfers`
+    ///   describes, has nothing in flight, and none of the bucket's transfers is running, has a result to deliver or a
+    ///   multipart upload to abort, or is paused while its operation, or one of its progress streams, is still held.
+    ///   Another client that has started a transfer, or listed transfers, in the bucket keeps them open until it is
+    ///   closed or released, and a client that uses the bucket later shares them, or opens them again.
     /// - Calls from several tasks share one close, and each returns once it is done; a call after that returns at once.
     ///
     /// A client released without `close()` lets go in the same way, as it deinitializes, and its credentials then go to
