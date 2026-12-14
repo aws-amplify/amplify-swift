@@ -721,6 +721,87 @@ class DefaultStorageMultipartUploadClientTests: XCTestCase, @unchecked Sendable 
         await fulfillment(of: [cancelExpectation], timeout: 1)
     }
 
+    /// A default `URLSession` leaves an upload task that was not resumed yet out of `getAllTasks`.
+    ///
+    /// - Given: a part whose upload task is registered and not resumed yet
+    /// - When:
+    ///    - cancelUploadTasks is invoked with the identifier of the task
+    /// - Then:
+    ///    - the upload task is cancelled, so a `resume()` after this sends nothing
+    ///    - the part's transfer task is unregistered and removed from the transfer database
+    ///
+    func testCancelUploadTasks_taskNotResumedYet_shouldCancelTask() async throws {
+        let database = RecordingStorageTransferDatabase()
+        let (subTask, uploadTask) = try registerPartTaskWithoutResuming(partNumber: 1, database: database)
+
+        let cancelExpectation = expectation(description: "Cancel Upload Tasks")
+        client.cancelUploadTasks(taskIdentifiers: [uploadTask.taskIdentifier], done: {
+            cancelExpectation.fulfill()
+        })
+        await fulfillment(of: [cancelExpectation], timeout: 1)
+
+        XCTAssertTrue(
+            [.canceling, .completed].contains(uploadTask.state),
+            "The task was not cancelled, state = \(uploadTask.state.rawValue)"
+        )
+        XCTAssertNil(serviceProxy.findTask(taskIdentifier: uploadTask.taskIdentifier))
+        XCTAssertEqual(database.removedTransferIDs.get(), [subTask.transferID])
+    }
+
+    /// The session delegate fails the transfer task of a cancelled upload task that is still registered.
+    ///
+    /// - Given: a part whose transfer task is registered
+    /// - When:
+    ///    - cancelUploadTasks is invoked with the identifier of its upload task
+    /// - Then:
+    ///    - the upload task is cancelled once, after its transfer task is unregistered
+    ///
+    func testCancelUploadTasks_shouldUnregisterTaskBeforeCancellingIt() async throws {
+        let taskIdentifier: TaskIdentifier = 7
+        let proxy = try XCTUnwrap(serviceProxy)
+        let wasRegisteredAtCancel = AtomicValue<[Bool]>(initialValue: [])
+        let subTask = StorageTransferTask(
+            transferType: .multiPartUploadPart(uploadId: "uploadId", partNumber: 1),
+            bucket: "bucket",
+            key: "key",
+            storageTransferDatabase: MockStorageTransferDatabase()
+        )
+        subTask.sessionTask = RecordingSessionTask(taskIdentifier: taskIdentifier) {
+            wasRegisteredAtCancel.append(proxy.findTask(taskIdentifier: taskIdentifier) != nil)
+        }
+        proxy.register(task: subTask)
+
+        let cancelExpectation = expectation(description: "Cancel Upload Tasks")
+        client.cancelUploadTasks(taskIdentifiers: [taskIdentifier], done: {
+            cancelExpectation.fulfill()
+        })
+        await fulfillment(of: [cancelExpectation], timeout: 1)
+
+        XCTAssertEqual(wasRegisteredAtCancel.get(), [false])
+    }
+
+    /// - Given: two parts whose upload tasks are registered and not resumed yet
+    /// - When:
+    ///    - cancelUploadTasks is invoked with the identifier of the first task
+    /// - Then:
+    ///    - the second task is not cancelled and stays registered
+    ///
+    func testCancelUploadTasks_taskNotInIdentifiers_shouldNotCancelTask() async throws {
+        let database = RecordingStorageTransferDatabase()
+        let (_, cancelledUploadTask) = try registerPartTaskWithoutResuming(partNumber: 1, database: database)
+        let (otherSubTask, otherUploadTask) = try registerPartTaskWithoutResuming(partNumber: 2, database: database)
+
+        let cancelExpectation = expectation(description: "Cancel Upload Tasks")
+        client.cancelUploadTasks(taskIdentifiers: [cancelledUploadTask.taskIdentifier], done: {
+            cancelExpectation.fulfill()
+        })
+        await fulfillment(of: [cancelExpectation], timeout: 1)
+
+        XCTAssertEqual(otherUploadTask.state, .suspended)
+        XCTAssertTrue(serviceProxy.findTask(taskIdentifier: otherUploadTask.taskIdentifier) === otherSubTask)
+        XCTAssertFalse(database.removedTransferIDs.get().contains(otherSubTask.transferID))
+    }
+
     /// Given: a DefaultStorageMultipartUploadClient
     /// When: filter is invoked with some disallowed values
     /// Then: a  dictionary is returned with the disallowed values removed
@@ -1191,6 +1272,28 @@ class DefaultStorageMultipartUploadClientTests: XCTestCase, @unchecked Sendable 
     }
 
     /// 15 MB, so three 5 MB parts.
+    /// Registers a part's transfer task as `uploadPart` does, and stops before `resume()`.
+    /// Nothing is sent: the upload task is cancelled when the test ends, if it was not before.
+    private func registerPartTaskWithoutResuming(
+        partNumber: PartNumber,
+        database: StorageTransferDatabase
+    ) throws -> (subTask: StorageTransferTask, uploadTask: URLSessionUploadTask) {
+        var request = try URLRequest(url: XCTUnwrap(URL(string: "https://bucket.s3.invalid/key?partNumber=\(partNumber)")))
+        request.httpMethod = "PUT"
+        let uploadTask = serviceProxy.urlSession.uploadTask(with: request, fromFile: uploadFile.fileURL)
+        addTeardownBlock { uploadTask.cancel() }
+
+        let subTask = StorageTransferTask(
+            transferType: .multiPartUploadPart(uploadId: "uploadId", partNumber: partNumber),
+            bucket: "bucket",
+            key: "key",
+            storageTransferDatabase: database
+        )
+        subTask.sessionTask = uploadTask
+        serviceProxy.register(task: subTask)
+        return (subTask, uploadTask)
+    }
+
     private var threePartFile: UploadFile {
         UploadFile(fileURL: uploadFile.fileURL, temporaryFileCreated: false, size: UInt64(Bytes.megabytes(15).bytes))
     }
@@ -1320,6 +1423,32 @@ private final class MultipartUploadEventRecorder: @unchecked Sendable {
 
 // by a single test at a time.
 
+/// A session task that is not in any `URLSession` and reports its cancellation.
+private final class RecordingSessionTask: StorageSessionTask, @unchecked Sendable {
+    let taskIdentifier: TaskIdentifier
+    let state: URLSessionTask.State = .suspended
+    private let onCancel: @Sendable () -> Void
+
+    init(taskIdentifier: TaskIdentifier, onCancel: @escaping @Sendable () -> Void) {
+        self.taskIdentifier = taskIdentifier
+        self.onCancel = onCancel
+    }
+
+    func cancel() {
+        onCancel()
+    }
+}
+
+/// Records the transfer tasks that are removed from the database.
+private final class RecordingStorageTransferDatabase: MockStorageTransferDatabase, @unchecked Sendable {
+    let removedTransferIDs = AtomicValue<[TransferID]>(initialValue: [])
+
+    override func removeTransferRequest(task: StorageTransferTask) {
+        removedTransferIDs.append(task.transferID)
+        super.removeTransferRequest(task: task)
+    }
+}
+
 private class MockStorageServiceProxy: StorageServiceProxy, @unchecked Sendable {
     var preSignedURLBuilder: AWSS3PreSignedURLBuilderBehavior! = MockAWSS3PreSignedURLBuilder()
     var awsS3: AWSS3Behavior!
@@ -1331,16 +1460,32 @@ private class MockStorageServiceProxy: StorageServiceProxy, @unchecked Sendable 
         self.awsS3 = awsS3
     }
 
-    func register(task: StorageTransferTask) {}
+    private let registeredTasks = AtomicValue<[TaskIdentifier: StorageTransferTask]>(initialValue: [:])
+    func register(task: StorageTransferTask) {
+        guard let taskIdentifier = task.taskIdentifier else { return }
+        registeredTasks.with { $0[taskIdentifier] = task }
+    }
 
     var unregisterTaskExpectation: XCTestExpectation?
     func unregister(task: StorageTransferTask) {
+        if let taskIdentifier = task.taskIdentifier {
+            registeredTasks.with { $0[taskIdentifier] = nil }
+        }
         unregisterTaskExpectation?.fulfill()
     }
 
     var unregisterTaskIdentifiersCount = 0
     func unregister(taskIdentifiers: [TaskIdentifier]) {
+        registeredTasks.with { tasks in
+            for taskIdentifier in taskIdentifiers {
+                tasks[taskIdentifier] = nil
+            }
+        }
         unregisterTaskIdentifiersCount += 1
+    }
+
+    func findTask(taskIdentifier: TaskIdentifier) -> StorageTransferTask? {
+        registeredTasks.get()[taskIdentifier]
     }
 
     var registerMultipartUploadSessionCount = 0
