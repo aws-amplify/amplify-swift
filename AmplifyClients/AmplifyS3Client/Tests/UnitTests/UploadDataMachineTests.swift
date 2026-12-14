@@ -237,15 +237,16 @@ final class UploadDataMachineTests: XCTestCase {
 
     /// The machine's deadline is its upload's, so the coordinator wakes it: none while the bytes are written, the stall
     /// watchdog's while the PUT runs, and a backoff's end after a failure that is retried, when `.due` starts the next
-    /// attempt.
+    /// attempt. Its retry deadline, which a `handleBackgroundEvents` call waits for, is only that backoff's end.
     ///
     /// - Given: a machine with a 60 s stall timeout uploading 100 bytes
     /// - When:
     ///    - it starts, its bytes are staged, its file inspected and its key resolved; its PUT is presigned, and its task
     ///      made at 0 s; the task gets S3's 503 `SlowDown` at 10 s; `.due` comes at the backoff's end
     /// - Then:
-    ///    - it has no deadline until the task runs; then 50 s, the watchdog's interval less its 10 s window; after the
-    ///      503, 10.25 s; `.due` then asks to presign attempt 2, and leaves no deadline
+    ///    - it has no deadline until the task runs; then 50 s, the watchdog's interval less its 10 s window, with no
+    ///      retry deadline; after the 503, 10.25 s, its retry deadline too; `.due` then asks to presign attempt 2, and
+    ///      leaves neither
     ///
     func testTheDeadlineIsTheUploadsWatchdogsOrBackoffs() {
         var machine = makeMachine(size: 100, watchdog: StallWatchdog(timeout: 60))
@@ -259,11 +260,14 @@ final class UploadDataMachineTests: XCTestCase {
 
         XCTAssertEqual(describe(machine.transition(.taskCreated(tag(1)), context: at(0))), ["resume task 1"])
         XCTAssertEqual(machine.deadline, seconds(50))
+        XCTAssertNil(machine.retryDeadline)
         let slowDown = uploadFailed(503, code: "SlowDown", message: "Please reduce your request rate.")
         XCTAssertEqual(describe(machine.transition(.completed(tag(1), slowDown), context: at(10))), [])
         XCTAssertEqual(machine.deadline, seconds(10.25))
+        XCTAssertEqual(machine.retryDeadline, seconds(10.25))
         XCTAssertEqual(describe(machine.transition(.due, context: at(10.25))), ["presign 2"])
         XCTAssertNil(machine.deadline)
+        XCTAssertNil(machine.retryDeadline)
     }
 
     /// Staged bytes over the threshold go to a multipart upload of the staged file, whose records are `uploadData`'s.

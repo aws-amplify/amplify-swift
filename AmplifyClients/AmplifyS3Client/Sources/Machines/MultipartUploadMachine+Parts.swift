@@ -240,6 +240,12 @@ private extension MultipartUploadMachine {
 // MARK: - Shared with the upload's handlers
 
 extension MultipartUploadMachine {
+    /// While parts upload, the earliest end of a part's backoff, after which that part starts again once it has a part
+    /// slot; never the watchdog's deadline or a stopped task's bound, which `deadline` also has.
+    var retryDeadline: UInt64? {
+        phase == .uploading ? parts.retryDeadline : nil
+    }
+
     /// Stops every running part's task, and sets the parts that have none back to pending, deleting their files. A copy
     /// in flight then comes back stale, and its file is deleted; with `keepingCopies`, as for a pause, it may finish
     /// instead, and its part keeps its slot until it does.

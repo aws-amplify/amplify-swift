@@ -82,6 +82,13 @@ struct TestTransferMachine: TransferMachine {
         }
     }
 
+    var retryDeadline: UInt64? {
+        guard case .backingOff(let until) = phase else {
+            return nil
+        }
+        return until
+    }
+
     mutating func transition(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction] {
         log.append(id, Self.describe(event))
         if case .finished = phase {

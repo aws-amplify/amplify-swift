@@ -128,6 +128,13 @@ struct DownloadMachine: TransferMachine {
         return until
     }
 
+    var retryDeadline: UInt64? {
+        guard case .backingOff(let until) = phase else {
+            return nil
+        }
+        return until
+    }
+
     var currentTag: TaskTag {
         TaskTag(transfer: id, part: 0, attempt: attempt)
     }

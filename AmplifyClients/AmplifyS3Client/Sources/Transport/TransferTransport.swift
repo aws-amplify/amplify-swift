@@ -125,13 +125,16 @@ enum SessionEvent: Sendable {
     case completed(TaskTag, Result<TaskResponse, any Error>)
     /// The session is invalid; it reports nothing more.
     case invalidated
+    /// The system has delivered every event it kept for the background session, as after relaunching the app for them:
+    /// `urlSessionDidFinishEvents(forBackgroundURLSession:)`, reported after those events.
+    case finishedBackgroundEvents
 
-    /// The task the event is of; `nil` for `.invalidated`.
+    /// The task the event is of; `nil` for `.invalidated` and `.finishedBackgroundEvents`.
     var tag: TaskTag? {
         switch self {
         case .progress(let tag, _, _), .completed(let tag, _):
             tag
-        case .invalidated:
+        case .invalidated, .finishedBackgroundEvents:
             nil
         }
     }

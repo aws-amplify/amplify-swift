@@ -17,10 +17,11 @@ import Foundation
 /// live session or an open store (probes C1 and C8).
 extension TransferCoordinator {
     /// Whether anything keeps the coordinator from draining: an effect in flight, its store's records still loading, its
-    /// session opening, or a transfer with a result to deliver, still running, with a live handle, or with a paused task
-    /// whose completion hasn't come. A finished transfer no handle got doesn't: its record stays for a later one.
+    /// session opening, a waiting `handleBackgroundEvents` call, or a transfer with a result to deliver, still running,
+    /// with a live handle, or with a paused task whose completion hasn't come. A finished transfer no handle got doesn't:
+    /// its record stays for a later one.
     var isRetained: Bool {
-        if !effects.isEmpty || reattach == .loading {
+        if !effects.isEmpty || reattach == .loading || !backgroundEventsWaiters.isEmpty {
             return true
         }
         if case .opening = session {

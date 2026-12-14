@@ -1,0 +1,479 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import AWSS3
+import XCTest
+
+/// `handleBackgroundEvents(identifier:)` as an app relaunched in the background calls it (§5.10, D18), through its
+/// internal entry, with the store lookup injected but where a test needs its registry-first answer, on the fake
+/// transport and the manual clock: which identifiers it handles, the lease it holds on the bucket's coordinator, which
+/// it builds with no client or joins, and how that coordinator's transfers take a client's credentials once one is
+/// created.
+final class BackgroundRelaunchTests: XCTestCase {
+
+    // MARK: - Identifiers
+
+    /// An identifier without this client's prefix is another's: the call returns `false` at once, V2's answer.
+    ///
+    /// - Given: a lookup that would find the default bucket, and counts its calls
+    /// - When:
+    ///    - a call handles the events of `com.example.photos.uploads`
+    /// - Then:
+    ///    - it returns `false`; the lookup was never asked, no coordinator was built and no session opened
+    ///
+    func testAnotherSDKsIdentifierIsNotHandled() async throws {
+        let harness = CoordinatorHarness()
+        let asked = Locked(0)
+
+        let handled = await BackgroundEventsCall(identifier: "com.example.photos.uploads", with: harness.dependencies) { _, _ in
+            asked.update { $0 += 1 }
+            return .test
+        }.value()
+
+        XCTAssertEqual(handled, false)
+        XCTAssertEqual(asked.value, 0)
+        XCTAssertEqual(harness.registry.coordinatorCount, 0)
+        XCTAssertEqual(harness.transport.openCount, 0)
+    }
+
+    /// An identifier with this client's prefix that the lookup finds no bucket for, as one whose bucket no client or
+    /// transfer in the process has and whose store is missing or can't be read, isn't handled.
+    ///
+    /// - Given: dependencies with a base directory of their own, and a lookup that finds no bucket
+    /// - When:
+    ///    - a call handles the events of the default bucket's identifier
+    /// - Then:
+    ///    - it returns `false`; the lookup was asked once, with that identifier and those dependencies' base directory;
+    ///      no coordinator was built and no session opened
+    ///
+    func testAnIdentifierTheLookupFindsNoBucketForIsNotHandled() async throws {
+        let harness = try ReattachHarness(for: self)
+        let asked = Locked<[String]>([])
+        let ours = TransferScope.test.sessionIdentifier
+
+        let handled = await BackgroundEventsCall(identifier: ours, with: harness.dependencies) { identifier, dependencies in
+            asked.update { $0.append("\(identifier) \(dependencies.baseDirectory?.lastPathComponent ?? "-")") }
+            return nil
+        }.value()
+
+        XCTAssertEqual(handled, false)
+        XCTAssertEqual(asked.value, ["\(ours) \(harness.baseDirectory.lastPathComponent)"])
+        XCTAssertEqual(harness.registry.coordinatorCount, 0)
+        XCTAssertEqual(harness.transport.openCount, 0)
+    }
+
+    /// The store lookup answers from the registry first: a bucket that a client in the process was created for is
+    /// handled though it has no store yet. Its coordinator creates the store as it opens it, finds nothing to reattach
+    /// to, and opens the session. With no such client, the lookup finds no store, and the call returns `false` at once.
+    ///
+    /// - Given: SQLite stores in a base directory of their own, which holds none yet, and the internal entry's store
+    ///   lookup
+    /// - When:
+    ///    - a call handles the bucket's events before any client is created; then a client of the bucket is created,
+    ///      and a second call handles them; once it waits, the session reports their end
+    /// - Then:
+    ///    - the first call returns `false`, with no coordinator built, no session opened and no store created; the
+    ///      second builds the bucket's coordinator, which creates the store and opens the session, and returns `true`
+    ///      on the report
+    ///
+    func testABucketAClientWasCreatedForIsHandledBeforeItHasAStore() async throws {
+        let harness = CoordinatorHarness { scope, base in SQLiteTransferStore(scope: scope, baseDirectory: base) }
+        let base = try makeTemporaryDirectory(for: self)
+        var dependencies = harness.dependencies
+        dependencies.baseDirectory = base
+        let store = TransferStoreLocation(scope: .test, baseDirectory: base).storeFile
+        let ours = TransferScope.test.sessionIdentifier
+
+        let before = await BackgroundEventsCall(identifier: ours, with: dependencies).value()
+        XCTAssertEqual(before, false)
+        XCTAssertEqual(harness.registry.coordinatorCount, 0)
+        XCTAssertEqual(harness.transport.openCount, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.path))
+
+        let client = try AmplifyS3Client.test(dependencies: dependencies)
+        let call = BackgroundEventsCall(identifier: ours, with: dependencies)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertNotNil(waiting)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.path))
+        XCTAssertEqual(harness.transport.openCount, 1)
+        harness.transport.emit(.finishedBackgroundEvents)
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, true)
+        withExtendedLifetime(client) {}
+    }
+
+    /// Where transfers run on a default session, on macOS and visionOS, the system delivers no background events, so
+    /// no identifier is handled: the call returns `false` before it asks the lookup.
+    ///
+    /// - Given: a lookup that would find the default bucket, and counts its calls
+    /// - When:
+    ///    - a call handles the default bucket's events as on a platform of default sessions
+    /// - Then:
+    ///    - it returns `false`; the lookup was never asked, no coordinator was built and no session opened
+    ///
+    func testThePlatformsOfDefaultSessionsHandleNoEvents() async throws {
+        let harness = CoordinatorHarness()
+        let asked = Locked(0)
+
+        let handled = await BackgroundEventsCall(
+            identifier: TransferScope.test.sessionIdentifier,
+            with: harness.dependencies,
+            usesBackgroundSession: false
+        ) { _, _ in
+            asked.update { $0 += 1 }
+            return .test
+        }.value()
+
+        XCTAssertEqual(handled, false)
+        XCTAssertEqual(asked.value, 0)
+        XCTAssertEqual(harness.registry.coordinatorCount, 0)
+        XCTAssertEqual(harness.transport.openCount, 0)
+    }
+
+    /// The internal entry, which the public API calls with the live dependencies, takes the platform's kind of session
+    /// by default: it asks the lookup only where transfers run on a background session.
+    ///
+    /// - Given: a lookup that finds no bucket, and counts its calls
+    /// - When:
+    ///    - a call handles the default bucket's events through the internal entry, with its default kind of session, in
+    ///      a task of its own
+    /// - Then:
+    ///    - it returns `false`, within 10 s; the lookup was asked once where transfers run on a background session, and
+    ///      never on macOS and visionOS, where they run on a default one
+    ///
+    func testTheInternalEntryTakesThePlatformsKindOfSession() async {
+        let harness = CoordinatorHarness()
+        let asked = Locked(0)
+        let returned = Locked<Bool?>(nil)
+
+        Task {
+            let handled = await AmplifyS3Client.handleBackgroundEvents(
+                identifier: TransferScope.test.sessionIdentifier,
+                dependencies: harness.dependencies
+            ) { _, _ in
+                asked.update { $0 += 1 }
+                return nil
+            }
+            returned.update { $0 = handled }
+        }
+        let ended = await waitUntil { returned.value != nil }
+
+        XCTAssertTrue(ended)
+        XCTAssertEqual(returned.value, false)
+        #if os(macOS) || os(visionOS)
+        XCTAssertFalse(TransferSessionConfiguration.usesBackgroundSession)
+        XCTAssertEqual(asked.value, 0)
+        #else
+        XCTAssertTrue(TransferSessionConfiguration.usesBackgroundSession)
+        XCTAssertEqual(asked.value, 1)
+        #endif
+    }
+
+    // MARK: - The session
+
+    /// A call whose store's records are out of reach opens no session: the session's tasks would have no transfer to go
+    /// to, so their ends would be dropped, and the drain after the call would cancel the rest. It returns `false`, and
+    /// they wait until a session opens, as a later launch that can read the store opens one.
+    ///
+    /// - Given: no client, and in turn a store whose file another process holds, which keeps its records in memory, and
+    ///   one whose records can't be read
+    /// - When:
+    ///    - a call handles the bucket's events
+    /// - Then:
+    ///    - it returns `false`, with no session opened and nothing armed on the clock, and its coordinator then drains
+    ///
+    func testACallWhoseStoreIsOutOfReachOpensNoSession() async throws {
+        let stores: [(name: String, make: @Sendable () -> any TransferStore)] = [
+            ("in memory", { InMemoryTransferStore(mode: .memoryOnly) }),
+            ("unreadable", { UnreadableTransferStore() })
+        ]
+        for store in stores {
+            let harness = CoordinatorHarness { _, _ in store.make() }
+
+            let handled = await BackgroundEventsCall(with: harness.dependencies).value()
+
+            XCTAssertEqual(handled, false, store.name)
+            XCTAssertEqual(harness.transport.openCount, 0, store.name)
+            XCTAssertEqual(harness.clock.deadlines, [], store.name)
+            let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+            XCTAssertTrue(drained, store.name)
+        }
+    }
+
+    /// A call whose store's records are out of reach still handles the events of a session this launch's transfers
+    /// opened.
+    ///
+    /// - Given: a client whose store keeps its records in memory, as one whose file another process holds, and whose
+    ///   transfer's task runs, so the session is open
+    /// - When:
+    ///    - a call handles the bucket's events, and once it waits, the session reports their end
+    /// - Then:
+    ///    - the call waits on that coordinator and its one session, and returns `true`
+    ///
+    func testACallWhoseStoreIsOutOfReachHandlesTheEventsOfASessionOpenAlready() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let transfer = client.submit(harness.machine())
+        await transfer.coordinator.quiesce()
+        XCTAssertEqual(harness.transport.resumedTags, [transfer.tag()])
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(waiting === transfer.coordinator)
+        harness.transport.emit(.finishedBackgroundEvents)
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, true)
+        XCTAssertEqual(harness.transport.openCount, 1)
+        withExtendedLifetime(client) {}
+    }
+
+    /// A call whose session can't open, as in an app extension, handles no events: it returns `false` without
+    /// waiting, since none could come.
+    ///
+    /// - Given: no client, in an app extension's process
+    /// - When:
+    ///    - a call handles the bucket's events
+    /// - Then:
+    ///    - it returns `false`, with no session opened and nothing armed on the clock, and its coordinator then drains
+    ///
+    func testACallWhoseSessionCantOpenHandlesNoEvents() async throws {
+        let harness = CoordinatorHarness()
+        var dependencies = harness.dependencies
+        dependencies.bundle = .shareExtension
+
+        let handled = await BackgroundEventsCall(with: dependencies).value()
+
+        XCTAssertEqual(handled, false)
+        XCTAssertEqual(harness.transport.openCount, 0)
+        XCTAssertEqual(harness.clock.deadlines, [])
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+    }
+
+    // MARK: - The coordinator
+
+    /// After a relaunch in the background, before the app creates a client, the call builds the bucket's coordinator,
+    /// which rebuilds a multipart upload from the store. The upload's calls wait for credentials; once a client of the
+    /// bucket is created, it binds, and the remaining parts start, signed with its credentials.
+    ///
+    /// - Given: no client, and a multipart upload of three parts saved in progress, with part 1 stored, of which S3 has
+    ///   part 1
+    /// - When:
+    ///    - a call handles the bucket's events, and the session reports their end; then a client of the bucket is
+    ///      created
+    /// - Then:
+    ///    - while the call waits, no client is bound to the coordinator and the upload's ListParts waits for
+    ///      credentials, with nothing sent; the call returns `true`, and the coordinator stays, with no lease, since the
+    ///      upload keeps it; once the client is created, ListParts of `mpu-1` is sent, and parts 2 and 3 start, their
+    ///      URLs signed with the client's key
+    ///
+    func testAfterAHeadlessRelaunchARegisteredClientBindsAndTheRemainingPartsStart() async throws {
+        let partSize = MultipartFixture.partSize
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        await harness.seed(
+            [try .upload("upload-1", of: local, partSize: partSize, uploadId: "mpu-1")],
+            parts: [PartRecord(transferID: TransferID("upload-1"), number: 1, size: partSize, eTag: "\"etag-1\"")]
+        )
+        harness.s3.always("ListParts") { (_: ListPartsInput) in
+            ListPartsOutput(isTruncated: false, parts: [S3ClientTypes.Part(eTag: "\"etag-1\"", partNumber: 1, size: Int(partSize))])
+        }
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        let coordinator = try XCTUnwrap(waiting)
+        let bound = await coordinator.liveBoundContexts
+        let waitingForCredentials = await coordinator.effectsWaitingForContext
+        XCTAssertTrue(bound.isEmpty)
+        XCTAssertEqual(waitingForCredentials, 1)
+        XCTAssertEqual(harness.s3.operations, [])
+        XCTAssertEqual(harness.transport.madeTags, [])
+        harness.transport.emit(.finishedBackgroundEvents)
+        let handled = await call.value()
+        XCTAssertEqual(handled, true)
+        await coordinator.quiesce()
+        let afterCall = try XCTUnwrap(harness.registry.state(of: .test))
+        XCTAssertTrue(afterCall.coordinator === coordinator)
+        XCTAssertEqual(afterCall.leaseCount, 0)
+        XCTAssertFalse(afterCall.isInvalidating)
+
+        let client = try harness.makeClient(accessKeyId: "AKIDLATECLIENT")
+        await coordinator.quiesce()
+
+        XCTAssertEqual(harness.s3.inputs("ListParts", as: ListPartsInput.self).map(\.uploadId), ["mpu-1"])
+        let remaining: Set = [earlierTag("upload-1", part: 2), earlierTag("upload-1", part: 3)]
+        XCTAssertEqual(Set(harness.transport.madeTags), remaining)
+        XCTAssertEqual(Set(harness.transport.resumedTags), remaining)
+        XCTAssertEqual(credentials(harness.transport), ["AKIDLATECLIENT", "AKIDLATECLIENT"])
+        withExtendedLifetime(client) {}
+    }
+
+    /// A call that leases the bucket while its coordinator drains builds a successor, which waits for the predecessor's
+    /// session to be invalid before it opens its own, so one identifier never has two live sessions.
+    ///
+    /// - Given: a client whose transfer finished, then released, so its coordinator drains, with its session's
+    ///   invalidation held, and stores that hold their files
+    /// - When:
+    ///    - a call handles the bucket's events; then the predecessor's session is invalidated; then the successor's
+    ///      session reports the end of the events
+    /// - Then:
+    ///    - the call's lease built a successor that holds the predecessor's signal and waits for it, with no second
+    ///      session opened; once the predecessor's session is invalid, the successor opens its own and the call waits,
+    ///      with never two sessions live; on the report it returns `true`
+    ///
+    func testACallThatBuildsASuccessorWaitsForItsPredecessorsSession() async throws {
+        let invalidationGate = Gate()
+        let harness = CoordinatorHarness(transport: .completingEveryTask(invalidationGate: invalidationGate)) { _, _ in
+            InMemoryTransferStore(mode: .persistent)
+        }
+        var client: AmplifyS3Client? = try harness.makeClient()
+        let first = try XCTUnwrap(client).submit(harness.machine())
+        _ = try await first.handle.value
+        client = nil
+        let invalidating = await waitUntil { harness.registry.state(of: .test)?.isInvalidating == true }
+        XCTAssertTrue(invalidating)
+        XCTAssertEqual(harness.transport.liveSessionCount, 1)
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let built = await waitUntil { harness.registry.state(of: .test)?.coordinator !== first.coordinator }
+        XCTAssertTrue(built)
+        let successor = try XCTUnwrap(harness.registry.state(of: .test)?.coordinator)
+        let predecessor = await successor.predecessor
+        let signal = try XCTUnwrap(predecessor)
+        let waitsForIt = await waitUntil { signal.waiterCount > 0 }
+        XCTAssertTrue(waitsForIt)
+        XCTAssertEqual(harness.transport.openCount, 1)
+        await invalidationGate.open()
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(waiting === successor)
+        XCTAssertEqual(harness.transport.openCount, 2)
+        XCTAssertEqual(harness.transport.twoLiveViolations, 0)
+        harness.transport.emit(.finishedBackgroundEvents)
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, true)
+    }
+
+    /// The call joins the coordinator a client holds, with a lease of its own, and leaves it to the client.
+    ///
+    /// - Given: a client that holds the bucket's coordinator, whose session isn't open yet
+    /// - When:
+    ///    - a call handles the bucket's events, and once it waits, the session reports their end
+    /// - Then:
+    ///    - while it waits, the call's lease is a second one of the client's coordinator, the one session that opened is
+    ///      its, and the client is bound; after the call returns `true`, the client's lease is all that is left, and the
+    ///      coordinator is live
+    ///
+    func testTheCallJoinsTheCoordinatorAClientHolds() async throws {
+        let harness = try ReattachHarness(for: self)
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(waiting === coordinator)
+        XCTAssertEqual(harness.registry.state(of: .test)?.leaseCount, 2)
+        XCTAssertEqual(harness.transport.openCount, 1)
+        let bound = await coordinator.liveBoundContexts
+        XCTAssertEqual(bound.count, 1)
+        XCTAssertTrue(bound.first === client.core.context)
+        harness.transport.emit(.finishedBackgroundEvents)
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, true)
+        let state = try XCTUnwrap(harness.registry.state(of: .test))
+        XCTAssertTrue(state.coordinator === coordinator)
+        XCTAssertEqual(state.leaseCount, 1)
+        XCTAssertFalse(state.isInvalidating)
+        withExtendedLifetime(client) {}
+    }
+
+    /// A coordinator the call built drains once the call's lease goes, when nothing else holds it: a paused upload
+    /// with no handle waits in the store.
+    ///
+    /// - Given: no client, and an upload saved paused
+    /// - When:
+    ///    - a call handles the bucket's events, which end
+    /// - Then:
+    ///    - the call returns `true`; then the coordinator leaves the registry and its one session is invalidated, and
+    ///      the paused record stays in the store, unwritten
+    ///
+    func testTheCoordinatorDrainsAfterTheCallWhenNothingElseHoldsIt() async throws {
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("photo.jpg", holding: objectBytes(10))
+        await harness.seed([try .upload("upload-1", of: local, state: .paused)])
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertNotNil(waiting)
+        harness.transport.emit(.finishedBackgroundEvents)
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, true)
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.transport.openCount, 1)
+        XCTAssertEqual(harness.transport.liveSessionCount, 0)
+        let log = await harness.store.log
+        XCTAssertEqual(log, [])
+        let saved = try await harness.store.load()
+        XCTAssertEqual(saved.map(\.record.state), [.paused])
+    }
+
+    /// A call waiting for the end of the events keeps its coordinator from draining, even with no lease, and the drain
+    /// is decided again once the wait ends.
+    ///
+    /// - Given: no client, and a coordinator of the bucket built by a lease, whose `handleBackgroundEvents()` waits
+    /// - When:
+    ///    - the lease goes, and then the session reports the end of the events
+    /// - Then:
+    ///    - with no lease left, the coordinator isn't draining while the call waits; once the end comes, the call
+    ///      returns `true` and the coordinator drains
+    ///
+    func testAWaitingCallKeepsItsCoordinatorFromDraining() async throws {
+        let harness = try ReattachHarness(for: self)
+        let registry = harness.registry
+        let environment = CoordinatorEnvironment(harness.dependencies)
+        let lease = registry.lease(.test) { predecessor in
+            TransferCoordinator(scope: .test, environment: environment, predecessor: predecessor, registry: registry)
+        }
+        let coordinator = lease.coordinator
+        let returned = Locked<Bool?>(nil)
+        Task {
+            let isOpen = await coordinator.handleBackgroundEvents()
+            returned.update { $0 = isOpen }
+        }
+        let waiting = await registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(waiting === coordinator)
+
+        lease.release()
+        await coordinator.barrier()
+        let state = try XCTUnwrap(registry.state(of: .test))
+        XCTAssertEqual(state.leaseCount, 0)
+        XCTAssertFalse(state.isInvalidating)
+        harness.transport.emit(.finishedBackgroundEvents)
+
+        let ended = await waitUntil { returned.value != nil }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(returned.value, true)
+        let drained = await waitUntil { registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+    }
+
+    // MARK: - Helpers
+
+    /// The access key ID each made task's presigned URL names, in the order the tasks were made.
+    private func credentials(_ transport: FakeTransport) -> [String] {
+        transport.madeRequests.map { request in
+            let credential = queryItems(of: request.upload?.request.url)["X-Amz-Credential"] ?? ""
+            return String(credential.prefix { $0 != "/" })
+        }
+    }
+}

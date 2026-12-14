@@ -20,6 +20,8 @@ import Foundation
 ///   delegate keeps nothing in memory, and goes with the upload's completion.
 /// - A task's error goes on without the request it holds, the presigned URL: see `withoutRequest(_:)`.
 /// - Invalidation is reported as `.invalidated`. The delegate never makes a session, as V2's does in that callback.
+/// - The end of the events the system delivers a background session is reported as `.finishedBackgroundEvents`, after
+///   them, for `AmplifyS3Client.handleBackgroundEvents(identifier:)`.
 final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloadDelegate, Sendable {
     let staging: StagingDirectory
     let events: @Sendable (SessionEvent) -> Void
@@ -109,6 +111,12 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
             log("became invalid", error)
         }
         events(.invalidated)
+    }
+
+    // MARK: - Background events
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        events(.finishedBackgroundEvents)
     }
 
     /// What `task` ended with. A download whose file isn't staged fails, so that its transfer never waits for it.

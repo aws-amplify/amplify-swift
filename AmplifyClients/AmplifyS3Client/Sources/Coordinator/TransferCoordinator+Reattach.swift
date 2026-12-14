@@ -117,8 +117,8 @@ extension TransferCoordinator {
         writer.load { events.yield(.loaded($0)) }
     }
 
-    /// Applies the store's records (step 2), oldest first; `nil` leaves nothing to reattach to. Past `undeliveredLimit`
-    /// kept results, a finished record stays in the store alone.
+    /// Applies the store's records (step 2), oldest first; `nil`, from a store out of reach, leaves nothing to reattach
+    /// to. Past `undeliveredLimit` kept results, a finished record stays in the store alone.
     func reattach(_ records: [StoredTransfer]?) {
         guard reattach == .loading else {
             return
@@ -132,6 +132,7 @@ extension TransferCoordinator {
         }
         guard let records else {
             reattach = .done
+            isStoreOutOfReach = true
             log("has no transfers of earlier launches to resume: its store keeps them in memory, or could not be read.")
             return
         }

@@ -277,6 +277,33 @@ final class SessionDelegateTests: XCTestCase {
         )
     }
 
+    /// The end of the events the system delivered a background session is reported after them, for the calls waiting
+    /// for it.
+    ///
+    /// - Given: a delegate, and a tagged upload task
+    /// - When:
+    ///    - the task's progress is reported, and then `urlSessionDidFinishEvents(forBackgroundURLSession:)` is called
+    /// - Then:
+    ///    - the delegate reports the progress, then `.finishedBackgroundEvents`
+    ///
+    func testTheEndOfABackgroundSessionsEventsIsReportedAfterThem() throws {
+        let recorder = SessionEventRecorder()
+        let delegate = SessionDelegate(
+            staging: StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self)),
+            events: recorder.sink
+        )
+        let session = makeSession()
+        let tag = TaskTag(transfer: .new(), part: 0, attempt: 1)
+        let request = URLRequest(url: URL(string: "https://my-photos.s3.us-east-1.amazonaws.com/photo.jpg")!)
+        let task = session.uploadTask(with: request, from: Data())
+        task.taskDescription = tag.taskDescription
+
+        delegate.urlSession(session, task: task, didSendBodyData: 5, totalBytesSent: 5, totalBytesExpectedToSend: 10)
+        delegate.urlSessionDidFinishEvents(forBackgroundURLSession: session)
+
+        XCTAssertEqual(recorder.descriptions, ["progress 0.1 5/10", "finished background events"])
+    }
+
     // MARK: - Helpers
 
     /// An ephemeral session to make tasks with, which are never resumed; it is invalidated when the test ends.

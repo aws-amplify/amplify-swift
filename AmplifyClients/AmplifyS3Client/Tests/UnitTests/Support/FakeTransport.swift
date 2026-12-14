@@ -349,7 +349,7 @@ final class FakeSession: TransferSession, @unchecked Sendable {
             tasks[tag]?.markFinished()
         case .invalidated:
             hasReportedInvalidation = true
-        case .progress:
+        case .progress, .finishedBackgroundEvents:
             break
         }
         lock.unlock()

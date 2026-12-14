@@ -57,7 +57,8 @@ extension TransferCoordinator {
     /// Routes a session event to the transfer whose live task it is from, the completion of a task a multipart upload
     /// stopped, whatever it is (T6), and a 2xx completion of a task paused for its resume data, which had finished first
     /// (T7); any other task's is stale. An event of a transfer loaded from the store waits until its tasks are linked,
-    /// since the session reports the ends of tasks that finished while the app was gone as soon as it opens.
+    /// since the session reports the ends of tasks that finished while the app was gone as soon as it opens. The end of
+    /// the session's background events goes to the calls waiting for it.
     func apply(_ event: SessionEvent) {
         if let tag = event.tag, awaitingLink.contains(tag.transfer) {
             heldEvents.append(event)
@@ -82,6 +83,8 @@ extension TransferCoordinator {
             }
         case .invalidated:
             sessionDidBecomeInvalid()
+        case .finishedBackgroundEvents:
+            finishBackgroundEvents()
         }
     }
 
