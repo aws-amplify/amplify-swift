@@ -20,8 +20,8 @@ public struct S3UploadFileOptions: Sendable, Equatable {
     public let useAccelerateEndpoint: Bool?
     /// Server-side encryption; `nil` uses the bucket's default.
     public let serverSideEncryption: S3ServerSideEncryption?
-    /// Overrides the client's stall timeout, in seconds; `nil` inherits it, `<= 0` disables it.
-    public let progressStallTimeout: TimeInterval?
+    /// Overrides the client's `progressStallTimeout` for this upload; `nil` uses the client's.
+    public let progressStallTimeout: S3StallTimeout?
 
     public init(
         metadata: [String: String] = [:],
@@ -29,7 +29,7 @@ public struct S3UploadFileOptions: Sendable, Equatable {
         contentType: String? = nil,
         useAccelerateEndpoint: Bool? = nil,
         serverSideEncryption: S3ServerSideEncryption? = nil,
-        progressStallTimeout: TimeInterval? = nil
+        progressStallTimeout: S3StallTimeout? = nil
     ) {
         self.metadata = metadata
         self.bucket = bucket

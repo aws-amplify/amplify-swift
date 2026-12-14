@@ -7,7 +7,7 @@
 
 import Foundation
 
-/// Where a transfer is in its life.
+/// Where a transfer is in its life. May gain cases in a minor release: switch with `@unknown default`.
 @_spi(AmplifyExperimental)
 public enum S3TransferState: Sendable, Hashable {
     /// Queued, or waiting for connectivity or credentials.

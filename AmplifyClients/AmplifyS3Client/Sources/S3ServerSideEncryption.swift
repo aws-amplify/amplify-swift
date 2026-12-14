@@ -11,16 +11,16 @@ import Foundation
 @_spi(AmplifyExperimental)
 public struct S3ServerSideEncryption: Sendable, Hashable {
     let algorithm: String
-    let keyId: String?
+    let keyID: String?
 
     /// SSE-S3, "AES256".
-    public static let aes256 = S3ServerSideEncryption(algorithm: "AES256", keyId: nil)
+    public static let aes256 = S3ServerSideEncryption(algorithm: "AES256", keyID: nil)
 
     /// SSE-KMS, AWS managed key.
-    public static let awsKms = S3ServerSideEncryption(algorithm: "aws:kms", keyId: nil)
+    public static let awsKMS = S3ServerSideEncryption(algorithm: "aws:kms", keyID: nil)
 
     /// SSE-KMS, customer managed key.
-    public static func awsKms(keyId: String) -> S3ServerSideEncryption {
-        S3ServerSideEncryption(algorithm: "aws:kms", keyId: keyId)
+    public static func awsKMS(keyID: String) -> S3ServerSideEncryption {
+        S3ServerSideEncryption(algorithm: "aws:kms", keyID: keyID)
     }
 }
