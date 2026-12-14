@@ -394,10 +394,15 @@ class StorageMultipartUploadSession: @unchecked Sendable {
 
     func fail(error: Error) {
         logger.debug("Multipart Upload Failure: \(error)")
-        serialQueue.sync {
+        let failedTaskIdentifiers: [TaskIdentifier] = serialQueue.sync {
             logger.debug("Multipart Upload: \(multipartUpload)")
+            // Collect the tasks before the transition. An upload that already failed or is aborting
+            // exposes no parts, so nothing is cancelled twice.
+            let failedTaskIdentifiers = inProgressTaskIdentifiers(of: multipartUpload)
             multipartUpload.fail(error: error)
+            return failedTaskIdentifiers
         }
+        cancelUploadTasks(taskIdentifiers: failedTaskIdentifiers, uploadOutcome: "failed")
         onEvent(.failed(StorageError(error: error)))
     }
 
@@ -405,11 +410,11 @@ class StorageMultipartUploadSession: @unchecked Sendable {
         logger.debug("\(#function): \(multipartUploadEvent)")
 
         do {
-            let wasPaused: Bool
+            let previous: StorageMultipartUpload
             let snapshot: StorageMultipartUpload
 
-            (wasPaused, snapshot) = try serialQueue.sync {
-                let wasPaused = multipartUpload.isPaused
+            (previous, snapshot) = try serialQueue.sync {
+                let previous = multipartUpload
                 try multipartUpload.transition(multipartUploadEvent: multipartUploadEvent)
                 // A stall timer fire that was deciding across this state change must neither abort nor arm
                 // over the timer that the state change arms or cancels below.
@@ -417,12 +422,12 @@ class StorageMultipartUploadSession: @unchecked Sendable {
 
                 // update the transerTask with every state transition
                 transferTask.multipartUpload = multipartUpload
-                return (wasPaused, multipartUpload)
+                return (previous, multipartUpload)
             }
 
             switch snapshot {
             case .parts(let uploadId, let uploadFile, let partSize, let parts):
-                if wasPaused {
+                if previous.isPaused {
                     logger.debug("Resuming after being paused")
                 }
                 transferTask.uploadId = uploadId
@@ -431,7 +436,7 @@ class StorageMultipartUploadSession: @unchecked Sendable {
             case .paused(_, _, _, let parts):
                 cancelProgressStallTimer()
                 cancelInProgressParts()
-                if !wasPaused {
+                if !previous.isPaused {
                     transferTask.notify(progress: parts.progress)
                 }
             case .completed:
@@ -440,6 +445,8 @@ class StorageMultipartUploadSession: @unchecked Sendable {
             case .aborting(_, let error):
                 serialQueue.sync { cancelationError = error }
                 cancelProgressStallTimer()
+                // `.aborting` exposes no parts: take their tasks from the state before the transition.
+                cancelUploadTasks(taskIdentifiers: inProgressTaskIdentifiers(of: previous))
                 try abort()
             case .aborted(_, let error):
                 let cancelationError = serialQueue.sync { self.cancelationError }
@@ -570,6 +577,26 @@ class StorageMultipartUploadSession: @unchecked Sendable {
         } catch {
             handle(multipartUploadEvent: .aborting(error: error))
         }
+    }
+
+    /// The URLSession tasks of the parts that are in progress.
+    /// Pass the live state on `serialQueue`, or a copy taken there.
+    private func inProgressTaskIdentifiers(of multipartUpload: StorageMultipartUpload) -> [TaskIdentifier] {
+        (multipartUpload.parts ?? []).compactMap { part in
+            if case .inProgress(_, _, let taskIdentifier) = part {
+                return taskIdentifier
+            }
+            return nil
+        }
+    }
+
+    /// Cancels the URLSession tasks of the parts that were in progress when the upload was aborted
+    /// or failed. Ending the multipart upload does not stop them: each would send its whole part
+    /// first, and on a slow connection they starve the retry of the same upload.
+    private func cancelUploadTasks(taskIdentifiers: [TaskIdentifier], uploadOutcome outcome: String = "aborted") {
+        guard !taskIdentifiers.isEmpty else { return }
+        logger.debug("Cancelling upload tasks of the \(outcome) upload: \(taskIdentifiers)")
+        client.cancelUploadTasks(taskIdentifiers: taskIdentifiers) {}
     }
 
     private func abort() throws {
