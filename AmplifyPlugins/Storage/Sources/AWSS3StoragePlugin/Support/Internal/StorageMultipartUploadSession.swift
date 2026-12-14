@@ -579,7 +579,8 @@ class StorageMultipartUploadSession: @unchecked Sendable {
         }
     }
 
-    /// The URLSession tasks of the parts that are in progress. Call on `serialQueue`.
+    /// The URLSession tasks of the parts that are in progress.
+    /// Pass the live state on `serialQueue`, or a copy taken there.
     private func inProgressTaskIdentifiers(of multipartUpload: StorageMultipartUpload) -> [TaskIdentifier] {
         (multipartUpload.parts ?? []).compactMap { part in
             if case .inProgress(_, _, let taskIdentifier) = part {
