@@ -90,6 +90,22 @@ final class ValueTypesTests: XCTestCase {
         XCTAssertNotEqual(S3StallTimeout.disabled, .seconds(0))
     }
 
+    /// Byte ranges are equal only with the same case and bounds.
+    ///
+    /// - Given: closed ranges and ranges from an offset, and a range from 0 beside the closed range to `Int64.max`
+    /// - When:
+    ///    - they are compared
+    /// - Then:
+    ///    - the same bounds are equal, other bounds differ, and `.from(0)` differs from `.closed(0 ... .max)`
+    ///
+    func testByteRangeEquality() {
+        XCTAssertEqual(S3ByteRange.closed(0 ... 1_023), .closed(0 ... 1_023))
+        XCTAssertNotEqual(S3ByteRange.closed(0 ... 1_023), .closed(0 ... 1_024))
+        XCTAssertEqual(S3ByteRange.from(1_024), .from(1_024))
+        XCTAssertNotEqual(S3ByteRange.from(1_024), .from(1_023))
+        XCTAssertNotEqual(S3ByteRange.from(0), .closed(0 ... .max))
+    }
+
     /// The completed fraction of a transfer.
     ///
     /// - Given: progress with an unknown, a zero, a partial and an overshooting total

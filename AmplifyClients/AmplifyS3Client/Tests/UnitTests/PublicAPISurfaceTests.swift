@@ -105,6 +105,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: S3SubpathStrategy = .exclude
         let _: (String) -> S3SubpathStrategy = S3SubpathStrategy.exclude(delimitedBy:)
         let _: [S3StallTimeout] = [.disabled, .seconds(1)]
+        let _: [S3ByteRange] = [.closed(0 ... 1), .from(1)]
     }
 
     /// Pins every public property's type.
@@ -143,10 +144,10 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: KeyPath<S3UploadDataOptions, S3StallTimeout?> = \.progressStallTimeout
         let _: KeyPath<S3DownloadFileOptions, S3Bucket?> = \.bucket
         let _: KeyPath<S3DownloadFileOptions, Bool?> = \.useAccelerateEndpoint
-        let _: KeyPath<S3DownloadFileOptions, ClosedRange<Int64>?> = \.bytesRange
+        let _: KeyPath<S3DownloadFileOptions, S3ByteRange?> = \.bytesRange
         let _: KeyPath<S3DownloadDataOptions, S3Bucket?> = \.bucket
         let _: KeyPath<S3DownloadDataOptions, Bool?> = \.useAccelerateEndpoint
-        let _: KeyPath<S3DownloadDataOptions, ClosedRange<Int64>?> = \.bytesRange
+        let _: KeyPath<S3DownloadDataOptions, S3ByteRange?> = \.bytesRange
         let _: KeyPath<S3GetURLOptions, TimeInterval?> = \.expires
         let _: KeyPath<S3GetURLOptions, S3Bucket?> = \.bucket
         let _: KeyPath<S3GetURLOptions, S3AccessMethod> = \.method
@@ -278,6 +279,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         requireSendable(S3SubpathStrategy.self)
         requireSendable(S3ServerSideEncryption.self)
         requireSendable(S3StallTimeout.self)
+        requireSendable(S3ByteRange.self)
         requireSendable(S3Item.self)
         requireSendable(S3UploadResult.self)
         requireSendable(S3DownloadResult.self)
