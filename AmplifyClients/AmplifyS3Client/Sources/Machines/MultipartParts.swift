@@ -59,6 +59,14 @@ struct MultipartParts: Sendable, Equatable {
                 nil
             }
         }
+
+        /// When its backoff ends, while it backs off; its next attempt starts once it then has a part slot.
+        var retryDeadline: UInt64? {
+            guard case .backingOff(let until) = self else {
+                return nil
+            }
+            return until
+        }
     }
 
     /// One part.
@@ -153,6 +161,11 @@ struct MultipartParts: Sendable, Equatable {
     /// The earliest of the parts' deadlines: their backoffs' ends and their stopped tasks' bounds.
     var deadline: UInt64? {
         unsettled.compactMap { parts[$0 - 1].state.deadline }.min()
+    }
+
+    /// The earliest end of a part's backoff.
+    var retryDeadline: UInt64? {
+        unsettled.compactMap { parts[$0 - 1].state.retryDeadline }.min()
     }
 
     /// The parts S3 has, in number order, as CompleteMultipartUpload names them.

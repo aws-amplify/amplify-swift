@@ -89,6 +89,10 @@ struct UploadDataMachine: TransferMachine {
         upload?.deadline
     }
 
+    var retryDeadline: UInt64? {
+        upload?.retryDeadline
+    }
+
     var partSlots: Int {
         upload?.partSlots ?? 0
     }

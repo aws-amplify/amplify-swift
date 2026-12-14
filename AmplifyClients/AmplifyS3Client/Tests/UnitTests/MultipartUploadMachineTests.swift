@@ -1800,6 +1800,41 @@ final class MultipartUploadMachineTests: XCTestCase {
         XCTAssertEqual(machine.deadline, seconds(70))
     }
 
+    /// The retry deadline, which a `handleBackgroundEvents` call waits for, is the earliest end of a part's backoff:
+    /// never the watchdog's deadline, nor a stopped task's bound.
+    ///
+    /// - Given: an upload of three parts with a 60 s stall timeout, whose parts 1 to 3 run from 0 s
+    /// - When:
+    ///    - part 2 gets S3's 503 `SlowDown` at 1 s, and part 1 at 2 s; the upload is paused at 2 s, which stops part 3's
+    ///      task until 32 s, and resumed at 2 s
+    /// - Then:
+    ///    - while all three run, the deadline is the watchdog's, 50 s, and there is no retry deadline; after part 2's
+    ///      503 it is part 2's backoff's end, 1.25 s, which stays the earliest after part 1's, whose backoff ends at
+    ///      2.25 s; there is none while paused, nor once resumed, when the deadline is part 3's stop bound, 32 s
+    ///
+    func testTheRetryDeadlineIsOnlyAPartsBackoff() {
+        var machine = MultipartFixture.machine(parts: 3, watchdog: StallWatchdog(timeout: 60))
+        machine.create()
+        machine.run(1)
+        machine.run(2)
+        machine.run(3)
+        XCTAssertEqual(machine.deadline, seconds(50))
+        XCTAssertNil(machine.retryDeadline)
+        let slowDown = uploadFailed(503, code: "SlowDown", message: "Slow down.")
+
+        machine.give([.completed(MultipartFixture.tag(2), slowDown)], at: 1)
+        XCTAssertEqual(machine.retryDeadline, seconds(1.25))
+        machine.give([.completed(MultipartFixture.tag(1), slowDown)], at: 2)
+        XCTAssertEqual(machine.retryDeadline, seconds(1.25))
+        XCTAssertEqual(machine.parts[1]?.state.retryDeadline, seconds(2.25))
+        machine.give([.command(.pause)], at: 2)
+        XCTAssertNil(machine.retryDeadline)
+        machine.give([.command(.resume)], at: 2)
+
+        XCTAssertEqual(machine.deadline, seconds(32))
+        XCTAssertNil(machine.retryDeadline)
+    }
+
     /// A stall that comes as a stopped task's 30 s run out takes that task as ended too (T6), so the abort waits only
     /// for the stall's own stop, and its deadline is later than the `.due`.
     ///

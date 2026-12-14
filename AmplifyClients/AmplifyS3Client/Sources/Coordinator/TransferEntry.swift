@@ -161,4 +161,10 @@ struct TransferEntry {
         }
         return deadline
     }
+
+    /// When its machine's backoff ends, so its retry can start, if the wake gives it `.due` for that: `nil` while
+    /// `activeDeadline` is.
+    var activeRetryDeadline: UInt64? {
+        activeDeadline == nil ? nil : machine.retryDeadline
+    }
 }

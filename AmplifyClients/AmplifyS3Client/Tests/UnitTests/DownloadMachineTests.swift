@@ -496,6 +496,30 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(machine.progress.state, .inProgress)
     }
 
+    /// The retry deadline, which a `handleBackgroundEvents` call waits for, is the backoff's end while the download
+    /// waits out a backoff, and there is none otherwise.
+    ///
+    /// - Given: a machine whose first task runs, on a context whose retry jitter is one half
+    /// - When:
+    ///    - the task gets a 503 at 0 s; the retry is due at 0.25 s
+    /// - Then:
+    ///    - there is no retry deadline while the task runs; after the 503 it is 0.25 s, as the deadline is; once `.due`
+    ///      asks to presign attempt 2, there is none
+    ///
+    func testTheRetryDeadlineIsTheBackoffsEnd() {
+        var machine = runningMachine()
+        XCTAssertNil(machine.retryDeadline)
+
+        let unavailable = TaskResponse(statusCode: 503, file: URL(fileURLWithPath: "/tmp/unavailable.download"))
+        _ = machine.transition(.completed(tag(1), .success(unavailable)), context: context)
+        XCTAssertEqual(machine.retryDeadline, seconds(0.25))
+        XCTAssertEqual(machine.deadline, seconds(0.25))
+        let due = TransferMachineContext(now: seconds(0.25), date: context.date, retryPolicy: context.retryPolicy)
+        XCTAssertEqual(describe(machine.transition(.due, context: due)), ["presign 2"])
+
+        XCTAssertNil(machine.retryDeadline)
+    }
+
     /// A finished machine absorbs every event (T1, T2): it asks for nothing more, and its snapshot stays final.
     ///
     /// - Given: a machine whose running download was cancelled

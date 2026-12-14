@@ -103,7 +103,8 @@ extension TransferCoordinator {
     /// first (T7); any other task's is stale. The task is the one kept for the event's tag only if their
     /// `taskIdentifier`s match, so a late event of an earlier launch's task never takes the place of a restart that
     /// repeats its tag. An event of a transfer loaded from the store waits until its tasks are linked, since the
-    /// session reports the ends of tasks that finished while the app was gone as soon as it opens.
+    /// session reports the ends of tasks that finished while the app was gone as soon as it opens. The end of the
+    /// session's background events goes to the calls waiting for it.
     func apply(_ event: SessionEvent) {
         if let tag = event.tag, awaitingLink.contains(tag.transfer) {
             heldEvents.append(event)
@@ -127,6 +128,8 @@ extension TransferCoordinator {
             }
         case .invalidated:
             sessionDidBecomeInvalid()
+        case .finishedBackgroundEvents:
+            finishBackgroundEvents()
         }
     }
 

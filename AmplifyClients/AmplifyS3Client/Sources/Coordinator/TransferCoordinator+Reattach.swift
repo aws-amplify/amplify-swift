@@ -96,10 +96,10 @@ extension TransferCoordinator {
     }
 
     /// Applies a read of the store (step 2), oldest first. A memory-only store leaves nothing to reattach to; after one
-    /// that failed, the next read reattaches, sparing the transfers taken in until then. Past `undeliveredLimit` kept
-    /// results, a finished record stays in the store alone, and one last written more than `staleAge` ago is left to
-    /// startup cleanup, which removes it. An unfinished record it can't rebuild fails, and only a finished one with no
-    /// result to give is skipped.
+    /// that failed, the next read reattaches, sparing the transfers taken in until then. Either leaves the store out of
+    /// reach. Past `undeliveredLimit` kept results, a finished record stays in the store alone, and one last written
+    /// more than `staleAge` ago is left to startup cleanup, which removes it. An unfinished record it can't rebuild
+    /// fails, and only a finished one with no result to give is skipped.
     func reattach(_ loaded: StoreWriter.Loaded) {
         guard reattach == .loading else {
             return
@@ -116,11 +116,13 @@ extension TransferCoordinator {
         case .memoryOnly:
             reattach = .done
             takenInBeforeLoad = []
+            isStoreOutOfReach = true
             log("has no transfers of earlier launches to resume: its store keeps them in memory.")
             return
         case .unreadable:
             // The next read may hold the records of the transfers taken in until then, which stay spared.
             reattach = .idle
+            isStoreOutOfReach = true
             log("could not read its store, so it reads it again at the next list or session opening.")
             return
         }
