@@ -68,13 +68,13 @@ final class ValueTypesTests: XCTestCase {
     ///
     func testServerSideEncryption() {
         XCTAssertEqual(S3ServerSideEncryption.aes256.algorithm, "AES256")
-        XCTAssertNil(S3ServerSideEncryption.aes256.keyId)
-        XCTAssertEqual(S3ServerSideEncryption.awsKms.algorithm, "aws:kms")
-        XCTAssertNil(S3ServerSideEncryption.awsKms.keyId)
-        XCTAssertEqual(S3ServerSideEncryption.awsKms(keyId: "alias/my-key").algorithm, "aws:kms")
-        XCTAssertEqual(S3ServerSideEncryption.awsKms(keyId: "alias/my-key").keyId, "alias/my-key")
-        XCTAssertNotEqual(S3ServerSideEncryption.awsKms, .awsKms(keyId: "alias/my-key"))
-        XCTAssertNotEqual(S3ServerSideEncryption.awsKms, .aes256)
+        XCTAssertNil(S3ServerSideEncryption.aes256.keyID)
+        XCTAssertEqual(S3ServerSideEncryption.awsKMS.algorithm, "aws:kms")
+        XCTAssertNil(S3ServerSideEncryption.awsKMS.keyID)
+        XCTAssertEqual(S3ServerSideEncryption.awsKMS(keyID: "alias/my-key").algorithm, "aws:kms")
+        XCTAssertEqual(S3ServerSideEncryption.awsKMS(keyID: "alias/my-key").keyID, "alias/my-key")
+        XCTAssertNotEqual(S3ServerSideEncryption.awsKMS, .awsKMS(keyID: "alias/my-key"))
+        XCTAssertNotEqual(S3ServerSideEncryption.awsKMS, .aes256)
     }
 
     /// A stall timeout that is off never equals one of some seconds.

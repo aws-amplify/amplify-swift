@@ -13,7 +13,7 @@ import Foundation
 @_spi(AmplifyExperimental)
 public struct AmplifyS3ClientOptions {
     /// Resolves `S3Path.fromIdentityID` paths; required only by them.
-    public let identityIdProvider: AmplifyS3ClientIdentityIdProvider?
+    public let identityIDProvider: AmplifyS3ClientIdentityIDProvider?
     /// How long a `getURL` URL is valid when its options set no expiry, in seconds.
     public let defaultURLExpiration: TimeInterval
     /// Whether presigned data requests use S3 Transfer Acceleration.
@@ -29,7 +29,7 @@ public struct AmplifyS3ClientOptions {
     public let configureClient: AmplifyS3ClientSDKConfigurationProvider?
 
     public init(
-        identityIdProvider: AmplifyS3ClientIdentityIdProvider? = nil,
+        identityIDProvider: AmplifyS3ClientIdentityIDProvider? = nil,
         defaultURLExpiration: TimeInterval = 900,
         useAccelerateEndpoint: Bool = false,
         multipartUploadThreshold: Int64 = 5 * 1_024 * 1_024,
@@ -37,7 +37,7 @@ public struct AmplifyS3ClientOptions {
         progressStallTimeout: S3StallTimeout = .disabled,
         configureClient: AmplifyS3ClientSDKConfigurationProvider? = nil
     ) {
-        self.identityIdProvider = identityIdProvider
+        self.identityIDProvider = identityIDProvider
         self.defaultURLExpiration = defaultURLExpiration
         self.useAccelerateEndpoint = useAccelerateEndpoint
         self.multipartUploadThreshold = multipartUploadThreshold

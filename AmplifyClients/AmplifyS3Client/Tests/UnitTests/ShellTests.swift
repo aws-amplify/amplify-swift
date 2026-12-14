@@ -65,7 +65,7 @@ final class ShellTests: XCTestCase {
         }
         XCTAssertEqual(snapshots, [S3TransferProgress(transferredBytes: 0, totalBytes: nil, state: .failed)])
         XCTAssertEqual(operation.state, .failed)
-        XCTAssertFalse(operation.transferId.isEmpty)
+        XCTAssertFalse(operation.transferID.isEmpty)
 
         do {
             _ = try await operation.value

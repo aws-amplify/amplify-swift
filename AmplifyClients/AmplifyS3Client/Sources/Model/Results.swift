@@ -105,13 +105,13 @@ public struct S3RemoveManyResult: Sendable, Equatable {
         /// The S3 error code.
         public let code: String?
         public let message: String?
-        public let versionId: String?
+        public let versionID: String?
 
-        public init(path: String, code: String?, message: String?, versionId: String?) {
+        public init(path: String, code: String?, message: String?, versionID: String?) {
             self.path = path
             self.code = code
             self.message = message
-            self.versionId = versionId
+            self.versionID = versionID
         }
     }
 
