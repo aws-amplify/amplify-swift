@@ -72,7 +72,7 @@ public final class AmplifyS3Client: Sendable {
                 region: clientConfiguration.region,
                 override: dependencies.serviceClientOverride
             ),
-            identityIdProvider: options.identityIdProvider
+            identityIDProvider: options.identityIDProvider
         )
         self.s3Client = s3Client
         self.core = ClientCore(context: context)

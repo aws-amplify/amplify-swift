@@ -31,7 +31,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             buckets: ["photos": S3BucketInfo(bucketName: "my-photos", region: "us-west-2")]
         )
         let options = AmplifyS3ClientOptions(
-            identityIdProvider: { "us-east-1:identity" },
+            identityIDProvider: { "us-east-1:identity" },
             defaultURLExpiration: 60,
             useAccelerateEndpoint: true,
             multipartUploadThreshold: 0,
@@ -47,8 +47,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         XCTAssertEqual(settings.multipartUploadThreshold, 0)
         XCTAssertEqual(settings.multipartUploadPartSize, ClientSettings.maximumPartSize)
         XCTAssertEqual(settings.progressStallTimeout, .seconds(30))
-        let identityId = try await XCTUnwrap(client.core.context.identityIdProvider)()
-        XCTAssertEqual(identityId, "us-east-1:identity")
+        let identityID = try await XCTUnwrap(client.core.context.identityIDProvider)()
+        XCTAssertEqual(identityID, "us-east-1:identity")
         XCTAssertEqual(client.s3Client.config.region, "eu-west-1")
         XCTAssertEqual(client.s3Client.config.signingRegion, "eu-west-1")
         XCTAssertNotEqual(client.s3Client.config.accelerate, true)

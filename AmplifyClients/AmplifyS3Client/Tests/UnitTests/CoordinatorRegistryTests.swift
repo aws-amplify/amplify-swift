@@ -121,7 +121,7 @@ final class CoordinatorRegistryTests: XCTestCase {
         // Builds the canary and options in their own scope, so only the client's context keeps the canary alive.
         func makeClientOwningACanary() throws {
             let canary = Canary(registry: registry, observation: observation)
-            let options = AmplifyS3ClientOptions(identityIdProvider: { [canary] in
+            let options = AmplifyS3ClientOptions(identityIDProvider: { [canary] in
                 _ = canary
                 return "us-east-1:identity"
             })
