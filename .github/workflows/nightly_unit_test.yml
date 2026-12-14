@@ -30,6 +30,7 @@ jobs:
           AWSPinpointAnalyticsPlugin,
           AWSPinpointPushNotificationsPlugin,
           AWSS3StoragePlugin,
+          AmplifyS3Client,
           CoreMLPredictionsPlugin,
           InternalAWSPinpointUnitTests
         ]

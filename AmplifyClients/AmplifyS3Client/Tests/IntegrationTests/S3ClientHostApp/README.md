@@ -1,7 +1,7 @@
 # AmplifyS3Client integration tests
 
 `AmplifyS3ClientIntegrationTests` runs inside this host app on iOS and tvOS. The app gives the Cognito plugin a
-keychain and, once transfers land, lets background `URLSession`s work.
+keychain and lets background `URLSession`s work.
 
 ## Backend
 
