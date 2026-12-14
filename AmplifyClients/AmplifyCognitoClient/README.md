@@ -81,7 +81,7 @@ names.
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/aws-amplify/amplify-swift", exact: "<version>")
+    .package(url: "https://github.com/aws-amplify/amplify-swift", exact: "2.65.0")
 ],
 targets: [
     .target(

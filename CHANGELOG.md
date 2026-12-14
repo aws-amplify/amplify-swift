@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.65.0 (2026-12-11)
+
+### Features
+
+- **analytics**: remove the Pinpoint plugin implementations after end of support (#4431)
+- **auth**: apply API review follow-ups to AmplifyCognitoClient (#4425)
+- **kinesis**: add a cache identifier and act on credentials failures in Kinesis and Firehose (#4429)
+
+### Bug Fixes
+
+- **storage**: keep an overdue stall timer from aborting a multipart upload after suspension (#4422)
+- **storage**: set the content type on multipart uploads (#4437)
+- **storage**: use the accelerate option for multipart upload parts (#4435)
+- **auth**: only read the Pinpoint endpoint ID for user pool analytics (#4432)
+- **ci**: run the skipped unit-test retry and steady the hosted-UI sign-up test (#4430)
+- **ci**: fail the job when a scoped integration test run fails (#4428)
+- **storage**: don't crash when a multipart upload outlives its storage service (#4427)
+- **auth**: report hybrid and internal transports for passkey registrations (#4424)
+- **storage**: handle cancel() and pause() that land while multipart parts are starting (#4418)
+
 ## 2.64.0 (2026-11-20)
 
 ### Features
