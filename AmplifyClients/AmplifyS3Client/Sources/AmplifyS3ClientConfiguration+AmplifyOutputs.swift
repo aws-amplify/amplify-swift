@@ -8,6 +8,7 @@
 import Foundation
 
 // Decoding of the `storage` section of a Gen2 `amplify_outputs.json`. Gen1 `amplifyconfiguration.json` is not accepted.
+// Checked against schema versions 1 to 1.5. Like V2, it ignores `version`'s value: recheck if a later schema changes `buckets`.
 
 extension AmplifyS3ClientConfiguration {
 
@@ -36,8 +37,8 @@ extension AmplifyS3ClientConfiguration {
         guard let storage = rawStorage as? [String: Any] else {
             throw reader.error("has an invalid \"storage\" section")
         }
-        // Gen1 nests its settings under `storage.plugins`: refuse it as Gen1 rather than name a missing Gen2 key.
-        if storage["plugins"] is [String: Any], storage["aws_region"] == nil, storage["bucket_name"] == nil {
+        // A file without `version` that nests storage under `plugins` is Gen1; a Gen2 file gets the missing-key error.
+        if json["version"] == nil, storage["plugins"] is [String: Any], storage["aws_region"] == nil, storage["bucket_name"] == nil {
             throw Self.gen1ConfigurationUnsupported(resourceName)
         }
         let region = try reader.string("aws_region", in: storage, at: "storage")
