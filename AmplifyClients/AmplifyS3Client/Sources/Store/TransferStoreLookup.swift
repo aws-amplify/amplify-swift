@@ -1,0 +1,162 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import AmplifyFoundation
+import Foundation
+@preconcurrency import SQLite
+
+/// Finds the scope a background `URLSession` identifier names. The identifier carries only the scope's `hash16`, which
+/// can't be inverted, so the scope comes from this process's registry, or else from the `meta` row of the store the
+/// hash names.
+enum TransferStoreLookup {
+    /// The scope `identifier` names, from the registry or else from its store; `nil` if it is malformed, or if no
+    /// coordinator or live client context has its scope and its store is missing or can't be read now.
+    ///
+    /// - `identifier` is untrusted. It names a store only if it is `AmplifyS3Client.backgroundSessionIdentifierPrefix`
+    ///   followed by exactly 16 lowercase hex characters, which is checked before any path is built from it.
+    /// - A scope with a coordinator in `dependencies.registry`, or a live client context registered for it, answers
+    ///   with no file I/O.
+    /// - Otherwise the store at `<base>/awss3transfer_<hash16>.db` answers, if its `meta` row names a scope with that
+    ///   hash; see `readScope(of:hash16:)`.
+    /// - `nil` means the identifier isn't this client's when it has another form, or names no scope of the registry
+    ///   and no store. It means the store can't be read now when the store is there but can't be opened, stays locked
+    ///   against reading past `busyTimeout`, is damaged, holds another scope, or was written by a newer version. Those
+    ///   are logged as warnings, and a missing store at debug, with the hash, never the bucket or a path.
+    /// - It takes no lease: it can't lease a scope before it knows it.
+    static func scope(forBackgroundSessionIdentifier identifier: String, dependencies: ClientDependencies) async
+        -> TransferScope? {
+        guard let hash16 = hash16(of: identifier) else {
+            return nil
+        }
+        if let scope = dependencies.registry.scope(withHash16: hash16) {
+            return scope
+        }
+        let location = TransferStoreLocation(
+            hash16: hash16,
+            baseDirectory: dependencies.baseDirectory ?? TransferStoreLocation.defaultBaseDirectory
+        )
+        return readScope(of: location.storeFile, hash16: hash16)
+    }
+
+    /// The 16 lowercase hex characters after this client's prefix, if `identifier` is exactly those two.
+    private static func hash16(of identifier: String) -> String? {
+        let prefix = AmplifyS3Client.backgroundSessionIdentifierPrefix.utf8
+        let bytes = identifier.utf8
+        guard bytes.count == prefix.count + 16, bytes.starts(with: prefix) else {
+            return nil
+        }
+        let hash = bytes.dropFirst(prefix.count)
+        guard hash.allSatisfy(isLowercaseHexDigit) else {
+            return nil
+        }
+        return String(decoding: hash, as: UTF8.self)
+    }
+
+    private static func isLowercaseHexDigit(_ byte: UInt8) -> Bool {
+        (UInt8(ascii: "0") ... UInt8(ascii: "9")).contains(byte) || (UInt8(ascii: "a") ... UInt8(ascii: "f")).contains(byte)
+    }
+
+    /// The scope the `meta` row of the store at `file` names, if it has the hash `hash16` and this version can read the
+    /// store; otherwise `nil`, logged.
+    ///
+    /// It reads the store as its coordinator, of this process or another, may hold it: without its lock, read-only,
+    /// and through a live writer's WAL. It creates no directory or file, and changes no store data, protection class or
+    /// backup flag; like any SQLite reader, it may rewrite the store's `-shm`. It reads briefly on the calling task: a
+    /// lock against reading fails it once `busyTimeout` has passed. Tests call it from threads.
+    static func readScope(of file: URL, hash16: String) -> TransferScope? {
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            AmplifyLogging.logger(for: "AmplifyS3Client").debug(
+                "Transfer store \(hash16) of a background session doesn't exist, and no client or transfer in this process has its bucket."
+            )
+            return nil
+        }
+        do {
+            let connection = try openReadOnly(file)
+            let version = try TransferStoreSchema.userVersion(of: connection)
+            guard version <= Int64(TransferStoreSchema.migrations.count) else {
+                throw LookupFailure.newerVersion
+            }
+            guard version >= 1, let row = try connection.prepare("SELECT bucket, region FROM meta WHERE id = 1").failableNext() else {
+                throw LookupFailure.notAStore
+            }
+            guard let bucket = row[0] as? String else {
+                throw UnreadableValue(column: "bucket")
+            }
+            guard let region = row[1] as? String else {
+                throw UnreadableValue(column: "region")
+            }
+            let scope = TransferScope(bucket: bucket, region: region, cacheIdentifier: nil)
+            guard scope.hash16 == hash16 else {
+                throw LookupFailure.otherScope
+            }
+            return scope
+        } catch {
+            AmplifyLogging.logger(for: "AmplifyS3Client").warn(
+                "Transfer store \(hash16) of a background session could not be read: \(describe(error))."
+            )
+            return nil
+        }
+    }
+
+    /// A read-only connection to the store at `file` that creates no file and changes no store data.
+    ///
+    /// SQLite reads a store in WAL mode through its `-wal` and `-shm` files, and a read-only connection fails without
+    /// them or, in older versions, creates them. So a store is read through them, beside any live writer, only if both
+    /// exist, as they do for a store open elsewhere, left by a killed app, or closed by an SQLite that keeps its WAL
+    /// files, as macOS 26's does. One not in WAL mode with neither, as a coordinator's first open leaves it until it
+    /// turns WAL on, is read with SQLite's locks: a writer's exclusive lock fails the read once `busyTimeout` has
+    /// passed. Any other store has no WAL in use, so its file holds every commit, and it is read as immutable, which
+    /// uses neither file and takes no lock.
+    private static func openReadOnly(_ file: URL) throws -> Connection {
+        let header = try databaseHeader(of: file)
+        guard header.count == 100, header.starts(with: headerStart) else {
+            throw LookupFailure.notAStore
+        }
+        let hasWAL = FileManager.default.fileExists(atPath: file.path + "-wal")
+        let hasSharedMemory = FileManager.default.fileExists(atPath: file.path + "-shm")
+        // Byte 19, the read version, is 1 for a rollback journal and 2 for WAL.
+        let readsWithLocks = hasWAL ? hasSharedMemory : !hasSharedMemory && header[19] == 1
+        let uri = URL(fileURLWithPath: file.path, isDirectory: false).absoluteString + (readsWithLocks ? "?mode=ro" : "?immutable=1")
+        let connection = try Connection(.uri(uri), readonly: true)
+        connection.usesExtendedErrorCodes = true
+        connection.busyTimeout = busyTimeout
+        return connection
+    }
+
+    /// How long a read waits out another connection's lock, such as SQLite's while it rebuilds a store's WAL index on a
+    /// first open, or checkpoints the WAL as the last connection closes.
+    private static let busyTimeout: TimeInterval = 0.1
+
+    /// The start of SQLite's 100-byte database header.
+    private static let headerStart = Array("SQLite format 3\u{0}".utf8)
+
+    /// The first 100 bytes of `file`, or all of a shorter one.
+    private static func databaseHeader(of file: URL) throws -> [UInt8] {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        return try Array(handle.read(upToCount: 100) ?? Data())
+    }
+
+    /// Why a store that exists names no scope.
+    private enum LookupFailure: Error {
+        /// Not an SQLite database, or at no version this client writes.
+        case notAStore
+        case newerVersion
+        /// Its `meta` row names a scope with another hash: the file was renamed, or copied from another store.
+        case otherScope
+    }
+
+    /// For logs: never the bucket, a key or a path.
+    private static func describe(_ error: Error) -> String {
+        switch error as? LookupFailure {
+        case .notAStore: "its file is damaged, or is not a transfer store"
+        case .newerVersion: "a newer version of AmplifyS3Client wrote it"
+        case .otherScope: "it is another bucket's or region's store"
+        case nil: SQLiteTransferStore.describe(error) ?? "an error"
+        }
+    }
+}
