@@ -23,7 +23,7 @@ struct ClientSettings: Sendable, Equatable {
     let useAccelerateEndpoint: Bool
     let multipartUploadThreshold: Int64
     let multipartUploadPartSize: Int64
-    let progressStallTimeout: TimeInterval?
+    let progressStallTimeout: S3StallTimeout
 
     /// Throws `S3Error.validation` naming the first invalid value: the configuration's, then the options'.
     init(configuration: AmplifyS3ClientConfiguration, options: AmplifyS3ClientOptions) throws {
@@ -106,11 +106,10 @@ struct ClientSettings: Sendable, Equatable {
                 "Pass a part size from \(minimumPartSize) to \(maximumPartSize) bytes; the default is 5 MiB."
             )
         }
-        if let timeout = options.progressStallTimeout, !(timeout.isFinite && timeout > 0) {
-            throw S3Error.validation(
-                "progressStallTimeout is \(timeout) seconds; it must be finite and greater than 0.",
-                "Pass a positive number of seconds, or nil to turn the stall timeout off."
-            )
+        if let invalid = options.progressStallTimeout.validationError(
+            suggestion: "Pass .seconds(_:) with a positive number of seconds, or .disabled to turn the stall timeout off."
+        ) {
+            throw invalid
         }
     }
 }
@@ -122,5 +121,18 @@ private extension String {
 
     var containsWhitespace: Bool {
         rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+    }
+}
+
+extension S3StallTimeout {
+    /// `S3Error.validation` for `.seconds(_:)` that isn't finite and greater than 0, with `suggestion`; `nil` otherwise.
+    func validationError(suggestion: String) -> S3Error? {
+        guard case .seconds(let seconds) = self, !(seconds.isFinite && seconds > 0) else {
+            return nil
+        }
+        return S3Error.validation(
+            "progressStallTimeout is \(seconds) seconds; it must be finite and greater than 0.",
+            suggestion
+        )
     }
 }

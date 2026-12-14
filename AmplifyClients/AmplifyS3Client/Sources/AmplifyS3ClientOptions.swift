@@ -23,8 +23,8 @@ public struct AmplifyS3ClientOptions {
     public let multipartUploadThreshold: Int64
     /// The multipart part size in bytes, from 5 MiB to 5 GiB; it doubles while an upload would need 10,000 parts or more.
     public let multipartUploadPartSize: Int64
-    /// Fails an upload that makes no progress for this long; `.disabled`, the default, turns it off. An upload's
-    /// options can override it.
+    /// Fails an upload that makes no progress for this long: `.seconds(_:)`, finite and greater than 0, or `.disabled`,
+    /// the default, to turn it off. An upload's options can override it.
     public let progressStallTimeout: S3StallTimeout
     /// Customizes the S3 SDK client configuration.
     ///

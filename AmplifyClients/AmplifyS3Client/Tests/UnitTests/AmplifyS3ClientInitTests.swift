@@ -36,7 +36,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             useAccelerateEndpoint: true,
             multipartUploadThreshold: 0,
             multipartUploadPartSize: ClientSettings.maximumPartSize,
-            progressStallTimeout: 30
+            progressStallTimeout: .seconds(30)
         )
         let client = try AmplifyS3Client.test(configuration: configuration, options: options)
 
@@ -46,7 +46,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         XCTAssertTrue(settings.useAccelerateEndpoint)
         XCTAssertEqual(settings.multipartUploadThreshold, 0)
         XCTAssertEqual(settings.multipartUploadPartSize, ClientSettings.maximumPartSize)
-        XCTAssertEqual(settings.progressStallTimeout, 30)
+        XCTAssertEqual(settings.progressStallTimeout, .seconds(30))
         let identityId = try await XCTUnwrap(client.core.context.identityIdProvider)()
         XCTAssertEqual(identityId, "us-east-1:identity")
         XCTAssertEqual(client.s3Client.config.region, "eu-west-1")
@@ -151,7 +151,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         let partSize = { (value: Int64) in "multipartUploadPartSize is \(value) bytes; it must be from 5 MiB to 5 GiB." }
         let partSizeSuggestion = "Pass a part size from 5242880 to 5368709120 bytes; the default is 5 MiB."
         let stall = { (value: String) in "progressStallTimeout is \(value) seconds; it must be finite and greater than 0." }
-        let stallSuggestion = "Pass a positive number of seconds, or nil to turn the stall timeout off."
+        let stallSuggestion = "Pass .seconds(_:) with a positive number of seconds, or .disabled to turn the stall timeout off."
         let cases: [(AmplifyS3ClientOptions, String, String)] = [
             (AmplifyS3ClientOptions(defaultURLExpiration: 0), expiry("0.0"), expirySuggestion),
             (AmplifyS3ClientOptions(defaultURLExpiration: 0.999), expiry("0.999"), expirySuggestion),
@@ -164,10 +164,10 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             (AmplifyS3ClientOptions(multipartUploadPartSize: 0), partSize(0), partSizeSuggestion),
             (AmplifyS3ClientOptions(multipartUploadPartSize: 5_242_879), partSize(5_242_879), partSizeSuggestion),
             (AmplifyS3ClientOptions(multipartUploadPartSize: 5_368_709_121), partSize(5_368_709_121), partSizeSuggestion),
-            (AmplifyS3ClientOptions(progressStallTimeout: 0), stall("0.0"), stallSuggestion),
-            (AmplifyS3ClientOptions(progressStallTimeout: -5), stall("-5.0"), stallSuggestion),
-            (AmplifyS3ClientOptions(progressStallTimeout: .nan), stall("nan"), stallSuggestion),
-            (AmplifyS3ClientOptions(progressStallTimeout: .infinity), stall("inf"), stallSuggestion)
+            (AmplifyS3ClientOptions(progressStallTimeout: .seconds(0)), stall("0.0"), stallSuggestion),
+            (AmplifyS3ClientOptions(progressStallTimeout: .seconds(-5)), stall("-5.0"), stallSuggestion),
+            (AmplifyS3ClientOptions(progressStallTimeout: .seconds(.nan)), stall("nan"), stallSuggestion),
+            (AmplifyS3ClientOptions(progressStallTimeout: .seconds(.infinity)), stall("inf"), stallSuggestion)
         ]
         for (options, description, suggestion) in cases {
             XCTAssertThrowsError(try AmplifyS3Client.test(options: options)) { error in
@@ -178,7 +178,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
 
     /// Values at the edges of each range are accepted.
     ///
-    /// - Given: the smallest and largest expiry, threshold and part size, a tiny stall timeout, and none
+    /// - Given: the smallest and largest expiry, threshold and part size, a tiny stall timeout, and `.disabled`
     /// - When:
     ///    - each client is created
     /// - Then:
@@ -197,8 +197,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             AmplifyS3ClientOptions(multipartUploadThreshold: 5_368_709_120),
             AmplifyS3ClientOptions(multipartUploadPartSize: 5_242_880),
             AmplifyS3ClientOptions(multipartUploadPartSize: 5_368_709_120),
-            AmplifyS3ClientOptions(progressStallTimeout: 0.001),
-            AmplifyS3ClientOptions(progressStallTimeout: nil)
+            AmplifyS3ClientOptions(progressStallTimeout: .seconds(0.001)),
+            AmplifyS3ClientOptions(progressStallTimeout: .disabled)
         ]
         for option in options {
             XCTAssertNoThrow(try AmplifyS3Client.test(options: option))
