@@ -138,7 +138,9 @@ extension MultipartUploadMachine {
 
 extension MultipartUploadMachine.Phase {
     /// "idle", "resolving", "resolving paused", "creating", "creating paused", "uploading", "paused", "completing",
-    /// "completing cancelled", "aborting for the Create", "aborting", or the finished state's stored name.
+    /// "completing cancelled", "aborting for the Create", "aborting", the finished state's stored name, or after a
+    /// relaunch "reattaching", "reconciling" or "confirming", each with " paused" when paused, and "confirming
+    /// cancelled".
     var name: String {
         switch self {
         case .idle:
@@ -157,13 +159,19 @@ extension MultipartUploadMachine.Phase {
             awaitingCreate ? "aborting for the Create" : "aborting"
         case .finished(let state):
             state.storedName
+        case .reattaching(let paused):
+            paused ? "reattaching paused" : "reattaching"
+        case .reconciling(let paused):
+            paused ? "reconciling paused" : "reconciling"
+        case .confirming(let paused, let cancelRequested):
+            cancelRequested ? "confirming cancelled" : paused ? "confirming paused" : "confirming"
         }
     }
 }
 
 /// Each action as "resolve key", "create", "slice 2.1" (part 2's attempt 1), "presign 2.1", "start task 2.1",
 /// "resume task 2.1", "stop task 2.1", "remove part-2.1", "complete 1,2,3", "abort mpu-1", "persist <state>",
-/// "persist part 2", "finish completed" or "finish <S3Error case>".
+/// "persist part 2", "finish completed", "finish <S3Error case>", "list parts" or "head object".
 func describe(_ actions: [MultipartUploadMachine.Action]) -> [String] {
     actions.map { action in
         switch action {
@@ -195,6 +203,10 @@ func describe(_ actions: [MultipartUploadMachine.Action]) -> [String] {
             "finish completed"
         case .finish(.failure(let error)):
             "finish \(error.caseName)"
+        case .listParts:
+            "list parts"
+        case .headObject:
+            "head object"
         }
     }
 }

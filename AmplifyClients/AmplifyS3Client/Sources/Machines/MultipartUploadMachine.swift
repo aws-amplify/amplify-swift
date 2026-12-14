@@ -29,6 +29,8 @@ import Foundation
 /// - A finished machine absorbs every event (T2), and progress never decreases (T9).
 /// - Its record is written once its key is known, with the upload ID once created, when it pauses and resumes, once an
 ///   abort is decided, and when it ends; a part's is written once S3 has it.
+/// - After a relaunch it goes on from its record and its parts' records, checked against S3's
+///   (`MultipartUploadMachine+Reattach.swift`).
 struct MultipartUploadMachine: Sendable {
     enum Phase: Sendable, Equatable {
         /// Not submitted yet.
@@ -49,6 +51,15 @@ struct MultipartUploadMachine: Sendable {
         /// part's task has reported its end or run out of time (T6).
         case aborting(awaitingCreate: Bool)
         case finished(S3TransferState)
+        /// Loaded from the store unfinished, waiting for its earlier launch's tasks (`.linked`); `paused` if it was
+        /// saved paused, or is paused meanwhile.
+        case reattaching(paused: Bool)
+        /// Waiting for ListParts, after a relaunch, to check its parts against S3's; no part starts meanwhile, and the
+        /// tasks it adopted run on. `paused` once paused.
+        case reconciling(paused: Bool)
+        /// Waiting for HeadObject, after ListParts found no such upload: an object the upload made means it completed.
+        /// `paused` once paused; `cancelRequested` once cancelled meanwhile, which HeadObject then decides.
+        case confirming(paused: Bool, cancelRequested: Bool)
     }
 
     /// How long a stopped part's task has to report its end before it is taken as ended, in nanoseconds (T6).
@@ -65,7 +76,7 @@ struct MultipartUploadMachine: Sendable {
     let kind: TransferKind
     /// `nil` if 10,000 parts of 5 GiB can't hold the file.
     let plan: PartPlan?
-    // Its state, which only its own handlers change, here and in its `+Parts` and `+Ending` files.
+    // Its state, which only its own handlers change, here and in its `+Parts`, `+Ending` and `+Reattach` files.
     var phase = Phase.idle
     /// The resolved key, once known.
     var key: String?
@@ -79,6 +90,8 @@ struct MultipartUploadMachine: Sendable {
     /// The uploaded object, once S3 has made it.
     var item: S3Item?
     var transferred: Int64 = 0
+    /// What only an upload found in the store keeps (`+Reattach`); `nil` for one this launch submitted.
+    var reattached: Reattached?
 
     /// - Parameter partSize: The configured part size, which `PartPlan` starts from.
     init(
@@ -116,7 +129,7 @@ struct MultipartUploadMachine: Sendable {
             [watchdog?.deadline, parts.deadline].compactMap { $0 }.min()
         case .aborting(awaitingCreate: false):
             parts.deadline
-        case .idle, .resolving, .creating, .paused, .completing, .aborting, .finished:
+        case .idle, .resolving, .creating, .paused, .completing, .aborting, .finished, .reattaching, .reconciling, .confirming:
             nil
         }
     }
@@ -134,15 +147,16 @@ struct MultipartUploadMachine: Sendable {
 
     private var state: S3TransferState {
         switch phase {
-        case .resolving(paused: true), .creating(paused: true), .paused:
+        case .resolving(paused: true), .creating(paused: true), .paused, .reattaching(paused: true), .reconciling(paused: true),
+             .confirming(paused: true, cancelRequested: _):
             .paused
-        case .uploading:
+        case .uploading, .reconciling:
             // Waiting, when no part's task runs: for a slot, a copy, a URL, a task or a retry.
             parts.isRunning ? .inProgress : .waiting
         case .completing:
             // Every byte is sent, and S3 makes the object.
             .inProgress
-        case .idle, .resolving, .creating, .aborting:
+        case .idle, .resolving, .creating, .aborting, .reattaching, .confirming:
             .waiting
         case .finished(let state):
             state
@@ -157,7 +171,7 @@ struct MultipartUploadMachine: Sendable {
         case .start:
             return start()
         case .command(let command):
-            return apply(command, context: context)
+            return isReattaching ? reattachCommand(command, context: context) : apply(command, context: context)
         case .resolved, .resolveFailed, .created, .createFailed, .uploadCompleted, .completeFailed:
             return uploadEvent(event)
         case .due:
@@ -166,6 +180,8 @@ struct MultipartUploadMachine: Sendable {
             return attemptEvent(event, context: context)
         case .taskCreated, .taskFailed, .progress, .completed:
             return taskEvent(event, context: context)
+        case .linked, .partsListed, .listPartsFailed, .objectHeaded, .headFailed:
+            return reattachEvent(event, context: context)
         }
     }
 }
@@ -208,8 +224,9 @@ private extension MultipartUploadMachine {
             watchdog?.disarm()
             phase = .paused
             return persist() + stopParts(context, keepingCopies: true)
-        case .idle, .creating(paused: true), .paused, .completing, .aborting, .finished:
-            // A pause can't stop a Complete in flight (T7), nor an abort.
+        case .idle, .creating(paused: true), .paused, .completing, .aborting, .finished, .reattaching, .reconciling,
+             .confirming:
+            // A pause can't stop a Complete in flight (T7), nor an abort; `reattachCommand` has the last three.
             return []
         }
     }
@@ -234,7 +251,8 @@ private extension MultipartUploadMachine {
             parts.resetBudgets()
             phase = .uploading
             return persist() + expireStops(context)
-        case .idle, .resolving, .creating, .uploading, .completing, .aborting, .finished:
+        case .idle, .resolving, .creating, .uploading, .completing, .aborting, .finished, .reattaching, .reconciling,
+             .confirming:
             return []
         }
     }
@@ -254,7 +272,7 @@ private extension MultipartUploadMachine {
             // A Complete in flight can't be stopped, so it decides: the upload is cancelled only if it fails.
             phase = .completing(cancelRequested: true)
             return []
-        case .aborting, .finished:
+        case .aborting, .finished, .reattaching, .reconciling, .confirming:
             return []
         }
     }
@@ -373,18 +391,8 @@ private extension MultipartUploadMachine {
         case .aborting(awaitingCreate: false):
             let expired = expireStops(context)
             return parts.isStopping ? expired : expired + finish(.failure(ending ?? Self.cancelled))
-        case .idle, .resolving, .creating, .paused, .completing, .aborting, .finished:
+        case .idle, .resolving, .creating, .paused, .completing, .aborting, .finished, .reattaching, .reconciling, .confirming:
             return []
         }
-    }
-
-    func createRequest(for key: String) -> CreateRequest {
-        CreateRequest(
-            key: key,
-            target: request.target,
-            contentType: request.contentType,
-            metadata: request.metadata,
-            serverSideEncryption: request.serverSideEncryption
-        )
     }
 }

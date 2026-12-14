@@ -1014,6 +1014,10 @@ final class UploadMachineTests: XCTestCase {
                 "abort \(request.uploadId)"
             case .persistPart(let part):
                 "persist part \(part.number)"
+            case .listParts:
+                "list parts"
+            case .headObject:
+                "head object"
             }
         }
     }

@@ -22,6 +22,10 @@ enum MultipartEffect: Sendable {
     case complete(TransferID, MultipartUploadMachine.CompleteRequest, ServiceContext)
     /// Sends AbortMultipartUpload with `context`, at most one per upload ID at a time (T4).
     case abort(MultipartUploadMachine.AbortRequest, ServiceContext)
+    /// Lists, page by page, the parts S3 has of transfer `id`'s upload, found in the store, with `context`.
+    case listParts(TransferID, MultipartUploadMachine.ListPartsRequest, ServiceContext)
+    /// Sends transfer `id`'s HeadObject with `context`.
+    case head(TransferID, MultipartUploadMachine.HeadRequest, ServiceContext)
 
     /// The result of an effect refused because the coordinator is draining.
     func refused(with error: Error) -> EffectOutcome {
@@ -36,6 +40,10 @@ enum MultipartEffect: Sendable {
             .multipart(.completeFailed(id, error))
         case .abort(let request, _):
             .multipart(.abortFailed(uploadId: request.uploadId, error))
+        case .listParts(let id, _, _):
+            .multipart(.listPartsFailed(id, error))
+        case .head(let id, _, _):
+            .multipart(.headFailed(id, error))
         }
     }
 
@@ -43,6 +51,11 @@ enum MultipartEffect: Sendable {
     static let createAction = "create the multipart upload"
     static let completeAction = "complete the multipart upload"
     static let abortAction = "abort the multipart upload"
+    static let listPartsAction = "list the multipart upload's parts"
+    static let headAction = "read the uploaded object's properties"
+
+    /// The most pages ListParts is asked for, one per part at worst: a reply that never ends stops there.
+    static let maximumListPartsPages = PartPlan.maximumPartCount
 
     static let missingUploadId = S3Error.unknown(
         "S3 created the multipart upload without returning its upload ID.",
@@ -66,10 +79,24 @@ enum MultipartOutcome: Sendable {
     case aborted(uploadId: String)
     /// The abort of upload `uploadId` failed.
     case abortFailed(uploadId: String, any Error)
+    /// The parts S3 has of transfer `id`'s upload.
+    case partsListed(TransferID, [MultipartUploadMachine.ListedPart])
+    case listPartsFailed(TransferID, any Error)
+    /// The object transfer `id`'s upload would have made.
+    case headed(TransferID, MultipartUploadMachine.HeadedObject)
+    case headFailed(TransferID, any Error)
 
     /// The transfer the outcome is for, and the event its machine is given; `nil` for an abort's.
     var routed: (transfer: TransferID, event: TransferEvent)? {
         switch self {
+        case .partsListed(let id, let parts):
+            (id, .partsListed(parts))
+        case .listPartsFailed(let id, let error):
+            (id, .listPartsFailed(error))
+        case .headed(let id, let object):
+            (id, .objectHeaded(object))
+        case .headFailed(let id, let error):
+            (id, .headFailed(error))
         case .created(let id, let key, let uploadId):
             (id, .created(key: key, uploadId: uploadId))
         case .createFailed(let id, let error):
@@ -132,5 +159,28 @@ extension MultipartUploadMachine.CompleteRequest {
 extension MultipartUploadMachine.AbortRequest {
     var input: AbortMultipartUploadInput {
         AbortMultipartUploadInput(bucket: target.bucketName, key: key, uploadId: uploadId)
+    }
+}
+
+extension MultipartUploadMachine.ListPartsRequest {
+    /// The page after the part numbered `marker`; the first page for `nil`.
+    func input(after marker: String?) -> ListPartsInput {
+        ListPartsInput(bucket: target.bucketName, key: key, partNumberMarker: marker, uploadId: uploadId)
+    }
+}
+
+extension MultipartUploadMachine.HeadRequest {
+    var input: HeadObjectInput {
+        HeadObjectInput(bucket: target.bucketName, key: key)
+    }
+}
+
+extension MultipartUploadMachine.ListedPart {
+    /// A part as ListParts lists it; `nil` for one without a number or an ETag, which the upload sends again.
+    init?(_ part: S3ClientTypes.Part) {
+        guard let number = part.partNumber, let eTag = part.eTag else {
+            return nil
+        }
+        self.init(number: number, eTag: eTag, size: part.size.map(Int64.init))
     }
 }

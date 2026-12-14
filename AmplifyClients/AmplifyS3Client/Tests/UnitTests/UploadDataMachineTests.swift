@@ -449,7 +449,7 @@ final class UploadDataMachineTests: XCTestCase {
             case .finish(.failure(let error)):
                 "finish \(error.caseName)"
             case .cancelTask, .pauseTask, .readFile, .moveFile, .presignPart, .stopTask, .removeFile, .completeUpload,
-                 .abortUpload, .persistPart:
+                 .abortUpload, .persistPart, .listParts, .headObject:
                 "other \(action)"
             }
         }

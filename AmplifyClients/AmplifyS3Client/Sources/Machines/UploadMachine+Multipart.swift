@@ -156,6 +156,16 @@ extension TransferEvent {
             .completeFailed(error)
         case .due:
             .due
+        case .linked(let tasks):
+            .linked(tasks)
+        case .partsListed(let parts):
+            .partsListed(parts)
+        case .listPartsFailed(let error):
+            .listPartsFailed(error)
+        case .objectHeaded(let object):
+            .objectHeaded(object)
+        case .headFailed(let error):
+            .headFailed(error)
         case .fileInspected, .inspectFailed, .dataStaged, .stageFailed, .taskPaused, .fileRead, .readFailed, .fileMoved,
              .moveFailed:
             nil
@@ -193,6 +203,10 @@ extension MultipartUploadMachine.Action {
             .persistPart(part)
         case .finish(let outcome):
             .finish(outcome)
+        case .listParts(let request):
+            .listParts(request)
+        case .headObject(let request):
+            .headObject(request)
         }
     }
 }

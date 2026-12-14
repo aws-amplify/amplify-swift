@@ -22,8 +22,10 @@ struct TransferEntry {
 
     let id: TransferID
     var machine: any TransferMachine
-    /// The client that submitted it, whose credentials it runs with.
-    let context: ServiceContext
+    /// The client whose credentials it runs with: the one that submitted it, even once closed (D16). One loaded from
+    /// the store has none until an effect of it needs one or, for an upload running a task it adopted, until it is
+    /// linked or a client binds; it then keeps the one it takes (`context(for:)`).
+    var context: ServiceContext?
     /// Its handle. Once the app lets go of it, a persisted transfer runs on unobserved, and one that isn't is cancelled.
     weak var handle: (any TransferHandleRef)?
     /// The `S3Operation` around the handle, which `listTransfers` returns while it lives.
@@ -69,6 +71,25 @@ struct TransferEntry {
         self.createdAt = createdAt
         self.sequence = sequence
         self.reported = request.machine.progress
+    }
+
+    /// A transfer an earlier launch, or a coordinator before this one, saved unfinished as `record`, which `machine` goes
+    /// on with: its writes go on from the record's revision and creation date. No handle has it until `listTransfers`
+    /// returns it.
+    init(reattaching record: TransferRecord, machine: any TransferMachine, sequence: UInt64) {
+        self.id = record.id
+        self.machine = machine
+        self.isPersisted = true
+        self.createdAt = record.createdAt
+        self.sequence = sequence
+        self.reported = machine.progress
+        self.revision = record.revision
+        self.record = record
+    }
+
+    /// Whether `tag`'s task is one the coordinator keeps for it: made, resumed, paused or stopped.
+    func has(_ tag: TaskTag) -> Bool {
+        createdTasks[tag] != nil || liveTasks[tag] != nil || pausedTasks.contains(tag) || stoppingTasks.contains(tag)
     }
 
     /// Whether it keeps the coordinator from draining: it has a result to deliver or an abort to wait for, work left

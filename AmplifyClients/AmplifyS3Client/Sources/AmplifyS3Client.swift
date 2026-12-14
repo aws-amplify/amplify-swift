@@ -77,7 +77,11 @@ public final class AmplifyS3Client: Sendable {
         self.s3Client = s3Client
         self.core = ClientCore(
             context: context,
-            lifecycle: ClientLifecycle(registry: dependencies.registry, environment: CoordinatorEnvironment(dependencies))
+            lifecycle: ClientLifecycle(
+                registry: dependencies.registry,
+                environment: CoordinatorEnvironment(dependencies),
+                context: context
+            )
         )
         // Last, and lock-only: `configureClient` has already run, so no user code runs under the registry's lock.
         dependencies.registry.register(context, for: settings.configuredScopes)

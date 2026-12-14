@@ -137,8 +137,9 @@ struct UploadDataMachine: TransferMachine {
             return stageFailed(error)
         case .fileInspected, .inspectFailed, .resolved, .resolveFailed, .presigned, .presignFailed, .taskCreated,
              .taskFailed, .progress, .completed, .taskPaused, .fileRead, .readFailed, .fileMoved, .moveFailed, .created,
-             .createFailed, .slotGranted, .partSliced, .sliceFailed, .uploadCompleted, .completeFailed, .due:
-            // Only the upload of the staged file has these.
+             .createFailed, .slotGranted, .partSliced, .sliceFailed, .uploadCompleted, .completeFailed, .due, .linked,
+             .partsListed, .listPartsFailed, .objectHeaded, .headFailed:
+            // Only the upload of the staged file has these; one loaded from the store is that upload's alone.
             return []
         }
     }

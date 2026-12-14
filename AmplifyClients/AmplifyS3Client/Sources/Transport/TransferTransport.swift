@@ -33,8 +33,19 @@ protocol TransferSession: Sendable {
     ///   doesn't exist.
     func makeTask(for request: TransportRequest, tag: TaskTag) async throws -> any TransferTask
 
+    /// The session's tasks with the descriptions they were made with, as URLSession's `getAllTasks` lists them: after a
+    /// relaunch, a background session's include those an earlier launch made, which may report their ends first.
+    func allTasks() async -> [SessionTask]
+
     /// Cancels every task and invalidates the session; `.invalidated` follows once it is invalid.
     func invalidateAndCancel()
+}
+
+/// A task `TransferSession.allTasks()` lists. Its `taskDescription` names its tag if this client made it
+/// (`TaskTag(taskDescription:)`); one it doesn't name isn't a transfer's.
+struct SessionTask: Sendable {
+    let taskDescription: String?
+    let task: any TransferTask
 }
 
 /// A task a session made.
@@ -114,4 +125,14 @@ enum SessionEvent: Sendable {
     case completed(TaskTag, Result<TaskResponse, any Error>)
     /// The session is invalid; it reports nothing more.
     case invalidated
+
+    /// The task the event is of; `nil` for `.invalidated`.
+    var tag: TaskTag? {
+        switch self {
+        case .progress(let tag, _, _), .completed(let tag, _):
+            tag
+        case .invalidated:
+            nil
+        }
+    }
 }

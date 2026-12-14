@@ -172,6 +172,14 @@ struct MultipartParts: Sendable, Equatable {
         return TaskTag(transfer: transfer, part: number, attempt: parts[number - 1].attempt)
     }
 
+    /// Makes part `number`'s next attempt come after `attempt`, one an earlier launch made (T5).
+    mutating func raiseAttempt(of number: Int, to attempt: Int) {
+        guard number >= 1, number <= parts.count else {
+            return
+        }
+        parts[number - 1].attempt = max(parts[number - 1].attempt, attempt)
+    }
+
     /// What `policy` says after an attempt of part `number` failed with `error`, counted in that part's own budget.
     mutating func decision(after error: Error, ofPart number: Int, policy: RetryPolicy) -> RetryDecision? {
         guard number >= 1, number <= parts.count else {

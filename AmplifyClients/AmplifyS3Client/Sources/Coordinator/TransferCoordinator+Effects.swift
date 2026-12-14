@@ -9,9 +9,21 @@ import Foundation
 
 /// The effects: each runs in a task of its own, off the actor, and yields its one result into the inbox.
 extension TransferCoordinator {
-    /// Launches the effect `make` builds with the context of the client that submitted transfer `id`.
-    func launch(for id: TransferID, _ make: (ServiceContext) -> TransferEffect) {
-        guard let context = transfers[id]?.context else {
+    /// Launches the effect `make` builds with the context transfer `id` runs with: that of the client that submitted
+    /// it, or for one found in the store, the one it takes (`context(for:)`). Until there is one, the effect waits;
+    /// one that `outlivesTransfer`, an abort, still runs after the transfer has finished, and any other is dropped then.
+    /// A cancel meanwhile drops one whose result it waits for, and gives the machine `ifCancelled` in its place.
+    func launch(
+        for id: TransferID,
+        outlivesTransfer: Bool = false,
+        ifCancelled: EffectOutcome? = nil,
+        _ make: @escaping (ServiceContext) -> TransferEffect
+    ) {
+        guard transfers[id] != nil else {
+            return
+        }
+        guard let context = context(for: id) else {
+            waitForContext(ContextWait(transfer: id, outlivesTransfer: outlivesTransfer, ifCancelled: ifCancelled, make: make))
             return
         }
         launch(make(context))

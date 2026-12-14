@@ -169,6 +169,61 @@ private extension UploadMachine {
     }
 }
 
+// MARK: - Shared with the upload's other handlers
+
+extension UploadMachine {
+    /// Starts the next attempt with a presign of the PUT; a resume or a retry sends the whole file again. The first one
+    /// since the upload was loaded from the store checks the local file first.
+    mutating func beginAttempt() -> [TransferAction] {
+        watchdog?.disarm()
+        if needsSourceCheck {
+            phase = .verifying
+            return [.inspectFile(local)]
+        }
+        guard let key else {
+            phase = .resolving(paused: false)
+            return [.resolveKey(path)]
+        }
+        attempt += 1
+        let tag = currentTag
+        phase = .presigning(tag)
+        let presign = PresignRequest(
+            method: .put,
+            key: key,
+            target: request.target,
+            accelerate: request.accelerate,
+            metadata: request.metadata
+        )
+        return [.presign(tag, presign)]
+    }
+
+    /// Starts the next attempt, the first or one after a pause, and saves the record with the state it starts in.
+    mutating func beginAttemptAndPersist() -> [TransferAction] {
+        let attempt = beginAttempt()
+        return persist() + attempt
+    }
+
+    mutating func fail(with error: Error) -> [TransferAction] {
+        finish(.failure(Self.map(error, of: kind)))
+    }
+
+    /// Ends the upload, after saving its terminal record, so its handle gets the outcome only once that is saved (T3).
+    mutating func finish(_ outcome: TransferOutcome) -> [TransferAction] {
+        let state: S3TransferState = switch outcome {
+        case .success: .completed
+        case .failure(.cancelled): .cancelled
+        case .failure: .failed
+        }
+        let error: S3Error? = switch outcome {
+        case .success: nil
+        case .failure(let error): error
+        }
+        watchdog?.disarm()
+        phase = .finished(state)
+        return persist(error: error) + [.finish(outcome)]
+    }
+}
+
 // MARK: - Errors
 
 extension UploadMachine {

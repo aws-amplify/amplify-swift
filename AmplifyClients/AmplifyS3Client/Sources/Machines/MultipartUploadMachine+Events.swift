@@ -51,6 +51,16 @@ extension MultipartUploadMachine {
         case completeFailed(any Error)
         /// `deadline` has passed.
         case due
+        /// As the session first opens after a relaunch: the tasks of the upload's earlier launch.
+        case linked(LinkedTasks)
+        /// ListParts listed the parts S3 has of the upload.
+        case partsListed([ListedPart])
+        /// ListParts failed; with S3's `NoSuchUpload`, S3 has no such upload.
+        case listPartsFailed(any Error)
+        /// HeadObject read the object the upload would have made.
+        case objectHeaded(HeadedObject)
+        /// HeadObject failed.
+        case headFailed(any Error)
     }
 
     /// What the machine asks of the coordinator. The cases a single-part upload also has mean what `TransferAction`'s
@@ -88,6 +98,11 @@ extension MultipartUploadMachine {
         case persistPart(PartRecord)
         /// Ends the upload. Its handle gets `outcome` once the transfer's writes so far are saved, or failed.
         case finish(TransferOutcome)
+        /// Lists the parts S3 has of the upload, with the credentials of the client it runs with; `.partsListed` or
+        /// `.listPartsFailed` follows.
+        case listParts(ListPartsRequest)
+        /// Reads the headers of the object the upload would have made; `.objectHeaded` or `.headFailed` follows.
+        case headObject(HeadRequest)
     }
 }
 
@@ -144,5 +159,16 @@ extension MultipartUploadMachine {
         let key: String
         let target: BucketTarget
         let uploadId: String
+    }
+
+    /// The upload's CreateMultipartUpload, for `key`.
+    func createRequest(for key: String) -> CreateRequest {
+        CreateRequest(
+            key: key,
+            target: request.target,
+            contentType: request.contentType,
+            metadata: request.metadata,
+            serverSideEncryption: request.serverSideEncryption
+        )
     }
 }

@@ -11,8 +11,17 @@ import Foundation
 enum CoordinatorInput: Sendable {
     /// A transfer API's new transfer.
     case submit(TransferRequest)
-    /// A client leased the scope: credentials for transfers no client submitted, such as those found after a relaunch.
+    /// A client leased the scope, or registered for it while the coordinator runs: credentials for transfers no client
+    /// submitted, such as those found after a relaunch.
     case bind(ServiceContext)
+    /// The store's records, read once, when the coordinator's session is first needed or `listTransfers` first lists
+    /// (§5.9); `nil` when there is nothing to reattach to: the store keeps its records in memory, or could not be read.
+    case loaded([StoredTransfer]?)
+    /// The tasks the scope's session listed as it first opened, to link to the loaded transfers, with the names of the
+    /// part copies staged then; the opening returns the session to no caller until `applied` runs.
+    case listed([SessionTask], partCopies: Set<String>, applied: @Sendable () -> Void)
+    /// `listTransfers`: the scope's persisted transfers, each with its operation, for `reply`.
+    case list(@Sendable ([S3Transfer]) -> Void)
     /// A handle's pause, resume or cancel, in the order the app called them.
     case command(TransferID, TransferCommand)
     /// What the scope's session reported.

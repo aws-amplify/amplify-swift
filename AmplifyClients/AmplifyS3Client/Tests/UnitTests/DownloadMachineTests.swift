@@ -673,7 +673,7 @@ final class DownloadMachineTests: XCTestCase {
             case .finish(.failure(let error)):
                 "finish \(error.caseName)"
             case .stageData, .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload,
-                 .persistPart:
+                 .persistPart, .listParts, .headObject:
                 // Only `uploadData` and a multipart upload ask for these.
                 "unexpected \(action)"
             }

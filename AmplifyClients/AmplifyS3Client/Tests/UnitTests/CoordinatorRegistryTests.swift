@@ -243,6 +243,36 @@ final class CoordinatorRegistryTests: XCTestCase {
         withExtendedLifetime((lease, successorLease)) {}
     }
 
+    /// A client that registers while its scope's coordinator runs is bound to it at once, for the transfers the
+    /// coordinator found in its store (§5.10); one for another scope isn't.
+    ///
+    /// - Given: a coordinator a client leased for the default scope
+    /// - When:
+    ///    - a second client of the default bucket is created, and one of another bucket
+    /// - Then:
+    ///    - the coordinator has bound the first client's context and the second's, once each, and not the third's
+    ///
+    func testAClientRegisteringWhileItsScopesCoordinatorRunsIsBoundToIt() async throws {
+        let harness = CoordinatorHarness()
+        let first = try harness.makeClient()
+        let coordinator = first.coordinator()
+
+        let second = try harness.makeClient()
+        let other = try AmplifyS3Client.test(
+            configuration: AmplifyS3ClientConfiguration(region: "eu-west-1", bucket: "my-photos"),
+            dependencies: harness.dependencies
+        )
+        await coordinator.barrier()
+
+        let bound = await coordinator.liveBoundContexts.map(ObjectIdentifier.init)
+        XCTAssertEqual(bound, [ObjectIdentifier(first.core.context), ObjectIdentifier(second.core.context)])
+        _ = second.coordinator()
+        await coordinator.barrier()
+        let again = await coordinator.liveBoundContexts.map(ObjectIdentifier.init)
+        XCTAssertEqual(again, bound)
+        withExtendedLifetime(other) {}
+    }
+
     /// Releasing a lease again does nothing, and only the last release moves the generation on.
     ///
     /// - Given: two leases of one scope

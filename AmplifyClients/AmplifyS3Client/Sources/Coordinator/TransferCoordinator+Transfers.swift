@@ -56,8 +56,13 @@ extension TransferCoordinator {
 
     /// Routes a session event to the transfer whose live task it is from, the completion of a task a multipart upload
     /// stopped, whatever it is (T6), and a 2xx completion of a task paused for its resume data, which had finished first
-    /// (T7); any other task's is stale.
+    /// (T7); any other task's is stale. An event of a transfer loaded from the store waits until its tasks are linked,
+    /// since the session reports the ends of tasks that finished while the app was gone as soon as it opens.
     func apply(_ event: SessionEvent) {
+        if let tag = event.tag, awaitingLink.contains(tag.transfer) {
+            heldEvents.append(event)
+            return
+        }
         let now = environment.clock.now()
         switch event {
         case .progress(let tag, let bytes, let total):
@@ -159,7 +164,7 @@ extension TransferCoordinator {
         case .stopTask, .removeFile, .persistPart, .abortUpload:
             carryOutMultipart(action, for: id)
         case .inspectFile, .stageData, .resolveKey, .presign, .startTask, .readFile, .moveFile, .createUpload, .slicePart,
-             .presignPart, .completeUpload:
+             .presignPart, .completeUpload, .listParts, .headObject:
             launchEffect(of: action, for: id)
         }
     }
@@ -184,7 +189,7 @@ extension TransferCoordinator {
             launch(.readFile(tag, file))
         case .moveFile(let tag, let file, let destination):
             launch(.moveFile(tag, file, destination: destination))
-        case .createUpload, .slicePart, .presignPart, .completeUpload:
+        case .createUpload, .slicePart, .presignPart, .completeUpload, .listParts, .headObject:
             launchMultipartEffect(of: action, for: id)
         case .resumeTask, .cancelTask, .pauseTask, .persist, .finish, .stopTask, .removeFile, .persistPart, .abortUpload:
             // `carryOut` carries these out itself.
@@ -254,11 +259,14 @@ extension TransferCoordinator {
     }
 
     /// Records the transfer's outcome and cancels its tasks. The handle gets it at once, unless one of the transfer's
-    /// writes isn't acknowledged yet (T3).
+    /// writes isn't acknowledged yet (T3). Its effects waiting for a client's context are dropped, but an abort; a
+    /// transfer loaded from the store links no task now, so the listing cancels those of its earlier launch.
     private func finish(_ id: TransferID, with outcome: TransferOutcome) {
         guard var entry = transfers[id], entry.outcome == nil else {
             return
         }
+        dropEffectsWaitingForContext(of: id)
+        awaitingLink.remove(id)
         for task in Array(entry.createdTasks.values) + Array(entry.liveTasks.values) {
             task.cancel()
         }

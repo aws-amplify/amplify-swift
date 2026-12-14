@@ -150,7 +150,8 @@ final class CoordinatorRegistry: @unchecked Sendable {
 
     // MARK: - Contexts
 
-    /// Registers `context` weakly for each scope, and forgets released ones.
+    /// Registers `context` weakly for each scope, and forgets released ones. A scope's live coordinator binds it at
+    /// once, for the transfers it found in its store (§5.10).
     ///
     /// The contexts it loads stay alive until the lock is released, so one whose last owner lets go meanwhile
     /// deinitializes, with the app objects it owns, outside the lock.
@@ -170,6 +171,9 @@ final class CoordinatorRegistry: @unchecked Sendable {
         }
         for scope in scopes {
             contexts[scope, default: []].append(WeakContext(context))
+            if let entry = entries[scope], entry.invalidation == nil {
+                entry.coordinator.inbox.yield(.bind(context))
+            }
         }
         lock.unlock()
         withExtendedLifetime(loaded) {}

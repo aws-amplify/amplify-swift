@@ -10,10 +10,10 @@ import Foundation
 
 /// Writes a coordinator's records to its store one at a time, in the order `apply` enqueued them, and acknowledges each
 /// one. `apply` never awaits a write and no write overtakes an earlier one, so a stale upsert can't follow a transfer's
-/// delete and bring it back (probe C9).
+/// delete and bring it back (probe C9). It also reads the store's records once, for reattach, in that same order.
 ///
-/// - It builds the store, which opens itself, only for the first write, and only once the predecessor's store is
-///   closed, so two coordinators never hold one store file.
+/// - It builds the store, which opens itself, only for its first load or write, and only once the predecessor's store
+///   is closed, so two coordinators never hold one store file.
 /// - A store failure never fails a transfer. After a failed write the transfer runs memory-only: the writer deletes its
 ///   record, so no stale one is left to resume, and skips its later writes. The store logs the failure.
 final class StoreWriter: Sendable {
@@ -27,6 +27,7 @@ final class StoreWriter: Sendable {
     private enum Item: Sendable {
         case write(Write, StoreToken)
         case flush(CheckedContinuation<Void, Never>)
+        case load(@Sendable ([StoredTransfer]?) -> Void)
     }
 
     private let items: AsyncStream<Item>.Continuation
@@ -47,13 +48,7 @@ final class StoreWriter: Sendable {
             for await item in stream {
                 switch item {
                 case .write(let write, let token):
-                    let target: any TransferStore
-                    if let store {
-                        target = store
-                    } else {
-                        target = await Self.open(after: predecessor, makeStore)
-                        store = target
-                    }
+                    let target = await Self.store(&store, after: predecessor, makeStore)
                     if !unsaved.contains(token.transfer) {
                         let saved = await Self.apply(write, of: token.transfer, to: target)
                         if !saved {
@@ -62,11 +57,24 @@ final class StoreWriter: Sendable {
                         }
                     }
                     acknowledge(token)
+                case .load(let loaded):
+                    let target = await Self.store(&store, after: predecessor, makeStore)
+                    let records = await Self.records(of: target)
+                    loaded(records)
                 case .flush(let continuation):
                     continuation.resume()
                 }
             }
             await store?.close()
+        }
+    }
+
+    /// Reads the store's records, in order with the writes, so it sees every write queued before it and none after.
+    /// `loaded` gets them, or `nil` if the store keeps its records in memory, because another holder has its file, or
+    /// can't be opened or read; then there is nothing to reattach to.
+    func load(_ loaded: @escaping @Sendable ([StoredTransfer]?) -> Void) {
+        if case .terminated = items.yield(.load(loaded)) {
+            loaded(nil)
         }
     }
 
@@ -95,9 +103,33 @@ final class StoreWriter: Sendable {
         await task.value
     }
 
-    private static func open(after predecessor: InvalidationSignal?, _ makeStore: () -> any TransferStore) async -> any TransferStore {
+    /// `store`, built on first use, once the predecessor's store is closed.
+    private static func store(
+        _ store: inout (any TransferStore)?,
+        after predecessor: InvalidationSignal?,
+        _ makeStore: () -> any TransferStore
+    ) async -> any TransferStore {
+        if let store {
+            return store
+        }
         await predecessor?.wait()
-        return makeStore()
+        let made = makeStore()
+        store = made
+        return made
+    }
+
+    /// The store's records if it holds its file; `nil` if it is memory-only, or can't be opened or read, which the store
+    /// logs, with no key and no path.
+    private static func records(of store: any TransferStore) async -> [StoredTransfer]? {
+        do {
+            guard try await store.open() == .persistent else {
+                return nil
+            }
+            return try await store.load()
+        } catch {
+            log("The transfer store's records could not be read, so transfers from earlier launches are not resumed.")
+            return nil
+        }
     }
 
     /// Whether `write` was saved. A failed record or part write deletes the record, so the transfer runs memory-only.

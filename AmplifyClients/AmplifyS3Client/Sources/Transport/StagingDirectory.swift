@@ -37,6 +37,29 @@ struct StagingDirectory: Sendable, Equatable {
         file(for: tag, kind: "part")
     }
 
+    /// The names of the part copies staged now; none if the directory doesn't exist or can't be read. Run it on the
+    /// blocking-I/O queue.
+    func partCopies() -> Set<String> {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        return Set(names.filter { $0.hasSuffix(".part") })
+    }
+
+    /// Of `copies`, part copies' names, the copy `tag`'s task sends: its part's newest, for its attempt or an earlier
+    /// one, since an attempt that presigns its URL again sends the copy it was given; `nil` if there is none.
+    func partFile(sentBy tag: TaskTag, among copies: Set<String>) -> URL? {
+        let prefix = "\(Self.fileName(of: tag.transfer)).\(tag.part)."
+        let attempts = copies.compactMap { name -> Int? in
+            guard name.hasPrefix(prefix), name.hasSuffix(".part") else {
+                return nil
+            }
+            return Int(name.dropFirst(prefix.count).dropLast(".part".count))
+        }
+        guard let attempt = attempts.filter({ $0 <= tag.attempt }).max() else {
+            return nil
+        }
+        return partFile(for: TaskTag(transfer: tag.transfer, part: tag.part, attempt: attempt))
+    }
+
     /// Where an `uploadData` transfer's bytes are staged, for the whole transfer: `<transferId>.data`.
     func dataFile(for transfer: TransferID) -> URL {
         url.appendingPathComponent("\(Self.fileName(of: transfer)).data", isDirectory: false)

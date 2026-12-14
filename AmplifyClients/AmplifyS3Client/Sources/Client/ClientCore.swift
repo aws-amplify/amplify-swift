@@ -27,7 +27,13 @@ final class ClientCore: Sendable {
     /// Runs `body` with `scope`'s coordinator, leasing it on this client's first use of the scope; `nil` once the
     /// client is closed. See `ClientLifecycle.withCoordinator`. The transfer APIs submit through it.
     func withCoordinator<Value>(for scope: TransferScope, _ body: (TransferCoordinator) -> Value) -> Value? {
-        lifecycle.withCoordinator(for: scope, context: context, body)
+        lifecycle.withCoordinator(for: scope, body)
+    }
+
+    /// A lease of `scope`'s coordinator for one call, which releases it when it returns; `nil` once the client is
+    /// closed. See `ClientLifecycle.leaseForCall`. `listTransfers` holds one while it waits.
+    func leaseForCall(_ scope: TransferScope) -> CoordinatorLease? {
+        lifecycle.leaseForCall(scope)
     }
 
     /// Submits transfer `id`, which `machine` drives, to `target`'s coordinator, and returns its operation at once;
@@ -61,10 +67,42 @@ final class ServiceContext: Sendable {
     let settings: ClientSettings
     let clients: ServiceClientCache
     let identityIdProvider: AmplifyS3ClientIdentityIdProvider?
+    private let closed = ClosedFlag()
 
     init(settings: ClientSettings, clients: ServiceClientCache, identityIdProvider: AmplifyS3ClientIdentityIdProvider?) {
         self.settings = settings
         self.clients = clients
         self.identityIdProvider = identityIdProvider
+    }
+
+    /// Whether its client was closed or released. A transfer found in the store never takes such a context; one the
+    /// client started keeps it (D16).
+    var isClosed: Bool {
+        closed.isSet
+    }
+
+    /// Marks it closed, for good; `ClientLifecycle.close()` does, under its lock, and so does the lifecycle's `deinit`.
+    func markClosed() {
+        closed.set()
+    }
+}
+
+/// A flag that is set once and stays set.
+///
+/// - Note: `@unchecked Sendable`: `value` is only touched while holding `lock`.
+private final class ClosedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isSet: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set() {
+        lock.lock()
+        value = true
+        lock.unlock()
     }
 }

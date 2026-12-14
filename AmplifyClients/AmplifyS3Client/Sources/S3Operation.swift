@@ -7,8 +7,9 @@
 
 import Foundation
 
-/// A handle onto one transfer. Any number of tasks can await `value` and iterate `progress`;
-/// while this handle is alive, `listTransfers` returns this same instance.
+/// A handle onto one transfer. Any number of tasks can await `value` and iterate `progress`. While this handle is alive,
+/// `listTransfers` returns this same instance for an `uploadFile`, `uploadData` or `downloadFile` transfer, from when
+/// its key is known until its result is delivered.
 @_spi(AmplifyExperimental)
 public final class S3Operation<Value: Sendable>: Sendable {
     /// Identifies the transfer; stable across app launches.

@@ -83,6 +83,58 @@ final class StoreWriterTests: XCTestCase {
         XCTAssertEqual(saved.map(\.record.id), [TransferID("a")])
     }
 
+    /// A load reads the store in order with the writes: it sees every write queued before it and none queued after.
+    ///
+    /// - Given: a writer over an in-memory store that holds its file
+    /// - When:
+    ///    - a record is written, the store is loaded, and another record is written
+    /// - Then:
+    ///    - the load has the first record alone; the store then holds both
+    ///
+    func testALoadReadsTheStoreInOrderWithTheWrites() async throws {
+        let store = InMemoryTransferStore(mode: .persistent)
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        let loaded = Locked<[StoredTransfer]?>(nil)
+
+        XCTAssertTrue(writer.enqueue(.upsert(.make("a")), token: StoreToken(transfer: TransferID("a"), write: 1)))
+        writer.load { records in loaded.update { $0 = records } }
+        XCTAssertTrue(writer.enqueue(.upsert(.make("b")), token: StoreToken(transfer: TransferID("b"), write: 2)))
+        await writer.flush()
+
+        XCTAssertEqual(loaded.value?.map(\.record.id), [TransferID("a")])
+        let saved = try await store.load()
+        XCTAssertEqual(saved.map(\.record.id), [TransferID("a"), TransferID("b")])
+    }
+
+    /// A load has nothing to give from a store that keeps its records in memory, or can't read them, or once the writer
+    /// is closed.
+    ///
+    /// - Given: writers over a memory-only store holding a record, over a store that can't read its records, and over a
+    ///   store, closed
+    /// - When:
+    ///    - each loads
+    /// - Then:
+    ///    - each gives `nil`
+    ///
+    func testALoadGivesNothingFromAStoreThatHasNoRecordsToGive() async throws {
+        let memoryOnly = InMemoryTransferStore(mode: .memoryOnly)
+        try await memoryOnly.upsert(.make("a"))
+        let closed = StoreWriter(predecessor: nil, makeStore: { InMemoryTransferStore(mode: .persistent) }, acknowledge: { _ in })
+        await closed.close()
+        let writers = [
+            StoreWriter(predecessor: nil, makeStore: { memoryOnly }, acknowledge: { _ in }),
+            StoreWriter(predecessor: nil, makeStore: { UnreadableTransferStore() }, acknowledge: { _ in }),
+            closed
+        ]
+
+        for (index, writer) in writers.enumerated() {
+            let loaded = Locked<[StoredTransfer]?>([])
+            writer.load { records in loaded.update { $0 = records } }
+            await writer.flush()
+            XCTAssertNil(loaded.value, "writer \(index)")
+        }
+    }
+
     /// After a failed write the transfer runs memory-only: its record is deleted and its later writes skipped.
     ///
     /// - Given: a store that fails transfer b's upsert at revision 2
