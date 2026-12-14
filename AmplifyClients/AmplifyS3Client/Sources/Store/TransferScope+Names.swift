@@ -19,6 +19,11 @@ extension TransferScope {
 
     /// `awss3transfer_<hash16>.db`.
     var storeFileName: String {
+        Self.storeFileName(hash16: hash16)
+    }
+
+    /// The store file name of the scope whose `hash16` is `hash16`.
+    static func storeFileName(hash16: String) -> String {
         "awss3transfer_\(hash16).db"
     }
 

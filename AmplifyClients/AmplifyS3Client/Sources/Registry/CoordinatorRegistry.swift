@@ -52,8 +52,8 @@ final class CoordinatorRegistry: @unchecked Sendable {
     private var lastLeaseID: UInt64 = 0
     private let didLoadEntry: (@Sendable () -> Void)?
 
-    /// - Parameter didLoadEntry: Runs under the lock after `register` loads a live entry; tests drop a last reference
-    ///   there.
+    /// - Parameter didLoadEntry: Runs under the lock after `register`, or `scope(withHash16:)`, loads a live entry; tests
+    ///   drop a last reference there.
     init(didLoadEntry: (@Sendable () -> Void)? = nil) {
         self.didLoadEntry = didLoadEntry
     }
@@ -184,6 +184,31 @@ final class CoordinatorRegistry: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return contexts[scope]?.compactMap(\.context) ?? []
+    }
+
+    /// The scope whose `hash16` is `hash16`, if it has a coordinator, live or invalidating, or a live context registered
+    /// for it; `nil` otherwise. A background session's identifier names its scope only by that hash.
+    ///
+    /// The context it loads stays alive until the lock is released, as in `register`.
+    func scope(withHash16 hash16: String) -> TransferScope? {
+        var loaded: ServiceContext?
+        lock.lock()
+        var found = entries.keys.first { $0.hash16 == hash16 }
+        if found == nil, let registered = contexts.first(where: { $0.key.hash16 == hash16 }) {
+            // One load per weak entry: `lazy.compactMap(\.context).first` loads its result twice, and the second can be nil.
+            for entry in registered.value {
+                guard let context = entry.context else {
+                    continue
+                }
+                loaded = context
+                didLoadEntry?()
+                found = registered.key
+                break
+            }
+        }
+        lock.unlock()
+        withExtendedLifetime(loaded) {}
+        return found
     }
 
     /// The number of context registrations, released ones included; tests check that `register` forgets them.

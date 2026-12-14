@@ -28,6 +28,21 @@ final class TransferStoreLocationTests: XCTestCase {
         XCTAssertEqual(location.lockFile.path, "/tmp/stores/awss3transfer_7854079d79d63ca3.db.lock")
     }
 
+    /// A location made from a scope's hash, as a background session's identifier carries it, is the scope's.
+    ///
+    /// - Given: a base directory and the hash of the `my-photos` scope
+    /// - When:
+    ///    - a location is made from the hash
+    /// - Then:
+    ///    - it is the scope's location: the same directory, store and lock file
+    ///
+    func testALocationFromAScopesHashIsTheScopes() {
+        let base = URL(fileURLWithPath: "/tmp/stores", isDirectory: true)
+        let location = TransferStoreLocation(hash16: "7854079d79d63ca3", baseDirectory: base)
+        XCTAssertEqual(location, TransferStoreLocation(scope: .photos, baseDirectory: base))
+        XCTAssertEqual(location.storeFile.lastPathComponent, TransferScope.photos.storeFileName)
+    }
+
     /// Off a Mac, the default base directory is `amplify-s3` in Application Support.
     ///
     /// - Given: an Application Support directory, a bundle identifier and an executable name
