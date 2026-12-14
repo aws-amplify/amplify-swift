@@ -190,6 +190,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: KeyPath<S3ListAllResult, [String]> = \.excludedSubpaths
         let _: KeyPath<S3RemoveManyResult, [S3Item]> = \.removedItems
         let _: KeyPath<S3RemoveManyResult, [S3RemoveManyResult.Failure]> = \.failures
+        let _: KeyPath<S3RemoveManyResult, [String]> = \.unsentPaths
         let _: KeyPath<S3RemoveManyResult.Failure, String> = \.path
         let _: KeyPath<S3RemoveManyResult.Failure, String?> = \.code
         let _: KeyPath<S3RemoveManyResult.Failure, String?> = \.message
@@ -385,7 +386,8 @@ final class PublicAPISurfaceTests: XCTestCase {
     /// - When:
     ///    - each model and result is built
     /// - Then:
-    ///    - it holds the given values, with `S3Item`'s optional fields defaulting to empty
+    ///    - it holds the given values, with `S3Item`'s optional fields and `S3RemoveManyResult.unsentPaths` defaulting to
+    ///      empty
     ///
     func testPublicInitializers() {
         let item = S3Item(path: "public/a.jpg")
@@ -402,6 +404,8 @@ final class PublicAPISurfaceTests: XCTestCase {
 
         let failure = S3RemoveManyResult.Failure(path: "public/c.jpg", code: "AccessDenied", message: "Access Denied", versionId: nil)
         XCTAssertEqual(S3RemoveManyResult(removedItems: [item], failures: [failure]).failures, [failure])
+        XCTAssertEqual(S3RemoveManyResult(removedItems: [item], failures: [failure]).unsentPaths, [])
+        XCTAssertEqual(S3RemoveManyResult(removedItems: [], failures: [], unsentPaths: ["public/d.jpg"]).unsentPaths, ["public/d.jpg"])
         XCTAssertEqual(S3TransferProgress(transferredBytes: 1, totalBytes: 2, state: .inProgress).state, .inProgress)
         XCTAssertEqual(S3BucketInfo(bucketName: "b", region: "us-east-1").bucketName, "b")
     }

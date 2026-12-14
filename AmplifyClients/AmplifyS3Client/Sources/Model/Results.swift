@@ -119,9 +119,12 @@ public struct S3RemoveManyResult: Sendable, Equatable {
     public let removedItems: [S3Item]
     /// The objects S3 did not remove.
     public let failures: [Failure]
+    /// The keys S3 reported nothing for because the call stopped after a batch.
+    public let unsentPaths: [String]
 
-    public init(removedItems: [S3Item], failures: [Failure]) {
+    public init(removedItems: [S3Item], failures: [Failure], unsentPaths: [String] = []) {
         self.removedItems = removedItems
         self.failures = failures
+        self.unsentPaths = unsentPaths
     }
 }
