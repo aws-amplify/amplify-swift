@@ -128,3 +128,23 @@ public struct S3RemoveManyResult: Sendable, Equatable {
         self.unsentPaths = unsentPaths
     }
 }
+
+/// What `AmplifyS3Client.handleBackgroundEvents(identifier:)` did with a background session's events. Whatever it is,
+/// call the completion handler, or complete the background task. An app that routes identifiers by it hands only
+/// `.unrecognized` ones to their owners; one that routes with `AmplifyS3Client.isBackgroundSessionIdentifier(_:)`
+/// first, as the README does, can ignore it. May gain cases in a minor release: switch with `@unknown default`.
+@_spi(AmplifyExperimental)
+public enum S3BackgroundEventsResult: Sendable, Hashable {
+    /// It waited for the session's events and the work they started, until they were done, its 20 seconds ran out, or
+    /// its task was cancelled; reading the bucket's store and opening its session go on if they hadn't finished.
+    case handled
+    /// The identifier is an `AmplifyS3Client` session's, but its events wait for a later call or launch: its bucket
+    /// can't be found now, as when no client or transfer in the process has it and its transfer store is missing or
+    /// can't be read; its store is out of reach, as before the device's first unlock after a restart; or the session
+    /// can't open, as in an app extension. The system delivers them once a process opens the bucket's session.
+    case deferred
+    /// The identifier isn't an `AmplifyS3Client` session's: it isn't `com.amazonaws.amplify.storage.` followed by 16
+    /// lowercase hex characters. On macOS and visionOS, where the client's transfers run in a default session, which
+    /// gets no such events, no identifier is one.
+    case unrecognized
+}

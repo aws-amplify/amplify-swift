@@ -75,20 +75,23 @@ final class ShellTests: XCTestCase {
         }
     }
 
-    /// The background-session statics recognize no identifier yet.
+    /// The background-session statics find no bucket yet.
     ///
-    /// - Given: an identifier with this client's prefix
+    /// - Given: an identifier with this client's prefix, and another app's identifier
     /// - When:
-    ///    - its bucket is looked up and its events are handled
+    ///    - the first one's bucket is looked up, and each one's events are handled
     /// - Then:
-    ///    - the lookup returns `nil` and handling returns `false`, V2's answer for an unknown identifier
+    ///    - the lookup returns `nil`
+    ///    - handling returns `.deferred` for the first, whose events wait, and `.unrecognized` for the other
     ///
     func testBackgroundStaticsRecognizeNothingYet() async {
         let identifier = "com.amazonaws.amplify.storage.7854079d79d63ca3"
         let bucketInfo = await AmplifyS3Client.bucketInfo(forBackgroundSessionIdentifier: identifier)
         XCTAssertNil(bucketInfo)
-        let handled = await AmplifyS3Client.handleBackgroundEvents(identifier: identifier)
-        XCTAssertFalse(handled)
+        let result = await AmplifyS3Client.handleBackgroundEvents(identifier: identifier)
+        XCTAssertEqual(result, .deferred)
+        let other = await AmplifyS3Client.handleBackgroundEvents(identifier: "com.example.app.session")
+        XCTAssertEqual(other, .unrecognized)
     }
 
     /// An error's HTTP details are not mapped yet.

@@ -80,7 +80,10 @@ final class PublicAPISurfaceTests: XCTestCase {
             type(of: AmplifyS3Client.bucketInfo(forBackgroundSessionIdentifier:)),
             (@Sendable (String) async -> S3BucketInfo?).self
         )
-        sameType(type(of: AmplifyS3Client.handleBackgroundEvents(identifier:)), (@Sendable (String) async -> Bool).self)
+        sameType(
+            type(of: AmplifyS3Client.handleBackgroundEvents(identifier:)),
+            (@Sendable (String) async -> S3BackgroundEventsResult).self
+        )
 
         sameType(
             type(of: AmplifyS3ClientConfiguration.init(from:bundle:)),
@@ -106,6 +109,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: (String) -> S3SubpathStrategy = S3SubpathStrategy.exclude(delimitedBy:)
         let _: [S3StallTimeout] = [.disabled, .seconds(1)]
         let _: [S3ByteRange] = [.closed(0 ... 1), .from(1)]
+        let _: [S3BackgroundEventsResult] = [.handled, .deferred, .unrecognized]
     }
 
     /// Pins every public property's type.
@@ -290,6 +294,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         requireSendable(S3ListAllResult.self)
         requireSendable(S3RemoveManyResult.self)
         requireSendable(S3RemoveManyResult.Failure.self)
+        requireSendable(S3BackgroundEventsResult.self)
         requireSendable(S3TransferState.self)
         requireSendable(S3TransferProgress.self)
         requireSendable(S3Operation<S3UploadResult>.self)
