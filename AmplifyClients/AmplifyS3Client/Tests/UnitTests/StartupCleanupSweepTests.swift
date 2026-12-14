@@ -1,0 +1,299 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import AWSS3
+import XCTest
+
+/// Startup cleanup's sweep of the bucket's staging directory (§5.9), on a fake transport, with S3's calls scripted: it
+/// deletes what no transfer needs, checked against the transfers as they stand once the directory is listed, and
+/// touches no other bucket's directory.
+final class StartupCleanupSweepTests: XCTestCase {
+
+    /// The sweep keeps the staged files of the live transfers and of the results kept for `listTransfers`, a record
+    /// reattach can't resume among them once it fails, and deletes every other entry: the files of no transfer, a
+    /// stored record's files it doesn't name, and entries whose names aren't a staged file's.
+    ///
+    /// - Given: a store holding a paused upload, a completed upload no handle got, a delivered cancelled multipart
+    ///   upload whose abort S3 refuses, and an `uploadData` upload the coordinator can't resume, its record having lost
+    ///   its file's size; a staged file of each of the first two in the bucket's staging directory, a part copy of the
+    ///   cancelled upload, the `uploadData` upload's copy of its data and a response of it, and beside them a part copy,
+    ///   a data file and a download of no transfer, `notes.txt`, `.DS_Store`, a part copy's name without its attempt,
+    ///   and a directory
+    /// - When:
+    ///    - the coordinator reattaches and cleans up
+    /// - Then:
+    ///    - only the first two transfers' files and the `uploadData` upload's copy of its data and response, kept with
+    ///      its failed result, are left
+    ///
+    func testTheSweepDeletesOnlyWhatNoTransferNeeds() async throws {
+        let harness = try ReattachHarness(for: self)
+        let photo = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        let video = try harness.locals.file("video.mov", holding: objectBytes(100))
+        let data = try stage("unresumable.data", in: harness.staging)
+        var unresumable = try TransferRecord.upload("unresumable", of: data, kind: .uploadData, created: 4)
+        unresumable.size = nil
+        await harness.seed([
+            try TransferRecord.upload("paused", of: photo, state: .paused, created: 1),
+            try TransferRecord.upload("finished", of: photo, created: 2).finished(.completed),
+            try TransferRecord.cancelledMultipart("aborting", of: video).markedDelivered(),
+            unresumable
+        ])
+        harness.s3.refusesEveryAbort()
+        let kept = ["paused.0.1.response", "finished.0.1.response", "unresumable.data", "unresumable.0.1.response"]
+        let deleted = ["aborting.1.1.part", "ghost.1.1.part", "ghost.data", "ghost.0.2.download", "notes.txt", ".DS_Store", "ghost.1.part"]
+        for name in kept + deleted where name != "unresumable.data" {
+            try stage(name, in: harness.staging)
+        }
+        try FileManager.default.createDirectory(at: harness.staging.url.appendingPathComponent("leftovers"), withIntermediateDirectories: false)
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+
+        await coordinator.finishReattach()
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+
+        XCTAssertEqual(entries(of: harness.staging), kept.sorted())
+    }
+
+    /// A coordinator of another process, whose store keeps its records in memory since this one holds the store's file,
+    /// stages its files in the same directory, holding the directory's lock: while it does, the sweep deletes nothing,
+    /// and once it has let go, a later coordinator's sweep deletes what no transfer needs.
+    ///
+    /// - Given: in one base directory, a client of the bucket's store and a client whose store is memory-only, as one
+    ///   of another process, whose `uploadData` transfer has staged its bytes and runs its PUT; and a staged file of no
+    ///   transfer
+    /// - When:
+    ///    - the first client lists the transfers; the other upload's PUT then completes, its client is closed, and its
+    ///      coordinator drains; then the first client is closed and its coordinator drains, and a new client lists the
+    ///      transfers
+    /// - Then:
+    ///    - the first sweep leaves both files, and says why, and the other upload completes from its staged bytes; the
+    ///      later sweep deletes the file of no transfer
+    ///
+    func testTheSweepLeavesTheFilesOfAnotherProcessesCoordinator() async throws {
+        let logs = RecordingLogSink.shared
+        let persistent = try ReattachHarness(for: self)
+        let otherHarness = CoordinatorHarness { _, _ in InMemoryTransferStore(mode: .memoryOnly) }
+        var otherDependencies = otherHarness.dependencies
+        otherDependencies.baseDirectory = persistent.baseDirectory
+        var other: AmplifyS3Client? = try AmplifyS3Client.test(dependencies: otherDependencies)
+        let operation = try XCTUnwrap(other).uploadData(path: .fromString("public/notes.txt"), data: objectBytes(10))
+        let made = await waitUntil { otherHarness.transport.madeTags.count == 1 }
+        XCTAssertTrue(made)
+        let staged = persistent.staging.dataFile(for: TransferID(operation.transferID))
+        XCTAssertTrue(exists(staged))
+        let orphan = try stage("ghost.data", in: persistent.staging)
+        let before = logs.recorded.count
+
+        var client: AmplifyS3Client? = try persistent.makeClient()
+        let coordinator = try XCTUnwrap(client).coordinator()
+        _ = try await XCTUnwrap(client).listTransfers()
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+
+        XCTAssertTrue(exists(staged))
+        XCTAssertTrue(exists(orphan))
+        XCTAssertTrue(logs.recorded.dropFirst(before).contains { $0.hasSuffix("leaves the 2 entries of its staging directory alone: another "
+                + "coordinator of its bucket, as one of another process, may be using them.") })
+        let tag = try XCTUnwrap(otherHarness.transport.madeTags.first)
+        otherHarness.transport.emit(.completed(tag, uploaded(headers: ["ETag": "\"etag-1\""])))
+        let result = try await boundedValue(of: operation)
+        XCTAssertEqual(result.item.eTag, "\"etag-1\"")
+        await other?.close()
+        other = nil
+        let otherDrained = await waitUntil { otherHarness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(otherDrained)
+        await client?.close()
+        client = nil
+        let drained = await waitUntil { persistent.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+
+        let later = try persistent.makeClient()
+        _ = try await later.listTransfers()
+        await later.coordinator().quiesce()
+        await later.coordinator().blockingIO.flush()
+
+        XCTAssertFalse(exists(orphan))
+    }
+
+    /// A coordinator of another process holds the directory's lock for its multipart uploads' part copies too, so the
+    /// sweep leaves them, and the upload completes from them.
+    ///
+    /// - Given: in one base directory, a client of the bucket's store and a client whose store is memory-only, as one
+    ///   of another process, whose multipart upload has copied its one part to the staging directory and runs the
+    ///   part's task
+    /// - When:
+    ///    - the first client lists the transfers; then the part's task completes
+    /// - Then:
+    ///    - the sweep leaves the part's copy, and says why; the other upload completes
+    ///
+    func testTheSweepLeavesThePartCopiesOfAnotherProcessesMultipartUpload() async throws {
+        let logs = RecordingLogSink.shared
+        let persistent = try ReattachHarness(for: self)
+        let otherHarness = CoordinatorHarness { _, _ in InMemoryTransferStore(mode: .memoryOnly) }
+        let otherS3 = ScriptedS3ServiceClient()
+        otherS3.always("CreateMultipartUpload") { (input: CreateMultipartUploadInput) in
+            CreateMultipartUploadOutput(bucket: input.bucket, key: input.key, uploadId: "mpu-1")
+        }
+        otherS3.always("CompleteMultipartUpload") { (input: CompleteMultipartUploadInput) in
+            CompleteMultipartUploadOutput(bucket: input.bucket, eTag: "\"etag-mpu\"", key: input.key)
+        }
+        var otherDependencies = otherHarness.dependencies
+        otherDependencies.baseDirectory = persistent.baseDirectory
+        otherDependencies.serviceClientOverride = { _ in otherS3 }
+        let other = try AmplifyS3Client.test(options: .uploads(threshold: 100), dependencies: otherDependencies)
+        let local = try persistent.locals.file("video.mov", holding: objectBytes(200))
+        let operation = other.uploadFile(path: .fromString("public/video.mov"), local: local)
+        let made = await waitUntil { otherHarness.transport.madeTags.count == 1 }
+        XCTAssertTrue(made)
+        let tag = try XCTUnwrap(otherHarness.transport.madeTags.first)
+        let copy = persistent.staging.partFile(for: tag)
+        XCTAssertTrue(exists(copy))
+        let before = logs.recorded.count
+
+        let client = try persistent.makeClient()
+        _ = try await client.listTransfers()
+        await client.coordinator().quiesce()
+        await client.coordinator().blockingIO.flush()
+
+        XCTAssertTrue(exists(copy))
+        XCTAssertTrue(logs.recorded.dropFirst(before).contains { $0.hasSuffix("leaves the 1 entries of its staging directory alone: another "
+                + "coordinator of its bucket, as one of another process, may be using them.") })
+        otherHarness.transport.emit(.completed(tag, MultipartFixture.uploaded(1)))
+        let result = try await boundedValue(of: operation)
+        XCTAssertEqual(result.item.eTag, "\"etag-mpu\"")
+    }
+
+    /// The sweep lists its own bucket's staging directory only: another bucket's files stay, whatever they are.
+    ///
+    /// - Given: in one base directory, the bucket's staging directory and another bucket's, each with a file of no
+    ///   transfer
+    /// - When:
+    ///    - the bucket's coordinator reattaches and cleans up
+    /// - Then:
+    ///    - the bucket's file is gone, and the other bucket's stays
+    ///
+    func testTheSweepLeavesAnotherBucketsStagingDirectoryAlone() async throws {
+        let harness = try ReattachHarness(for: self)
+        let other = StagingDirectory(scope: TransferScope(bucket: "other-bucket", region: "us-east-1"), baseDirectory: harness.baseDirectory)
+        XCTAssertNotEqual(other.url, harness.staging.url)
+        let ours = try stage("ghost.1.1.part", in: harness.staging)
+        let theirs = try stage("ghost.1.1.part", in: other)
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+
+        await coordinator.finishReattach()
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+
+        XCTAssertFalse(exists(ours))
+        XCTAssertTrue(exists(theirs))
+    }
+
+    /// The live transfers are checked once the directory is listed, so a transfer submitted while the listing runs
+    /// keeps its staged file, and runs as any other: the cleanup doesn't fail it.
+    ///
+    /// - Given: a coordinator no client is bound to, linked to an empty store; a staged file of transfer `later` and one
+    ///   of no transfer; and the blocking-I/O queue held
+    /// - When:
+    ///    - a client binds, which starts the cleanup, whose listing waits for the queue; `later` is submitted; then the
+    ///      queue goes on, and `later`'s task completes
+    /// - Then:
+    ///    - the file of no transfer is gone, and `later`'s stays; `later` completes
+    ///
+    func testATransferSubmittedDuringTheSweepKeepsItsFileAndRuns() async throws {
+        let harness = try ReattachHarness(for: self)
+        let coordinator = harness.makeUnboundCoordinator()
+        await coordinator.finishReattach()
+        let laterFile = try stage("later.0.1.response", in: harness.staging)
+        let orphan = try stage("ghost.0.1.response", in: harness.staging)
+        let hold = DispatchSemaphore(value: 0)
+        defer { hold.signal() }
+        coordinator.blockingIO.queue.async { hold.wait() }
+        let client = try harness.makeClient()
+
+        coordinator.inbox.yield(.bind(client.core.context))
+        await coordinator.barrier()
+        let machine = TestTransferMachine(id: TransferID("later"), log: harness.coordinators.log)
+        let handle = TransferHandle<S3UploadResult>(id: machine.id, initial: machine.progress, control: coordinator.control)
+        coordinator.submit(machine, handle: handle, context: client.core.context)
+        await coordinator.barrier()
+        hold.signal()
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+
+        XCTAssertFalse(exists(orphan))
+        XCTAssertTrue(exists(laterFile))
+        harness.transport.emit(.completed(TaskTag(transfer: machine.id, part: 0, attempt: 1), uploaded()))
+        let result = try await boundedValue(of: S3Operation(handle: handle))
+        XCTAssertEqual(result.item.path, "public/test.txt")
+    }
+
+    /// A staged file a task is being made from stays while the task is made, even once its transfer has gone: its
+    /// removal waits for the task, which the session would otherwise refuse for a missing file.
+    ///
+    /// - Given: a coordinator no client is bound to, linked to an empty store, whose `uploadData` transfer's task is
+    ///   being made, held, from its staged data; the transfer is then cancelled, so it is gone; and a staged file of no
+    ///   transfer
+    /// - When:
+    ///    - a client binds, which starts the cleanup, and once the sweep is through, the task is made
+    /// - Then:
+    ///    - after the sweep, the file of no transfer is gone and the staged data stays; the task is made from it, not
+    ///      refused, and then the staged data goes
+    ///
+    func testAFileATaskIsBeingMadeFromIsKept() async throws {
+        let taskGate = Gate()
+        let harness = try ReattachHarness(for: self, transport: FakeTransport(taskGate: taskGate))
+        let coordinator = harness.makeUnboundCoordinator()
+        await coordinator.finishReattach()
+        let client = try harness.makeClient()
+        let id = TransferID("upload-1")
+        let machine = UploadDataMachine(
+            id: id,
+            path: .fromString("public/data.bin"),
+            data: objectBytes(10),
+            request: UploadMachine.Request(
+                target: MultipartFixture.target,
+                contentType: UploadMachine.defaultContentType,
+                metadata: [:],
+                accelerate: false,
+                serverSideEncryption: nil
+            ),
+            multipartUploadThreshold: 100,
+            multipartUploadPartSize: MultipartFixture.partSize
+        )
+        let handle = TransferHandle<S3UploadResult>(id: id, initial: machine.progress, control: coordinator.control)
+        coordinator.inbox.yield(.submit(TransferRequest(
+            id: id,
+            machine: machine,
+            handle: handle,
+            operation: nil,
+            context: client.core.context,
+            isPersisted: true
+        )))
+        let making = await waitUntil { harness.transport.waitingTaskCount == 1 }
+        XCTAssertTrue(making)
+        handle.send(.cancel)
+        let error = try await uploadFailure(of: S3Operation(handle: handle))
+        XCTAssertEqual(error.caseName, "cancelled")
+        let staged = harness.staging.dataFile(for: id)
+        XCTAssertTrue(exists(staged))
+        let orphan = try stage("ghost.data", in: harness.staging)
+
+        coordinator.inbox.yield(.bind(client.core.context))
+        let swept = await waitUntil { !exists(orphan) }
+
+        XCTAssertTrue(swept)
+        XCTAssertTrue(exists(staged))
+        await taskGate.open()
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+        XCTAssertEqual(harness.transport.madeTags, [TaskTag(transfer: id, part: 0, attempt: 1)])
+        XCTAssertFalse(exists(staged))
+    }
+}

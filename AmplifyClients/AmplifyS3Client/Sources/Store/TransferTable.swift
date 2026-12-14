@@ -47,11 +47,12 @@ struct TransferTable: Sendable {
         return true
     }
 
-    mutating func upsert(_ part: PartRecord, revision: Int64) -> Bool {
+    mutating func upsert(_ part: PartRecord, revision: Int64, updatedAt: Date) -> Bool {
         guard var record = records[part.transferID], revision > record.revision else {
             return false
         }
         record.revision = revision
+        record.updatedAt = updatedAt
         records[part.transferID] = record
         parts[part.transferID, default: [:]][part.number] = part
         return true

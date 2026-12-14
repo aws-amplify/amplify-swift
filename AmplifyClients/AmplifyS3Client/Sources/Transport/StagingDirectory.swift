@@ -16,12 +16,33 @@ import Foundation
 ///
 /// Nothing creates it until a file is first staged or an upload linked. It is then excluded from backup and protected
 /// as the store is. Its file names come from task tags, so each attempt has its own, but for an `uploadData`
-/// transfer's bytes, which are one file for the whole transfer.
+/// transfer's bytes, which are one file for the whole transfer. Every coordinator of the scope, of any process, stages
+/// there, holding the directory's lock (`StagingLock`); startup cleanup deletes the files no transfer needs, and any
+/// other entry, while no other coordinator holds it.
 struct StagingDirectory: Sendable, Equatable {
     let url: URL
+    /// The lock its coordinator holds, which `create()` takes before anything is staged; `nil` for none.
+    private(set) var lock: StagingLock?
 
     init(scope: TransferScope, baseDirectory: URL) {
         self.url = baseDirectory.appendingPathComponent(scope.hash16, isDirectory: true)
+    }
+
+    /// The directory's lock file, `<base>/<hash16>.lock`, beside it.
+    var lockFile: URL {
+        url.deletingLastPathComponent().appendingPathComponent("\(url.lastPathComponent).lock", isDirectory: false)
+    }
+
+    /// This directory, in which `create()` takes `lock` first.
+    func held(by lock: StagingLock) -> StagingDirectory {
+        var held = self
+        held.lock = lock
+        return held
+    }
+
+    /// The same directory, whatever lock it is held by.
+    static func == (lhs: StagingDirectory, rhs: StagingDirectory) -> Bool {
+        lhs.url == rhs.url
     }
 
     /// Where a download task's file is staged: `<transferID>.<part>.<attempt>.download`.
@@ -220,8 +241,10 @@ struct StagingDirectory: Sendable, Equatable {
         return data
     }
 
-    /// Creates the directory, and its base if needed, unless it exists; a new one is protected as the store is.
+    /// Takes the directory's lock, if it has one, then creates the directory, and its base if needed, unless it exists;
+    /// a new one is protected as the store is.
     func create() throws {
+        lock?.hold()
         var isDirectory: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
             return
@@ -350,8 +373,7 @@ extension StagingDirectory {
     /// The names of the part copies staged now; none if the directory doesn't exist or can't be read. Run it on the
     /// blocking-I/O queue.
     func partCopies() -> Set<String> {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
-        return Set(names.filter { $0.hasSuffix(".part") })
+        Set(entries().filter { $0.hasSuffix(".part") })
     }
 
     /// Of `copies`, part copies' names, the copy `tag`'s task sends: its part's newest, for its attempt or an earlier

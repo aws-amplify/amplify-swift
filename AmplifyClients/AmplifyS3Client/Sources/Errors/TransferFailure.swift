@@ -7,15 +7,16 @@
 
 import Foundation
 
-/// The error under an `S3Error.transfer` that no S3 response explains: a stall.
+/// The error under an `S3Error.transfer` that no S3 response explains: a stall, or startup cleanup's abort.
 struct TransferFailure: Error, Sendable {
     enum Reason: Sendable, Equatable {
         /// The upload made no progress for its stall timeout.
         case stall
-        /// The multipart upload is to be aborted: a multipart upload found in the transfer store that the client can't
-        /// resume fails with it, and its abort is left to startup cleanup (PR 27). A failed part's error is the
-        /// upload's, a cancel is `.cancelled`, and an upload S3 no longer has, its 404 `NoSuchUpload`, is `.notFound`,
-        /// with the response underneath.
+        /// The multipart upload is to be aborted: a multipart upload found in the transfer store fails with it if the
+        /// client can't resume it, or if startup cleanup stopped it since it had not run for more than 7 days (§5.9).
+        /// Its abort is left to startup cleanup, which the error doesn't wait for and which may fail. A failed part's
+        /// error is the upload's, a cancel is `.cancelled`, and an upload S3 no longer has, its 404 `NoSuchUpload`, is
+        /// `.notFound`, with the response underneath.
         case multipartAborted
     }
 

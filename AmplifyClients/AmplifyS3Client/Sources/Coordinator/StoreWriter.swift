@@ -14,7 +14,8 @@ import Foundation
 /// again after a read that failed.
 ///
 /// - It builds the store, which opens itself, only for its first load or write, and only once the predecessor's store
-///   is closed, so two coordinators never hold one store file.
+///   is closed, so two coordinators never hold one store file. A store that holds its file then forgets its tombstones
+///   before anything else: no earlier coordinator's write can still arrive.
 /// - A store failure never fails a transfer. After a failed write the transfer runs memory-only: the writer deletes its
 ///   record and skips its later writes. If that delete fails too on a store that is open, or a `.delete` write fails,
 ///   the record may be left, stale: the writer tries the delete again in place of each later write of the transfer, its
@@ -25,7 +26,8 @@ final class StoreWriter: Sendable {
     /// One write of one transfer.
     enum Write: Sendable {
         case upsert(TransferRecord)
-        case part(PartRecord, revision: Int64)
+        /// A part's record, as revision `revision` of its transfer, written at `updatedAt`.
+        case part(PartRecord, revision: Int64, updatedAt: Date)
         case delete
     }
 
@@ -65,11 +67,11 @@ final class StoreWriter: Sendable {
             for await item in stream {
                 switch item {
                 case .write(let write, let token):
-                    let target = await Self.store(&store, after: predecessor, makeStore)
+                    let target = await Self.store(&store, after: predecessor, makeStore, noting: &ledger)
                     await ledger.apply(write, of: token.transfer, to: target)
                     acknowledge(token)
                 case .load(let loaded):
-                    let target = await Self.store(&store, after: predecessor, makeStore)
+                    let target = await Self.store(&store, after: predecessor, makeStore, noting: &ledger)
                     let records = await Self.records(of: target)
                     if case .records = records {
                         ledger.storeOpened()
@@ -119,11 +121,13 @@ final class StoreWriter: Sendable {
         await task.value
     }
 
-    /// `store`, built on first use, once the predecessor's store is closed.
+    /// `store`, built on first use, once the predecessor's store is closed, with its tombstones forgotten; `ledger`
+    /// notes a store that opens holding its file then.
     private static func store(
         _ store: inout (any TransferStore)?,
         after predecessor: InvalidationSignal?,
-        _ makeStore: () -> any TransferStore
+        _ makeStore: () -> any TransferStore,
+        noting ledger: inout Ledger
     ) async -> any TransferStore {
         if let store {
             return store
@@ -131,7 +135,23 @@ final class StoreWriter: Sendable {
         await predecessor?.wait()
         let made = makeStore()
         store = made
+        if await purgeTombstones(of: made) {
+            ledger.storeOpened()
+        }
         return made
+    }
+
+    /// Forgets the tombstones of earlier coordinators' deletes, if `store` holds its file, so the store doesn't keep a
+    /// row for each delete for ever. Their stores are closed, so none of their writes can still arrive. A failure is the
+    /// store's to log.
+    ///
+    /// - Returns: Whether the store opened holding its file.
+    private static func purgeTombstones(of store: any TransferStore) async -> Bool {
+        guard (try? await store.open()) == .persistent else {
+            return false
+        }
+        _ = try? await store.purgeTombstones()
+        return true
     }
 
     /// The store's records if it holds its file; `.memoryOnly` if it keeps them in memory; `.unreadable` if it can't be
@@ -190,7 +210,7 @@ private struct Ledger {
         }
     }
 
-    /// Notes that a load read the store's records, so the store is open.
+    /// Notes that the store opened holding its file, or that a load read its records: it is open.
     mutating func storeOpened() {
         storeIsOpen = true
     }
@@ -211,8 +231,8 @@ private struct Ledger {
             switch write {
             case .upsert(let record):
                 try await store.upsert(record)
-            case .part(let part, let revision):
-                try await store.upsert(part, revision: revision)
+            case .part(let part, let revision, let updatedAt):
+                try await store.upsert(part, revision: revision, updatedAt: updatedAt)
             case .delete:
                 try await store.delete(id)
             }

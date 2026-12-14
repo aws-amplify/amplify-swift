@@ -44,12 +44,12 @@ protocol TransferStore: Actor {
     @discardableResult
     func upsert(_ record: TransferRecord) throws -> Bool
 
-    /// Writes `part` as revision `revision` of its transfer, which takes that revision. Ignored unless the transfer is
-    /// stored, not deleted, and at an older revision.
+    /// Writes `part` as revision `revision` of its transfer, which takes that revision and `updatedAt` as the date it
+    /// was last written. Ignored unless the transfer is stored, not deleted, and at an older revision.
     ///
     /// - Returns: Whether it was written.
     @discardableResult
-    func upsert(_ part: PartRecord, revision: Int64) throws -> Bool
+    func upsert(_ part: PartRecord, revision: Int64, updatedAt: Date) throws -> Bool
 
     /// Deletes the transfer and its parts, leaving a tombstone at the revision after the newest the store held for it.
     ///

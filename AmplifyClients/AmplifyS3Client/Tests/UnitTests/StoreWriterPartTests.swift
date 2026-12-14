@@ -25,7 +25,11 @@ final class StoreWriterPartTests: XCTestCase {
         let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { acknowledged.append($0) })
         let first = PartRecord.make("a", 1, eTag: "\"etag-1\"")
         let second = PartRecord.make("a", 2)
-        let writes: [StoreWriter.Write] = [.upsert(.make("a")), .part(first, revision: 2), .part(second, revision: 3)]
+        let writes: [StoreWriter.Write] = [
+            .upsert(.make("a")),
+            .part(first, revision: 2, updatedAt: partWritten),
+            .part(second, revision: 3, updatedAt: partWritten)
+        ]
         for (number, write) in writes.enumerated() {
             XCTAssertTrue(writer.enqueue(write, token: StoreToken(transfer: TransferID("a"), write: UInt64(number + 1))))
         }

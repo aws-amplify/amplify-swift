@@ -68,10 +68,10 @@ final class TransferStoreContractTests: XCTestCase {
     func testEveryFieldOfAPartRoundTrips() async throws {
         for (name, store) in try await makeStores(for: self) {
             try await store.upsert(.make("upload"))
-            try await store.upsert(.make("upload", 3, eTag: "\"etag-3\""), revision: 2)
-            try await store.upsert(.make("upload", 1, eTag: "\"etag-1\""), revision: 3)
-            try await store.upsert(.make("upload", 2), revision: 4)
-            try await store.upsert(.make("upload", 1, eTag: "\"etag-1b\""), revision: 5)
+            try await store.upsert(.make("upload", 3, eTag: "\"etag-3\""), revision: 2, updatedAt: partWritten)
+            try await store.upsert(.make("upload", 1, eTag: "\"etag-1\""), revision: 3, updatedAt: partWritten)
+            try await store.upsert(.make("upload", 2), revision: 4, updatedAt: partWritten)
+            try await store.upsert(.make("upload", 1, eTag: "\"etag-1b\""), revision: 5, updatedAt: partWritten)
 
             let loaded = try await store.load()
             XCTAssertEqual(
@@ -218,8 +218,8 @@ final class TransferStoreContractTests: XCTestCase {
     func testADeleteRemovesTheTransfersParts() async throws {
         for (name, store) in try await makeStores(for: self) {
             try await store.upsert(.make("upload"))
-            try await store.upsert(.make("upload", 1, eTag: "\"etag-1\""), revision: 2)
-            try await store.upsert(.make("upload", 2, eTag: "\"etag-2\""), revision: 3)
+            try await store.upsert(.make("upload", 1, eTag: "\"etag-1\""), revision: 2, updatedAt: partWritten)
+            try await store.upsert(.make("upload", 2, eTag: "\"etag-2\""), revision: 3, updatedAt: partWritten)
 
             try await store.delete(TransferID("upload"))
             try await store.upsert(.make("upload", revision: 5))
@@ -234,9 +234,9 @@ final class TransferStoreContractTests: XCTestCase {
     /// - Given: each store, holding a transfer at revision 3, and a deleted transfer
     /// - When:
     ///    - parts are written for the transfer at revisions 3 and 2, for the deleted transfer at a newer revision, and
-    ///      for a transfer the store never held
+    ///      for a transfer the store never held, each at a later date than the transfer's
     /// - Then:
-    ///    - every one is ignored, and the stored transfer has no parts
+    ///    - every one is ignored, and the stored transfer has no parts, and the date it was written at
     ///
     func testAPartIsWrittenOnlyForAStoredTransferAtANewerRevision() async throws {
         for (name, store) in try await makeStores(for: self) {
@@ -245,38 +245,42 @@ final class TransferStoreContractTests: XCTestCase {
             try await store.delete(TransferID("deleted"))
 
             let written = try await [
-                store.upsert(.make("upload", 1), revision: 3),
-                store.upsert(.make("upload", 1), revision: 2),
-                store.upsert(.make("deleted", 1), revision: 9),
-                store.upsert(.make("never-stored", 1), revision: 1)
+                store.upsert(.make("upload", 1), revision: 3, updatedAt: partWritten),
+                store.upsert(.make("upload", 1), revision: 2, updatedAt: partWritten),
+                store.upsert(.make("deleted", 1), revision: 9, updatedAt: partWritten),
+                store.upsert(.make("never-stored", 1), revision: 1, updatedAt: partWritten)
             ]
 
             XCTAssertEqual(written, [false, false, false, false], name)
             let loaded = try await store.load()
             XCTAssertEqual(loaded.map(\.record.id), [TransferID("upload")], name)
             XCTAssertEqual(loaded.map(\.parts), [[]], name)
+            XCTAssertEqual(loaded.map(\.record.updatedAt), [TransferRecord.make("upload").updatedAt], name)
         }
     }
 
-    /// A part's write is a write of its transfer: the transfer takes the part's revision.
+    /// A part's write is a write of its transfer: the transfer takes the part's revision, and its date, which startup
+    /// cleanup reads the transfer's age from.
     ///
     /// - Given: each store, holding a transfer at revision 1
     /// - When:
-    ///    - a part is written at revision 2, then the transfer at revisions 2 and 3
+    ///    - a part is written at revision 2, at a later date, then the transfer at revisions 2 and 3
     /// - Then:
-    ///    - the part loads, the transfer loads at revision 2 until the write at 3, and the write at 2 is ignored
+    ///    - the part loads, the transfer loads at revision 2 and the part's date until the write at 3, and the write at 2
+    ///      is ignored
     ///
     func testAPartWriteGivesTheTransferItsRevision() async throws {
         for (name, store) in try await makeStores(for: self) {
             try await store.upsert(.make("upload", revision: 1))
 
-            let part = try await store.upsert(.make("upload", 1, eTag: "\"etag-1\""), revision: 2)
+            let part = try await store.upsert(.make("upload", 1, eTag: "\"etag-1\""), revision: 2, updatedAt: partWritten)
             let afterPart = try await store.load()
             let equal = try await store.upsert(.make("upload", revision: 2, state: .paused))
             let newer = try await store.upsert(.make("upload", revision: 3, state: .paused))
 
             XCTAssertTrue(part, name)
             XCTAssertEqual(afterPart.map(\.record.revision), [2], name)
+            XCTAssertEqual(afterPart.map(\.record.updatedAt), [partWritten], name)
             XCTAssertFalse(equal, name)
             XCTAssertTrue(newer, name)
             let loaded = try await store.load()
@@ -298,7 +302,7 @@ final class TransferStoreContractTests: XCTestCase {
             var record = TransferRecord.make("upload")
             record.uploadId = "upload-1"
             try await store.upsert(record)
-            try await store.upsert(.make("upload", 1, eTag: "\"etag-1\""), revision: 2)
+            try await store.upsert(.make("upload", 1, eTag: "\"etag-1\""), revision: 2, updatedAt: partWritten)
 
             record.revision = 3
             try await store.upsert(record)
@@ -389,7 +393,7 @@ final class TransferStoreContractTests: XCTestCase {
                         let id = "transfer-\(index)"
                         try await store.upsert(.make(id, revision: 1, created: Double(index)))
                         for number in 1 ... 4 {
-                            try await store.upsert(.make(id, number, eTag: "\"etag-\(number)\""), revision: Int64(1 + number))
+                            try await store.upsert(.make(id, number, eTag: "\"etag-\(number)\""), revision: Int64(1 + number), updatedAt: partWritten)
                         }
                         try await store.upsert(.make(id, revision: 6, state: .paused, created: Double(index)))
                     }
@@ -459,7 +463,7 @@ final class TransferStoreContractTests: XCTestCase {
             await assertStoreFailure(description, suggestion) { try await store.open() }
             await assertStoreFailure(description, suggestion) { _ = try await store.load() }
             await assertStoreFailure(description, suggestion) { try await store.upsert(.make("upload", revision: 2)) }
-            await assertStoreFailure(description, suggestion) { try await store.upsert(.make("upload", 1), revision: 3) }
+            await assertStoreFailure(description, suggestion) { try await store.upsert(.make("upload", 1), revision: 3, updatedAt: partWritten) }
             await assertStoreFailure(description, suggestion) { try await store.delete(TransferID("upload")) }
             await assertStoreFailure(description, suggestion) { try await store.purgeTombstones() }
         }

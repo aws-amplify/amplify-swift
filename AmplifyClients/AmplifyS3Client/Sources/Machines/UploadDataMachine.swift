@@ -154,7 +154,7 @@ struct UploadDataMachine: TransferMachine {
         case .fileInspected, .inspectFailed, .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed,
              .taskPaused, .fileRead, .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted,
              .partSliced, .sliceFailed, .uploadCompleted, .completeFailed, .objectHeaded, .headFailed, .due, .linked,
-             .partsListed, .listPartsFailed:
+             .partsListed, .listPartsFailed, .fail:
             // Only the upload of the staged file has these; one loaded from the store is that upload's alone.
             return []
         }

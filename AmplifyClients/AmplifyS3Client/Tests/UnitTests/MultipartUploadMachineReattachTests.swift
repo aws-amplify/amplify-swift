@@ -67,7 +67,8 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     ///    - it is linked, then given a slot, then S3's parts, the stored one alone, and then a slot again
     /// - Then:
     ///    - the link resumes part 2's attempt 2 alone, and lists the parts; the first slot starts nothing; once the
-    ///      check is through, the slot starts part 3's attempt 5
+    ///      check is through, the record is saved as the upload goes on, in progress, and the slot starts part 3's
+    ///      attempt 5
     ///
     func testTheLinkAdoptsEachPendingPartsLatestTaskAndListsTheParts() {
         var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\"")])
@@ -77,7 +78,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         XCTAssertEqual(machine.phase.name, "reconciling")
         XCTAssertEqual(machine.parts[2]?.state, .running(MultipartFixture.tag(2, 2), file: MultipartFixture.file(2, 2), sent: 0))
         XCTAssertEqual(describe(machine.give([.slotGranted])), [])
-        XCTAssertEqual(describe(machine.give([listed([(1, "\"etag-1\"")])])), [])
+        XCTAssertEqual(describe(machine.give([listed([(1, "\"etag-1\"")])])), ["persist inProgress"])
         XCTAssertEqual(machine.phase.name, "uploading")
         XCTAssertEqual(describe(machine.give([.slotGranted])), ["slice 3.5"])
     }
@@ -131,8 +132,8 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     /// - When:
     ///    - S3 lists part 1 with another ETag, part 3 with an ETag, and part 2 at another size
     /// - Then:
-    ///    - parts 1 and 3 are saved with S3's ETags; part 2 is pending again; the upload uploads, and its slot starts
-    ///      part 2
+    ///    - parts 1 and 3 are saved with S3's ETags; part 2 is pending again; the upload uploads, its record saved as
+    ///      it goes on, and its slot starts part 2
     ///
     func testS3sPartsWinAndAStoredPartS3LacksIsSentAgain() {
         var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(2, eTag: "\"etag-2\"")])
@@ -144,7 +145,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
             Machine.ListedPart(number: 3, eTag: "\"etag-3\"", size: nil)
         ])])
 
-        XCTAssertEqual(describe(actions), ["persist part 1", "persist part 3"])
+        XCTAssertEqual(describe(actions), ["persist part 1", "persist part 3", "persist waiting"])
         XCTAssertEqual((1 ... 3).map { machine.parts[$0]?.state }, [
             .uploaded(eTag: "\"etag-1b\""),
             .pending,
@@ -206,8 +207,8 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     /// - When:
     ///    - part 2's task ends with S3's 403 "Request has expired", then S3 lists parts 1 and 3, and a slot comes
     /// - Then:
-    ///    - the 403 only removes part 2's copy, with no presign, and the upload still checks its parts; the check asks
-    ///      for nothing, and the slot then copies part 2 for its attempt 2
+    ///    - the 403 only removes part 2's copy, with no presign, and the upload still checks its parts; the check saves
+    ///      the upload, and the slot then copies part 2 for its attempt 2
     ///
     func testAnExpiredURLWhileCheckingStartsNoAttemptUntilTheCheckIsThrough() {
         var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(3, eTag: "\"etag-3\"")])
@@ -217,7 +218,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(2), expired)])), ["remove part-2.1"])
         XCTAssertEqual(machine.phase.name, "reconciling")
         XCTAssertEqual(machine.parts[2]?.state, .pending)
-        XCTAssertEqual(describe(machine.give([listed([(1, "\"etag-1\""), (3, "\"etag-3\"")])])), [])
+        XCTAssertEqual(describe(machine.give([listed([(1, "\"etag-1\""), (3, "\"etag-3\"")])])), ["persist waiting"])
         XCTAssertEqual(machine.phase.name, "uploading")
         XCTAssertEqual(describe(machine.give([.slotGranted])), ["slice 2.2"])
     }
@@ -275,7 +276,8 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     /// - When:
     ///    - one's ListParts fails with S3's 403, the other's with its 404 `NoSuchUpload`
     /// - Then:
-    ///    - the first uploads, from its stored part; the second asks for the object's headers and confirms
+    ///    - the first uploads, from its stored part, its record saved as it goes on; the second asks for the object's
+    ///      headers and confirms
     ///
     func testAFailedListPartsIsSkippedButNoSuchUploadIsConfirmed() {
         var refused = rebuilt(stored: [part(1, eTag: "\"etag-1\"")])
@@ -283,7 +285,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         refused.give([linked([])])
         gone.give([linked([])])
 
-        XCTAssertEqual(describe(refused.give([.listPartsFailed(Self.accessDenied)])), [])
+        XCTAssertEqual(describe(refused.give([.listPartsFailed(Self.accessDenied)])), ["persist waiting"])
         XCTAssertEqual(refused.phase.name, "uploading")
         XCTAssertEqual(describe(gone.give([.listPartsFailed(Self.noSuchUpload)])), ["head object"])
         XCTAssertEqual(gone.phase.name, "confirming")
@@ -298,7 +300,8 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     ///      deadline, and S3 then lists parts 1 and 2
     /// - Then:
     ///    - each failure asks for nothing, and keeps the upload checking until 0.25 s, its backoff's end; `.due` there
-    ///      asks for ListParts again, with no deadline left; the answer starts the upload, which sends part 3
+    ///      asks for ListParts again, with no deadline left; the answer saves the upload and starts it, which sends
+    ///      part 3
     ///
     func testATransientListPartsFailureIsSentAgainAfterItsBackoff() {
         let stored = [part(1, eTag: "\"etag-1\""), part(2, eTag: "\"etag-2\"")]
@@ -316,7 +319,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
             XCTAssertEqual(machine.deadline, seconds(0.25), "\(failure)")
             XCTAssertEqual(describe(machine.give([.due], at: 0.25)), ["list parts"], "\(failure)")
             XCTAssertNil(machine.deadline, "\(failure)")
-            XCTAssertEqual(describe(machine.give([listed([(1, "\"etag-1\""), (2, "\"etag-2\"")])], at: 1)), [], "\(failure)")
+            XCTAssertEqual(describe(machine.give([listed([(1, "\"etag-1\""), (2, "\"etag-2\"")])], at: 1)), ["persist waiting"], "\(failure)")
             XCTAssertEqual(machine.phase.name, "uploading", "\(failure)")
             XCTAssertTrue(machine.wantsPartSlot, "\(failure)")
         }
@@ -579,6 +582,89 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         XCTAssertEqual(describe(made.give([.objectHeaded(object())])), ["persist completed", "finish completed"])
         XCTAssertEqual(describe(other.give([.objectHeaded(object(eTag: "\"abc-13\""))])), ["persist cancelled", "finish cancelled"])
         XCTAssertEqual(describe(unknown.give([.headFailed(TransferResponseFailure(statusCode: 403))])), ["persist cancelled", "finish cancelled"])
+    }
+
+    // MARK: - Startup cleanup
+
+    /// Startup cleanup's `.fail` ends a rebuilt upload as a cancel would, with its error: at once in place of its link,
+    /// with the abort of an upload it has; while it checks its parts, once S3 lists them without every part and the
+    /// parts' tasks it adopted end; once the Create comes back, while it creates; and not while HeadObject or the
+    /// Complete decides.
+    ///
+    /// - Given: an upload in place of its link with `mpu-1`, one with no upload ID, one checking its parts with part 2's
+    ///   task adopted, one creating its upload, one waiting for HeadObject, and one completing
+    /// - When:
+    ///    - each is given `.fail` with `.localFile`, and then S3 lists no part for the checking one, and the stopped task,
+    ///      the Create, HeadObject and the Complete come back
+    /// - Then:
+    ///    - the first two save themselves failed and finish, the first with the abort of `mpu-1`; the checking one asks
+    ///      for nothing until S3's parts are listed, then saves itself failed and stops the task, and finishes with the
+    ///      abort once the task ends; the creating one saves itself failed, then finishes with the abort of the upload
+    ///      the Create made; the last two ask for nothing, and end as HeadObject and the Complete decide
+    ///
+    func testFailEndsARebuiltUploadAsACancelWould() {
+        let failure = UploadSource.failure(UploadSource.Failure.changed)
+        var unlinked = rebuilt()
+        var noUpload = rebuilt(uploadId: nil)
+        var checking = rebuilt()
+        checking.give([linked([MultipartFixture.tag(2)])])
+        var creating = rebuilt(uploadId: nil)
+        creating.give([linked([])])
+        var heading = confirming()
+        var completing = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(2, eTag: "\"etag-2\""), part(3, eTag: "\"etag-3\"")])
+        completing.give([linked([]), listed([(1, "\"etag-1\""), (2, "\"etag-2\""), (3, "\"etag-3\"")])])
+        XCTAssertEqual(completing.phase.name, "completing")
+
+        XCTAssertEqual(describe(unlinked.give([.fail(failure)])), ["persist failed", "abort mpu-1", "finish localFile"])
+        XCTAssertEqual(describe(noUpload.give([.fail(failure)])), ["persist failed", "finish localFile"])
+        XCTAssertEqual(describe(checking.give([.fail(failure)])), [])
+        XCTAssertEqual(describe(checking.give([listed([])])), ["persist failed", "stop task 2.1"])
+        let ended = checking.give([.completed(MultipartFixture.tag(2), .failure(URLError(.cancelled)))])
+        XCTAssertEqual(describe(ended), ["remove part-2.1", "persist failed", "abort mpu-1", "finish localFile"])
+        XCTAssertEqual(describe(creating.give([.fail(failure)])), ["persist failed"])
+        XCTAssertEqual(describe(creating.give([.created(key: MultipartFixture.key, uploadId: "mpu-2")])), ["persist failed", "abort mpu-2", "finish localFile"])
+        XCTAssertEqual(describe(heading.give([.fail(failure)])), [])
+        XCTAssertEqual(describe(heading.give([.headFailed(TransferResponseFailure(statusCode: 404))])), ["persist failed", "finish notFound"])
+        XCTAssertEqual(describe(completing.give([.fail(failure)])), [])
+        XCTAssertEqual(describe(completing.give([.uploadCompleted(eTag: "\"etag-mpu\"", versionID: nil)])), ["persist completed", "finish completed"])
+    }
+
+    /// While a rebuilt upload checks its parts, startup cleanup's `.fail` waits for S3's answer, which decides: the
+    /// upload completes if S3 has every part, HeadObject decides if S3 has no such upload, and otherwise the upload
+    /// ends with the error, paused or not, with its abort.
+    ///
+    /// - Given: four rebuilt uploads checking their parts: one with parts 1 and 2 stored, one with every part's ETag
+    ///   stored, one with part 1 stored, and one saved paused with part 1 stored
+    /// - When:
+    ///    - each is given `.fail` with `.localFile`; then S3 lists all three parts for the first, has no such upload for
+    ///      the second, whose object HeadObject finds made by the upload, lists part 1 alone for the third, and refuses
+    ///      the fourth's ListParts with its 403
+    /// - Then:
+    ///    - `.fail` asks for nothing; the first saves part 3 and completes the upload with all three parts; the second asks
+    ///      for the object's headers, then completes; the last two save themselves failed and finish with `.localFile`
+    ///      and the abort of `mpu-1`
+    ///
+    func testFailWhileCheckingWaitsForS3sAnswer() {
+        let failure = UploadSource.failure(UploadSource.Failure.missing)
+        var complete = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(2, eTag: "\"etag-2\"")])
+        var gone = rebuilt(stored: (1 ... 3).map { part($0, eTag: MultipartFixture.hexETag($0)) })
+        var lacking = rebuilt(stored: [part(1, eTag: "\"etag-1\"")])
+        var paused = rebuilt(state: .paused, stored: [part(1, eTag: "\"etag-1\"")])
+        complete.give([linked([])])
+        gone.give([linked([])])
+        lacking.give([linked([])])
+        paused.give([linked([])])
+
+        XCTAssertEqual(describe(complete.give([.fail(failure)])), [])
+        XCTAssertEqual(describe(gone.give([.fail(failure)])), [])
+        XCTAssertEqual(describe(lacking.give([.fail(failure)])), [])
+        XCTAssertEqual(describe(paused.give([.fail(failure)])), [])
+        let everyPart = complete.give([listed([(1, "\"etag-1\""), (2, "\"etag-2\""), (3, "\"etag-3\"")])])
+        XCTAssertEqual(describe(everyPart), ["persist part 3", "complete 1,2,3"])
+        XCTAssertEqual(describe(gone.give([.listPartsFailed(Self.noSuchUpload)])), ["head object"])
+        XCTAssertEqual(describe(gone.give([.objectHeaded(object())])), ["persist completed", "finish completed"])
+        XCTAssertEqual(describe(lacking.give([listed([(1, "\"etag-1\"")])])), ["persist failed", "abort mpu-1", "finish localFile"])
+        XCTAssertEqual(describe(paused.give([.listPartsFailed(Self.accessDenied)])), ["persist failed", "abort mpu-1", "finish localFile"])
     }
 
     // MARK: - The stall watchdog
