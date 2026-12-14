@@ -22,8 +22,9 @@ public struct AmplifyS3ClientOptions {
     public let multipartUploadThreshold: Int64
     /// The multipart part size in bytes, from 5 MiB to 5 GiB; it doubles while an upload would need 10,000 parts or more.
     public let multipartUploadPartSize: Int64
-    /// Fails an upload that makes no progress for this many seconds; `nil` disables it.
-    public let progressStallTimeout: TimeInterval?
+    /// Fails an upload that makes no progress for this long; `.disabled`, the default, turns it off. An upload's
+    /// options can override it.
+    public let progressStallTimeout: S3StallTimeout
     /// Customizes the S3 SDK client configuration; it runs once, in `AmplifyS3Client.init`.
     public let configureClient: AmplifyS3ClientSDKConfigurationProvider?
 
@@ -33,7 +34,7 @@ public struct AmplifyS3ClientOptions {
         useAccelerateEndpoint: Bool = false,
         multipartUploadThreshold: Int64 = 5 * 1_024 * 1_024,
         multipartUploadPartSize: Int64 = 5 * 1_024 * 1_024,
-        progressStallTimeout: TimeInterval? = nil,
+        progressStallTimeout: S3StallTimeout = .disabled,
         configureClient: AmplifyS3ClientSDKConfigurationProvider? = nil
     ) {
         self.identityIdProvider = identityIdProvider

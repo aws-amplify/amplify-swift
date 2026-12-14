@@ -104,6 +104,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: S3ServerSideEncryption = .aes256
         let _: S3SubpathStrategy = .exclude
         let _: (String) -> S3SubpathStrategy = S3SubpathStrategy.exclude(delimitedBy:)
+        let _: [S3StallTimeout] = [.disabled, .seconds(1)]
     }
 
     /// Pins every public property's type.
@@ -125,7 +126,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: KeyPath<AmplifyS3ClientOptions, Bool> = \.useAccelerateEndpoint
         let _: KeyPath<AmplifyS3ClientOptions, Int64> = \.multipartUploadThreshold
         let _: KeyPath<AmplifyS3ClientOptions, Int64> = \.multipartUploadPartSize
-        let _: KeyPath<AmplifyS3ClientOptions, TimeInterval?> = \.progressStallTimeout
+        let _: KeyPath<AmplifyS3ClientOptions, S3StallTimeout> = \.progressStallTimeout
         let _: KeyPath<AmplifyS3ClientOptions, AmplifyS3ClientSDKConfigurationProvider?> = \.configureClient
 
         let _: KeyPath<S3UploadFileOptions, [String: String]> = \.metadata
@@ -133,13 +134,13 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: KeyPath<S3UploadFileOptions, String?> = \.contentType
         let _: KeyPath<S3UploadFileOptions, Bool?> = \.useAccelerateEndpoint
         let _: KeyPath<S3UploadFileOptions, S3ServerSideEncryption?> = \.serverSideEncryption
-        let _: KeyPath<S3UploadFileOptions, TimeInterval?> = \.progressStallTimeout
+        let _: KeyPath<S3UploadFileOptions, S3StallTimeout?> = \.progressStallTimeout
         let _: KeyPath<S3UploadDataOptions, [String: String]> = \.metadata
         let _: KeyPath<S3UploadDataOptions, S3Bucket?> = \.bucket
         let _: KeyPath<S3UploadDataOptions, String?> = \.contentType
         let _: KeyPath<S3UploadDataOptions, Bool?> = \.useAccelerateEndpoint
         let _: KeyPath<S3UploadDataOptions, S3ServerSideEncryption?> = \.serverSideEncryption
-        let _: KeyPath<S3UploadDataOptions, TimeInterval?> = \.progressStallTimeout
+        let _: KeyPath<S3UploadDataOptions, S3StallTimeout?> = \.progressStallTimeout
         let _: KeyPath<S3DownloadFileOptions, S3Bucket?> = \.bucket
         let _: KeyPath<S3DownloadFileOptions, Bool?> = \.useAccelerateEndpoint
         let _: KeyPath<S3DownloadFileOptions, ClosedRange<Int64>?> = \.bytesRange
@@ -276,6 +277,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         requireSendable(S3AccessMethod.self)
         requireSendable(S3SubpathStrategy.self)
         requireSendable(S3ServerSideEncryption.self)
+        requireSendable(S3StallTimeout.self)
         requireSendable(S3Item.self)
         requireSendable(S3UploadResult.self)
         requireSendable(S3DownloadResult.self)
@@ -319,7 +321,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         XCTAssertFalse(client.useAccelerateEndpoint)
         XCTAssertEqual(client.multipartUploadThreshold, 5_242_880)
         XCTAssertEqual(client.multipartUploadPartSize, 5_242_880)
-        XCTAssertNil(client.progressStallTimeout)
+        XCTAssertEqual(client.progressStallTimeout, .disabled)
         XCTAssertNil(client.configureClient)
 
         let labelled = AmplifyS3ClientOptions(
@@ -328,14 +330,14 @@ final class PublicAPISurfaceTests: XCTestCase {
             useAccelerateEndpoint: true,
             multipartUploadThreshold: 10_485_760,
             multipartUploadPartSize: 10_485_760,
-            progressStallTimeout: 120,
+            progressStallTimeout: .seconds(120),
             configureClient: nil
         )
         XCTAssertEqual(labelled.defaultURLExpiration, 1_800)
         XCTAssertTrue(labelled.useAccelerateEndpoint)
         XCTAssertEqual(labelled.multipartUploadThreshold, 10_485_760)
         XCTAssertEqual(labelled.multipartUploadPartSize, 10_485_760)
-        XCTAssertEqual(labelled.progressStallTimeout, 120)
+        XCTAssertEqual(labelled.progressStallTimeout, .seconds(120))
 
         XCTAssertEqual(
             S3UploadFileOptions(),

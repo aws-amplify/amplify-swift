@@ -77,6 +77,19 @@ final class ValueTypesTests: XCTestCase {
         XCTAssertNotEqual(S3ServerSideEncryption.awsKms, .aes256)
     }
 
+    /// A stall timeout that is off never equals one of some seconds.
+    ///
+    /// - Given: stall timeouts of the same seconds, and `.disabled` beside `.seconds(0)`
+    /// - When:
+    ///    - they are compared
+    /// - Then:
+    ///    - the same seconds are equal, and `.disabled` differs from `.seconds(0)`
+    ///
+    func testStallTimeoutEquality() {
+        XCTAssertEqual(S3StallTimeout.seconds(30), .seconds(30))
+        XCTAssertNotEqual(S3StallTimeout.disabled, .seconds(0))
+    }
+
     /// The completed fraction of a transfer.
     ///
     /// - Given: progress with an unknown, a zero, a partial and an overshooting total
