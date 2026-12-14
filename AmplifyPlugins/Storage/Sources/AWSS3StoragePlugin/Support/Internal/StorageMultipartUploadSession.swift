@@ -410,17 +410,11 @@ class StorageMultipartUploadSession: @unchecked Sendable {
         logger.debug("\(#function): \(multipartUploadEvent)")
 
         do {
-            let wasPaused: Bool
+            let previous: StorageMultipartUpload
             let snapshot: StorageMultipartUpload
-            let abortedTaskIdentifiers: [TaskIdentifier]
 
-            (wasPaused, snapshot, abortedTaskIdentifiers) = try serialQueue.sync {
-                let wasPaused = multipartUpload.isPaused
-                // The aborting state does not keep the parts, so collect their tasks before the transition.
-                var abortedTaskIdentifiers: [TaskIdentifier] = []
-                if case .aborting = multipartUploadEvent {
-                    abortedTaskIdentifiers = inProgressTaskIdentifiers(of: multipartUpload)
-                }
+            (previous, snapshot) = try serialQueue.sync {
+                let previous = multipartUpload
                 try multipartUpload.transition(multipartUploadEvent: multipartUploadEvent)
                 // A stall timer fire that was deciding across this state change must neither abort nor arm
                 // over the timer that the state change arms or cancels below.
@@ -428,12 +422,12 @@ class StorageMultipartUploadSession: @unchecked Sendable {
 
                 // update the transerTask with every state transition
                 transferTask.multipartUpload = multipartUpload
-                return (wasPaused, multipartUpload, abortedTaskIdentifiers)
+                return (previous, multipartUpload)
             }
 
             switch snapshot {
             case .parts(let uploadId, let uploadFile, let partSize, let parts):
-                if wasPaused {
+                if previous.isPaused {
                     logger.debug("Resuming after being paused")
                 }
                 transferTask.uploadId = uploadId
@@ -442,7 +436,7 @@ class StorageMultipartUploadSession: @unchecked Sendable {
             case .paused(_, _, _, let parts):
                 cancelProgressStallTimer()
                 cancelInProgressParts()
-                if !wasPaused {
+                if !previous.isPaused {
                     transferTask.notify(progress: parts.progress)
                 }
             case .completed:
@@ -451,7 +445,8 @@ class StorageMultipartUploadSession: @unchecked Sendable {
             case .aborting(_, let error):
                 serialQueue.sync { cancelationError = error }
                 cancelProgressStallTimer()
-                cancelUploadTasks(taskIdentifiers: abortedTaskIdentifiers)
+                // `.aborting` exposes no parts: take their tasks from the state before the transition.
+                cancelUploadTasks(taskIdentifiers: inProgressTaskIdentifiers(of: previous))
                 try abort()
             case .aborted(_, let error):
                 let cancelationError = serialQueue.sync { self.cancelationError }

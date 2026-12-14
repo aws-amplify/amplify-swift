@@ -53,6 +53,8 @@ class MockMultipartUploadClient: StorageMultipartUploadClient, @unchecked Sendab
     private var cancelUploadTasksCalls: [[TaskIdentifier]] = []
     /// What had been cancelled when `abortMultipartUpload` was first called.
     private var cancelledTasksAtFirstAbort: [TaskIdentifier]?
+    /// When set, `abortMultipartUpload` fails the session with it, as the client does when the request fails.
+    var abortMultipartUploadError: Error?
     /// Delays the `.completed` event from `completeMultipartUpload`, simulating a slow request.
     var completeMultipartUploadDelay: TimeInterval = 0
     /// Overrides the eTag a completed part reports. An empty eTag fails `validateForCompletion()`.
@@ -149,6 +151,11 @@ class MockMultipartUploadClient: StorageMultipartUploadClient, @unchecked Sendab
             if cancelledTasksAtFirstAbort == nil {
                 cancelledTasksAtFirstAbort = cancelUploadTasksCalls.flatMap { $0 }
             }
+        }
+
+        if let abortMultipartUploadError {
+            session.fail(error: abortMultipartUploadError)
+            return
         }
 
         session.handle(multipartUploadEvent: .aborted(uploadId: uploadId, error: error))

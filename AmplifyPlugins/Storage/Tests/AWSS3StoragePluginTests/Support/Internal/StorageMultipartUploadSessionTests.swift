@@ -1182,7 +1182,7 @@ extension StorageMultipartUploadSessionTests {
         // Part 1 completes, then reports completion again: the second event is not a valid transition.
         session.handle(uploadPartEvent: .completed(partNumber: 1, eTag: "eTag-1", taskIdentifier: started[0]))
         // The completion starts the next pending part when the concurrency limit, which follows the
-        // processor count, had held one back. Every part but part 1 is in progress now.
+        // processor count, had held any back. Every started part but part 1 is in progress now.
         let inProgress = Set(client.everStalledTaskIdentifiers).subtracting([started[0]])
         session.handle(uploadPartEvent: .completed(partNumber: 1, eTag: "eTag-1", taskIdentifier: started[0]))
 
@@ -1209,8 +1209,33 @@ extension StorageMultipartUploadSessionTests {
         XCTAssertEqual(client.cancelUploadTasksCallArguments.count, 1)
     }
 
+    /// Given: an aborting upload, whose part tasks the abort cancelled
+    /// When: the abort request fails, which fails the upload while it is still aborting
+    /// Then: no task is cancelled a second time
+    func testFail_whileAborting_shouldNotCancelPartTasksAgain() {
+        let client = MockMultipartUploadClient()
+        client.shouldStallPartUpload = true
+        client.abortMultipartUploadError = MockMultipartUploadClient.Failure.mockFailure
+        let failed = expectation(description: "Failed")
+        let session = StorageMultipartUploadSession(client: client, bucket: "bucket", key: "key", onEvent: { event in
+            if case .failed = event {
+                failed.fulfill()
+            }
+        })
+
+        session.startUpload()
+        let started = client.everStalledTaskIdentifiers
+        XCTAssertFalse(started.isEmpty)
+        session.cancel()
+
+        wait(for: [failed], timeout: 1.0)
+        XCTAssertFalse(session.isAborted)
+        XCTAssertEqual(client.abortMultipartUploadCount, 1)
+        XCTAssertEqual(client.cancelUploadTasksCallArguments.map(Set.init), [Set(started)])
+    }
+
     /// Given: an aborted upload, whose part tasks the abort cancelled
-    /// When: the abort request fails, which fails the upload
+    /// When: it fails afterwards
     /// Then: no task is cancelled a second time
     func testFail_afterAbort_shouldNotCancelPartTasksAgain() {
         let client = MockMultipartUploadClient()
@@ -1220,6 +1245,7 @@ extension StorageMultipartUploadSessionTests {
         session.startUpload()
         XCTAssertFalse(client.everStalledTaskIdentifiers.isEmpty)
         session.cancel()
+        XCTAssertTrue(session.isAborted)
         session.fail(error: MockMultipartUploadClient.Failure.mockFailure)
 
         XCTAssertEqual(client.cancelUploadTasksCallArguments.count, 1)
