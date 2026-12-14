@@ -137,10 +137,10 @@ final class S3OperationTests: XCTestCase {
         XCTAssertEqual(control.events, [.released(id)])
     }
 
-    /// An operation built with `init(failedWith:)` behaves as the transfer shells' failing handle always has, on a
-    /// handle that has already finished.
+    /// An operation built with `init(failedWith:)`, as a closed client's transfer APIs return, is on a handle that has
+    /// already finished.
     ///
-    /// - Given: two operations built with `init(failedWith:)`
+    /// - Given: two operations built with `init(failedWith:)` and the closed client's error
     /// - When:
     ///    - one's controls are called, its progress is read twice, its value is awaited twice, and its handle is asked
     ///      to finish again
@@ -148,9 +148,14 @@ final class S3OperationTests: XCTestCase {
     ///    - state is `.failed`; each stream yields one `(0, nil, .failed)` snapshot and ends; value throws the error
     ///      both times; the second finish is refused; and each operation has its own UUID `transferId`
     ///
-    func testAFailedOperationBehavesAsBefore() async {
-        let operation = S3Operation<S3UploadResult>(failedWith: .notYetImplemented("uploadFile"))
-        let other = S3Operation<S3UploadResult>(failedWith: .notYetImplemented("uploadFile"))
+    func testAFailedOperationHasAlreadyFinished() async {
+        let closed = ExpectedS3Error(
+            caseName: "configuration",
+            description: "This AmplifyS3Client is closed.",
+            suggestion: "Create a new AmplifyS3Client, and use it instead of this one."
+        )
+        let operation = S3Operation<S3UploadResult>(failedWith: ClientLifecycle.closedClient)
+        let other = S3Operation<S3UploadResult>(failedWith: ClientLifecycle.closedClient)
         operation.pause()
         operation.resume()
         operation.cancel()
@@ -166,7 +171,7 @@ final class S3OperationTests: XCTestCase {
                 _ = try await operation.value
                 XCTFail("Expected an error")
             } catch {
-                assertNotYetImplemented(error, "uploadFile")
+                assertS3Error(error, closed)
             }
         }
         XCTAssertFalse(operation.handle.finish(.success(S3UploadResult(item: S3Item(path: "public/a.jpg"))), final: .completed))

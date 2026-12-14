@@ -43,16 +43,17 @@ Applications that evaluate all members of an enumeration using a `switch` statem
 
 ## Releasing
 
-Releases are cut with the Fastlane `release` lane (`bundle exec fastlane ios release`). It bumps the versions (the one in
-the `AmplifyCognitoClient` README's install snippet included), generates
+Releases are cut with the Fastlane `release` lane (`bundle exec fastlane ios release`). It bumps the versions (the ones in
+the install snippets of the `AmplifyCognitoClient` and `AmplifyS3Client` READMEs included), generates
 the `CHANGELOG.md` entry from the commits since the last release, which keeps only `feat` and `fix` commits and breaking
-changes, tags the release and pushes it. Release checklist:
+changes, tags the release and pushes it. A client README whose install snippet pins an exact release must be in the
+list that the lane's `increment_versions` sets the version in. Release checklist:
 
 1. Fold the pending release notes into the release notes. Copy every row of
    [`docs/design/RELEASE-NOTES-PENDING.md`](docs/design/RELEASE-NOTES-PENDING.md) that describes a
-   change this release ships (from every table, the `AmplifyCognitoClient` one only when the client ships) into the
-   GitHub release body, under the product it changes, and remove those rows from the file in the release's follow-up
-   commit. The generated changelog never lists
+   change this release ships (from every table, the `AmplifyCognitoClient` and `AmplifyS3Client` ones only when that
+   client ships) into the GitHub release body, under the product it changes, and remove those rows from the file in the
+   release's follow-up commit. The generated changelog never lists
    a change that landed in a `refactor`, `chore` or `test` commit, so this step is how such changes reach customers.
 
 ## Getting Started
