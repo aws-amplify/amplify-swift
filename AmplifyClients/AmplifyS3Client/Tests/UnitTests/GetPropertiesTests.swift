@@ -286,6 +286,38 @@ final class GetPropertiesTests: XCTestCase {
         assertNoText(of: error, holds: key)
     }
 
+    /// A bodiless 400, which S3 answers a HEAD with for an expired session token or an SSE-C object, is `.service`, not
+    /// `.accessDenied` as a GET's `ExpiredToken` is, and the error does not hold the key.
+    ///
+    /// - Given: S3 answering the HEAD with a bodiless 400
+    /// - When:
+    ///    - `getProperties` is called for a distinctive key
+    /// - Then:
+    ///    - it throws `.service`, with status 400 and no error code, whose suggestion names expired credentials, another
+    ///      region and SSE-C, after one request
+    ///    - no error text holds the key
+    ///
+    func testABodiless400IsAServiceErrorWithNoCode() async throws {
+        let key = "private/secret-\(UUID().uuidString).txt"
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 400))
+        let client = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: engine))
+
+        let error = try await failure { try await client.getProperties(path: .fromString(key)) }
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "service",
+            description: "S3 refused the request. S3 returned HTTP 400 with no error code.",
+            suggestion: "S3 sent no error code (a HEAD response never has one); a 400 without one usually means expired "
+                + "or invalid credentials, a request signed for another region, or an object encrypted with a "
+                + "customer-provided key (SSE-C), which AmplifyS3Client can't read. Check the credentials provider, the "
+                + "device clock, the bucket's region and the object's encryption.",
+            statusCode: 400,
+            s3ErrorCode: nil
+        ))
+        XCTAssertEqual(engine.requests.count, 1)
+        assertNoText(of: error, holds: key)
+    }
+
     /// The SDK doesn't correct a wrong device clock from a HEAD's error, which has no code. Once an SDK update makes
     /// this fail with 2 requests, it does: drop the clock paragraph from `getProperties`' doc.
     ///
