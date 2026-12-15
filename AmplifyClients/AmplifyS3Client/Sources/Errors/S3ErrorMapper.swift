@@ -218,7 +218,7 @@ enum S3ErrorMapper {
     /// A wrong signing region if S3 blames one; otherwise the presigned query's parameters, or the header's credentials.
     private static func signatureFormat(_ code: String, _ details: S3ResponseDetails, underlying: Error) -> S3Error {
         let summary = details.summary
-        if details.mentionsRegion {
+        if details.blamesRegion {
             return .service(
                 "The request was signed for another region than the bucket's. \(summary)\(regionSentence(details))",
                 Text.setRegion,
@@ -247,7 +247,7 @@ enum S3ErrorMapper {
     }
 
     private static func regionSentence(_ details: S3ResponseDetails) -> String {
-        details.bucketRegion.map { " The bucket is in \($0)." } ?? ""
+        (details.bucketRegion ?? details.expectedRegion).map { " The bucket is in \($0)." } ?? ""
     }
 
     enum Text {

@@ -45,6 +45,35 @@ final class TransferResponseFailureTests: XCTestCase {
         ))
     }
 
+    /// The body's `Region`, the region S3 expected the signature for, is read apart from the region header.
+    ///
+    /// - Given: a 400 response with S3's error XML naming the region it expected, and no region header
+    /// - When:
+    ///    - a failure is built from it
+    /// - Then:
+    ///    - its expected region is the body's, and it has no bucket region
+    ///
+    func testReadsTheRegionS3Expected() throws {
+        let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: [:]))
+        let failure = TransferResponseFailure(
+            response: response,
+            body: S3Responses.errorXML(
+                code: "AuthorizationHeaderMalformed",
+                message: "The authorization header is malformed.",
+                region: "ap-southeast-2"
+            )
+        )
+        XCTAssertEqual(failure.expectedRegion, "ap-southeast-2")
+        XCTAssertNil(failure.bucketRegion)
+        XCTAssertEqual(failure, TransferResponseFailure(
+            statusCode: 400,
+            s3ErrorCode: "AuthorizationHeaderMalformed",
+            message: "The authorization header is malformed.",
+            requestId: "REQUEST1",
+            expectedRegion: "ap-southeast-2"
+        ))
+    }
+
     /// A body that is not S3's error XML gives no code, and the request ID comes from the header.
     ///
     /// - Given: a 502 response whose body is HTML, one with no body, one with XML whose root is not `<Error>`, and one
@@ -234,5 +263,39 @@ final class TransferResponseFailureTests: XCTestCase {
             statusCode: 400,
             s3ErrorCode: "InvalidRequest"
         ))
+    }
+
+    /// A signature error whose body names the region S3 expected is a wrong region, whatever S3's message says.
+    ///
+    /// - Given: 400 `AuthorizationHeaderMalformed` and 400 `AuthorizationQueryParametersError`, each with a message that
+    ///   doesn't say "region", a body naming eu-west-1 and no region header
+    /// - When:
+    ///    - each is read and mapped
+    /// - Then:
+    ///    - each is `.service` saying the request was signed for another region, naming eu-west-1, with the suggestion
+    ///      to set the bucket's region and the failure underneath
+    ///
+    func testTheErrorBodysRegionMarksAWrongRegion() {
+        let cases = [
+            ("AuthorizationHeaderMalformed", "The authorization header is malformed."),
+            ("AuthorizationQueryParametersError", "Error parsing the X-Amz-Credential parameter.")
+        ]
+        for (code, message) in cases {
+            let failure = TransferResponseFailure(
+                statusCode: 400,
+                header: { _ in nil },
+                body: S3Responses.errorXML(code: code, message: message, region: "eu-west-1")
+            )
+            let error = S3ErrorMapper.map(failure, action: "upload the file")
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "service",
+                description: "The request was signed for another region than the bucket's. S3 returned HTTP 400 \(code). "
+                    + "The bucket is in eu-west-1.",
+                suggestion: "Set the bucket's region in AmplifyS3ClientConfiguration, or in the S3Bucket passed in the options.",
+                statusCode: 400,
+                s3ErrorCode: code
+            ))
+            XCTAssertEqual((error as? S3Error)?.underlyingError as? TransferResponseFailure, failure)
+        }
     }
 }

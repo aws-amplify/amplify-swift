@@ -169,17 +169,18 @@ final class S3ErrorMapperTests: XCTestCase {
     ///
     /// - Given: S3 answering with 500 `InternalError`, 503 `SlowDown`, 400 `RequestTimeout`, 409 `OperationAborted`, 301
     ///   `PermanentRedirect`, 400 `AuthorizationHeaderMalformed` about the region and 400
-    ///   `IllegalLocationConstraintException`, each with the bucket's region, 400 `AuthorizationQueryParametersError`
-    ///   about the region, about `X-Amz-Expires` and about the credential's form, 403 `InvalidObjectState`, 403
-    ///   `ObjectNotInActiveTierError`, a bodiless 429, 304, a bodiless 400 with the bucket's region, 400
-    ///   `InvalidArgument`, 501 `NotImplemented` and a bodiless 412, with no retries
+    ///   `IllegalLocationConstraintException`, each with the bucket's region, 400 `AuthorizationHeaderMalformed` whose
+    ///   message doesn't say "region" but whose body names the region S3 expected, with no region header, 400
+    ///   `AuthorizationQueryParametersError` about the region, about `X-Amz-Expires` and about the credential's form,
+    ///   403 `InvalidObjectState`, 403 `ObjectNotInActiveTierError`, a bodiless 429, 304, a bodiless 400 with the
+    ///   bucket's region, 400 `InvalidArgument`, 501 `NotImplemented` and a bodiless 412, with no retries
     /// - When:
     ///    - each call fails
     /// - Then:
-    ///    - each is `.service` with the text for its code or status, naming the bucket's region where S3 gave it; the
-    ///      presigned query errors that don't blame the region say S3 refused the presigned request's parameters, the
-    ///      bodiless 400 points at the credentials, the clock and the region, and the default text names the error
-    ///      code only when there is one
+    ///    - each is `.service` with the text for its code or status, naming the bucket's region where S3 gave it, in the
+    ///      header or the error body; the presigned query errors that don't blame the region say S3 refused the
+    ///      presigned request's parameters, the bodiless 400 points at the credentials, the clock and the region, and
+    ///      the default text names the error code only when there is one
     ///
     func testServiceResponses() async throws {
         func expected(_ description: String, _ suggestion: String, _ status: Int, _ code: String?) -> ExpectedS3Error {
@@ -219,6 +220,22 @@ final class S3ErrorMapperTests: XCTestCase {
                 400,
                 ["x-amz-bucket-region": "eu-west-1"],
                 S3Responses.errorXML(code: "AuthorizationHeaderMalformed", message: "The region 'us-east-1' is wrong"),
+                expected(
+                    "The request was signed for another region than the bucket's. S3 returned HTTP 400 "
+                        + "AuthorizationHeaderMalformed. The bucket is in eu-west-1.",
+                    setRegion,
+                    400,
+                    "AuthorizationHeaderMalformed"
+                )
+            ),
+            (
+                400,
+                [:],
+                S3Responses.errorXML(
+                    code: "AuthorizationHeaderMalformed",
+                    message: "The authorization header is malformed.",
+                    region: "eu-west-1"
+                ),
                 expected(
                     "The request was signed for another region than the bucket's. S3 returned HTTP 400 "
                         + "AuthorizationHeaderMalformed. The bucket is in eu-west-1.",
