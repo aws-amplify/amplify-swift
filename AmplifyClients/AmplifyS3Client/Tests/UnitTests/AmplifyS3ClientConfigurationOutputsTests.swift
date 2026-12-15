@@ -468,6 +468,30 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
         )
     }
 
+    /// A name with a folder finds the file only in that folder of the bundle, and its not-found error says so.
+    ///
+    /// - Given: a bundle named `MyApp.app` that holds `amplify_outputs.json` at its top level, where an Xcode group
+    ///   copies a `test/amplify_outputs.json`
+    /// - When:
+    ///    - the configuration is loaded as `"test/amplify_outputs"` and as `"config/env/amplify_outputs"`
+    /// - Then:
+    ///    - each throws `.configuration` saying the file was not found, rather than loading the top-level file, and the
+    ///      suggestion says the bundle must keep the folder, as a folder reference or a SwiftPM `.copy` of the folder
+    ///      does and a group doesn't
+    ///
+    func testANameWithAFolderNeedsTheFolderInTheBundle() throws {
+        let bundle = try makeBundle(named: "MyApp.app", with: ["amplify_outputs.json": outputs(defaultStorage)])
+        for folder in ["test", "config/env"] {
+            assertConfigurationError(
+                try AmplifyS3ClientConfiguration(from: "\(folder)/amplify_outputs", bundle: bundle),
+                "\(folder)/amplify_outputs.json was not found in MyApp.app.",
+                suggestion: "Add \(folder)/amplify_outputs.json to the target that builds MyApp.app, or pass the bundle that " +
+                    "holds it. The bundle must keep the \(folder) folder: a folder reference or a SwiftPM .copy of the " +
+                    "folder does, an Xcode group doesn't."
+            )
+        }
+    }
+
     /// A file that cannot be read is refused with its read error.
     ///
     /// - Given: a bundle where `amplify_outputs.json` is a directory

@@ -30,7 +30,8 @@ public struct AmplifyS3ClientConfiguration: Sendable, Equatable {
     /// - Parameters:
     ///   - resource: The file name **without** its `.json` extension: `"amplify_outputs"` for `amplify_outputs.json`,
     ///     `"amplify_outputs.staging"` for `amplify_outputs.staging.json`, and `"test/amplify_outputs"` for the one in a
-    ///     `test` folder.
+    ///     `test` folder of the bundle, which a folder reference or a SwiftPM `.copy` of the folder keeps and an Xcode
+    ///     group doesn't.
     ///   - bundle: The bundle containing it.
     /// - Throws: `S3Error.configuration` naming the problem: a name that is empty, has whitespace at either end or ends
     ///   in `.json`, a missing or unreadable file, a document that is not a JSON object, a Gen1 configuration, a
@@ -65,10 +66,14 @@ public struct AmplifyS3ClientConfiguration: Sendable, Equatable {
         guard let url = bundle.url(forResource: resource, withExtension: "json") else {
             // Named, since the main bundle of an app extension is the extension's, not the app's.
             let bundleName = bundle.bundleURL.lastPathComponent
-            throw S3Error.configuration(
-                "\(resource).json was not found in \(bundleName).",
-                "Add \(resource).json to the target that builds \(bundleName), or pass the bundle that holds it."
-            )
+            var suggestion = "Add \(resource).json to the target that builds \(bundleName), or pass the bundle that holds it."
+            // A group in Xcode copies a file to the bundle's top level, where a name with a folder doesn't find it.
+            let folder = name.deletingLastPathComponent
+            if !folder.isEmpty {
+                suggestion += " The bundle must keep the \(folder) folder: a folder reference or a SwiftPM .copy of the " +
+                    "folder does, an Xcode group doesn't."
+            }
+            throw S3Error.configuration("\(resource).json was not found in \(bundleName).", suggestion)
         }
         let data: Data
         do {
