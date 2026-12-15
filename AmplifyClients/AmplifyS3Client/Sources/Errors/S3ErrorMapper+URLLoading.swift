@@ -8,11 +8,19 @@
 import Foundation
 
 extension S3ErrorMapper {
-    /// A URL loading failure, by its domain and code; `nil` for any other error.
+    /// A URL loading failure, or a POSIX or Cocoa error a task ends with, by its domain and code; `nil` for any other
+    /// error.
     static func urlLoading(_ error: Error) -> S3Error? {
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain, let mapped = urlLoadingCode(nsError.code, error) {
             return mapped
+        }
+        if isOutOfStorage(nsError) {
+            return .localFile(
+                "The device has no free storage left.",
+                "Free some storage on the device, then start the transfer again.",
+                error
+            )
         }
         if isHostLookupFailure(nsError) {
             return .unknown(
@@ -70,8 +78,27 @@ extension S3ErrorMapper {
                 "Check that the file exists, is not a folder, and that the app can read it.",
                 error
             )
+        case NSURLErrorCannotCreateFile, NSURLErrorCannotOpenFile, NSURLErrorCannotCloseFile, NSURLErrorCannotWriteToFile,
+             NSURLErrorCannotRemoveFile, NSURLErrorCannotMoveFile:
+            .localFile(
+                "The downloaded data could not be written to the device's storage.",
+                "Check that the device has free storage, then start the download again.",
+                error
+            )
         default:
             nil
+        }
+    }
+
+    /// Whether `error` is a write that found no storage left: POSIX's `ENOSPC` or `EDQUOT`, or Cocoa's out of space.
+    static func isOutOfStorage(_ error: NSError) -> Bool {
+        switch error.domain {
+        case NSPOSIXErrorDomain:
+            error.code == Int(ENOSPC) || error.code == Int(EDQUOT)
+        case NSCocoaErrorDomain:
+            error.code == NSFileWriteOutOfSpaceError
+        default:
+            false
         }
     }
 

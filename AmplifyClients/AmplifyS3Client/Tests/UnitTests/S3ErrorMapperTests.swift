@@ -340,16 +340,18 @@ final class S3ErrorMapperTests: XCTestCase {
     /// Failures without an S3 response map by what failed, keeping the error underneath.
     ///
     /// - Given: an engine that throws network failures in the URL, CFNetwork and POSIX domains, host-lookup failures in
-    ///   the URL and CFNetwork domains, a cancellation, the unreadable-response codes, the file errors, an App Transport
-    ///   Security error, the background-session errors -995, -996 and -997, and an error of its own; and S3 answering
-    ///   with a body that is not XML
+    ///   the URL and CFNetwork domains, a cancellation, the unreadable-response codes, the file errors, a download's
+    ///   file errors -3000 to -3005 and the content-decoding error -3006 after them, POSIX's `ENOSPC` and `EDQUOT` and
+    ///   Cocoa's out-of-space error, an App Transport Security error, the background-session errors -995, -996 and
+    ///   -997, and an error of its own; and S3 answering with a body that is not XML
     /// - When:
     ///    - each call fails
     /// - Then:
     ///    - network failures say to check the network, host-lookup failures to also check the region, the bucket name
-    ///      and any endpoint, -995 and -996 are `.configuration`, the file errors are `.localFile`, other URL errors
-    ///      quote the system's text, and none has a status or code; the body that is not XML has the SDK's decoding
-    ///      error underneath
+    ///      and any endpoint, -995 and -996 are `.configuration`, the file errors are `.localFile`, a download's file
+    ///      errors and a device with no storage left are `.localFile` saying to free storage, other URL errors, -3006
+    ///      among them, quote the system's text, and none has a status or code; the body that is not XML has the SDK's
+    ///      decoding error underneath
     ///
     func testFailuresWithoutAResponse() async throws {
         let unreadable = ExpectedS3Error(caseName: "unknown", description: "S3's response could not be read.", suggestion: retryLater)
@@ -368,7 +370,18 @@ final class S3ErrorMapperTests: XCTestCase {
             description: "The file to send could not be read.",
             suggestion: "Check that the file exists, is not a folder, and that the app can read it."
         )
+        let downloadFile = ExpectedS3Error(
+            caseName: "localFile",
+            description: "The downloaded data could not be written to the device's storage.",
+            suggestion: "Check that the device has free storage, then start the download again."
+        )
+        let noStorage = ExpectedS3Error(
+            caseName: "localFile",
+            description: "The device has no free storage left.",
+            suggestion: "Free some storage on the device, then start the transfer again."
+        )
         let ats = URLError(.appTransportSecurityRequiresSecureConnection)
+        let decoding = URLError(.downloadDecodingFailedMidStream)
         let cases: [(Error, ExpectedS3Error)] = [
             (URLError(.notConnectedToInternet), network),
             (URLError(.timedOut), network),
@@ -391,6 +404,20 @@ final class S3ErrorMapperTests: XCTestCase {
             (URLError(.fileDoesNotExist), localFile),
             (URLError(.noPermissionsToReadFile), localFile),
             (URLError(.fileIsDirectory), localFile),
+            (URLError(.cannotCreateFile), downloadFile),
+            (URLError(.cannotOpenFile), downloadFile),
+            (URLError(.cannotCloseFile), downloadFile),
+            (URLError(.cannotWriteToFile), downloadFile),
+            (URLError(.cannotRemoveFile), downloadFile),
+            (URLError(.cannotMoveFile), downloadFile),
+            (decoding, ExpectedS3Error(
+                caseName: "unknown",
+                description: "The request to S3 failed: \(decoding.localizedDescription)",
+                suggestion: "Retry the operation; the underlying error says what failed."
+            )),
+            (NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)), noStorage),
+            (NSError(domain: NSPOSIXErrorDomain, code: Int(EDQUOT)), noStorage),
+            (NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError), noStorage),
             (ats, ExpectedS3Error(
                 caseName: "unknown",
                 description: "The request to S3 failed: \(ats.localizedDescription)",
