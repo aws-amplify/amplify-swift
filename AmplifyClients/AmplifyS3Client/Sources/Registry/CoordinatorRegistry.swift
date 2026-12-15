@@ -15,7 +15,7 @@ final class CoordinatorRegistry: @unchecked Sendable {
     /// The registry every client uses outside tests.
     static let shared = CoordinatorRegistry()
 
-    private final class WeakContext {
+    private struct WeakContext: Sendable {
         weak var context: ServiceContext?
 
         init(_ context: ServiceContext) {
