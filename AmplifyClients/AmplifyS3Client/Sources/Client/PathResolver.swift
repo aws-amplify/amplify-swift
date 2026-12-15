@@ -28,14 +28,19 @@ struct PathResolver: Sendable {
     ///   `S3Error.credentials` if the provider fails, as an empty identity ID counts, and `CancellationError` if the
     ///   task is cancelled before the provider is asked or by the time it fails; nothing else checks for a cancel.
     mutating func key(for path: S3Path) async throws -> String {
-        let key = switch path.source {
+        switch path.source {
         case .string(let key):
-            key
+            try Self.validate(key, ifEmpty: "Pass the object's key, such as \"public/photo.jpg\".")
+            return key
         case .identityID(let resolver):
-            try await resolver(fetchIdentityID())
+            let key = try await resolver(fetchIdentityID())
+            try Self.validate(
+                key,
+                ifEmpty: "Make the S3Path.fromIdentityID closure return the object's key, such as "
+                    + "\"private/<identity ID>/photo.jpg\"."
+            )
+            return key
         }
-        try Self.validate(key)
-        return key
     }
 
     private mutating func fetchIdentityID() async throws -> String {
@@ -90,9 +95,11 @@ struct PathResolver: Sendable {
 
     /// Keys are used verbatim: nothing is trimmed. As in V2, an empty key and a leading "/" are refused; so is a key
     /// longer than S3's limit of 1,024 bytes in UTF-8, which V2 leaves to S3.
-    private static func validate(_ key: String) throws {
+    ///
+    /// - Parameter suggestion: The suggestion for an empty key.
+    private static func validate(_ key: String, ifEmpty suggestion: String) throws {
         if key.isEmpty {
-            throw S3Error.validation("The path is empty.", "Pass the object's key, such as \"public/photo.jpg\".")
+            throw S3Error.validation("The path is empty.", suggestion)
         }
         // By scalar, as S3 sees the key: `hasPrefix("/")` misses a "/" followed by a combining mark.
         if key.unicodeScalars.first == "/" {

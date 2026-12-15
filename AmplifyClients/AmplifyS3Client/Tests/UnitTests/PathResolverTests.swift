@@ -17,6 +17,12 @@ final class PathResolverTests: XCTestCase {
         description: "The path is empty.",
         suggestion: "Pass the object's key, such as \"public/photo.jpg\"."
     )
+    private let emptyIdentityPath = ExpectedS3Error(
+        caseName: "validation",
+        description: "The path is empty.",
+        suggestion: "Make the S3Path.fromIdentityID closure return the object's key, such as "
+            + "\"private/<identity ID>/photo.jpg\"."
+    )
     private let leadingSlash = ExpectedS3Error(
         caseName: "validation",
         description: "The path starts with \"/\".",
@@ -111,18 +117,19 @@ final class PathResolverTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
-    /// The key an identity path builds is checked as a string path is.
+    /// The key an identity path builds is checked as a string path is, but an empty one points at the path's closure.
     ///
     /// - Given: identity paths whose resolvers return "", a key that starts with "/" and a key of 1,025 bytes
     /// - When:
     ///    - each is resolved
     /// - Then:
-    ///    - they are `.validation`, saying the path is empty, that it starts with "/" and that it is 1,025 bytes long
+    ///    - they are `.validation`, saying the path is empty, with a suggestion to make the closure return the key, that
+    ///      it starts with "/" and that it is 1,025 bytes long
     ///
     func testAnIdentityPathIsValidatedLikeAString() async throws {
         let context = try makeContext(ScriptedIdentityIDProvider().closure)
         let cases: [(S3Path, ExpectedS3Error)] = [
-            (.fromIdentityID { _ in "" }, emptyPath),
+            (.fromIdentityID { _ in "" }, emptyIdentityPath),
             (.fromIdentityID { "/private/\($0)/a.txt" }, leadingSlash),
             // "private/<identity ID>/" is 29 bytes.
             (.fromIdentityID { "private/\($0)/" + String(repeating: "a", count: 996) }, tooLong(1_025))
