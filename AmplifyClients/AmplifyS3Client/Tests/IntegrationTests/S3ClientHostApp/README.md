@@ -10,6 +10,10 @@ can use. The harness reads the bucket and region from `storage.plugins.awsS3Stor
 `AWSCognitoAuthPlugin` from the same file, and signs requests with its guest credentials. Every object a test touches
 is under `public/s3-client-integ/<UUID>/`.
 
+Tests remove what they write when they end, but a run that crashes or times out leaves its objects behind. So the
+bucket needs a lifecycle rule on `public/s3-client-integ/` that expires objects, and aborts incomplete multipart
+uploads, after a day. On CI that is the V2 storage backend's bucket, which its owners configure.
+
 ## Running locally
 
 1. Put `AWSS3StoragePluginTests-amplifyconfiguration.json` in `~/.aws-amplify/amplify-ios/testconfiguration/`. CI
