@@ -45,7 +45,8 @@ extension ServiceContext {
     }
 
     /// The cached SDK client for `target`'s region, which in the default region is `s3Client` itself. It is never
-    /// accelerated: `useAccelerateEndpoint` applies only to presigned requests.
+    /// accelerated: `useAccelerateEndpoint` applies only to presigned requests. Each region's client is built on first
+    /// use and kept for the AmplifyS3Client's life, so each region a `fromBucketInfo` bucket names keeps one.
     func client(for target: BucketTarget) -> any S3ServiceClient {
         clients.client(for: ServiceClientCache.Key(region: target.region, accelerate: false))
     }
