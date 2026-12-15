@@ -211,7 +211,7 @@ final class GetPropertiesTests: XCTestCase {
     ///    - `getProperties` is called with an empty path, a path that starts with "/", a `fromOutputs` name that
     ///      `buckets` does not have, a `fromBucketInfo` bucket with an empty name, an identity path with that unknown
     ///      name, identity paths with no identity ID provider and with one that throws, and a `fromBucketInfo` region,
-    ///      "eu_west_1", that is not a valid DNS name
+    ///      "eu-west-1-", that is not a valid DNS name
     /// - Then:
     ///    - each throws what the resolvers do: `.validation` for the paths and buckets, `.configuration` without a
     ///      provider, `.credentials` when it throws; the region passes the resolvers, and S3's endpoint rules refuse it
@@ -268,7 +268,7 @@ final class GetPropertiesTests: XCTestCase {
             )),
             (
                 .fromString("a.txt"),
-                .fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: "eu_west_1")),
+                .fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: "eu-west-1-")),
                 counting,
                 ExpectedS3Error(
                     caseName: "configuration",
