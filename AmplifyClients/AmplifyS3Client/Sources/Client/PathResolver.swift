@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-@_spi(AmplifyExperimental) import AmplifyFoundation
+import AmplifyFoundation
 import Foundation
 
 /// Resolves one operation's paths to object keys. Make one per operation: it keeps the identity ID provider's first
@@ -94,10 +94,11 @@ struct PathResolver: Sendable {
         return nil
     }
 
-    /// A `CredentialsError` keeps its own texts, as it does from the credentials provider.
+    /// An `AmplifyError` keeps its own texts: a `CredentialsError`, as from the credentials provider, and another, such
+    /// as the Cognito client's `AmplifyCognitoClientError`, whose texts say how to recover.
     private static func providerFailure(_ error: Error) -> S3Error {
-        if error is CredentialsError {
-            return S3ErrorMapper.credentials(error)
+        if let amplifyError = error as? AmplifyError {
+            return .credentials(amplifyError.errorDescription, amplifyError.recoverySuggestion, error)
         }
         return .credentials(
             "The identity ID provider could not provide an identity ID.",

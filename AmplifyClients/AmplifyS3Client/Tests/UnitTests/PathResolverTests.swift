@@ -267,11 +267,11 @@ final class PathResolverTests: XCTestCase {
     /// A failure of the identity ID provider is `.credentials`, with the provider's error underneath.
     ///
     /// - Given: identity ID providers that throw an error of their own, a `URLError`, a `CancellationError` while the
-    ///   task is not cancelled, and a `CredentialsError`
+    ///   task is not cancelled, a `CredentialsError`, and another `AmplifyError`, as the Cognito client's errors are
     /// - When:
     ///    - an identity path is resolved with each
     /// - Then:
-    ///    - the `CredentialsError` keeps its own texts, the others get the generic texts, and each has the error it
+    ///    - the two `AmplifyError`s keep their own texts, the others get the generic texts, and each has the error it
     ///      threw underneath
     ///
     func testProviderFailuresAreCredentialsErrors() async throws {
@@ -280,7 +280,19 @@ final class PathResolverTests: XCTestCase {
             (FixtureError(), providerFailed),
             (URLError(.notConnectedToInternet), providerFailed),
             (CancellationError(), providerFailed),
-            (expired, ExpectedS3Error(caseName: "credentials", description: "The session expired.", suggestion: "Sign in again."))
+            (expired, ExpectedS3Error(caseName: "credentials", description: "The session expired.", suggestion: "Sign in again.")),
+            (
+                SessionEndedError(
+                    errorDescription: "The user's session has ended.",
+                    recoverySuggestion: "Sign the user in.",
+                    error: nil
+                ),
+                ExpectedS3Error(
+                    caseName: "credentials",
+                    description: "The user's session has ended.",
+                    suggestion: "Sign the user in."
+                )
+            )
         ]
         for (thrown, expected) in cases {
             var resolver = try makeContext(ScriptedIdentityIDProvider([thrown]).closure).pathResolver()
@@ -633,5 +645,18 @@ private actor ScriptedIdentityIDProvider {
             throw outcome
         }
         return answer(call)
+    }
+}
+
+/// An `AmplifyError` other than `CredentialsError`, as the Cognito client's `AmplifyCognitoClientError` is.
+private struct SessionEndedError: AmplifyError {
+    let errorDescription: ErrorDescription
+    let recoverySuggestion: RecoverySuggestion
+    let underlyingError: Error?
+
+    init(errorDescription: ErrorDescription, recoverySuggestion: RecoverySuggestion, error: Error?) {
+        self.errorDescription = errorDescription
+        self.recoverySuggestion = recoverySuggestion
+        self.underlyingError = error
     }
 }
