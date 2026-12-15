@@ -21,7 +21,8 @@ public extension AmplifyS3Client {
     ///
     /// The URL is signed with the `host` header alone, so any HTTP client can use it, unless an HTTP interceptor set in
     /// `configureClient` adds a header before signing: the URL is then signed with that header too, and works only for
-    /// a request that sends it.
+    /// a request that sends it. A `.put` URL carries no server-side encryption, so S3 refuses its upload where a bucket
+    /// policy requires encryption headers; `uploadFile` and `uploadData` can send them.
     ///
     /// The URL is valid for `expires`, or `defaultURLExpiration` when that is `nil`, in whole seconds rounded down, so it
     /// never lasts longer than asked. Anyone who has it can use it until then. It stops working when the credentials
