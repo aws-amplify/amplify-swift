@@ -103,8 +103,8 @@ extension S3Error: AmplifyError {
 public extension S3Error {
     /// The HTTP status of S3's response, for `.accessDenied`, `.notFound` and `.service`; `nil` for the other cases.
     ///
-    /// It is the status the SDK, or the URLSession transfer, reports. With the default URLSession engine, the SDK
-    /// turns a 200 whose body is an error into 500, and a status it does not know into 507.
+    /// It is the status the SDK, or the URLSession transfer, reports. The SDK reports a 200 whose body is S3's error as
+    /// 500, with any HTTP engine, and the default URLSession engine reports a status it does not know as 507.
     var statusCode: Int? {
         responseDetails?.statusCode
     }
