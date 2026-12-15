@@ -103,6 +103,7 @@ enum AmplifyUserAgent {
 }
 
 /// Fails unless `userAgent` ends with Amplify's library and client tokens, each present exactly once.
+/// The host app's `AmplifyS3ClientSmokeTests.swift` has a copy; change both together.
 func assertAmplifyTokensOnce(_ userAgent: String?, file: StaticString = #filePath, line: UInt = #line) {
     guard let userAgent else {
         return XCTFail("The request has no User-Agent", file: file, line: line)
