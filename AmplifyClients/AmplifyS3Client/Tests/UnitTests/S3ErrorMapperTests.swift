@@ -533,6 +533,35 @@ final class S3ErrorMapperTests: XCTestCase {
         }
     }
 
+    /// Credentials with an empty key fail as the credentials' fault, not as a call to retry: the SDK's signer refuses
+    /// them before anything is sent.
+    ///
+    /// - Given: providers that return an empty access key ID, and an empty secret access key
+    /// - When:
+    ///    - each client sends a HeadObject through `perform`
+    /// - Then:
+    ///    - each is `.credentials` naming the empty key, with a `CredentialsError` underneath, and nothing is sent
+    ///
+    func testCredentialsWithAnEmptyKeyAreACredentialsFailure() async throws {
+        let cases: [(KeyCredentials, String)] = [
+            (KeyCredentials(accessKeyId: "", secretAccessKey: "secret"), "access key ID"),
+            (KeyCredentials(accessKeyId: "AKIDEXAMPLE", secretAccessKey: ""), "secret access key")
+        ]
+        for (credentials, key) in cases {
+            let (error, engine) = try await failureAndEngine(.head, provider: KeyCredentialsProvider(credentials: credentials))
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "credentials",
+                description: "The credentials provider returned an empty \(key).",
+                suggestion: "Check the credentials provider passed to AmplifyS3Client, or the resolver set in configureClient; "
+                    + "it must return an access key ID and a secret access key."
+            ))
+            guard case .notConfigured? = (error as? S3Error)?.underlyingError as? CredentialsError else {
+                return XCTFail("No CredentialsError underneath: \(error)")
+            }
+            XCTAssertTrue(engine.requests.isEmpty)
+        }
+    }
+
     /// Each call to a directory bucket resolves the credentials in its own task, so each sees the provider's failure.
     ///
     /// - Given: a directory bucket, and a provider that holds its answer until the test lets it go and then fails, with
@@ -807,6 +836,21 @@ final class S3ErrorMapperTests: XCTestCase {
         }
         XCTFail("Expected the call to fail")
         throw FixtureError()
+    }
+}
+
+/// Credentials with the given keys, which may be empty.
+private struct KeyCredentials: AWSCredentials {
+    let accessKeyId: String
+    let secretAccessKey: String
+}
+
+/// Resolves `credentials`.
+private struct KeyCredentialsProvider: AWSCredentialsProvider {
+    let credentials: KeyCredentials
+
+    func resolve() async throws -> AWSCredentials {
+        credentials
     }
 }
 

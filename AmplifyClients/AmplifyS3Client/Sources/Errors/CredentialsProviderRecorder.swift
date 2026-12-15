@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+@_spi(AmplifyExperimental) import AmplifyFoundation
 import Foundation
 import Smithy
 import SmithyIdentity
@@ -45,7 +46,8 @@ final class CredentialsProviderRecorder: @unchecked Sendable {
 /// them for retry as it would unwrapped (it retries a lost connection, a timeout and a TLS failure).
 ///
 /// Inside `ClientCore.perform` it also records each call's outcome, and stops a task that is cancelled by the time the
-/// resolver answers. The resolver runs in the calling task, since the client signs directory buckets with SigV4 too; a
+/// resolver answers. An identity with an empty access key ID or secret access key counts as a failure, since the SDK's
+/// signer refuses it. The resolver runs in the calling task, since the client signs directory buckets with SigV4 too; a
 /// `configureClient` that turns S3 Express session auth back on loses that.
 struct RecordingCredentialIdentityResolver: AWSCredentialIdentityResolver {
     let resolver: any AWSCredentialIdentityResolver
@@ -60,10 +62,33 @@ struct RecordingCredentialIdentityResolver: AWSCredentialIdentityResolver {
             recorder?.recordFailure(error)
             throw error
         }
-        recorder?.recordSuccess()
-        if recorder != nil {
-            try Task.checkCancellation()
+        guard let recorder else {
+            return identity
         }
+        // The signer refuses an empty key before anything is sent, so the call fails as the credentials' fault.
+        if let failure = Self.emptyKeyFailure(identity) {
+            recorder.recordFailure(failure)
+        } else {
+            recorder.recordSuccess()
+        }
+        try Task.checkCancellation()
         return identity
+    }
+
+    /// A `CredentialsError` naming the identity's empty key, if its access key ID or secret access key is empty.
+    private static func emptyKeyFailure(_ identity: AWSCredentialIdentity) -> CredentialsError? {
+        let key: String
+        if identity.accessKey.isEmpty {
+            key = "access key ID"
+        } else if identity.secret.isEmpty {
+            key = "secret access key"
+        } else {
+            return nil
+        }
+        return .notConfigured(
+            "The credentials provider returned an empty \(key).",
+            "Check the credentials provider passed to AmplifyS3Client, or the resolver set in configureClient; it "
+                + "must return an access key ID and a secret access key."
+        )
     }
 }
