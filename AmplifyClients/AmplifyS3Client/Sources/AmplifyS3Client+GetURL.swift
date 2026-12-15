@@ -28,11 +28,12 @@ public extension AmplifyS3Client {
     /// a request that sends it. A `.put` URL carries no server-side encryption, so S3 refuses its upload where a bucket
     /// policy requires encryption headers; `uploadFile` and `uploadData` can send them.
     ///
-    /// The URL is valid for `expires`, or `defaultURLExpiration` when that is `nil`, in whole seconds rounded down, so it
-    /// never lasts longer than asked. Anyone who has it can use it until then. It stops working when the credentials
+    /// The URL is valid for `expires`, or `defaultURLExpiration` when that is `nil`, in whole seconds rounded down, so
+    /// it never lasts longer than asked. Anyone who has it can use it until then. It stops working when the credentials
     /// that signed it expire, even before `expiresAt`, so a URL signed with temporary credentials, such as Cognito's,
-    /// lasts at most as long as they do; the client does not shorten the expiry to fit them. S3 refuses a URL valid
-    /// for more than 7 days (604,800 seconds) when it is used; the client signs one anyway, and logs a warning.
+    /// lasts at most as long as they do; the client does not shorten the expiry to fit them. S3 refuses a URL valid for
+    /// more than 7 days (604,800 seconds) when it is used; the client signs one anyway, and logs a warning when it
+    /// returns it.
     ///
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
@@ -70,6 +71,8 @@ public extension AmplifyS3Client {
         let url = try await core.perform("create the URL") {
             try await context.presigner.url(options.method, key: key, in: target, seconds: seconds, accelerate: accelerate)
         }
+        // Once signed, so a call that throws logs no warning.
+        Self.warnIfLongerThanS3Accepts(seconds)
         return S3GetURLResult(url: url, expiresAt: start.addingTimeInterval(seconds))
     }
 }
@@ -92,7 +95,7 @@ private extension AmplifyS3Client {
     /// The longest a presigned URL can be valid for S3 to accept it, 7 days.
     static let longestURLLifetimeS3Accepts: TimeInterval = 604_800
 
-    /// `expiry` in whole seconds, rounded down so a URL never lasts longer than asked. Above 7 days it logs a warning.
+    /// `expiry` in whole seconds, rounded down so a URL never lasts longer than asked.
     ///
     /// - Throws: `S3Error.validation` unless `expiry` is from 1 to 2^63 seconds.
     static func signedSeconds(for expiry: TimeInterval) throws -> TimeInterval {
@@ -104,14 +107,17 @@ private extension AmplifyS3Client {
                 "Pass a number of seconds, such as 900 for 15 minutes, or nil to use defaultURLExpiration."
             )
         }
-        let seconds = expiry.rounded(.down)
+        return expiry.rounded(.down)
+    }
+
+    /// Logs a warning if a URL signed for `seconds` is valid for longer than S3 accepts.
+    static func warnIfLongerThanS3Accepts(_ seconds: TimeInterval) {
+        // Signed anyway: V2 returns such a URL, so a cap would make bridged calls throw (D21).
         if seconds > longestURLLifetimeS3Accepts {
-            // Signed anyway: V2 returns such a URL, so a cap would make bridged calls throw (D21).
             AmplifyLogging.logger(for: "AmplifyS3Client").warn(
                 "The URL's expiry is \(UInt64(seconds)) seconds, but S3 refuses a presigned URL that is valid for more "
                     + "than 604800 seconds (7 days)."
             )
         }
-        return seconds
     }
 }

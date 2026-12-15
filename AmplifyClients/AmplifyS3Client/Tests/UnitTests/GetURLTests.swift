@@ -292,6 +292,66 @@ final class GetURLTests: XCTestCase {
         XCTAssertFalse(sink.recorded.contains { $0.contains(key) })
     }
 
+    /// The 7-day warning is logged only for a URL that is returned, so a call that throws logs none.
+    ///
+    /// - Given: an expiry of 8 days, 691,200 seconds, a sink recording every log line, and S3 answering a HEAD with a
+    ///   bodiless 404
+    /// - When:
+    ///    - `getURL` is called with it for an empty path, for a `fromOutputs` name that `buckets` does not have, with
+    ///      `validateObjectExistence` for a missing object, with a credentials provider that throws, and from a
+    ///      cancelled task
+    ///    - it is called once more, with nothing to fail
+    /// - Then:
+    ///    - each of the first calls throws, and logs no warning about the expiry
+    ///    - the last returns a URL, and logs one
+    ///
+    func testTheSevenDayWarningIsLoggedOnlyForAURLThatIsReturned() async throws {
+        let sink = RecordingLogSink.shared
+        let expiryWarnings = { (offset: Int) in
+            sink.recorded.dropFirst(offset).filter { $0.hasPrefix("warn AmplifyS3Client: The URL's expiry is 691200 ") }
+        }
+        let options = S3GetURLOptions(expires: 8 * 86_400)
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 404))
+        let client = try AmplifyS3Client.test(
+            configuration: configuration,
+            options: .noRetries,
+            dependencies: .test(engine: engine)
+        )
+        let failingCredentials = try AmplifyS3Client.test(
+            credentialsProvider: FailingCredentialsProvider(error: FixtureError())
+        )
+        let calls: [(AmplifyS3Client, S3Path, S3GetURLOptions)] = [
+            (client, .fromString(""), options),
+            (client, .fromString("a.txt"), S3GetURLOptions(expires: options.expires, bucket: .fromOutputs(name: "videos"))),
+            (client, .fromString("a.txt"), S3GetURLOptions(expires: options.expires, validateObjectExistence: true)),
+            (failingCredentials, .fromString("a.txt"), options)
+        ]
+        for (index, (caller, path, callOptions)) in calls.enumerated() {
+            let linesBefore = sink.recorded.count
+
+            _ = try await failure { try await caller.getURL(path: path, options: callOptions) }
+
+            XCTAssertEqual(expiryWarnings(linesBefore), [], "case \(index)")
+        }
+        let cancelledBefore = sink.recorded.count
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await client.getURL(path: .fromString("a.txt"), options: options)
+        }
+        let cancellation = try await failure { try await cancelled.value }
+        XCTAssertTrue(cancellation is CancellationError, "\(cancellation)")
+        XCTAssertEqual(expiryWarnings(cancelledBefore), [])
+
+        let signedBefore = sink.recorded.count
+        let result = try await client.getURL(path: .fromString("a.txt"), options: options)
+
+        XCTAssertEqual(queryItems(of: result.url)["X-Amz-Expires"], "691200")
+        XCTAssertEqual(expiryWarnings(signedBefore), [
+            "warn AmplifyS3Client: The URL's expiry is 691200 seconds, but S3 refuses a presigned URL that is valid for "
+                + "more than 604800 seconds (7 days)."
+        ])
+    }
+
     /// A `defaultURLExpiration` above 7 days logs one warning when the client is created, and a URL signed with it
     /// still logs its own.
     ///
