@@ -59,7 +59,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
 
     /// The public initializer creates a client with the live dependencies.
     ///
-    /// - Given: a configuration and default options
+    /// - Given: a configuration and default options, with the machine's AWS settings hidden
     /// - When:
     ///    - the client is created through the public initializer
     /// - Then:
@@ -67,6 +67,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
     ///      `CoordinatorRegistry.shared` for the default scope
     ///
     func testThePublicInitializerCreatesAClient() throws {
+        hideTheMachinesAWSSettings(for: self)
         let client = try AmplifyS3Client(
             credentialsProvider: TestCredentialsProvider(),
             clientConfiguration: .test
@@ -432,13 +433,14 @@ final class AmplifyS3ClientInitTests: XCTestCase {
 
     /// The live SDK configuration ignores the endpoint URLs the shared AWS config files and the environment set.
     ///
-    /// - Given: the live SDK configuration builder
+    /// - Given: the live SDK configuration builder, with the machine's AWS settings hidden
     /// - When:
     ///    - a client is created, and builds its client for another region
     /// - Then:
     ///    - `ignoreConfiguredEndpointURLs` is true on `s3Client` and on the copy
     ///
     func testTheLiveConfigurationIgnoresConfiguredEndpointURLs() throws {
+        hideTheMachinesAWSSettings(for: self)
         var dependencies = ClientDependencies.test()
         dependencies.makeConfiguration = ClientDependencies.live.makeConfiguration
         let client = try AmplifyS3Client.test(dependencies: dependencies)
