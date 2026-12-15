@@ -13,6 +13,9 @@ import Foundation
 public enum S3Error {
     /// S3 refused the request: HTTP 401, a 403 other than for an archived object, or a code such as `ExpiredToken` that
     /// rejects its credentials.
+    ///
+    /// A HEAD's error response has no body, so a HEAD whose credentials S3 refuses with 400, as for an expired session
+    /// token, is `.service`, with `statusCode` 400 and no `s3ErrorCode`.
     case accessDenied(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// The credentials provider or the identity ID provider failed; the underlying error is the one it threw.
     case credentials(ErrorDescription, RecoverySuggestion, Error? = nil)
