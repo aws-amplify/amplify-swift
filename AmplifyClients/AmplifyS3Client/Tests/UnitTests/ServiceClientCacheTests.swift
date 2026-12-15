@@ -73,14 +73,19 @@ final class ServiceClientCacheTests: XCTestCase {
     /// - When:
     ///    - two threads look up the same new key at once
     /// - Then:
-    ///    - both builds ran, and both threads, and a later lookup, get the same client
+    ///    - the first build saw the second start, both builds ran, and both threads, and a later lookup, get the same
+    ///      client
     ///
     func testOverlappingFirstLookupsShareOneClient() throws {
         let secondBuildStarted = DispatchSemaphore(value: 0)
         let builds = Counter()
+        let missedTheSecondBuild = Counter()
         let override: ServiceClientCache.Override = { _ in
             switch builds.increment() {
-            case 0: _ = secondBuildStarted.wait(timeout: .now() + 5)
+            case 0:
+                if secondBuildStarted.wait(timeout: .now() + 10) == .timedOut {
+                    missedTheSecondBuild.increment()
+                }
             case 1: secondBuildStarted.signal()
             default: break
             }
@@ -99,7 +104,8 @@ final class ServiceClientCacheTests: XCTestCase {
             }.start()
         }
 
-        XCTAssertEqual(done.wait(timeout: .now() + 10), .success)
+        XCTAssertEqual(done.wait(timeout: .now() + 20), .success)
+        XCTAssertEqual(missedTheSecondBuild.value, 0, "the second lookup didn't start its build within 10 seconds")
         XCTAssertEqual(builds.value, 2)
         let later = ObjectIdentifier(clients.client(for: key))
         XCTAssertEqual(results.all, [0: later, 1: later])
