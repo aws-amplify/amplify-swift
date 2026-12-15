@@ -464,6 +464,62 @@ final class S3ErrorMapperTests: XCTestCase {
         XCTAssertTrue((plainText as? S3Error)?.underlyingError is ResponseDecodingError)
     }
 
+    /// A URL loading failure goes underneath with its domain, code and description, but without the request's URL,
+    /// which names the key and the identity ID.
+    ///
+    /// - Given: an engine that throws an error shaped as URLSession's for a lost connection, whose failing URL, task and
+    ///   underlying error hold the URL of a `fromIdentityID` path
+    /// - When:
+    ///    - a HeadObject through `perform` fails with it
+    /// - Then:
+    ///    - it is the network failure, whose error underneath has the same domain, code, description and stream error,
+    ///      and an underlying error of the same domain and code; no printed form of the `S3Error` holds the key or the
+    ///      identity ID, which the thrown error's did
+    ///
+    func testAURLErrorGoesUnderneathWithoutTheRequestsURL() async throws {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let address = "https://my-app-bucket.s3.us-east-1.amazonaws.com/private/us-east-1%3A1b2c3d4e-0000/tax-2025.pdf"
+        let url = try XCTUnwrap(URL(string: address))
+        let task = session.dataTask(with: url)
+        let stream: [String: Any] = ["_kCFStreamErrorCodeKey": 57, "_kCFStreamErrorDomainKey": 1]
+        let cause = NSError(
+            domain: "kCFErrorDomainCFNetwork",
+            code: NSURLErrorNetworkConnectionLost,
+            userInfo: stream.merging([NSURLErrorFailingURLErrorKey: url, NSURLErrorFailingURLStringErrorKey: address]) { $1 }
+        )
+        let thrown = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost, userInfo: stream.merging([
+            NSLocalizedDescriptionKey: "The network connection was lost.",
+            NSUnderlyingErrorKey: cause,
+            NSURLErrorFailingURLErrorKey: url,
+            NSURLErrorFailingURLStringErrorKey: address,
+            "_NSURLErrorFailingURLSessionTaskErrorKey": task,
+            "_NSURLErrorRelatedURLSessionTaskErrorKey": [task]
+        ]) { $1 })
+        XCTAssertTrue("\(thrown)".contains("tax-2025.pdf"))
+
+        let error = try await failure(.head, S3Responses.fail(with: thrown))
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "unknown",
+            description: "A network problem stopped the request. It may not have reached S3.",
+            suggestion: checkNetwork
+        ))
+        let kept = try XCTUnwrap((error as? S3Error)?.underlyingError) as NSError
+        XCTAssertEqual(kept.domain, NSURLErrorDomain)
+        XCTAssertEqual(kept.code, NSURLErrorNetworkConnectionLost)
+        XCTAssertEqual(kept.localizedDescription, "The network connection was lost.")
+        XCTAssertEqual(kept.userInfo["_kCFStreamErrorCodeKey"] as? Int, 57)
+        let keptCause = try XCTUnwrap(kept.userInfo[NSUnderlyingErrorKey] as? NSError)
+        XCTAssertEqual(keptCause.domain, "kCFErrorDomainCFNetwork")
+        XCTAssertEqual(keptCause.code, NSURLErrorNetworkConnectionLost)
+        for text in ["\(error)", String(reflecting: error), "\(kept)", String(reflecting: kept)] {
+            for secret in ["tax-2025.pdf", "1b2c3d4e-0000"] {
+                XCTAssertFalse(text.contains(secret), "\(secret) in \(text)")
+            }
+        }
+    }
+
     /// Every failure of the credentials provider maps to `.credentials`, and no request is sent.
     ///
     /// - Given: providers that throw a `CredentialsError`, an error of their own, and a `URLError`
