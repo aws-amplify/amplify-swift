@@ -17,6 +17,8 @@ struct ClientSettings: Sendable, Equatable {
     static let maximumSingleUploadSize: Int64 = 5 * 1_024 * 1_024 * 1_024
     /// The URL expiries the signer can carry, in seconds: S3's minimum of 1, up to where its integer conversion holds.
     static let urlExpirationRange: ClosedRange<TimeInterval> = 1 ... TimeInterval(Int64.max)
+    /// The lengths a bucket name can have: 3 to 63, or up to 255 for a us-east-1 bucket made before March 2018.
+    static let bucketNameLengths: ClosedRange<Int> = 3 ... 255
 
     let configuration: AmplifyS3ClientConfiguration
     let defaultURLExpiration: TimeInterval
@@ -55,11 +57,33 @@ struct ClientSettings: Sendable, Equatable {
         guard !configuration.region.containsWhitespace else {
             throw S3Error.validation("The region \"\(configuration.region)\" contains whitespace.", regionSuggestion)
         }
+        guard configuration.region.hasOnlyRegionCharacters else {
+            throw S3Error.validation(
+                "The region \"\(configuration.region)\" contains a character other than a lowercase letter, a digit "
+                    + "or a hyphen.",
+                regionSuggestion
+            )
+        }
         guard !configuration.bucket.isBlank else {
             throw S3Error.validation("The bucket is empty.", bucketSuggestion)
         }
         guard !configuration.bucket.containsWhitespace else {
             throw S3Error.validation("The bucket \"\(configuration.bucket)\" contains whitespace.", bucketSuggestion)
+        }
+        guard configuration.bucket.hasOnlyBucketNameCharacters else {
+            throw S3Error.validation(
+                "The bucket \"\(configuration.bucket)\" contains a character other than a letter, a digit, a period, a "
+                    + "hyphen or an underscore.",
+                "Set AmplifyS3ClientConfiguration.bucket to the bucket's name or an access point alias."
+            )
+        }
+        // After the characters, so the count is of ASCII characters.
+        guard bucketNameLengths.contains(configuration.bucket.count) else {
+            throw S3Error.validation(
+                "The bucket \"\(configuration.bucket)\" is \(configuration.bucket.count) characters long; it must be "
+                    + "from 3 to 255 characters.",
+                bucketSuggestion
+            )
         }
         // Sorted, so the same configuration always reports the same entry.
         for (name, info) in configuration.buckets.sorted(by: { $0.key < $1.key }) {
@@ -74,12 +98,33 @@ struct ClientSettings: Sendable, Equatable {
                     nameSuggestion
                 )
             }
+            guard info.bucketName.hasOnlyBucketNameCharacters else {
+                throw S3Error.validation(
+                    "The bucket \"\(name)\" in buckets has the bucket name \"\(info.bucketName)\", which contains a "
+                        + "character other than a letter, a digit, a period, a hyphen or an underscore.",
+                    "Set its S3BucketInfo.bucketName to the bucket's name or an access point alias."
+                )
+            }
+            guard bucketNameLengths.contains(info.bucketName.count) else {
+                throw S3Error.validation(
+                    "The bucket \"\(name)\" in buckets has the bucket name \"\(info.bucketName)\", which is "
+                        + "\(info.bucketName.count) characters long; it must be from 3 to 255 characters.",
+                    nameSuggestion
+                )
+            }
             guard !info.region.isBlank else {
                 throw S3Error.validation("The bucket \"\(name)\" in buckets has an empty region.", entryRegionSuggestion)
             }
             guard !info.region.containsWhitespace else {
                 throw S3Error.validation(
                     "The bucket \"\(name)\" in buckets has the region \"\(info.region)\", which contains whitespace.",
+                    entryRegionSuggestion
+                )
+            }
+            guard info.region.hasOnlyRegionCharacters else {
+                throw S3Error.validation(
+                    "The bucket \"\(name)\" in buckets has the region \"\(info.region)\", which contains a character "
+                        + "other than a lowercase letter, a digit or a hyphen.",
                     entryRegionSuggestion
                 )
             }
@@ -121,6 +166,22 @@ private extension String {
 
     var containsWhitespace: Bool {
         rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+    }
+
+    private static let regionCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-")
+    private static let bucketNameCharacters = CharacterSet(
+        charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_"
+    )
+
+    /// Whether every character is a lowercase ASCII letter, a digit or a hyphen, as in every AWS region's name.
+    var hasOnlyRegionCharacters: Bool {
+        unicodeScalars.allSatisfy(Self.regionCharacters.contains)
+    }
+
+    /// Whether every character is an ASCII letter, a digit, a period, a hyphen or an underscore. Uppercase letters and
+    /// underscores are allowed in us-east-1 buckets made before March 2018.
+    var hasOnlyBucketNameCharacters: Bool {
+        unicodeScalars.allSatisfy(Self.bucketNameCharacters.contains)
     }
 }
 
