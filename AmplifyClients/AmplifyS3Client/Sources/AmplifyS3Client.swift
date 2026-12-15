@@ -64,7 +64,7 @@ public final class AmplifyS3Client: Sendable {
         let settings = try ClientSettings(configuration: clientConfiguration, options: options)
         let s3Client = try S3ClientFactory.makeBaseClient(
             region: clientConfiguration.region,
-            credentials: FoundationToSDKCredentialsAdapter(provider: RecordingCredentialsProvider(provider: credentialsProvider)),
+            credentials: FoundationToSDKCredentialsAdapter(provider: credentialsProvider),
             configureClient: options.configureClient,
             dependencies: dependencies
         )

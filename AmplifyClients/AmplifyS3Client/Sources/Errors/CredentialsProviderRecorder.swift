@@ -5,10 +5,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import AmplifyFoundation
 import Foundation
+import Smithy
+import SmithyIdentity
 
-/// Whether the credentials provider's last call failed, during one API call in `ClientCore.perform`.
+/// Whether the credentials resolver's last call failed, during one API call in `ClientCore.perform`.
 ///
 /// - Note: `@unchecked Sendable`: `failure` is only touched while holding `lock`.
 final class CredentialsProviderRecorder: @unchecked Sendable {
@@ -18,7 +19,7 @@ final class CredentialsProviderRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var failure: Error?
 
-    /// What the provider threw in its last call; `nil` if that call succeeded or none was made.
+    /// What the resolver threw in its last call; `nil` if that call succeeded or none was made.
     var lastFailure: Error? {
         lock.lock()
         defer { lock.unlock() }
@@ -38,21 +39,23 @@ final class CredentialsProviderRecorder: @unchecked Sendable {
     }
 }
 
-/// The app's credentials provider. It throws the provider's errors unchanged, so the public `s3Client` sees them as
-/// they are, and the SDK classifies them for retry as it would unwrapped (it retries a lost connection, a timeout and a
-/// TLS failure).
+/// The SDK configuration's credentials resolver, whichever it ends with: the one built from the app's credentials
+/// provider, or one that `configureClient` set. It passes the identity properties through, and returns the identity
+/// and throws the resolver's errors unchanged, so the public `s3Client` sees them as they are, and the SDK classifies
+/// them for retry as it would unwrapped (it retries a lost connection, a timeout and a TLS failure).
 ///
 /// Inside `ClientCore.perform` it also records each call's outcome, and stops a task that is cancelled by the time the
-/// provider answers. The provider resolves in the calling task, since the client signs directory buckets with SigV4
-/// too; a `configureClient` that turns S3 Express session auth back on loses that.
-struct RecordingCredentialsProvider: AWSCredentialsProvider {
-    let provider: any AWSCredentialsProvider
+/// resolver answers. The resolver runs in the calling task, since the client signs directory buckets with SigV4 too; a
+/// `configureClient` that turns S3 Express session auth back on loses that.
+struct RecordingCredentialIdentityResolver: AWSCredentialIdentityResolver {
+    let resolver: any AWSCredentialIdentityResolver
 
-    func resolve() async throws -> AWSCredentials {
+    // The protocol's requirement itself: its extension's default resolves through CRT, which would call back here.
+    func getIdentity(identityProperties: Attributes?) async throws -> AWSCredentialIdentity {
         let recorder = CredentialsProviderRecorder.current
-        let credentials: AWSCredentials
+        let identity: AWSCredentialIdentity
         do {
-            credentials = try await provider.resolve()
+            identity = try await resolver.getIdentity(identityProperties: identityProperties)
         } catch {
             recorder?.recordFailure(error)
             throw error
@@ -61,6 +64,6 @@ struct RecordingCredentialsProvider: AWSCredentialsProvider {
         if recorder != nil {
             try Task.checkCancellation()
         }
-        return credentials
+        return identity
     }
 }
