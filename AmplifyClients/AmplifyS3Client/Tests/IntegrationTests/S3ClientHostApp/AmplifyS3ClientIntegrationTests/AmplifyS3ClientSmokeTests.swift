@@ -40,8 +40,9 @@ final class AmplifyS3ClientSmokeTests: XCTestCase {
         XCTAssertEqual(output.keyCount, 0)
         XCTAssertEqual(output.contents?.count ?? 0, 0)
         XCTAssertEqual(output.prefix, prefix)
-        XCTAssertFalse(recorder.userAgents.isEmpty)
-        for userAgent in recorder.userAgents {
+        let userAgents = await recorder.userAgents
+        XCTAssertFalse(userAgents.isEmpty)
+        for userAgent in userAgents {
             assertAmplifyTokensOnce(userAgent)
         }
     }
