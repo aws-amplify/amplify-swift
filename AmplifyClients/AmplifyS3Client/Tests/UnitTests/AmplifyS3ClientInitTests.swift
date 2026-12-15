@@ -488,6 +488,40 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             )
         }
     }
+
+    /// The live SDK configuration signs with the app's credentials provider.
+    ///
+    /// - Given: the live SDK configuration builder, with the machine's AWS settings hidden, and a credentials provider
+    ///   with its own access key ID
+    /// - When:
+    ///    - `s3Client` and the client for another region each send a HeadObject
+    /// - Then:
+    ///    - both requests are signed with the provider's access key ID
+    ///
+    func testTheLiveConfigurationSignsWithTheAppsCredentials() async throws {
+        hideTheMachinesAWSSettings(for: self)
+        let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
+        var dependencies = ClientDependencies.test(engine: engine)
+        dependencies.makeConfiguration = ClientDependencies.live.makeConfiguration
+        let client = try AmplifyS3Client(
+            credentialsProvider: TestCredentialsProvider(accessKeyId: "AKIDAPPPROVIDER"),
+            clientConfiguration: .test,
+            options: AmplifyS3ClientOptions(),
+            dependencies: dependencies
+        )
+        let copy = try XCTUnwrap(
+            client.core.context.clients.client(for: ServiceClientCache.Key(region: "eu-west-1", accelerate: false)) as? S3Client
+        )
+        let head = HeadObjectInput(bucket: "my-app-bucket", key: "a.txt")
+        _ = try await client.s3Client.headObject(input: head)
+        _ = try await copy.headObject(input: head)
+
+        let authorizations = engine.requests.map { $0.headers.value(for: "Authorization") ?? "" }
+        XCTAssertEqual(authorizations.count, 2)
+        for authorization in authorizations {
+            XCTAssertTrue(authorization.contains("Credential=AKIDAPPPROVIDER/"), authorization)
+        }
+    }
 }
 
 /// A thread-safe counter for closures the client calls.
