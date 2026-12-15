@@ -13,13 +13,16 @@ import XCTest
 // Not @testable: this file sees only what an app that imports the SPI sees.
 final class PublicAPISurfaceTests: XCTestCase {
 
-    /// Pins every public method and initializer, effects included.
+    /// Pins every public method and initializer, effects included, the cases of every public enum but `S3Error`, which
+    /// `testDefaultArguments` builds, and the result type of `S3Operation.value`.
     ///
     /// - Given: the public API
     /// - When:
-    ///    - each member's type is compared with its exact expected type, `async` and `throws` included
+    ///    - each method's and initializer's type is compared with its exact expected type, `async` and `throws`
+    ///      included, and each enum's cases are named
     /// - Then:
-    ///    - the file compiles, so changing a label, a parameter or result type, or an effect fails the build
+    ///    - the file compiles, so changing a label, a parameter or result type, a method's effect, or a case fails the
+    ///      build. A getter's effects can't be pinned that way: dropping `value`'s `async` or `throws` only warns
     ///
     func testSignatures() {
         sameType(
@@ -105,8 +108,11 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: (S3Operation<S3DownloadResult>) -> S3Transfer.Kind = S3Transfer.Kind.download
         let _: S3ServerSideEncryption = .awsKMS
         let _: S3ServerSideEncryption = .aes256
+        let _: S3SubpathStrategy = .include
         let _: S3SubpathStrategy = .exclude
         let _: (String) -> S3SubpathStrategy = S3SubpathStrategy.exclude(delimitedBy:)
+        let _: [S3AccessMethod] = [.get, .put]
+        let _: [S3TransferState] = [.waiting, .inProgress, .paused, .completed, .failed, .cancelled]
         let _: [S3StallTimeout] = [.disabled, .seconds(1)]
         let _: [S3ByteRange] = [.closed(0 ... 1), .from(1)]
         let _: [S3BackgroundEventsResult] = [.handled, .deferred, .unrecognized]
@@ -389,7 +395,8 @@ final class PublicAPISurfaceTests: XCTestCase {
         XCTAssertEqual(AmplifyS3ClientConfiguration(region: "us-east-1", bucket: "my-app-bucket").buckets, [:])
     }
 
-    /// Apps can build every model and result, for their own test doubles.
+    /// Apps can build every model and result, for their own test doubles. The handle types, `S3Operation` and the
+    /// `S3Transfer` that holds one, have no public initializer.
     ///
     /// - Given: the public initializers
     /// - When:
