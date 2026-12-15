@@ -380,6 +380,32 @@ final class GetURLTests: XCTestCase {
         XCTAssertNotEqual(queryItems(of: get.url)["X-Amz-Signature"], queryItems(of: put.url)["X-Amz-Signature"])
     }
 
+    /// A key that ends in "/" is signed with it, so the URL is for that key, not the one without the "/".
+    ///
+    /// - Given: a client whose HTTP engine records requests
+    /// - When:
+    ///    - `getURL` presigns a GET and a PUT for "photos/"
+    /// - Then:
+    ///    - each URL is for "/photos/" on the default bucket's host, and the GET URL's `Key` query item is "photos/"
+    ///    - no request is sent
+    ///
+    func testAKeyEndingInASlashIsSignedWithIt() async throws {
+        let engine = CapturingHTTPClient()
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        for method in [S3AccessMethod.get, .put] {
+            let result = try await client.getURL(path: .fromString("photos/"), options: S3GetURLOptions(method: method))
+
+            let components = try XCTUnwrap(URLComponents(url: result.url, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(components.host, "my-app-bucket.s3.us-east-1.amazonaws.com", "\(method)")
+            XCTAssertEqual(components.percentEncodedPath, "/photos/", "\(method)")
+            if method == .get {
+                XCTAssertEqual(queryItems(of: result.url)["Key"], "photos/")
+            }
+        }
+        XCTAssertTrue(engine.requests.isEmpty)
+    }
+
     /// `validateObjectExistence` sends one HeadObject for a GET URL, and none for a PUT URL.
     ///
     /// - Given: a client with `useAccelerateEndpoint` on, whose HTTP engine records requests and answers each with 200
