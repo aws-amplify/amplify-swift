@@ -341,12 +341,13 @@ final class S3ErrorMapperTests: XCTestCase {
 
     /// Failures without an S3 response map by what failed, keeping the error underneath.
     ///
-    /// - Given: an engine that throws network failures in the URL, CFNetwork and POSIX domains, -1200 among them,
-    ///   host-lookup failures in the URL and CFNetwork domains, a cancellation, one the system made in the background,
-    ///   the server-certificate errors -1201 to -1204, the unreadable-response codes, the file errors, a download's
-    ///   file errors -3000 to -3005 and the content-decoding error -3006 after them, POSIX's `ENOSPC` and `EDQUOT` and
-    ///   Cocoa's out-of-space error, an App Transport Security error, the background-session errors -995, -996 and
-    ///   -997, and an error of its own; and S3 answering with a body that is not XML
+    /// - Given: an engine that throws network failures in the URL, CFNetwork and POSIX domains, -1200, a broken pipe
+    ///   and a protocol error among them, host-lookup failures in the URL and CFNetwork domains, a cancellation, one the
+    ///   system made in the background, the server-certificate errors -1201 to -1204, the unreadable-response codes,
+    ///   the file errors, a download's file errors -3000 to -3005 and the content-decoding error -3006 after them,
+    ///   POSIX's `ENOSPC` and `EDQUOT` and Cocoa's out-of-space error, an App Transport Security error, the
+    ///   background-session errors -995, -996 and -997, and an error of its own; and S3 answering with a body that is
+    ///   not XML
     /// - When:
     ///    - each call fails
     /// - Then:
@@ -403,6 +404,8 @@ final class S3ErrorMapperTests: XCTestCase {
             (URLError(.networkConnectionLost), network),
             (NSError(domain: "kCFErrorDomainCFNetwork", code: NSURLErrorTimedOut), network),
             (NSError(domain: NSPOSIXErrorDomain, code: Int(ECONNREFUSED)), network),
+            (NSError(domain: NSPOSIXErrorDomain, code: Int(EPIPE)), network),
+            (NSError(domain: NSPOSIXErrorDomain, code: Int(EPROTO)), network),
             (URLError(.cannotFindHost), host),
             (URLError(.dnsLookupFailed), host),
             (NSError(domain: "kCFErrorDomainCFNetwork", code: 1), host),
