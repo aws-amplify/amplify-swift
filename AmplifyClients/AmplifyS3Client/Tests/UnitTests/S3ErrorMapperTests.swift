@@ -174,8 +174,8 @@ final class S3ErrorMapperTests: XCTestCase {
     ///   `IllegalLocationConstraintException`, each with the bucket's region, 400 `AuthorizationHeaderMalformed` whose
     ///   message doesn't say "region" but whose body names the region S3 expected, with no region header, 400
     ///   `AuthorizationQueryParametersError` about the region, about `X-Amz-Expires` and about the credential's form,
-    ///   403 `InvalidObjectState`, 403 `ObjectNotInActiveTierError`, a bodiless 429, 304, a bodiless 400 with the
-    ///   bucket's region, 400 `InvalidArgument`, 501 `NotImplemented` and a bodiless 412, with no retries
+    ///   403 `InvalidObjectState`, 403 `ObjectNotInActiveTierError`, a bodiless 408, 429 and 304, a bodiless 400 with
+    ///   the bucket's region, 400 `InvalidArgument`, 501 `NotImplemented` and a bodiless 412, with no retries
     /// - When:
     ///    - each call fails
     /// - Then:
@@ -302,6 +302,9 @@ final class S3ErrorMapperTests: XCTestCase {
             )),
             (403, [:], S3Responses.errorXML(code: "ObjectNotInActiveTierError", message: "Not in the active tier"), expected(
                 "The object is archived. S3 returned HTTP 403 ObjectNotInActiveTierError.", archived, 403, "ObjectNotInActiveTierError"
+            )),
+            (408, [:], nil, expected(
+                "S3 could not complete the request. S3 returned HTTP 408 with no error code.", retryLater, 408, nil
             )),
             (429, [:], nil, expected(
                 "S3 could not complete the request. S3 returned HTTP 429 with no error code.", retryLater, 429, nil
