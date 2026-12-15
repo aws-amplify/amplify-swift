@@ -65,6 +65,8 @@ enum S3ClientFactory {
     ) throws -> S3Client.S3ClientConfig {
         try S3Client.S3ClientConfig(
             awsCredentialIdentityResolver: credentials,
+            // endpoint_url and AWS_ENDPOINT_URL* belong to the machine, not the app; configureClient can set endpoint.
+            ignoreConfiguredEndpointURLs: true,
             region: region,
             signingRegion: region,
             httpClientEngine: engine

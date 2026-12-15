@@ -36,6 +36,9 @@ public struct AmplifyS3ClientOptions {
     /// The SDK reads some settings before this runs. It builds the HTTP engine from `httpClientConfiguration`, so a
     /// new connect timeout, say, needs a new `httpClientEngine` too. It computes `retryStrategyOptions` from
     /// `maxAttempts` and `awsRetryMode`, so retries change through `retryStrategyOptions` alone.
+    ///
+    /// The configuration ignores endpoint URLs from the shared AWS config files and the environment, so requests and
+    /// presigned URLs go to S3 unless this sets `endpoint`, or sets `ignoreConfiguredEndpointURLs` to false.
     public let configureClient: AmplifyS3ClientSDKConfigurationProvider?
 
     public init(

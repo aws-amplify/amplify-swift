@@ -144,4 +144,66 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
         XCTAssertEqual(throughMaxAttempts.s3Client.config.retryStrategyOptions.maxRetriesBase, baseline)
         XCTAssertEqual(throughOptions.s3Client.config.retryStrategyOptions.maxRetriesBase, baseline + 7)
     }
+
+    /// Endpoint URLs from the environment are ignored unless `configureClient` opts back in, and its `endpoint` wins.
+    ///
+    /// - Given: `AWS_ENDPOINT_URL_S3` and `AWS_ENDPOINT_URL` set to another host, `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`
+    ///   set to false, and the live SDK configuration
+    /// - When:
+    ///    - a client without `configureClient` sends a HeadObject through `s3Client` and through its copy for another
+    ///      region, and presigns a GET with `s3Client`'s configuration
+    ///    - a client whose `configureClient` sets `ignoreConfiguredEndpointURLs` to false, and one whose
+    ///      `configureClient` sets `endpoint`, each send a HeadObject
+    /// - Then:
+    ///    - the first client's requests and URL go to S3, each in its own region
+    ///    - the second client's request goes to the environment's host, and the third's to its `endpoint`
+    ///
+    func testEndpointURLsFromTheEnvironmentAreIgnoredUnlessTheAppOptsIn() async throws {
+        setEnvironment([
+            "AWS_ENDPOINT_URL_S3": "https://configured.example.com",
+            "AWS_ENDPOINT_URL": "https://configured.example.com",
+            "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "false"
+        ])
+        let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
+        func makeClient(_ configureClient: AmplifyS3ClientSDKConfigurationProvider? = nil) throws -> AmplifyS3Client {
+            var dependencies = ClientDependencies.test(engine: engine)
+            dependencies.makeConfiguration = ClientDependencies.live.makeConfiguration
+            return try AmplifyS3Client.test(options: AmplifyS3ClientOptions(configureClient: configureClient), dependencies: dependencies)
+        }
+        let head = HeadObjectInput(bucket: "my-app-bucket", key: "a.txt")
+
+        let client = try makeClient()
+        let copy = try XCTUnwrap(
+            client.core.context.clients.client(for: ServiceClientCache.Key(region: "eu-west-1", accelerate: false)) as? S3Client
+        )
+        _ = try await client.s3Client.headObject(input: head)
+        _ = try await copy.headObject(input: head)
+        let url = try await GetObjectInput(bucket: "my-app-bucket", key: "a.txt")
+            .presignURL(config: client.s3Client.config, expiration: 60)
+        _ = try await makeClient { $0.ignoreConfiguredEndpointURLs = false }.s3Client.headObject(input: head)
+        _ = try await makeClient { $0.endpoint = "https://s3.example.com" }.s3Client.headObject(input: head)
+
+        XCTAssertEqual(engine.requests.map(\.host), [
+            "my-app-bucket.s3.us-east-1.amazonaws.com",
+            "my-app-bucket.s3.eu-west-1.amazonaws.com",
+            "my-app-bucket.configured.example.com",
+            "my-app-bucket.s3.example.com"
+        ])
+        XCTAssertEqual(url?.host, "my-app-bucket.s3.us-east-1.amazonaws.com")
+    }
+
+    /// Sets each variable for this test, and restores its previous value, or unsets it, when the test ends.
+    private func setEnvironment(_ variables: [String: String]) {
+        for (name, value) in variables {
+            let previous = ProcessInfo.processInfo.environment[name]
+            setenv(name, value, 1)
+            addTeardownBlock {
+                if let previous {
+                    setenv(name, previous, 1)
+                } else {
+                    unsetenv(name)
+                }
+            }
+        }
+    }
 }

@@ -28,7 +28,9 @@ public final class AmplifyS3Client: Sendable {
 
     /// Creates a client. It opens no transfer store and no transfer URLSession; those open on first use.
     ///
-    /// As in the other Amplify clients, building the SDK configuration reads the shared AWS config and credentials files.
+    /// As in the other Amplify clients, building the SDK configuration reads the shared AWS config and credentials
+    /// files. It ignores endpoint URLs from those files and from `AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_S3`, so
+    /// requests and presigned URLs go to S3 unless `configureClient` sets `endpoint`.
     ///
     /// - Parameters:
     ///   - credentialsProvider: Supplies the credentials that sign every request, unless `configureClient` replaces the

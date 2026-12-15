@@ -6,6 +6,7 @@
 //
 
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import AWSS3
 import XCTest
 
 final class AmplifyS3ClientInitTests: XCTestCase {
@@ -309,6 +310,25 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         _ = try AmplifyS3Client.test(dependencies: .test(baseDirectory: directory, engine: engine))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
         XCTAssertTrue(engine.requests.isEmpty)
+    }
+
+    /// The live SDK configuration ignores the endpoint URLs the shared AWS config files and the environment set.
+    ///
+    /// - Given: the live SDK configuration builder
+    /// - When:
+    ///    - a client is created, and builds its client for another region
+    /// - Then:
+    ///    - `ignoreConfiguredEndpointURLs` is true on `s3Client` and on the copy
+    ///
+    func testTheLiveConfigurationIgnoresConfiguredEndpointURLs() throws {
+        var dependencies = ClientDependencies.test()
+        dependencies.makeConfiguration = ClientDependencies.live.makeConfiguration
+        let client = try AmplifyS3Client.test(dependencies: dependencies)
+        let copy = try XCTUnwrap(
+            client.core.context.clients.client(for: ServiceClientCache.Key(region: "eu-west-1", accelerate: false)) as? S3Client
+        )
+        XCTAssertEqual(client.s3Client.config.ignoreConfiguredEndpointURLs, true)
+        XCTAssertEqual(copy.config.ignoreConfiguredEndpointURLs, true)
     }
 }
 
