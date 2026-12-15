@@ -81,8 +81,9 @@ final class BucketResolutionTests: XCTestCase {
     /// A `fromBucketInfo` bucket is used as given, in the default region or another.
     ///
     /// - Given: `fromBucketInfo` buckets that are not in `buckets`: one in the default region, one in eu-west-1 with
-    ///   the bucket name of the "photos" entry, the default bucket's name in another region, and "My.Legacy_Bucket",
-    ///   a name only a us-east-1 bucket made before March 2018 can have; and the default bucket itself
+    ///   the bucket name of the "photos" entry, the default bucket's name in another region, "My.Legacy_Bucket", a
+    ///   name only a us-east-1 bucket made before March 2018 can have, names of 3 and 255 characters, and an access
+    ///   point alias; and the default bucket itself
     /// - When:
     ///    - each is resolved
     /// - Then:
@@ -95,7 +96,10 @@ final class BucketResolutionTests: XCTestCase {
             S3BucketInfo(bucketName: "my-other-bucket", region: "us-east-1"),
             S3BucketInfo(bucketName: "my-photos", region: "eu-west-1"),
             S3BucketInfo(bucketName: "my-app-bucket", region: "ap-south-1"),
-            S3BucketInfo(bucketName: "My.Legacy_Bucket", region: "us-east-1")
+            S3BucketInfo(bucketName: "My.Legacy_Bucket", region: "us-east-1"),
+            S3BucketInfo(bucketName: "abc", region: "eu-west-1"),
+            S3BucketInfo(bucketName: String(repeating: "a", count: 255), region: "us-east-1"),
+            S3BucketInfo(bucketName: "my-access-point-hrzrlukc5m36ft7okagglf3gmwluquse1b-s3alias", region: "us-west-2")
         ]
         for info in infos {
             let target = try context.target(for: .fromBucketInfo(info))
@@ -106,11 +110,13 @@ final class BucketResolutionTests: XCTestCase {
         XCTAssertEqual(try context.target(for: .fromBucketInfo(defaultBucket)), try context.target(for: nil))
     }
 
-    /// A `fromBucketInfo` bucket is checked as a `buckets` entry is: its name and region must be non-empty and hold
-    /// no whitespace.
+    /// A `fromBucketInfo` bucket is checked as a `buckets` entry is: its name must be 3 to 255 letters, digits,
+    /// periods, hyphens and underscores, and its region lowercase letters, digits and hyphens.
     ///
-    /// - Given: `fromBucketInfo` buckets with an empty or blank bucket name, one with whitespace in it, an empty or
-    ///   blank region, one with whitespace in it, both empty, and one with whitespace in its name and an empty region
+    /// - Given: `fromBucketInfo` buckets with an empty or blank bucket name, one with whitespace in it, names with a
+    ///   character no bucket name has (a slash, an access point ARN, an accented letter), names of 2 and 256
+    ///   characters; an empty or blank region, one with whitespace in it, one with a host name's periods, one in
+    ///   uppercase; both empty, and two with an invalid name and an invalid region
     /// - When:
     ///    - each is resolved
     /// - Then:
@@ -122,6 +128,21 @@ final class BucketResolutionTests: XCTestCase {
         let emptyName = "The bucket in S3Bucket.fromBucketInfo has an empty bucket name."
         let spacedName = "The bucket in S3Bucket.fromBucketInfo has the bucket name \"my photos\", which contains whitespace."
         let emptyRegion = "The bucket \"my-photos\" in S3Bucket.fromBucketInfo has an empty region."
+        let nameCharacters = { (name: String) in
+            "The bucket in S3Bucket.fromBucketInfo has the bucket name \"\(name)\", which contains a character other "
+                + "than a letter, a digit, a period, a hyphen or an underscore."
+        }
+        let nameLength = { (name: String, length: Int) in
+            "The bucket in S3Bucket.fromBucketInfo has the bucket name \"\(name)\", which is \(length) characters long; "
+                + "it must be from 3 to 255 characters."
+        }
+        let regionCharacters = { (region: String) in
+            "The bucket \"my-photos\" in S3Bucket.fromBucketInfo has the region \"\(region)\", which contains a "
+                + "character other than a lowercase letter, a digit or a hyphen."
+        }
+        let nameCharacterSuggestion = "Set its S3BucketInfo.bucketName to the bucket's name or an access point alias."
+        let accessPointARN = "arn:aws:s3:us-west-2:111122223333:accesspoint/my-access-point"
+        let tooLong = String(repeating: "a", count: 256)
         let cases: [(S3BucketInfo, String, String)] = [
             (S3BucketInfo(bucketName: "", region: "eu-west-1"), emptyName, nameSuggestion),
             (S3BucketInfo(bucketName: " \n", region: "eu-west-1"), emptyName, nameSuggestion),
@@ -131,6 +152,11 @@ final class BucketResolutionTests: XCTestCase {
                 "The bucket in S3Bucket.fromBucketInfo has the bucket name \"my-photos\n\", which contains whitespace.",
                 nameSuggestion
             ),
+            (S3BucketInfo(bucketName: "a/b", region: "eu-west-1"), nameCharacters("a/b"), nameCharacterSuggestion),
+            (S3BucketInfo(bucketName: accessPointARN, region: "us-west-2"), nameCharacters(accessPointARN), nameCharacterSuggestion),
+            (S3BucketInfo(bucketName: "caf\u{E9}", region: "eu-west-1"), nameCharacters("caf\u{E9}"), nameCharacterSuggestion),
+            (S3BucketInfo(bucketName: "ab", region: "eu-west-1"), nameLength("ab", 2), nameSuggestion),
+            (S3BucketInfo(bucketName: tooLong, region: "eu-west-1"), nameLength(tooLong, 256), nameSuggestion),
             (S3BucketInfo(bucketName: "my-photos", region: ""), emptyRegion, regionSuggestion),
             (S3BucketInfo(bucketName: "my-photos", region: "\t"), emptyRegion, regionSuggestion),
             (
@@ -139,8 +165,16 @@ final class BucketResolutionTests: XCTestCase {
                     + "whitespace.",
                 regionSuggestion
             ),
+            (
+                S3BucketInfo(bucketName: "my-photos", region: "eu-west-1.example.com"),
+                regionCharacters("eu-west-1.example.com"),
+                regionSuggestion
+            ),
+            (S3BucketInfo(bucketName: "my-photos", region: "EU-WEST-1"), regionCharacters("EU-WEST-1"), regionSuggestion),
             (S3BucketInfo(bucketName: "", region: ""), emptyName, nameSuggestion),
-            (S3BucketInfo(bucketName: "my photos", region: ""), spacedName, nameSuggestion)
+            (S3BucketInfo(bucketName: "my photos", region: ""), spacedName, nameSuggestion),
+            (S3BucketInfo(bucketName: "a/b", region: "EU-WEST-1"), nameCharacters("a/b"), nameCharacterSuggestion),
+            (S3BucketInfo(bucketName: "ab", region: "EU-WEST-1"), nameLength("ab", 2), nameSuggestion)
         ]
         for (info, description, suggestion) in cases {
             assertInvalid(.fromBucketInfo(info), in: context, description, suggestion)

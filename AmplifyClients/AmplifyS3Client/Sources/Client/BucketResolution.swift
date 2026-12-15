@@ -18,7 +18,7 @@ extension ServiceContext {
     /// `buckets` entry with that name, and `fromBucketInfo` its own bucket name and region, as given.
     ///
     /// - Throws: `S3Error.validation` for a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo`
-    ///   bucket whose name or region is empty or contains whitespace.
+    ///   bucket whose name or region is not valid.
     func target(for bucket: S3Bucket?) throws -> BucketTarget {
         let configuration = settings.configuration
         guard let bucket else {
@@ -58,6 +58,20 @@ extension ServiceContext {
                 nameSuggestion
             )
         }
+        guard info.bucketName.hasOnlyBucketNameCharacters else {
+            throw S3Error.validation(
+                "The bucket in S3Bucket.fromBucketInfo has the bucket name \"\(info.bucketName)\", which contains a "
+                    + "character other than a letter, a digit, a period, a hyphen or an underscore.",
+                "Set its S3BucketInfo.bucketName to the bucket's name or an access point alias."
+            )
+        }
+        guard ClientSettings.bucketNameLengths.contains(info.bucketName.count) else {
+            throw S3Error.validation(
+                "The bucket in S3Bucket.fromBucketInfo has the bucket name \"\(info.bucketName)\", which is "
+                    + "\(info.bucketName.count) characters long; it must be from 3 to 255 characters.",
+                nameSuggestion
+            )
+        }
         guard !info.region.isBlank else {
             throw S3Error.validation(
                 "The bucket \"\(info.bucketName)\" in S3Bucket.fromBucketInfo has an empty region.",
@@ -68,6 +82,13 @@ extension ServiceContext {
             throw S3Error.validation(
                 "The bucket \"\(info.bucketName)\" in S3Bucket.fromBucketInfo has the region \"\(info.region)\", which "
                     + "contains whitespace.",
+                regionSuggestion
+            )
+        }
+        guard info.region.hasOnlyRegionCharacters else {
+            throw S3Error.validation(
+                "The bucket \"\(info.bucketName)\" in S3Bucket.fromBucketInfo has the region \"\(info.region)\", which "
+                    + "contains a character other than a lowercase letter, a digit or a hyphen.",
                 regionSuggestion
             )
         }
