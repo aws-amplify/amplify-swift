@@ -22,7 +22,7 @@ public struct S3Path: Sendable {
         S3Path(source: .string(path))
     }
 
-    /// A key built from the current identity ID, which `identityIdProvider` returns.
+    /// A key built from the current identity ID, which `identityIDProvider` returns.
     public static func fromIdentityID(_ resolver: @escaping @Sendable (String) -> String) -> S3Path {
         S3Path(source: .identityID(resolver))
     }

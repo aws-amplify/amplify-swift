@@ -15,21 +15,25 @@ struct TransferResponseFailure: Error, Equatable, Sendable {
     let message: String?
     /// From the body's `RequestId`, else the `x-amz-request-id` header.
     let requestId: String?
-    /// From the `x-amz-bucket-region` header, which S3 sends with a redirect.
+    /// From the `x-amz-bucket-region` header, which S3 sends with a redirect and with other responses.
     let bucketRegion: String?
+    /// From the body's `Region`: the region S3 expected the signature for.
+    let expectedRegion: String?
 
     init(
         statusCode: Int,
         s3ErrorCode: String? = nil,
         message: String? = nil,
         requestId: String? = nil,
-        bucketRegion: String? = nil
+        bucketRegion: String? = nil,
+        expectedRegion: String? = nil
     ) {
         self.statusCode = statusCode
         self.s3ErrorCode = s3ErrorCode
         self.message = message
         self.requestId = requestId
         self.bucketRegion = bucketRegion
+        self.expectedRegion = expectedRegion
     }
 
     init(response: HTTPURLResponse, body: Data?) {
@@ -44,7 +48,8 @@ struct TransferResponseFailure: Error, Equatable, Sendable {
             s3ErrorCode: error?.code,
             message: error?.message,
             requestId: error?.requestId ?? header("x-amz-request-id"),
-            bucketRegion: header("x-amz-bucket-region")
+            bucketRegion: header("x-amz-bucket-region"),
+            expectedRegion: error?.region
         )
     }
 }
@@ -54,6 +59,8 @@ struct S3ErrorBody: Equatable {
     let code: String?
     let message: String?
     let requestId: String?
+    /// The region S3 expected the signature for, which it sends with a wrong-region signature error.
+    let region: String?
 
     /// S3's error bodies are a few kilobytes at most (`SignatureDoesNotMatch` echoes the canonical request); a larger
     /// body is not one, and is not parsed.
@@ -74,6 +81,7 @@ struct S3ErrorBody: Equatable {
         self.code = reader.fields["Code"]
         self.message = reader.fields["Message"]
         self.requestId = reader.fields["RequestId"]
+        self.region = reader.fields["Region"]
     }
 }
 

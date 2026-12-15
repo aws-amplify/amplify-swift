@@ -39,6 +39,7 @@ final class CoordinatorRegistry: @unchecked Sendable {
     func register(_ context: ServiceContext, for scopes: Set<TransferScope>) {
         var loaded: [ServiceContext] = []
         lock.lock()
+        // Prunes every scope on purpose: nothing else sweeps released contexts, and a process has only a few clients.
         contexts = contexts.compactMapValues { entries in
             let live = entries.filter { entry in
                 guard let liveContext = entry.context else {

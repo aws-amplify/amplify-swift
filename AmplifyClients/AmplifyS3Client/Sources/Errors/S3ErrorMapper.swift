@@ -8,12 +8,12 @@
 @_spi(AmplifyExperimental) import AmplifyFoundation
 import ClientRuntime
 import Foundation
-import Smithy
 import SmithySerialization
 
 /// Maps what an SDK call or a transfer threw to `S3Error`. An `S3Error` and a `CancellationError` pass through.
 ///
-/// Descriptions name S3's status and error code, never S3's message, which can hold the key or the identity ID.
+/// Descriptions name S3's status and error code, never S3's message, an SDK error's or an endpoint rule's, which can
+/// hold the key, the identity ID or the bucket's ARN; those stay in the error underneath.
 enum S3ErrorMapper {
     /// - Parameter action: A fixed phrase that reads after "could not", such as "get the object's properties". It is
     ///   logged and shown in descriptions, so it never holds a key, path or identity ID.
@@ -35,9 +35,6 @@ enum S3ErrorMapper {
         }
         if error is ResponseDecodingError {
             return S3Error.unknown(Text.unreadableResponse, Text.retryLater, error)
-        }
-        if let clientError = error as? ClientError {
-            return S3Error.unknown("The client could not \(action): \(message(of: clientError))", Text.retry, error)
         }
         return S3Error.unknown("The client could not \(action).", Text.retry, error)
     }
@@ -69,20 +66,30 @@ enum S3ErrorMapper {
         } else if case .partitionsEmpty(let text) = error {
             message = text
         }
-        guard let message, !message.isEmpty else {
+        // Rule messages can name a bucket ARN's account ID or a custom endpoint; rules also take Key, Prefix and CopySource.
+        switch message {
+        case let text? where text.contains("Path-style addressing cannot be used with S3 Accelerate"):
+            return .configuration(
+                "No S3 endpoint fits this request: Path-style addressing cannot be used with S3 Accelerate.",
+                "Turn off useAccelerateEndpoint for this bucket: S3 Transfer Acceleration cannot be used with path-style "
+                    + "addressing or a bucket name that contains a dot.",
+                error
+            )
+        case let text? where text.contains("Accelerate cannot be used with FIPS"):
+            return .configuration(
+                "No S3 endpoint fits this request: Accelerate cannot be used with FIPS.",
+                "Turn off useAccelerateEndpoint, or FIPS in configureClient: S3 Transfer Acceleration has no FIPS endpoint.",
+                error
+            )
+        case let text? where text.contains("Invalid region: region was not a valid DNS name"):
+            return .configuration(
+                "No S3 endpoint fits this request: Invalid region: region was not a valid DNS name.",
+                Text.checkEndpoint,
+                error
+            )
+        default:
             return .configuration("No S3 endpoint fits this request.", Text.checkEndpoint, error)
         }
-        let ending = message.hasSuffix(".") ? "" : "."
-        let suggestion = switch message {
-        case let text where text.contains("Path-style addressing cannot be used with S3 Accelerate"):
-            "Turn off useAccelerateEndpoint for this bucket: S3 Transfer Acceleration cannot be used with path-style "
-                + "addressing or a bucket name that contains a dot."
-        case let text where text.contains("Accelerate cannot be used with FIPS"):
-            "Turn off useAccelerateEndpoint, or FIPS in configureClient: S3 Transfer Acceleration has no FIPS endpoint."
-        default:
-            Text.checkEndpoint
-        }
-        return .configuration("No S3 endpoint fits this request: \(message)\(ending)", suggestion, error)
     }
 
     // MARK: - S3 responses
@@ -93,7 +100,8 @@ enum S3ErrorMapper {
         "RequestTimeTooSkewed", "InvalidSecurity"
     ]
 
-    /// Codes for a malformed signature, in a header or a presigned query: a wrong region, or rejected credentials.
+    /// Codes for a malformed signature, in a header or a presigned query. Either can blame the signing region;
+    /// otherwise the header's is about the credentials, and the query's about the presigned URL's parameters.
     static let signatureFormatCodes: Set<String> = ["AuthorizationHeaderMalformed", "AuthorizationQueryParametersError"]
 
     /// Codes for a failure that a later retry may not hit, whatever their status.
@@ -122,12 +130,8 @@ enum S3ErrorMapper {
             return .notFound("The bucket does not exist. \(summary)", Text.checkBucket, underlying)
         case "NoSuchUpload":
             return .notFound("The multipart upload no longer exists. \(summary)", "Start the upload again.", underlying)
-        case let code? where signatureFormatCodes.contains(code) && details.mentionsRegion:
-            return .service(
-                "The request was signed for another region than the bucket's. \(summary)\(regionSentence(details))",
-                Text.setRegion,
-                underlying
-            )
+        case let code? where signatureFormatCodes.contains(code):
+            return signatureFormat(code, details, underlying: underlying)
         case "IllegalLocationConstraintException":
             return .service(
                 "The request was sent to another region than the bucket's. \(summary)\(regionSentence(details))",
@@ -140,13 +144,8 @@ enum S3ErrorMapper {
                 "Turn on Transfer Acceleration for the bucket, or turn off useAccelerateEndpoint.",
                 underlying
             )
-        case let code? where rejectedCredentialsCodes.contains(code) || signatureFormatCodes.contains(code):
-            return .accessDenied(
-                "S3 did not accept the request's credentials. \(summary)",
-                "Check that the credentials provider returns current, valid credentials and that the device clock is "
-                    + "correct, then retry the operation.",
-                underlying
-            )
+        case let code? where rejectedCredentialsCodes.contains(code):
+            return rejectedCredentials(summary, underlying: underlying)
         case let code? where transientCodes.contains(code):
             return .service("S3 could not complete the request. \(summary)", Text.retryLater, underlying)
         case let code? where archivedCodes.contains(code):
@@ -216,18 +215,39 @@ enum S3ErrorMapper {
         }
     }
 
-    private static func regionSentence(_ details: S3ResponseDetails) -> String {
-        details.bucketRegion.map { " The bucket is in \($0)." } ?? ""
+    /// A wrong signing region if S3 blames one; otherwise the presigned query's parameters, or the header's credentials.
+    private static func signatureFormat(_ code: String, _ details: S3ResponseDetails, underlying: Error) -> S3Error {
+        let summary = details.summary
+        if details.blamesRegion {
+            return .service(
+                "The request was signed for another region than the bucket's. \(summary)\(regionSentence(details))",
+                Text.setRegion,
+                underlying
+            )
+        }
+        guard code == "AuthorizationQueryParametersError" else {
+            return rejectedCredentials(summary, underlying: underlying)
+        }
+        return .service(
+            "S3 refused the presigned request's parameters. \(summary)",
+            "Check any endpoint set in configureClient, and that the credentials provider returns a valid access key ID. "
+                + "If both are right, this is a bug in AmplifyS3Client: report it with the underlying error, which has "
+                + "S3's message.",
+            underlying
+        )
     }
 
-    // MARK: - Other SDK errors
+    private static func rejectedCredentials(_ summary: String, underlying: Error) -> S3Error {
+        .accessDenied(
+            "S3 did not accept the request's credentials. \(summary)",
+            "Check that the credentials provider returns current, valid credentials and that the device clock is "
+                + "correct, then retry the operation.",
+            underlying
+        )
+    }
 
-    private static func message(of error: ClientError) -> String {
-        switch error {
-        case .serializationFailed(let message), .dataNotFound(let message), .unknownError(let message),
-             .authError(let message), .invalidValue(let message):
-            message
-        }
+    private static func regionSentence(_ details: S3ResponseDetails) -> String {
+        (details.bucketRegion ?? details.expectedRegion).map { " The bucket is in \($0)." } ?? ""
     }
 
     enum Text {

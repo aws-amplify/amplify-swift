@@ -16,7 +16,8 @@ public struct S3GetURLOptions: Sendable, Equatable {
     public let bucket: S3Bucket?
     /// The HTTP method the URL is signed for.
     public let method: S3AccessMethod
-    /// Checks that the object exists before presigning; GET only.
+    /// Checks that the object exists, with one HeadObject, before presigning; ignored for `.put`, whose object need
+    /// not exist yet.
     public let validateObjectExistence: Bool
     /// Overrides the client's `useAccelerateEndpoint`; `nil` inherits it.
     public let useAccelerateEndpoint: Bool?

@@ -14,7 +14,8 @@ A group is affected ONLY by changes to its own target — never by changes to so
 depends on. Concretely, a group is affected when a changed file:
   * belongs to its `targets` (the group's source target); or
   * belongs to that target's test target (matched by name, e.g. FooTests -> Foo, or by the
-    group-source it directly depends on); or
+    group-source it directly depends on, other than the shared AmplifyFoundation and
+    AmplifyFoundationBridge, whose schemes run only their own tests); or
   * lives under one of its `paths` prefixes (covers dirs that are not SwiftPM targets, e.g.
     integration-test folders or host apps).
 
@@ -144,6 +145,9 @@ IGNORE_PREFIXES = (
 # contents.xcworkspacedata, which can affect every scheme's resolution).
 XCSCHEME_DIR = ".swiftpm/xcode/xcshareddata/xcschemes/"
 XCSCHEME_SUFFIX = ".xcscheme"
+
+# A test target's dependency on one of these selects no group: their schemes run only their own tests.
+SHARED_TEST_DEPENDENCIES = {"AmplifyFoundation", "AmplifyFoundationBridge"}
 
 
 def is_always_ignored(path):
@@ -503,7 +507,8 @@ def main():
     # that depends on it. Mapping:
     #   * a group's source target                      -> that group
     #   * a group's test target (name-matched, or the  -> that group
-    #     group-source it directly depends on)
+    #     group-source it directly depends on, unless
+    #     that is in SHARED_TEST_DEPENDENCIES)
     #   * a target owned by no group (a shared util / core module / C dependency) -> nothing. Per
     #     "own group only" we never fan out to dependents, and such a target has no group of its own,
     #     so its change selects no group here. (A change to a genuinely unknown PATH, owned by no
@@ -517,7 +522,8 @@ def main():
             base = strip_test_suffix(x)
             if base in source_to_group:
                 cands.add(source_to_group[base])
-            cands |= {source_to_group[d] for d in deps_of.get(x, ()) if d in source_to_group}
+            cands |= {source_to_group[d] for d in deps_of.get(x, ())
+                      if d in source_to_group and d not in SHARED_TEST_DEPENDENCIES}
             # A test target for a module that has no group here selects nothing.
             selected |= cands
         # else: owned by a non-group source target -> selects nothing (see comment above).

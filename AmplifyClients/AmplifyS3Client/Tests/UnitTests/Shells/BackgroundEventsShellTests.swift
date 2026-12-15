@@ -13,14 +13,16 @@ final class BackgroundEventsShellTests: XCTestCase {
 
     /// Background events are handled for no identifier yet.
     ///
-    /// - Given: an identifier with this client's prefix
+    /// - Given: an identifier with this client's prefix, and another app's identifier
     /// - When:
-    ///    - its events are handled
+    ///    - each one's events are handled
     /// - Then:
-    ///    - handling returns `false`, V2's answer for an unknown identifier
+    ///    - handling returns `.deferred` for the first, whose events wait, and `.unrecognized` for the other
     ///
     func testBackgroundEventsAreHandledForNoIdentifierYet() async {
-        let handled = await AmplifyS3Client.handleBackgroundEvents(identifier: "com.amazonaws.amplify.storage.7854079d79d63ca3")
-        XCTAssertFalse(handled)
+        let result = await AmplifyS3Client.handleBackgroundEvents(identifier: "com.amazonaws.amplify.storage.7854079d79d63ca3")
+        XCTAssertEqual(result, .deferred)
+        let other = await AmplifyS3Client.handleBackgroundEvents(identifier: "com.example.app.session")
+        XCTAssertEqual(other, .unrecognized)
     }
 }

@@ -48,6 +48,7 @@ final class AmplifyS3ClientSmokeTests: XCTestCase {
 }
 
 /// Fails unless `userAgent` ends with Amplify's library and client tokens, each present exactly once.
+/// Copied from `Tests/UnitTests/Support/ClientTestSupport.swift`, which this target can't import; change both together.
 func assertAmplifyTokensOnce(_ userAgent: String?, file: StaticString = #filePath, line: UInt = #line) {
     guard let userAgent else {
         return XCTFail("The request has no User-Agent", file: file, line: line)

@@ -15,11 +15,12 @@ import XCTest
 
 /// S3 error responses for a `CapturingHTTPClient` to answer with.
 enum S3Responses {
-    /// S3's `<Error>` body.
-    static func errorXML(code: String, message: String, requestId: String = "REQUEST1") -> Data {
-        Data("""
+    /// S3's `<Error>` body; `region` is the `Region` S3 sends with a wrong-region signature error.
+    static func errorXML(code: String, message: String, requestId: String = "REQUEST1", region: String? = nil) -> Data {
+        let regionElement = region.map { "<Region>\($0)</Region>" } ?? ""
+        return Data("""
         <?xml version="1.0" encoding="UTF-8"?>
-        <Error><Code>\(code)</Code><Message>\(message)</Message><RequestId>\(requestId)</RequestId><HostId>HOST</HostId></Error>
+        <Error><Code>\(code)</Code><Message>\(message)</Message>\(regionElement)<RequestId>\(requestId)</RequestId><HostId>HOST</HostId></Error>
         """.utf8)
     }
 

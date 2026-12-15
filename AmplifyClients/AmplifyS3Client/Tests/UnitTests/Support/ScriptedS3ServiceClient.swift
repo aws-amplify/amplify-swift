@@ -12,16 +12,10 @@ import XCTest
 
 /// One recorded S3 call: the operation's name and its input.
 ///
-/// - Note: `@unchecked Sendable`: the inputs are SDK input structs or `S3Presign`, which are `Sendable`, held as `Any`.
+/// - Note: `@unchecked Sendable`: the inputs are SDK input structs, which are `Sendable`, held as `Any`.
 struct S3Call: @unchecked Sendable {
     let operation: String
     let input: Any
-}
-
-/// A presign call's input and expiry.
-struct S3Presign<Input: Sendable>: Sendable {
-    let input: Input
-    let expiration: TimeInterval
 }
 
 enum ScriptedS3Error: Error, Equatable {
@@ -34,8 +28,7 @@ enum ScriptedS3Error: Error, Equatable {
 /// Answers S3 calls from scripts, in place of an SDK client. It records every call in order. An operation with no
 /// script throws `ScriptedS3Error.notScripted`, and `assertConsumed()` fails the test if a script was never used.
 ///
-/// Operations are named as in the S3 API (`"HeadObject"`); presigns are `"PresignGetObject"`, `"PresignPutObject"`
-/// and `"PresignUploadPart"`, with an `S3Presign` input.
+/// Operations are named as in the S3 API (`"HeadObject"`).
 ///
 /// - Note: `@unchecked Sendable`: `recorded`, `queued`, `fallbacks` and `usedFallbacks` are only touched while holding
 ///   `lock`.
@@ -127,18 +120,6 @@ final class ScriptedS3ServiceClient: S3ServiceClient, @unchecked Sendable {
 
     func listParts(input: ListPartsInput) async throws -> ListPartsOutput {
         try await answer("ListParts", input)
-    }
-
-    func presignedURLForGetObject(input: GetObjectInput, expiration: TimeInterval) async throws -> URL {
-        try await answer("PresignGetObject", S3Presign(input: input, expiration: expiration))
-    }
-
-    func presignedURLForPutObject(input: PutObjectInput, expiration: TimeInterval) async throws -> URL {
-        try await answer("PresignPutObject", S3Presign(input: input, expiration: expiration))
-    }
-
-    func presignedURLForUploadPart(input: UploadPartInput, expiration: TimeInterval) async throws -> URL {
-        try await answer("PresignUploadPart", S3Presign(input: input, expiration: expiration))
     }
 
     private func answer<Input: Sendable, Output>(_ operation: String, _ input: Input) async throws -> Output {

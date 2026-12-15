@@ -131,8 +131,8 @@ class AffectedTargetsTests(unittest.TestCase):
           paths, the test target depending on the client
         - When:
            - the changed files are the client's sources, tests, README, test plan and scheme, the manifest, group,
-             Fortify and SwiftLint files, the integration host app's project and a test, and the two integration
-             workflows; or an unowned file under the client directory
+             Fortify and SwiftLint files, the integration host app's project and a test, and the client's
+             integration and build workflows; or an unowned file under the client directory
         - Then:
            - each set selects `AmplifyS3Client` in the unit-test group file and `s3_client` in the integration group file
         """
@@ -150,12 +150,58 @@ class AffectedTargetsTests(unittest.TestCase):
                   S3_CLIENT + "Tests/IntegrationTests/S3ClientHostApp/AmplifyS3ClientIntegrationTests/"
                   "AmplifyS3ClientSmokeTests.swift",
                   ".github/workflows/integ_test.yml", ".github/workflows/integ_test_s3_client.yml",
+                  ".github/workflows/build_s3_client_host_app.yml",
                   "scripts/python/unit_test_groups.json", ".github/workflows/fortify_scan.yml", ".swiftlint.yml"]
         self.assertEqual(self.selected(UNIT_GROUPS, *wiring), ["AmplifyS3Client"])
         self.assertEqual(self.selected(INTEG_GROUPS, *wiring), ["s3_client"])
         unowned = S3_CLIENT + "Tests/IntegrationTests/infra/x.py"
         self.assertEqual(self.selected(UNIT_GROUPS, unowned), ["AmplifyS3Client"])
         self.assertEqual(self.selected(INTEG_GROUPS, unowned), ["s3_client"])
+
+    def test_a_foundation_source_change_selects_the_s3_client_unit_group(self):
+        """A change to AmplifyFoundation's or AmplifyFoundationBridge's sources runs the S3 client's unit tests.
+
+        - Given: the real group files, where the S3 client's unit-test group lists both modules' `Sources/` as paths,
+          as the Cognito client's does, and the `s3_client` integration group lists only the client's directory; and a
+          package with both modules' source targets at their real paths
+        - When:
+           - the only changed file is `AmplifyError.swift`, or the bridge's credentials adapter
+        - Then:
+           - the unit-test groups selected include `AmplifyS3Client`, beside the others the change selects
+           - the integration groups selected don't include `s3_client`, so the change doesn't run its real-AWS job
+        """
+        self.use_package(stub_package({"AmplifyFoundation": "AmplifyFoundation/Sources",
+                                       "AmplifyFoundationBridge": "AmplifyFoundationBridge/Sources"}))
+        for changed in ("AmplifyFoundation/Sources/Error/AmplifyError.swift",
+                        "AmplifyFoundationBridge/Sources/AWSCredentialsProvider+SDK.swift"):
+            with self.subTest(changed=changed):
+                self.assertIn("AmplifyS3Client", self.selected(UNIT_GROUPS, changed))
+                self.assertNotIn("s3_client", self.selected(INTEG_GROUPS, changed))
+
+    def test_a_test_targets_foundation_dependencies_select_no_foundation_group(self):
+        """A test target's dependency on AmplifyFoundation or AmplifyFoundationBridge doesn't select their groups.
+
+        - Given: the real unit-test group file, and a package where the S3 client's unit-test target depends on the
+          client and on both modules, and both modules' own test targets are at their real paths
+        - When:
+           - the only changed file is one of the S3 client's unit tests, or one of either module's own tests
+        - Then:
+           - the S3 client's test selects `AmplifyS3Client` alone: the Foundation groups' schemes run only their own
+             tests, so they wouldn't run the changed one
+           - each module's own test still selects its group, by name
+        """
+        package = stub_package({"AmplifyFoundationTests": "AmplifyFoundation/Tests",
+                                "AmplifyFoundationBridgeTests": "AmplifyFoundationBridge/Tests"})
+        package["targets"].append({"name": "AmplifyS3ClientTests", "path": S3_CLIENT + "Tests/UnitTests", "type": "test",
+                                   "dependencies": [{"byName": ["AmplifyS3Client", None]},
+                                                    {"target": ["AmplifyFoundation", None]},
+                                                    {"target": ["AmplifyFoundationBridge", None]}]})
+        self.use_package(package)
+        self.assertEqual(self.selected(UNIT_GROUPS, S3_CLIENT + "Tests/UnitTests/S3ErrorTests.swift"), ["AmplifyS3Client"])
+        for changed, group in (("AmplifyFoundation/Tests/X.swift", "AmplifyFoundation"),
+                               ("AmplifyFoundationBridge/Tests/X.swift", "AmplifyFoundationBridge")):
+            with self.subTest(changed=changed):
+                self.assertIn(group, self.selected(UNIT_GROUPS, changed))
 
     def test_a_swift_file_under_the_client_integration_tests_selects_both_client_groups(self):
         """A source file under the client's integration tests still selects the client's integration groups.

@@ -80,7 +80,10 @@ final class PublicAPISurfaceTests: XCTestCase {
             type(of: AmplifyS3Client.bucketInfo(forBackgroundSessionIdentifier:)),
             (@Sendable (String) async -> S3BucketInfo?).self
         )
-        sameType(type(of: AmplifyS3Client.handleBackgroundEvents(identifier:)), (@Sendable (String) async -> Bool).self)
+        sameType(
+            type(of: AmplifyS3Client.handleBackgroundEvents(identifier:)),
+            (@Sendable (String) async -> S3BackgroundEventsResult).self
+        )
 
         sameType(
             type(of: AmplifyS3ClientConfiguration.init(from:bundle:)),
@@ -90,20 +93,23 @@ final class PublicAPISurfaceTests: XCTestCase {
         sameType(type(of: S3Path.fromIdentityID(_:)), (@Sendable (@escaping @Sendable (String) -> String) -> S3Path).self)
         sameType(type(of: S3Bucket.fromOutputs(name:)), (@Sendable (String) -> S3Bucket).self)
         sameType(type(of: S3Bucket.fromBucketInfo(_:)), (@Sendable (S3BucketInfo) -> S3Bucket).self)
-        sameType(type(of: S3ServerSideEncryption.awsKms(keyId:)), (@Sendable (String) -> S3ServerSideEncryption).self)
+        sameType(type(of: S3ServerSideEncryption.awsKMS(keyID:)), (@Sendable (String) -> S3ServerSideEncryption).self)
         sameType(type(of: S3Operation<S3UploadResult>.pause), (@Sendable (S3Operation<S3UploadResult>) -> @Sendable () -> Void).self)
         sameType(type(of: S3Operation<S3UploadResult>.resume), (@Sendable (S3Operation<S3UploadResult>) -> @Sendable () -> Void).self)
         sameType(type(of: S3Operation<S3UploadResult>.cancel), (@Sendable (S3Operation<S3UploadResult>) -> @Sendable () -> Void).self)
         sameType(AmplifyS3ClientSDKConfigurationProvider.self, ((inout S3Client.S3ClientConfig) -> Void).self)
-        sameType(AmplifyS3ClientIdentityIdProvider.self, (@Sendable () async throws -> String).self)
+        sameType(AmplifyS3ClientIdentityIDProvider.self, (@Sendable () async throws -> String).self)
 
         let _: (S3Operation<S3UploadResult>) async throws -> S3UploadResult = { try await $0.value }
         let _: (S3Operation<S3UploadResult>) -> S3Transfer.Kind = S3Transfer.Kind.upload
         let _: (S3Operation<S3DownloadResult>) -> S3Transfer.Kind = S3Transfer.Kind.download
-        let _: S3ServerSideEncryption = .awsKms
+        let _: S3ServerSideEncryption = .awsKMS
         let _: S3ServerSideEncryption = .aes256
         let _: S3SubpathStrategy = .exclude
         let _: (String) -> S3SubpathStrategy = S3SubpathStrategy.exclude(delimitedBy:)
+        let _: [S3StallTimeout] = [.disabled, .seconds(1)]
+        let _: [S3ByteRange] = [.closed(0 ... 1), .from(1)]
+        let _: [S3BackgroundEventsResult] = [.handled, .deferred, .unrecognized]
     }
 
     /// Pins every public property's type.
@@ -120,12 +126,12 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: WritableKeyPath<AmplifyS3ClientConfiguration, String> = \.region
         let _: WritableKeyPath<AmplifyS3ClientConfiguration, String> = \.bucket
         let _: WritableKeyPath<AmplifyS3ClientConfiguration, [String: S3BucketInfo]> = \.buckets
-        let _: KeyPath<AmplifyS3ClientOptions, AmplifyS3ClientIdentityIdProvider?> = \.identityIdProvider
+        let _: KeyPath<AmplifyS3ClientOptions, AmplifyS3ClientIdentityIDProvider?> = \.identityIDProvider
         let _: KeyPath<AmplifyS3ClientOptions, TimeInterval> = \.defaultURLExpiration
         let _: KeyPath<AmplifyS3ClientOptions, Bool> = \.useAccelerateEndpoint
         let _: KeyPath<AmplifyS3ClientOptions, Int64> = \.multipartUploadThreshold
         let _: KeyPath<AmplifyS3ClientOptions, Int64> = \.multipartUploadPartSize
-        let _: KeyPath<AmplifyS3ClientOptions, TimeInterval?> = \.progressStallTimeout
+        let _: KeyPath<AmplifyS3ClientOptions, S3StallTimeout> = \.progressStallTimeout
         let _: KeyPath<AmplifyS3ClientOptions, AmplifyS3ClientSDKConfigurationProvider?> = \.configureClient
 
         let _: KeyPath<S3UploadFileOptions, [String: String]> = \.metadata
@@ -133,19 +139,19 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: KeyPath<S3UploadFileOptions, String?> = \.contentType
         let _: KeyPath<S3UploadFileOptions, Bool?> = \.useAccelerateEndpoint
         let _: KeyPath<S3UploadFileOptions, S3ServerSideEncryption?> = \.serverSideEncryption
-        let _: KeyPath<S3UploadFileOptions, TimeInterval?> = \.progressStallTimeout
+        let _: KeyPath<S3UploadFileOptions, S3StallTimeout?> = \.progressStallTimeout
         let _: KeyPath<S3UploadDataOptions, [String: String]> = \.metadata
         let _: KeyPath<S3UploadDataOptions, S3Bucket?> = \.bucket
         let _: KeyPath<S3UploadDataOptions, String?> = \.contentType
         let _: KeyPath<S3UploadDataOptions, Bool?> = \.useAccelerateEndpoint
         let _: KeyPath<S3UploadDataOptions, S3ServerSideEncryption?> = \.serverSideEncryption
-        let _: KeyPath<S3UploadDataOptions, TimeInterval?> = \.progressStallTimeout
+        let _: KeyPath<S3UploadDataOptions, S3StallTimeout?> = \.progressStallTimeout
         let _: KeyPath<S3DownloadFileOptions, S3Bucket?> = \.bucket
         let _: KeyPath<S3DownloadFileOptions, Bool?> = \.useAccelerateEndpoint
-        let _: KeyPath<S3DownloadFileOptions, ClosedRange<Int64>?> = \.bytesRange
+        let _: KeyPath<S3DownloadFileOptions, S3ByteRange?> = \.bytesRange
         let _: KeyPath<S3DownloadDataOptions, S3Bucket?> = \.bucket
         let _: KeyPath<S3DownloadDataOptions, Bool?> = \.useAccelerateEndpoint
-        let _: KeyPath<S3DownloadDataOptions, ClosedRange<Int64>?> = \.bytesRange
+        let _: KeyPath<S3DownloadDataOptions, S3ByteRange?> = \.bytesRange
         let _: KeyPath<S3GetURLOptions, TimeInterval?> = \.expires
         let _: KeyPath<S3GetURLOptions, S3Bucket?> = \.bucket
         let _: KeyPath<S3GetURLOptions, S3AccessMethod> = \.method
@@ -172,7 +178,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: KeyPath<S3Item, String?> = \.eTag
         let _: KeyPath<S3Item, String?> = \.contentType
         let _: KeyPath<S3Item, [String: String]> = \.metadata
-        let _: KeyPath<S3Item, String?> = \.versionId
+        let _: KeyPath<S3Item, String?> = \.versionID
         let _: KeyPath<S3UploadResult, S3Item> = \.item
         let _: KeyPath<S3DownloadResult, S3Item> = \.item
         let _: KeyPath<S3DownloadResult, URL> = \.localURL
@@ -188,16 +194,17 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: KeyPath<S3ListAllResult, [String]> = \.excludedSubpaths
         let _: KeyPath<S3RemoveManyResult, [S3Item]> = \.removedItems
         let _: KeyPath<S3RemoveManyResult, [S3RemoveManyResult.Failure]> = \.failures
+        let _: KeyPath<S3RemoveManyResult, [String]> = \.unsentPaths
         let _: KeyPath<S3RemoveManyResult.Failure, String> = \.path
         let _: KeyPath<S3RemoveManyResult.Failure, String?> = \.code
         let _: KeyPath<S3RemoveManyResult.Failure, String?> = \.message
-        let _: KeyPath<S3RemoveManyResult.Failure, String?> = \.versionId
+        let _: KeyPath<S3RemoveManyResult.Failure, String?> = \.versionID
         let _: KeyPath<S3TransferProgress, Int64> = \.transferredBytes
         let _: KeyPath<S3TransferProgress, Int64?> = \.totalBytes
         let _: KeyPath<S3TransferProgress, S3TransferState> = \.state
         let _: KeyPath<S3TransferProgress, Double?> = \.fractionCompleted
 
-        let _: KeyPath<S3Operation<S3UploadResult>, String> = \.transferId
+        let _: KeyPath<S3Operation<S3UploadResult>, String> = \.transferID
         let _: KeyPath<S3Operation<S3UploadResult>, AsyncStream<S3TransferProgress>> = \.progress
         let _: KeyPath<S3Operation<S3UploadResult>, S3TransferState> = \.state
         let _: KeyPath<S3Transfer, S3Transfer.Kind> = \.kind
@@ -205,7 +212,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: KeyPath<S3Transfer, S3BucketInfo> = \.bucket
         let _: KeyPath<S3Transfer, URL?> = \.localURL
         let _: KeyPath<S3Transfer, Date> = \.createdAt
-        let _: KeyPath<S3Transfer, String> = \.transferId
+        let _: KeyPath<S3Transfer, String> = \.transferID
         let _: KeyPath<S3Error, Int?> = \.statusCode
         let _: KeyPath<S3Error, String?> = \.s3ErrorCode
     }
@@ -268,7 +275,7 @@ final class PublicAPISurfaceTests: XCTestCase {
     func testSendable() {
         requireSendable(AmplifyS3Client.self)
         requireSendable(AmplifyS3ClientConfiguration.self)
-        requireSendable(AmplifyS3ClientIdentityIdProvider.self)
+        requireSendable(AmplifyS3ClientIdentityIDProvider.self)
         requireSendable(S3Error.self)
         requireSendable(S3Path.self)
         requireSendable(S3BucketInfo.self)
@@ -276,6 +283,8 @@ final class PublicAPISurfaceTests: XCTestCase {
         requireSendable(S3AccessMethod.self)
         requireSendable(S3SubpathStrategy.self)
         requireSendable(S3ServerSideEncryption.self)
+        requireSendable(S3StallTimeout.self)
+        requireSendable(S3ByteRange.self)
         requireSendable(S3Item.self)
         requireSendable(S3UploadResult.self)
         requireSendable(S3DownloadResult.self)
@@ -285,6 +294,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         requireSendable(S3ListAllResult.self)
         requireSendable(S3RemoveManyResult.self)
         requireSendable(S3RemoveManyResult.Failure.self)
+        requireSendable(S3BackgroundEventsResult.self)
         requireSendable(S3TransferState.self)
         requireSendable(S3TransferProgress.self)
         requireSendable(S3Operation<S3UploadResult>.self)
@@ -314,28 +324,28 @@ final class PublicAPISurfaceTests: XCTestCase {
     ///
     func testDefaults() {
         let client = AmplifyS3ClientOptions()
-        XCTAssertNil(client.identityIdProvider)
+        XCTAssertNil(client.identityIDProvider)
         XCTAssertEqual(client.defaultURLExpiration, 900)
         XCTAssertFalse(client.useAccelerateEndpoint)
         XCTAssertEqual(client.multipartUploadThreshold, 5_242_880)
         XCTAssertEqual(client.multipartUploadPartSize, 5_242_880)
-        XCTAssertNil(client.progressStallTimeout)
+        XCTAssertEqual(client.progressStallTimeout, .disabled)
         XCTAssertNil(client.configureClient)
 
         let labelled = AmplifyS3ClientOptions(
-            identityIdProvider: nil,
+            identityIDProvider: nil,
             defaultURLExpiration: 1_800,
             useAccelerateEndpoint: true,
             multipartUploadThreshold: 10_485_760,
             multipartUploadPartSize: 10_485_760,
-            progressStallTimeout: 120,
+            progressStallTimeout: .seconds(120),
             configureClient: nil
         )
         XCTAssertEqual(labelled.defaultURLExpiration, 1_800)
         XCTAssertTrue(labelled.useAccelerateEndpoint)
         XCTAssertEqual(labelled.multipartUploadThreshold, 10_485_760)
         XCTAssertEqual(labelled.multipartUploadPartSize, 10_485_760)
-        XCTAssertEqual(labelled.progressStallTimeout, 120)
+        XCTAssertEqual(labelled.progressStallTimeout, .seconds(120))
 
         XCTAssertEqual(
             S3UploadFileOptions(),
@@ -381,11 +391,12 @@ final class PublicAPISurfaceTests: XCTestCase {
     /// - When:
     ///    - each model and result is built
     /// - Then:
-    ///    - it holds the given values, with `S3Item`'s optional fields defaulting to empty
+    ///    - it holds the given values, with `S3Item`'s optional fields and `S3RemoveManyResult.unsentPaths` defaulting to
+    ///      empty
     ///
     func testPublicInitializers() {
         let item = S3Item(path: "public/a.jpg")
-        XCTAssertEqual(item, S3Item(path: "public/a.jpg", size: nil, lastModified: nil, eTag: nil, contentType: nil, metadata: [:], versionId: nil))
+        XCTAssertEqual(item, S3Item(path: "public/a.jpg", size: nil, lastModified: nil, eTag: nil, contentType: nil, metadata: [:], versionID: nil))
 
         let url = URL(fileURLWithPath: "/tmp/a.jpg")
         let expiresAt = Date(timeIntervalSince1970: 1_000)
@@ -396,8 +407,10 @@ final class PublicAPISurfaceTests: XCTestCase {
         XCTAssertEqual(S3ListResult(items: [item], excludedSubpaths: ["public/b/"], nextToken: "t").nextToken, "t")
         XCTAssertEqual(S3ListAllResult(items: [item], excludedSubpaths: []).items, [item])
 
-        let failure = S3RemoveManyResult.Failure(path: "public/c.jpg", code: "AccessDenied", message: "Access Denied", versionId: nil)
+        let failure = S3RemoveManyResult.Failure(path: "public/c.jpg", code: "AccessDenied", message: "Access Denied", versionID: nil)
         XCTAssertEqual(S3RemoveManyResult(removedItems: [item], failures: [failure]).failures, [failure])
+        XCTAssertEqual(S3RemoveManyResult(removedItems: [item], failures: [failure]).unsentPaths, [])
+        XCTAssertEqual(S3RemoveManyResult(removedItems: [], failures: [], unsentPaths: ["public/d.jpg"]).unsentPaths, ["public/d.jpg"])
         XCTAssertEqual(S3TransferProgress(transferredBytes: 1, totalBytes: 2, state: .inProgress).state, .inProgress)
         XCTAssertEqual(S3BucketInfo(bucketName: "b", region: "us-east-1").bucketName, "b")
     }

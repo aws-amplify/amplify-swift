@@ -28,6 +28,8 @@ final class S3ErrorMapperTests: XCTestCase {
     private let setRegion = "Set the bucket's region in AmplifyS3ClientConfiguration, or in the S3Bucket passed in the options."
     private let checkNetwork = "Check the network connection, then retry the operation."
     private let providerFailed = "Check the credentials provider passed to AmplifyS3Client; the underlying error is the one it threw."
+    private let checkEndpoint = "Check the region, the bucket name and useAccelerateEndpoint, and any endpoint setting made in "
+        + "configureClient."
 
     /// S3's not-found responses map to `.notFound`, saying what is missing.
     ///
@@ -79,8 +81,7 @@ final class S3ErrorMapperTests: XCTestCase {
     /// - Given: S3 answering with 403 `AccessDenied`, 400 `ExpiredToken`, 400 `InvalidToken`, 400
     ///   `TokenRefreshRequired`, 403 `InvalidAccessKeyId`, 403 `SignatureDoesNotMatch`, 403 `InvalidSecurity`, 403
     ///   `RequestTimeTooSkewed`, 400 `AuthorizationHeaderMalformed` about the access key and about the credential's
-    ///   form (whose message has a `REGION` placeholder), 400 `AuthorizationQueryParametersError` about the credential's
-    ///   form, a bodiless HEAD 403 and a bodiless HEAD 401
+    ///   form (whose message has a `REGION` placeholder), a bodiless HEAD 403 and a bodiless HEAD 401
     /// - When:
     ///    - each call fails
     /// - Then:
@@ -143,16 +144,6 @@ final class S3ErrorMapperTests: XCTestCase {
                 ),
                 rejected(400, "AuthorizationHeaderMalformed")
             ),
-            (
-                .get,
-                400,
-                S3Responses.errorXML(
-                    code: "AuthorizationQueryParametersError",
-                    message: "Error parsing the X-Amz-Credential parameter; the Credential is mal-formed; expecting "
-                        + "&quot;&lt;YOUR-AKID&gt;/YYYYMMDD/REGION/SERVICE/aws4_request&quot;."
-                ),
-                rejected(400, "AuthorizationQueryParametersError")
-            ),
             (.head, 403, nil, ExpectedS3Error(
                 caseName: "accessDenied",
                 description: "S3 denied access. S3 returned HTTP 403 with no error code.",
@@ -178,15 +169,18 @@ final class S3ErrorMapperTests: XCTestCase {
     ///
     /// - Given: S3 answering with 500 `InternalError`, 503 `SlowDown`, 400 `RequestTimeout`, 409 `OperationAborted`, 301
     ///   `PermanentRedirect`, 400 `AuthorizationHeaderMalformed` about the region and 400
-    ///   `IllegalLocationConstraintException`, each with the bucket's region, 400 `AuthorizationQueryParametersError`
-    ///   about the region, 403 `InvalidObjectState`, 403 `ObjectNotInActiveTierError`, a bodiless 429, 304, a bodiless
-    ///   400 with the bucket's region, 400 `InvalidArgument`, 501 `NotImplemented` and a bodiless 412, with no retries
+    ///   `IllegalLocationConstraintException`, each with the bucket's region, 400 `AuthorizationHeaderMalformed` whose
+    ///   message doesn't say "region" but whose body names the region S3 expected, with no region header, 400
+    ///   `AuthorizationQueryParametersError` about the region, about `X-Amz-Expires` and about the credential's form,
+    ///   403 `InvalidObjectState`, 403 `ObjectNotInActiveTierError`, a bodiless 429, 304, a bodiless 400 with the
+    ///   bucket's region, 400 `InvalidArgument`, 501 `NotImplemented` and a bodiless 412, with no retries
     /// - When:
     ///    - each call fails
     /// - Then:
-    ///    - each is `.service` with the text for its code or status, naming the bucket's region where S3 gave it; the
-    ///      bodiless 400 points at the credentials, the clock and the region, and the default text names the error
-    ///      code only when there is one
+    ///    - each is `.service` with the text for its code or status, naming the bucket's region where S3 gave it, in the
+    ///      header or the error body; the presigned query errors that don't blame the region say S3 refused the
+    ///      presigned request's parameters, the bodiless 400 points at the credentials, the clock and the region, and
+    ///      the default text names the error code only when there is one
     ///
     func testServiceResponses() async throws {
         func expected(_ description: String, _ suggestion: String, _ status: Int, _ code: String?) -> ExpectedS3Error {
@@ -194,6 +188,14 @@ final class S3ErrorMapperTests: XCTestCase {
         }
         let archived = "Restore the archived object, then try again."
         let checkWithCode = "The description has S3's status and error code: check the request against them before retrying."
+        let presignedParameters = expected(
+            "S3 refused the presigned request's parameters. S3 returned HTTP 400 AuthorizationQueryParametersError.",
+            "Check any endpoint set in configureClient, and that the credentials provider returns a valid access key ID. "
+                + "If both are right, this is a bug in AmplifyS3Client: report it with the underlying error, which has "
+                + "S3's message.",
+            400,
+            "AuthorizationQueryParametersError"
+        )
         let cases: [(Int, [String: String], Data?, ExpectedS3Error)] = [
             (500, [:], S3Responses.errorXML(code: "InternalError", message: "We encountered an internal error."), expected(
                 "S3 could not complete the request. S3 returned HTTP 500 InternalError.", retryLater, 500, "InternalError"
@@ -218,6 +220,22 @@ final class S3ErrorMapperTests: XCTestCase {
                 400,
                 ["x-amz-bucket-region": "eu-west-1"],
                 S3Responses.errorXML(code: "AuthorizationHeaderMalformed", message: "The region 'us-east-1' is wrong"),
+                expected(
+                    "The request was signed for another region than the bucket's. S3 returned HTTP 400 "
+                        + "AuthorizationHeaderMalformed. The bucket is in eu-west-1.",
+                    setRegion,
+                    400,
+                    "AuthorizationHeaderMalformed"
+                )
+            ),
+            (
+                400,
+                [:],
+                S3Responses.errorXML(
+                    code: "AuthorizationHeaderMalformed",
+                    message: "The authorization header is malformed.",
+                    region: "eu-west-1"
+                ),
                 expected(
                     "The request was signed for another region than the bucket's. S3 returned HTTP 400 "
                         + "AuthorizationHeaderMalformed. The bucket is in eu-west-1.",
@@ -257,6 +275,25 @@ final class S3ErrorMapperTests: XCTestCase {
                     400,
                     "AuthorizationQueryParametersError"
                 )
+            ),
+            (
+                400,
+                [:],
+                S3Responses.errorXML(
+                    code: "AuthorizationQueryParametersError",
+                    message: "X-Amz-Expires must be less than a week (in seconds) that is 604800"
+                ),
+                presignedParameters
+            ),
+            (
+                400,
+                [:],
+                S3Responses.errorXML(
+                    code: "AuthorizationQueryParametersError",
+                    message: "Error parsing the X-Amz-Credential parameter; the Credential is mal-formed; expecting "
+                        + "&quot;&lt;YOUR-AKID&gt;/YYYYMMDD/REGION/SERVICE/aws4_request&quot;."
+                ),
+                presignedParameters
             ),
             (403, [:], S3Responses.errorXML(code: "InvalidObjectState", message: "Not valid for the storage class"), expected(
                 "The object is archived. S3 returned HTTP 403 InvalidObjectState.", archived, 403, "InvalidObjectState"
@@ -573,14 +610,13 @@ final class S3ErrorMapperTests: XCTestCase {
 
     /// The mapper passes `S3Error` and `CancellationError` through, and maps errors the wire tests cannot produce.
     ///
-    /// - Given: an `S3Error`, a `CancellationError`, a bare `CredentialsError`, `EndpointError`s of every case with a
-    ///   message, two with a missing or an empty one, and the SDK's `ClientError`s
+    /// - Given: an `S3Error`, a `CancellationError`, a bare `CredentialsError`, and `EndpointError`s of every case: the
+    ///   invalid-region rule's, messages the mapper does not recognize, and two with a missing or an empty message
     /// - When:
     ///    - each is mapped
     /// - Then:
-    ///    - the first two come back as they are, the `CredentialsError` is `.credentials`, the endpoint errors are
-    ///      `.configuration` with the rules' message when there is one, and the `ClientError`s are `.unknown` with
-    ///      their message; each mapped SDK error stays underneath
+    ///    - the first two come back as they are, the `CredentialsError` is `.credentials`, and the endpoint errors are
+    ///      `.configuration`, with the fixed invalid-region text or else the generic one; each stays underneath
     ///
     func testTheMapperPassesThroughAndMapsDirectErrors() {
         let validation = S3Error.validation("The path is empty.", "Pass a path.")
@@ -592,13 +628,14 @@ final class S3ErrorMapperTests: XCTestCase {
             S3ErrorMapper.map(CredentialsError.notSignedIn("Not signed in.", "Sign in."), action: "list the objects"),
             ExpectedS3Error(caseName: "credentials", description: "Not signed in.", suggestion: "Sign in.")
         )
-        let checkEndpoint = "Check the region, the bucket name and useAccelerateEndpoint, and any endpoint setting made "
-            + "in configureClient."
         let endpointErrors: [(EndpointError, String)] = [
-            (.unresolved("Invalid region"), "No S3 endpoint fits this request: Invalid region."),
-            (.authScheme("Unknown auth scheme: sigv5."), "No S3 endpoint fits this request: Unknown auth scheme: sigv5."),
-            (.hostnameIsNil("No host"), "No S3 endpoint fits this request: No host."),
-            (.partitionsEmpty("No partitions"), "No S3 endpoint fits this request: No partitions."),
+            (
+                .unresolved("Invalid region: region was not a valid DNS name."),
+                "No S3 endpoint fits this request: Invalid region: region was not a valid DNS name."
+            ),
+            (.authScheme("Unknown auth scheme: sigv5."), "No S3 endpoint fits this request."),
+            (.hostnameIsNil("No host"), "No S3 endpoint fits this request."),
+            (.partitionsEmpty("No partitions"), "No S3 endpoint fits this request."),
             (.unresolved(nil), "No S3 endpoint fits this request."),
             (.authScheme(""), "No S3 endpoint fits this request.")
         ]
@@ -607,15 +644,62 @@ final class S3ErrorMapperTests: XCTestCase {
             assertS3Error(error, ExpectedS3Error(caseName: "configuration", description: description, suggestion: checkEndpoint))
             XCTAssertTrue((error as? S3Error)?.underlyingError is EndpointError)
         }
-        let clientErrors: [(ClientError, String)] = [
-            (.dataNotFound("No such section."), "The client could not list the objects: No such section."),
-            (.invalidValue("Bad checksum."), "The client could not list the objects: Bad checksum.")
-        ]
-        for (clientError, description) in clientErrors {
-            let error = S3ErrorMapper.map(clientError, action: "list the objects")
-            assertS3Error(error, ExpectedS3Error(caseName: "unknown", description: description, suggestion: "Retry the operation."))
-            XCTAssertTrue((error as? S3Error)?.underlyingError is ClientError)
+    }
+
+    /// The SDK's and the endpoint rules' messages stay out of descriptions: they can hold the key, the identity ID or
+    /// the bucket's ARN.
+    ///
+    /// - Given: the SDK's `ClientError`s with messages, among them an `invalid url` whose path is a `fromIdentityID`
+    ///   key, and an endpoint rule's message naming an access point ARN with its account ID
+    /// - When:
+    ///    - each is mapped
+    /// - Then:
+    ///    - the `ClientError`s are `.unknown` and the endpoint error `.configuration`, each with the generic text; no
+    ///      description holds the key, the identity ID or the account ID, and each error underneath keeps its message
+    ///
+    func testSDKAndEndpointMessagesStayOutOfDescriptions() {
+        func message(_ error: Error?) -> String? {
+            switch error as? ClientError {
+            case .serializationFailed(let text)?, .dataNotFound(let text)?, .unknownError(let text)?, .authError(let text)?,
+                 .invalidValue(let text)?:
+                text
+            case nil:
+                nil
+            }
         }
+        let privateValues = ["photo.jpg", "us-east-1:1b2c3d4e-0000", "123456789012"]
+        let clientErrors: [ClientError] = [
+            .unknownError("invalid url https://my-app-bucket.s3.us-east-1.amazonaws.com/private/us-east-1:1b2c3d4e-0000/photo.jpg"),
+            .serializationFailed("The body for private/us-east-1:1b2c3d4e-0000/photo.jpg could not be written."),
+            .dataNotFound("No data for photo.jpg."),
+            .authError("No identity for us-east-1:1b2c3d4e-0000."),
+            .invalidValue("The checksum of photo.jpg is not valid.")
+        ]
+        for clientError in clientErrors {
+            let error = S3ErrorMapper.map(clientError, action: "list the objects")
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "unknown",
+                description: "The client could not list the objects.",
+                suggestion: "Retry the operation."
+            ))
+            let description = (error as? S3Error)?.errorDescription ?? ""
+            XCTAssertFalse(privateValues.contains { description.contains($0) }, description)
+            XCTAssertEqual(message((error as? S3Error)?.underlyingError), message(clientError))
+        }
+
+        let arn = "Invalid ARN: `arn:aws:s3:us-west-2:123456789012:accesspoint/photos` was not a valid ARN"
+        let endpoint = S3ErrorMapper.map(EndpointError.unresolved(arn), action: "list the objects")
+        assertS3Error(endpoint, ExpectedS3Error(
+            caseName: "configuration",
+            description: "No S3 endpoint fits this request.",
+            suggestion: checkEndpoint
+        ))
+        let description = (endpoint as? S3Error)?.errorDescription ?? ""
+        XCTAssertFalse(privateValues.contains { description.contains($0) }, description)
+        guard case .unresolved(let text?)? = (endpoint as? S3Error)?.underlyingError as? EndpointError else {
+            return XCTFail("The endpoint error is not underneath")
+        }
+        XCTAssertEqual(text, arn)
     }
 
     // MARK: - Helpers
