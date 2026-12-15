@@ -29,22 +29,25 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
 
     /// Named buckets are keyed by their friendly name.
     ///
-    /// - Given: a Gen2 file whose `buckets` list the default bucket and a second one, each with `paths`
+    /// - Given: a Gen2 file whose `buckets` list the default bucket and a second one, each with `paths`, and a third
+    ///   whose friendly name has a space, as `defineStorage` allows
     /// - When:
     ///    - it is parsed
     /// - Then:
-    ///    - `buckets` maps each name to its bucket and region, and `paths` is ignored
+    ///    - `buckets` maps each name, as written, to its bucket and region, and `paths` is ignored
     ///
     func testParsesNamedBuckets() throws {
         var storage = defaultStorage
         storage["buckets"] = [
             ["name": "default", "bucket_name": "my-app-bucket", "aws_region": "us-east-1", "paths": ["public/*": ["guest": ["get"]]]],
-            ["name": "photos", "bucket_name": "my-photos", "aws_region": "eu-west-1", "paths": ["photos/*": ["authenticated": ["get"]]]]
+            ["name": "photos", "bucket_name": "my-photos", "aws_region": "eu-west-1", "paths": ["photos/*": ["authenticated": ["get"]]]],
+            ["name": "team files", "bucket_name": "my-team-files", "aws_region": "us-west-2"]
         ] as [[String: Any]]
         let configuration = try AmplifyS3ClientConfiguration(outputsData: outputs(storage), resourceName: "amplify_outputs")
         XCTAssertEqual(configuration.buckets, [
             "default": S3BucketInfo(bucketName: "my-app-bucket", region: "us-east-1"),
-            "photos": S3BucketInfo(bucketName: "my-photos", region: "eu-west-1")
+            "photos": S3BucketInfo(bucketName: "my-photos", region: "eu-west-1"),
+            "team files": S3BucketInfo(bucketName: "my-team-files", region: "us-west-2")
         ])
     }
 
@@ -89,35 +92,44 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
         }
     }
 
-    /// A required key that is not a string, or is empty, is named.
+    /// A required key that is not a string, is empty or blank, or has whitespace, is named.
     ///
-    /// - Given: a file whose `storage.aws_region` or `storage.bucket_name` is a number, or empty
+    /// - Given: a file whose `storage.aws_region` or `storage.bucket_name` is a number, empty, blank, or has whitespace
+    ///   at either end or inside it
     /// - When:
     ///    - it is parsed
     /// - Then:
-    ///    - it throws `.configuration` saying the key is invalid, or empty
+    ///    - it throws `.configuration` saying the key is empty, for an empty or blank value, or invalid, and suggesting
+    ///      to regenerate the file, rather than loading a value `AmplifyS3Client` would refuse
     ///
     func testAnInvalidOrEmptyRequiredKeyIsNamed() throws {
+        let cases: [(Any, String)] = [
+            (42, "has an invalid"),
+            ("", "has an empty"),
+            (" ", "has an empty"),
+            ("\n\t", "has an empty"),
+            (" us-east-1", "has an invalid"),
+            ("my-app-bucket\n", "has an invalid"),
+            ("my app bucket", "has an invalid")
+        ]
         for key in ["aws_region", "bucket_name"] {
-            var invalid = defaultStorage
-            invalid[key] = 42
-            assertConfigurationError(
-                try AmplifyS3ClientConfiguration(outputsData: outputs(invalid), resourceName: "amplify_outputs"),
-                "amplify_outputs.json has an invalid \"storage.\(key)\"."
-            )
-            var empty = defaultStorage
-            empty[key] = ""
-            assertConfigurationError(
-                try AmplifyS3ClientConfiguration(outputsData: outputs(empty), resourceName: "amplify_outputs"),
-                "amplify_outputs.json has an empty \"storage.\(key)\"."
-            )
+            for (value, problem) in cases {
+                var storage = defaultStorage
+                storage[key] = value
+                assertConfigurationError(
+                    try AmplifyS3ClientConfiguration(outputsData: outputs(storage), resourceName: "amplify_outputs"),
+                    "amplify_outputs.json \(problem) \"storage.\(key)\".",
+                    suggestion: regenerate
+                )
+            }
         }
     }
 
     /// Invalid named buckets are named by their position and key.
     ///
-    /// - Given: `buckets` that is not a list, an entry that is not an object, and entries whose `name`, `bucket_name` or
-    ///   `aws_region` is missing, null, not a string, or empty
+    /// - Given: `buckets` that is not a list, an entry that is not an object, entries whose `name`, `bucket_name` or
+    ///   `aws_region` is missing, null, not a string, empty or blank, and entries whose `bucket_name` or `aws_region`
+    ///   has whitespace
     /// - When:
     ///    - each is parsed
     /// - Then:
@@ -131,14 +143,19 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
             ([photos(with: "name", NSNull())], "is missing \"storage.buckets[0].name\""),
             ([photos(with: "name", 7)], "has an invalid \"storage.buckets[0].name\""),
             ([photos(with: "name", "")], "has an empty \"storage.buckets[0].name\""),
+            ([photos(with: "name", " ")], "has an empty \"storage.buckets[0].name\""),
             ([photos, photos(with: "bucket_name", nil)], "is missing \"storage.buckets[1].bucket_name\""),
             ([photos(with: "bucket_name", NSNull())], "is missing \"storage.buckets[0].bucket_name\""),
             ([photos(with: "bucket_name", 3)], "has an invalid \"storage.buckets[0].bucket_name\""),
             ([photos(with: "bucket_name", "")], "has an empty \"storage.buckets[0].bucket_name\""),
+            ([photos(with: "bucket_name", "\t")], "has an empty \"storage.buckets[0].bucket_name\""),
+            ([photos(with: "bucket_name", "my-photos ")], "has an invalid \"storage.buckets[0].bucket_name\""),
             ([photos(with: "aws_region", nil)], "is missing \"storage.buckets[0].aws_region\""),
             ([photos(with: "aws_region", NSNull())], "is missing \"storage.buckets[0].aws_region\""),
             ([photos(with: "aws_region", 5)], "has an invalid \"storage.buckets[0].aws_region\""),
-            ([photos(with: "aws_region", "")], "has an empty \"storage.buckets[0].aws_region\"")
+            ([photos(with: "aws_region", "")], "has an empty \"storage.buckets[0].aws_region\""),
+            ([photos(with: "aws_region", "\n")], "has an empty \"storage.buckets[0].aws_region\""),
+            ([photos(with: "aws_region", "eu west 1")], "has an invalid \"storage.buckets[0].aws_region\"")
         ]
         for (buckets, problem) in cases {
             var storage = defaultStorage

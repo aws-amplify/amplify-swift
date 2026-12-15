@@ -34,7 +34,8 @@ public struct AmplifyS3ClientConfiguration: Sendable, Equatable {
     ///   - bundle: The bundle containing it.
     /// - Throws: `S3Error.configuration` naming the problem: a name that is empty, has whitespace at either end or ends
     ///   in `.json`, a missing or unreadable file, a document that is not a JSON object, a Gen1 configuration, a
-    ///   missing `storage` section, a missing, empty or invalid key, or two different buckets with one name.
+    ///   missing `storage` section, a missing, empty or invalid key (a blank value is empty, and a region or bucket
+    ///   name with whitespace is invalid), or two different buckets with one name.
     public init(from resource: String = "amplify_outputs", bundle: Bundle = .main) throws {
         let trimmed = resource.trimmingCharacters(in: .whitespacesAndNewlines)
         // `Bundle` takes an empty name as "any", and would return the first `.json` file in the bundle.
