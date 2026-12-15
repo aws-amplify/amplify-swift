@@ -26,6 +26,7 @@ struct ClientSettings: Sendable, Equatable {
     let multipartUploadThreshold: Int64
     let multipartUploadPartSize: Int64
     let progressStallTimeout: S3StallTimeout
+    let cacheIdentifier: String?
 
     /// Throws `S3Error.validation` naming the first invalid value: the configuration's, then the options'.
     init(configuration: AmplifyS3ClientConfiguration, options: AmplifyS3ClientOptions) throws {
@@ -37,13 +38,16 @@ struct ClientSettings: Sendable, Equatable {
         self.multipartUploadThreshold = options.multipartUploadThreshold
         self.multipartUploadPartSize = options.multipartUploadPartSize
         self.progressStallTimeout = options.progressStallTimeout
+        self.cacheIdentifier = options.cacheIdentifier
     }
 
-    /// The default bucket and every `buckets` entry, each with its region.
+    /// The default bucket and every `buckets` entry, each with its region, under the client's `cacheIdentifier`.
     var configuredScopes: Set<TransferScope> {
-        var scopes: Set = [TransferScope(bucket: configuration.bucket, region: configuration.region)]
+        var scopes: Set = [
+            TransferScope(bucket: configuration.bucket, region: configuration.region, cacheIdentifier: cacheIdentifier)
+        ]
         for info in configuration.buckets.values {
-            scopes.insert(TransferScope(bucket: info.bucketName, region: info.region))
+            scopes.insert(TransferScope(bucket: info.bucketName, region: info.region, cacheIdentifier: cacheIdentifier))
         }
         return scopes
     }
@@ -165,6 +169,13 @@ struct ClientSettings: Sendable, Equatable {
             suggestion: "Pass .seconds(_:) with a positive number of seconds, or .disabled to turn the stall timeout off."
         ) {
             throw invalid
+        }
+        guard options.cacheIdentifier?.isEmpty != true else {
+            throw S3Error.validation(
+                "cacheIdentifier is empty.",
+                "Pass a non-empty identifier, such as the user's identity ID, or nil to share the transfers of the "
+                    + "bucket's clients that have none."
+            )
         }
     }
 }

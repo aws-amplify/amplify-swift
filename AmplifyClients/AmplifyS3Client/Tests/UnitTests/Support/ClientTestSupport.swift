@@ -137,3 +137,10 @@ func makeTemporaryDirectory(for test: XCTestCase) throws -> URL {
     test.addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
     return directory
 }
+
+extension TransferScope {
+    /// The scope of a client with no `cacheIdentifier`. Tests only: sources name the identifier in every scope.
+    init(bucket: String, region: String) {
+        self.init(bucket: bucket, region: region, cacheIdentifier: nil)
+    }
+}

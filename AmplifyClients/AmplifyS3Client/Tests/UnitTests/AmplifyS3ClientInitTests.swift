@@ -37,7 +37,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             useAccelerateEndpoint: true,
             multipartUploadThreshold: 0,
             multipartUploadPartSize: ClientSettings.maximumPartSize,
-            progressStallTimeout: .seconds(30)
+            progressStallTimeout: .seconds(30),
+            cacheIdentifier: "user-a"
         )
         let client = try AmplifyS3Client.test(configuration: configuration, options: options)
 
@@ -48,6 +49,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         XCTAssertEqual(settings.multipartUploadThreshold, 0)
         XCTAssertEqual(settings.multipartUploadPartSize, ClientSettings.maximumPartSize)
         XCTAssertEqual(settings.progressStallTimeout, .seconds(30))
+        XCTAssertEqual(settings.cacheIdentifier, "user-a")
         let identityID = try await XCTUnwrap(client.core.context.identityIDProvider)()
         XCTAssertEqual(identityID, "us-east-1:identity")
         XCTAssertEqual(client.s3Client.config.region, "eu-west-1")
@@ -211,7 +213,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
 
     /// Invalid options are refused with a message naming the value.
     ///
-    /// - Given: an expiry, threshold, part size or stall timeout outside its range
+    /// - Given: an expiry, threshold, part size or stall timeout outside its range, and an empty `cacheIdentifier`
     /// - When:
     ///    - each client is created
     /// - Then:
@@ -229,6 +231,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         let partSizeSuggestion = "Pass a part size from 5242880 to 5368709120 bytes; the default is 5 MiB."
         let stall = { (value: String) in "progressStallTimeout is \(value) seconds; it must be finite and greater than 0." }
         let stallSuggestion = "Pass .seconds(_:) with a positive number of seconds, or .disabled to turn the stall timeout off."
+        let cacheIdentifierSuggestion = "Pass a non-empty identifier, such as the user's identity ID, or nil to share the "
+            + "transfers of the bucket's clients that have none."
         let cases: [(AmplifyS3ClientOptions, String, String)] = [
             (AmplifyS3ClientOptions(defaultURLExpiration: 0), expiry("0.0"), expirySuggestion),
             (AmplifyS3ClientOptions(defaultURLExpiration: 0.999), expiry("0.999"), expirySuggestion),
@@ -244,7 +248,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             (AmplifyS3ClientOptions(progressStallTimeout: .seconds(0)), stall("0.0"), stallSuggestion),
             (AmplifyS3ClientOptions(progressStallTimeout: .seconds(-5)), stall("-5.0"), stallSuggestion),
             (AmplifyS3ClientOptions(progressStallTimeout: .seconds(.nan)), stall("nan"), stallSuggestion),
-            (AmplifyS3ClientOptions(progressStallTimeout: .seconds(.infinity)), stall("inf"), stallSuggestion)
+            (AmplifyS3ClientOptions(progressStallTimeout: .seconds(.infinity)), stall("inf"), stallSuggestion),
+            (AmplifyS3ClientOptions(cacheIdentifier: ""), "cacheIdentifier is empty.", cacheIdentifierSuggestion)
         ]
         for (options, description, suggestion) in cases {
             XCTAssertThrowsError(try AmplifyS3Client.test(options: options)) { error in
@@ -255,7 +260,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
 
     /// Values at the edges of each range are accepted.
     ///
-    /// - Given: the smallest and largest expiry, threshold and part size, a tiny stall timeout, and `.disabled`
+    /// - Given: the smallest and largest expiry, threshold and part size, a tiny stall timeout, `.disabled`, and a
+    ///   `cacheIdentifier` of one character and one holding "|" and a NUL
     /// - When:
     ///    - each client is created
     /// - Then:
@@ -275,7 +281,9 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             AmplifyS3ClientOptions(multipartUploadPartSize: 5_242_880),
             AmplifyS3ClientOptions(multipartUploadPartSize: 5_368_709_120),
             AmplifyS3ClientOptions(progressStallTimeout: .seconds(0.001)),
-            AmplifyS3ClientOptions(progressStallTimeout: .disabled)
+            AmplifyS3ClientOptions(progressStallTimeout: .disabled),
+            AmplifyS3ClientOptions(cacheIdentifier: "a"),
+            AmplifyS3ClientOptions(cacheIdentifier: "user|a\u{0}")
         ]
         for option in options {
             XCTAssertNoThrow(try AmplifyS3Client.test(options: option))
@@ -405,6 +413,44 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         )
         XCTAssertEqual(client.s3Client.config.ignoreConfiguredEndpointURLs, true)
         XCTAssertEqual(copy.config.ignoreConfiguredEndpointURLs, true)
+    }
+
+    /// A client registers its context under its `cacheIdentifier`, apart from the clients with another or none.
+    ///
+    /// - Given: one registry, and a configuration of `my-app-bucket` in us-east-1 with a `buckets` entry
+    /// - When:
+    ///    - a client with the `cacheIdentifier` "user-a" and a client with none are created from it
+    /// - Then:
+    ///    - for the default bucket and for the entry, each scope's contexts hold only its own client's context
+    ///
+    func testAClientRegistersUnderItsCacheIdentifier() throws {
+        let registry = CoordinatorRegistry()
+        let configuration = AmplifyS3ClientConfiguration(
+            region: "us-east-1",
+            bucket: "my-app-bucket",
+            buckets: ["photos": S3BucketInfo(bucketName: "my-photos", region: "eu-west-1")]
+        )
+        let userA = try AmplifyS3Client.test(
+            configuration: configuration,
+            options: AmplifyS3ClientOptions(cacheIdentifier: "user-a"),
+            dependencies: .test(registry: registry)
+        )
+        let shared = try AmplifyS3Client.test(configuration: configuration, dependencies: .test(registry: registry))
+
+        for (bucket, region) in [("my-app-bucket", "us-east-1"), ("my-photos", "eu-west-1")] {
+            let userAScope = TransferScope(bucket: bucket, region: region, cacheIdentifier: "user-a")
+            let sharedScope = TransferScope(bucket: bucket, region: region, cacheIdentifier: nil)
+            XCTAssertEqual(
+                registry.contexts(for: userAScope).map(ObjectIdentifier.init),
+                [ObjectIdentifier(userA.core.context)],
+                bucket
+            )
+            XCTAssertEqual(
+                registry.contexts(for: sharedScope).map(ObjectIdentifier.init),
+                [ObjectIdentifier(shared.core.context)],
+                bucket
+            )
+        }
     }
 }
 
