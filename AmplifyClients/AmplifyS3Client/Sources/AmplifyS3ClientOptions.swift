@@ -25,7 +25,16 @@ public struct AmplifyS3ClientOptions {
     /// Fails an upload that makes no progress for this long; `.disabled`, the default, turns it off. An upload's
     /// options can override it.
     public let progressStallTimeout: S3StallTimeout
+    /// Keeps this client's transfers apart from other clients' in the same bucket and region: it lists, resumes and
+    /// cleans up only transfers that clients with the same identifier started, or, if `nil`, the default, clients with
+    /// none. Give each user's client its own, such as the user's identity ID, so that no user's saved transfers are
+    /// listed to, or resumed with the credentials of, another user's client. It must not be empty.
+    public let cacheIdentifier: String?
     /// Customizes the S3 SDK client configuration; it runs once, in `AmplifyS3Client.init`.
+    ///
+    /// The transfer APIs move an object's bytes with URLSession, on URLs presigned with this configuration, so its HTTP
+    /// engine, timeouts and retry strategy don't apply to those requests, only to the ones the SDK client sends, such
+    /// as `list`'s, or a multipart upload's CreateMultipartUpload.
     public let configureClient: AmplifyS3ClientSDKConfigurationProvider?
 
     public init(
@@ -35,6 +44,7 @@ public struct AmplifyS3ClientOptions {
         multipartUploadThreshold: Int64 = 5 * 1_024 * 1_024,
         multipartUploadPartSize: Int64 = 5 * 1_024 * 1_024,
         progressStallTimeout: S3StallTimeout = .disabled,
+        cacheIdentifier: String? = nil,
         configureClient: AmplifyS3ClientSDKConfigurationProvider? = nil
     ) {
         self.identityIDProvider = identityIDProvider
@@ -43,6 +53,7 @@ public struct AmplifyS3ClientOptions {
         self.multipartUploadThreshold = multipartUploadThreshold
         self.multipartUploadPartSize = multipartUploadPartSize
         self.progressStallTimeout = progressStallTimeout
+        self.cacheIdentifier = cacheIdentifier
         self.configureClient = configureClient
     }
 }

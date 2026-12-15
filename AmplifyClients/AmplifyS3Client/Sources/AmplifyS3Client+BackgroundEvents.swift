@@ -9,7 +9,8 @@ import Foundation
 
 @_spi(AmplifyExperimental)
 public extension AmplifyS3Client {
-    /// Whether a background `URLSession` identifier belongs to an `AmplifyS3Client`.
+    /// Whether a background `URLSession` identifier starts with `com.amazonaws.amplify.storage.`, the prefix of
+    /// `AmplifyS3Client`'s sessions. It checks only the prefix, not what follows it.
     static func isBackgroundSessionIdentifier(_ identifier: String) -> Bool {
         identifier.hasPrefix(backgroundSessionIdentifierPrefix)
     }
