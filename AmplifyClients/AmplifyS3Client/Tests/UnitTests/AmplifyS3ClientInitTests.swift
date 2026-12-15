@@ -221,7 +221,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
     ///
     func testInvalidOptionsAreRefused() {
         let expiry = { (value: String) in
-            "defaultURLExpiration is \(value) seconds; it must be from 1 to 9223372036854775807 seconds."
+            "defaultURLExpiration is \(value) seconds; it must be from 1 to 9223372036854775808 seconds."
         }
         let expirySuggestion = "Pass a number of seconds, such as 900 for 15 minutes."
         let threshold = { (value: Int64) in "multipartUploadThreshold is \(value) bytes; it must be from 0 to 5 GiB." }
@@ -237,6 +237,11 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             (AmplifyS3ClientOptions(defaultURLExpiration: 0), expiry("0.0"), expirySuggestion),
             (AmplifyS3ClientOptions(defaultURLExpiration: 0.999), expiry("0.999"), expirySuggestion),
             (AmplifyS3ClientOptions(defaultURLExpiration: -1), expiry("-1.0"), expirySuggestion),
+            (
+                AmplifyS3ClientOptions(defaultURLExpiration: TimeInterval(Int64.max).nextUp),
+                expiry("9.223372036854778e+18"),
+                expirySuggestion
+            ),
             (AmplifyS3ClientOptions(defaultURLExpiration: 1e20), expiry("1e+20"), expirySuggestion),
             (AmplifyS3ClientOptions(defaultURLExpiration: .nan), expiry("nan"), expirySuggestion),
             (AmplifyS3ClientOptions(defaultURLExpiration: .infinity), expiry("inf"), expirySuggestion),
@@ -265,13 +270,14 @@ final class AmplifyS3ClientInitTests: XCTestCase {
     /// - When:
     ///    - each client is created
     /// - Then:
-    ///    - none throws, and the bounds are 1 second, 5 MiB and 5 GiB
+    ///    - none throws, and the bounds are 1 and 2^63 seconds, 5 MiB and 5 GiB
     ///
     func testValuesAtTheEdgesAreAccepted() {
         XCTAssertEqual(ClientSettings.minimumPartSize, 5_242_880)
         XCTAssertEqual(ClientSettings.maximumPartSize, 5_368_709_120)
         XCTAssertEqual(ClientSettings.maximumSingleUploadSize, 5_368_709_120)
         XCTAssertEqual(ClientSettings.urlExpirationRange.lowerBound, 1)
+        XCTAssertEqual(UInt64(ClientSettings.urlExpirationRange.upperBound), 1 << 63)
         let options = [
             AmplifyS3ClientOptions(defaultURLExpiration: 1),
             AmplifyS3ClientOptions(defaultURLExpiration: 604_801),

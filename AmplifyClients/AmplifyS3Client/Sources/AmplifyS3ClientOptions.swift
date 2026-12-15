@@ -14,8 +14,8 @@ import Foundation
 public struct AmplifyS3ClientOptions {
     /// Resolves `S3Path.fromIdentityID` paths; required only by them.
     public let identityIDProvider: AmplifyS3ClientIdentityIDProvider?
-    /// How long a `getURL` URL is valid when its options set no expiry, in seconds, from 1 to `Int64.max`; URLs are
-    /// signed in whole seconds.
+    /// How long a `getURL` URL is valid when its options set no expiry, in seconds, from 1 to 2^63, which is
+    /// `TimeInterval(Int64.max)`; URLs are signed in whole seconds.
     public let defaultURLExpiration: TimeInterval
     /// Whether presigned data requests use S3 Transfer Acceleration.
     public let useAccelerateEndpoint: Bool

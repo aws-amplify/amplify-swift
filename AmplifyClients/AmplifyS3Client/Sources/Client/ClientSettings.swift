@@ -15,7 +15,8 @@ struct ClientSettings: Sendable, Equatable {
     static let maximumPartSize: Int64 = 5 * 1_024 * 1_024 * 1_024
     /// The largest object one PUT can upload, 5 GiB.
     static let maximumSingleUploadSize: Int64 = 5 * 1_024 * 1_024 * 1_024
-    /// The URL expiries the signer can carry, in seconds: S3's minimum of 1, up to where its integer conversion holds.
+    /// The URL expiries the client accepts, in seconds: S3's minimum of 1, up to `TimeInterval(Int64.max)`, which is
+    /// 2^63, so that V2's largest `Int` expiry bridges.
     static let urlExpirationRange: ClosedRange<TimeInterval> = 1 ... TimeInterval(Int64.max)
     /// The lengths a bucket name can have: 3 to 63, or up to 255 for a us-east-1 bucket made before March 2018.
     static let bucketNameLengths: ClosedRange<Int> = 3 ... 255
@@ -154,7 +155,8 @@ struct ClientSettings: Sendable, Equatable {
     private static func validate(_ options: AmplifyS3ClientOptions) throws {
         guard urlExpirationRange.contains(options.defaultURLExpiration) else {
             throw S3Error.validation(
-                "defaultURLExpiration is \(options.defaultURLExpiration) seconds; it must be from 1 to \(Int64.max) seconds.",
+                "defaultURLExpiration is \(options.defaultURLExpiration) seconds; it must be from 1 to "
+                    + "\(UInt64(urlExpirationRange.upperBound)) seconds.",
                 "Pass a number of seconds, such as 900 for 15 minutes."
             )
         }
