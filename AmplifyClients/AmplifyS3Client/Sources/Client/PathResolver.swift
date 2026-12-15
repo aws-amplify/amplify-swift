@@ -59,8 +59,9 @@ struct PathResolver: Sendable {
         do {
             identityID = try await identityIDProvider()
         } catch {
-            // As in `ClientCore.perform`, a failure after a cancel is the cancel.
+            // As in `ClientCore.perform`, a failure after a cancel is the cancel, logged by its type alone.
             if Task.isCancelled {
+                Self.log("Could not get the identity ID: cancelled, after \(type(of: error)).")
                 throw CancellationError()
             }
             throw Self.providerFailure(error)
@@ -68,6 +69,7 @@ struct PathResolver: Sendable {
         // An unusable answer is a failure too: it is not kept, and after a cancel it is the cancel.
         if let refusal = Self.refusal(of: identityID) {
             if Task.isCancelled {
+                Self.log("Could not get the identity ID: cancelled, after \(refusal).")
                 throw CancellationError()
             }
             throw S3Error.credentials(
@@ -105,6 +107,10 @@ struct PathResolver: Sendable {
             "Check AmplifyS3ClientOptions.identityIDProvider; the underlying error is the one it threw.",
             error
         )
+    }
+
+    private static func log(_ message: String) {
+        AmplifyLogging.logger(for: "AmplifyS3Client").debug(message)
     }
 
     /// S3's limit on a key's length, in UTF-8 bytes.

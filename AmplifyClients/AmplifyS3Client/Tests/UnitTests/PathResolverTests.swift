@@ -459,25 +459,33 @@ final class PathResolverTests: XCTestCase {
         XCTAssertTrue(task.isCancelled)
     }
 
-    /// A provider failure after the task is cancelled is the cancel, not `.credentials`.
+    /// A provider failure after the task is cancelled is the cancel, not `.credentials`, and a debug line says what the
+    /// cancel hid.
     ///
     /// - Given: identity ID providers that hold their failure until the test lets it go: one throws, one answers "", and
-    ///   one answers an identity ID with a "/"
+    ///   one answers an identity ID with a "/"; and a sink recording every log line
     /// - When:
     ///    - the task is cancelled while the provider runs, and then the provider fails
     /// - Then:
     ///    - the path throws `CancellationError`, with each provider
+    ///    - each logs one debug line saying the call was cancelled after the error's type, or after the answer it
+    ///      refused, and no line holds the identity ID
     ///
     func testAProviderFailureAfterACancelIsCancellationError() async throws {
-        let failingProviders: [(Gate) -> ScriptedIdentityIDProvider] = [
-            { ScriptedIdentityIDProvider([FixtureError()], gate: $0) },
-            { ScriptedIdentityIDProvider(gate: $0, answer: { _ in "" }) },
-            { ScriptedIdentityIDProvider(gate: $0, answer: { _ in "us-east-1:a/b" }) }
+        let sink = RecordingLogSink.shared
+        let failingProviders: [((Gate) -> ScriptedIdentityIDProvider, String)] = [
+            ({ ScriptedIdentityIDProvider([FixtureError()], gate: $0) }, "after FixtureError."),
+            ({ ScriptedIdentityIDProvider(gate: $0, answer: { _ in "" }) }, "after an empty identity ID."),
+            (
+                { ScriptedIdentityIDProvider(gate: $0, answer: { _ in "us-east-1:a/b" }) },
+                "after an identity ID with a \"/\" or a control character in it."
+            )
         ]
-        for makeProvider in failingProviders {
+        for (makeProvider, logged) in failingProviders {
             let gate = Gate()
             let provider = makeProvider(gate)
             let context = try makeContext(provider.closure)
+            let linesBefore = sink.recorded.count
             let task = Task {
                 var resolver = context.pathResolver()
                 return try await resolver.key(for: .fromIdentityID { "private/\($0)/a.txt" })
@@ -493,6 +501,9 @@ final class PathResolverTests: XCTestCase {
             } catch {
                 XCTAssertTrue(error is CancellationError, "\(error)")
             }
+            let lines = sink.recorded.dropFirst(linesBefore).filter { $0.contains("identity ID") }
+            XCTAssertEqual(lines, ["debug AmplifyS3Client: Could not get the identity ID: cancelled, \(logged)"])
+            XCTAssertFalse(lines.contains { $0.contains("us-east-1:a/b") })
         }
     }
 
