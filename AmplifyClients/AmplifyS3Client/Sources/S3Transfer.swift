@@ -24,13 +24,13 @@ public struct S3Transfer: Sendable {
     public let localURL: URL?
     public let createdAt: Date
 
-    /// The handle's `transferId`.
-    public var transferId: String {
+    /// The handle's `transferID`.
+    public var transferID: String {
         switch kind {
         case .upload(let operation):
-            return operation.transferId
+            return operation.transferID
         case .download(let operation):
-            return operation.transferId
+            return operation.transferID
         }
     }
 

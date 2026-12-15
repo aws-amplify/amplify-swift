@@ -6,7 +6,6 @@
 //
 
 import AWSS3
-import Foundation
 
 /// The S3 calls the client makes through the SDK. `S3Client` conforms; tests script them.
 protocol S3ServiceClient: AnyObject, Sendable {
@@ -19,9 +18,6 @@ protocol S3ServiceClient: AnyObject, Sendable {
     func completeMultipartUpload(input: CompleteMultipartUploadInput) async throws -> CompleteMultipartUploadOutput
     func abortMultipartUpload(input: AbortMultipartUploadInput) async throws -> AbortMultipartUploadOutput
     func listParts(input: ListPartsInput) async throws -> ListPartsOutput
-    func presignedURLForGetObject(input: GetObjectInput, expiration: TimeInterval) async throws -> URL
-    func presignedURLForPutObject(input: PutObjectInput, expiration: TimeInterval) async throws -> URL
-    func presignedURLForUploadPart(input: UploadPartInput, expiration: TimeInterval) async throws -> URL
 }
 
 extension S3Client: S3ServiceClient {}

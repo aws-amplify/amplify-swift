@@ -14,13 +14,13 @@ public struct S3DownloadDataOptions: Sendable, Equatable {
     public let bucket: S3Bucket?
     /// Overrides the client's `useAccelerateEndpoint`; `nil` inherits it.
     public let useAccelerateEndpoint: Bool?
-    /// Downloads only these bytes, inclusive.
-    public let bytesRange: ClosedRange<Int64>?
+    /// Downloads only these bytes; `nil` downloads the whole object.
+    public let bytesRange: S3ByteRange?
 
     public init(
         bucket: S3Bucket? = nil,
         useAccelerateEndpoint: Bool? = nil,
-        bytesRange: ClosedRange<Int64>? = nil
+        bytesRange: S3ByteRange? = nil
     ) {
         self.bucket = bucket
         self.useAccelerateEndpoint = useAccelerateEndpoint

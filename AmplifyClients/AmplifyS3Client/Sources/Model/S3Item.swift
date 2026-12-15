@@ -21,7 +21,7 @@ public struct S3Item: Sendable, Equatable {
     /// User metadata, without the `x-amz-meta-` prefix.
     public let metadata: [String: String]
     /// The version ID, when the bucket is versioned.
-    public let versionId: String?
+    public let versionID: String?
 
     public init(
         path: String,
@@ -30,7 +30,7 @@ public struct S3Item: Sendable, Equatable {
         eTag: String? = nil,
         contentType: String? = nil,
         metadata: [String: String] = [:],
-        versionId: String? = nil
+        versionID: String? = nil
     ) {
         self.path = path
         self.size = size
@@ -38,6 +38,6 @@ public struct S3Item: Sendable, Equatable {
         self.eTag = eTag
         self.contentType = contentType
         self.metadata = metadata
-        self.versionId = versionId
+        self.versionID = versionID
     }
 }

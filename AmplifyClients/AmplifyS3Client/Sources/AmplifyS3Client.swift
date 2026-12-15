@@ -16,7 +16,7 @@ public typealias AmplifyS3ClientSDKConfigurationProvider = (inout S3Client.S3Cli
 
 /// Returns the identity ID that `S3Path.fromIdentityID` paths are resolved with.
 @_spi(AmplifyExperimental)
-public typealias AmplifyS3ClientIdentityIdProvider = @Sendable () async throws -> String
+public typealias AmplifyS3ClientIdentityIDProvider = @Sendable () async throws -> String
 
 /// A client for one S3 bucket and region, whose uploads and file downloads survive app restarts.
 @_spi(AmplifyExperimental)
@@ -28,7 +28,9 @@ public final class AmplifyS3Client: Sendable {
 
     /// Creates a client. It opens no transfer store and no transfer URLSession; those open on first use.
     ///
-    /// As in the other Amplify clients, building the SDK configuration reads the shared AWS config and credentials files.
+    /// As in the other Amplify clients, building the SDK configuration reads the shared AWS config and credentials
+    /// files. It ignores endpoint URLs from those files and from `AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_S3`, so
+    /// requests and presigned URLs go to S3 unless `configureClient` sets `endpoint`.
     ///
     /// - Parameters:
     ///   - credentialsProvider: Supplies the credentials that sign every request, unless `configureClient` replaces the
@@ -36,8 +38,8 @@ public final class AmplifyS3Client: Sendable {
     ///   - clientConfiguration: The default bucket and region, and the buckets `S3Bucket.fromOutputs(name:)` names.
     ///   - options: Client tuning.
     /// - Throws: `S3Error.validation` for an invalid configuration or option, such as an empty region, or for a
-    ///   `configureClient` that changes the region or turns on acceleration; `S3Error.configuration` if the SDK
-    ///   configuration cannot be built.
+    ///   `configureClient` that changes the region or the signing region, or turns on acceleration;
+    ///   `S3Error.configuration` if the SDK configuration cannot be built.
     public convenience init(
         credentialsProvider: any AmplifyFoundation.AWSCredentialsProvider,
         clientConfiguration: AmplifyS3ClientConfiguration,
@@ -72,7 +74,7 @@ public final class AmplifyS3Client: Sendable {
                 region: clientConfiguration.region,
                 override: dependencies.serviceClientOverride
             ),
-            identityIdProvider: options.identityIdProvider
+            identityIDProvider: options.identityIDProvider
         )
         self.s3Client = s3Client
         self.core = ClientCore(context: context)

@@ -20,11 +20,11 @@ final class ClientCore: Sendable {
 final class ServiceContext: Sendable {
     let settings: ClientSettings
     let clients: ServiceClientCache
-    let identityIdProvider: AmplifyS3ClientIdentityIdProvider?
+    let identityIDProvider: AmplifyS3ClientIdentityIDProvider?
 
-    init(settings: ClientSettings, clients: ServiceClientCache, identityIdProvider: AmplifyS3ClientIdentityIdProvider?) {
+    init(settings: ClientSettings, clients: ServiceClientCache, identityIDProvider: AmplifyS3ClientIdentityIDProvider?) {
         self.settings = settings
         self.clients = clients
-        self.identityIdProvider = identityIdProvider
+        self.identityIDProvider = identityIDProvider
     }
 }

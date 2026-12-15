@@ -52,27 +52,23 @@ final class ScriptedS3ServiceClientTests: XCTestCase {
         scripted.assertConsumed()
     }
 
-    /// A presign's input and expiry are recorded.
+    /// A call's input is recorded.
     ///
-    /// - Given: a script for PresignGetObject
+    /// - Given: a script for HeadObject that returns a length of 7
     /// - When:
-    ///    - a GET URL is presigned for 60 seconds
+    ///    - a HeadObject is sent for a key
     /// - Then:
-    ///    - the script's URL is returned, and the recorded input has the key and the expiry
+    ///    - the script's output is returned, and the recorded input has the bucket and the key
     ///
-    func testAPresignRecordsItsInputAndExpiry() async throws {
+    func testACallRecordsItsInput() async throws {
         let scripted = ScriptedS3ServiceClient()
-        let url = try XCTUnwrap(URL(string: "https://my-app-bucket.s3.us-east-1.amazonaws.com/a.txt"))
-        scripted.once("PresignGetObject") { (_: S3Presign<GetObjectInput>) in url }
+        scripted.once("HeadObject") { (_: HeadObjectInput) in HeadObjectOutput(contentLength: 7) }
 
-        let presigned = try await scripted.presignedURLForGetObject(
-            input: GetObjectInput(bucket: "my-app-bucket", key: "a.txt"),
-            expiration: 60
-        )
-        XCTAssertEqual(presigned, url)
-        let recorded = scripted.inputs("PresignGetObject", as: S3Presign<GetObjectInput>.self)
-        XCTAssertEqual(recorded.map(\.input.key), ["a.txt"])
-        XCTAssertEqual(recorded.map(\.expiration), [60])
+        let output = try await scripted.headObject(input: HeadObjectInput(bucket: "my-app-bucket", key: "a.txt"))
+        XCTAssertEqual(output.contentLength, 7)
+        let recorded = scripted.inputs("HeadObject", as: HeadObjectInput.self)
+        XCTAssertEqual(recorded.map(\.bucket), ["my-app-bucket"])
+        XCTAssertEqual(recorded.map(\.key), ["a.txt"])
     }
 
     /// A script of the wrong type throws instead of crashing the test run.

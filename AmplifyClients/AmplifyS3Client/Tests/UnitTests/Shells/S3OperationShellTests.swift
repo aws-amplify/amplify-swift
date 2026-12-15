@@ -30,7 +30,7 @@ final class S3OperationShellTests: XCTestCase {
             snapshots.append(snapshot)
         }
         XCTAssertEqual(snapshots, [S3TransferProgress(transferredBytes: 0, totalBytes: nil, state: .failed)])
-        XCTAssertFalse(operation.transferId.isEmpty)
+        XCTAssertFalse(operation.transferID.isEmpty)
         await assertFailsNotYetImplemented(operation, "uploadFile")
     }
 }
