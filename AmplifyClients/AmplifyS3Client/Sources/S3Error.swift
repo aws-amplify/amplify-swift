@@ -14,7 +14,8 @@ public enum S3Error {
     /// S3 refused the request: HTTP 401, a 403 other than for an archived object, or a code such as `ExpiredToken` that
     /// rejects its credentials.
     case accessDenied(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// The credentials provider or the identity ID provider failed; the underlying error is the one it threw.
+    /// The credentials provider or the identity ID provider failed, or the identity ID provider returned an empty
+    /// identity ID; the underlying error is the one it threw, if any.
     case credentials(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// HTTP 404: no such key, bucket or multipart upload.
     case notFound(ErrorDescription, RecoverySuggestion, Error? = nil)

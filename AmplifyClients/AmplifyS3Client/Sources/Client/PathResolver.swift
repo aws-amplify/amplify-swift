@@ -12,7 +12,8 @@ import Foundation
 /// successful answer, so every `fromIdentityID` path of the operation gets the same identity ID.
 struct PathResolver: Sendable {
     private let identityIDProvider: AmplifyS3ClientIdentityIDProvider?
-    /// The provider's answer, once a call succeeds; a failed call is not kept, so the next path asks again.
+    /// The provider's answer, once a call returns a non-empty one; a failed call or an empty answer is not kept, so the
+    /// next path asks again.
     private var identityID: String?
 
     init(identityIDProvider: AmplifyS3ClientIdentityIDProvider?) {
@@ -24,8 +25,8 @@ struct PathResolver: Sendable {
     ///
     /// - Throws: `S3Error.validation` if the key is empty or starts with "/". For a `fromIdentityID` path,
     ///   `S3Error.configuration` if the client has no identity ID provider, `S3Error.credentials` if the provider fails,
-    ///   and `CancellationError` if the task is cancelled before the provider is asked or by the time it fails; nothing
-    ///   else checks for a cancel.
+    ///   as an empty identity ID counts, and `CancellationError` if the task is cancelled before the provider is asked or
+    ///   by the time it fails; nothing else checks for a cancel.
     mutating func key(for path: S3Path) async throws -> String {
         let key = switch path.source {
         case .string(let key):
@@ -57,6 +58,16 @@ struct PathResolver: Sendable {
                 throw CancellationError()
             }
             throw Self.providerFailure(error)
+        }
+        // An empty answer is a failure too: it is not kept, and after a cancel it is the cancel.
+        guard !identityID.isEmpty else {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            throw S3Error.credentials(
+                "The identity ID provider returned an empty identity ID.",
+                "Check the identityIDProvider passed to AmplifyS3Client; it must return the current identity's ID."
+            )
         }
         self.identityID = identityID
         return identityID
