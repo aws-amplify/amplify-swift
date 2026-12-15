@@ -19,6 +19,10 @@ public extension AmplifyS3Client {
     /// sends nothing. The scheme's default port, such as a `configureClient` endpoint's `:443`, is removed from the
     /// URL, as V2 does; any other port is kept.
     ///
+    /// The HeadObject is never accelerated, and is sent before the URL's endpoint is resolved. So with acceleration on,
+    /// an endpoint that the rules refuse only for acceleration, as for a bucket name with a dot, fails after the
+    /// HeadObject, and a missing object fails as `S3Error.notFound` first.
+    ///
     /// The URL is signed with the `host` header alone, so any HTTP client can use it, unless an HTTP interceptor set in
     /// `configureClient` adds a header before signing: the URL is then signed with that header too, and works only for
     /// a request that sends it. A `.put` URL carries no server-side encryption, so S3 refuses its upload where a bucket

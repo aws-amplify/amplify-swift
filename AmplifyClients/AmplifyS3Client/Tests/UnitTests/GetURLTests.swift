@@ -602,6 +602,43 @@ final class GetURLTests: XCTestCase {
         XCTAssertEqual(identityCalls.value, 1)
     }
 
+    /// The existence check comes before the URL's endpoint is resolved, so with acceleration on, an endpoint the rules
+    /// refuse only for acceleration fails after the HeadObject, and a missing object is `.notFound` first.
+    ///
+    /// - Given: a `fromBucketInfo` bucket "my.dotted.bucket", which acceleration can't address, and two clients with no
+    ///   retries, whose HTTP engines answer the HEAD with a bodiless 404 and with 200
+    /// - When:
+    ///    - each presigns an accelerated GET with `validateObjectExistence`
+    /// - Then:
+    ///    - each sends one HEAD, path-style to the bucket's regional host, never accelerated
+    ///    - the first throws `.notFound`, and the second the endpoint rules' `.configuration`
+    ///
+    func testTheExistenceCheckComesBeforeTheAcceleratedEndpoint() async throws {
+        let dotted = S3Bucket.fromBucketInfo(S3BucketInfo(bucketName: "my.dotted.bucket", region: "us-east-1"))
+        let options = S3GetURLOptions(bucket: dotted, validateObjectExistence: true, useAccelerateEndpoint: true)
+        let missingEngine = CapturingHTTPClient(respond: S3Responses.respond(status: 404))
+        let missing = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: missingEngine))
+        let foundEngine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
+        let found = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: foundEngine))
+
+        let notFound = try await failure { try await missing.getURL(path: .fromString("a.txt"), options: options) }
+        let refused = try await failure { try await found.getURL(path: .fromString("a.txt"), options: options) }
+
+        for engine in [missingEngine, foundEngine] {
+            XCTAssertEqual(engine.requests.map(\.method), [.head])
+            XCTAssertEqual(engine.requests.map { $0.destination.url?.absoluteString }, [
+                "https://s3.us-east-1.amazonaws.com/my.dotted.bucket/a.txt"
+            ])
+        }
+        XCTAssertEqual((notFound as? S3Error)?.caseName, "notFound")
+        assertS3Error(refused, ExpectedS3Error(
+            caseName: "configuration",
+            description: "No S3 endpoint fits this request: Path-style addressing cannot be used with S3 Accelerate.",
+            suggestion: "Turn off useAccelerateEndpoint for this bucket: S3 Transfer Acceleration cannot be used with "
+                + "path-style addressing or a bucket name that contains a dot."
+        ))
+    }
+
     /// The bucket option picks the host and signing region, and acceleration comes from the option or the client.
     ///
     /// - Given: a client whose default bucket is in us-east-1, with a `buckets` entry "archive" in ap-south-1, and a
