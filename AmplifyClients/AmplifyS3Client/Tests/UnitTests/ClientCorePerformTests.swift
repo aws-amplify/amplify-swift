@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AmplifyFoundationBridge
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
 import SmithyRetriesAPI
@@ -70,7 +71,8 @@ final class ClientCorePerformTests: XCTestCase {
         XCTAssertEqual(engine.requests.count, 1)
     }
 
-    /// A cancel during the SDK's retry backoff stops the retries, and the failure it hides is logged without S3's message.
+    /// A cancel during the SDK's retry backoff stops the retries, and the failure it hides is logged as any other is:
+    /// with its case and S3's details, without S3's message.
     ///
     /// - Given: S3 answering 500 to every request, with a distinctive message, a 30-second backoff between attempts, and
     ///   a sink recording every log line
@@ -78,7 +80,7 @@ final class ClientCorePerformTests: XCTestCase {
     ///    - the task is cancelled after the first answer
     /// - Then:
     ///    - `perform` throws `CancellationError` without a second attempt, and logs one debug line saying the call was
-    ///      cancelled, which names the SDK error's type but not S3's message
+    ///      cancelled, which names the case, the status, the code and the request ID, but not S3's message
     ///
     func testACancelDuringTheBackoffStopsTheRetries() async throws {
         let sink = RecordingLogSink.shared
@@ -109,7 +111,9 @@ final class ClientCorePerformTests: XCTestCase {
         }
         XCTAssertEqual(engine.requests.count, 1)
         let lines = sink.recorded.filter { $0.contains(action) }
-        XCTAssertEqual(lines, ["debug AmplifyS3Client: Could not \(action): cancelled, after UnknownAWSHTTPServiceError."])
+        XCTAssertEqual(lines, [
+            "debug AmplifyS3Client: Could not \(action): cancelled, after service, HTTP 500 InternalError, request REQUEST1."
+        ])
         XCTAssertFalse(sink.recorded.contains { $0.contains(marker) })
     }
 
@@ -156,6 +160,46 @@ final class ClientCorePerformTests: XCTestCase {
             let provider = ScriptedCredentialsProvider(script, gate: gate)
             let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
             let client = try AmplifyS3Client.test(dependencies: .test(engine: engine), credentialsProvider: provider)
+            let task = Task {
+                try await client.core.perform("get the object's properties") {
+                    try await client.s3Client.headObject(input: HeadObjectInput(bucket: "my-app-bucket", key: "a.txt"))
+                }
+            }
+            let resolving = await waitUntil { provider.calls == 1 }
+            XCTAssertTrue(resolving)
+            task.cancel()
+            await gate.open()
+
+            do {
+                _ = try await task.value
+                XCTFail("Expected CancellationError")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "\(error)")
+            }
+            XCTAssertTrue(engine.requests.isEmpty)
+        }
+    }
+
+    /// A cancel that lands while a credentials resolver set in `configureClient` resolves stops the call before a
+    /// request is sent, as it does for the client's own provider.
+    ///
+    /// - Given: resolvers set in `configureClient` that hold their answer until the test lets it go, one that then
+    ///   succeeds and one that then fails
+    /// - When:
+    ///    - the task is cancelled while the resolver resolves, and then the resolver answers
+    /// - Then:
+    ///    - `perform` throws `CancellationError` for both, and no request is sent
+    ///
+    func testACancelWhileAConfigureClientResolverResolvesSendsNothing() async throws {
+        let scripts: [[Error?]] = [[], [FixtureError()]]
+        for script in scripts {
+            let gate = Gate()
+            let provider = ScriptedCredentialsProvider(script, gate: gate)
+            let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
+            let options = AmplifyS3ClientOptions(configureClient: { configuration in
+                configuration.awsCredentialIdentityResolver = FoundationToSDKCredentialsAdapter(provider: provider)
+            })
+            let client = try AmplifyS3Client.test(options: options, dependencies: .test(engine: engine))
             let task = Task {
                 try await client.core.perform("get the object's properties") {
                     try await client.s3Client.headObject(input: HeadObjectInput(bucket: "my-app-bucket", key: "a.txt"))

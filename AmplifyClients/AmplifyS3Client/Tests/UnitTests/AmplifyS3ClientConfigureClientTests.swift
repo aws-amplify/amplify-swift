@@ -8,6 +8,7 @@
 import AmplifyFoundationBridge
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
+import SmithyHTTPAPI
 import SmithyRetriesAPI
 import XCTest
 
@@ -53,6 +54,7 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
     /// - Then:
     ///    - both requests are signed with the closure's credentials and use path-style addresses, each in its own
     ///      region, and both carry Amplify's tokens once, so the closure's engine was wrapped after it ran
+    ///    - both clients' resolver is Amplify's recording one, so the closure's resolver was wrapped after it ran too
     ///
     func testItsChangesWinAndCopiesKeepThem() async throws {
         let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
@@ -68,6 +70,8 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
             client.core.context.clients.client(for: ServiceClientCache.Key(region: "eu-west-1", accelerate: false)) as? S3Client
         )
         XCTAssertTrue(client.s3Client.config.httpClientEngine is UserAgentClientEngine)
+        XCTAssertTrue(client.s3Client.config.awsCredentialIdentityResolver is RecordingCredentialIdentityResolver)
+        XCTAssertTrue(copy.config.awsCredentialIdentityResolver is RecordingCredentialIdentityResolver)
         XCTAssertEqual(copy.config.forcePathStyle, true)
         XCTAssertEqual(copy.config.region, "eu-west-1")
         XCTAssertEqual(copy.config.signingRegion, "eu-west-1")
@@ -83,6 +87,40 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
             XCTAssertTrue(authorization.contains("Credential=AKIDOVERRIDE/"), authorization)
             XCTAssertTrue(authorization.contains("/\(region)/s3/aws4_request"), authorization)
             assertAmplifyTokensOnce(request.headers.value(for: "User-Agent"))
+        }
+    }
+
+    /// S3 Express session auth is off by the time `configureClient` runs, whatever the environment says, and
+    /// `configureClient` can turn it back on, for the base client and its copies.
+    ///
+    /// - Given: the machine's AWS settings hidden, `AWS_S3_DISABLE_EXPRESS_SESSION_AUTH` set to false, and the live SDK
+    ///   configuration
+    /// - When:
+    ///    - one client is created with a `configureClient` that records the setting, and one with a `configureClient`
+    ///      that sets it to false, and each builds a client for another region
+    /// - Then:
+    ///    - the first closure saw session auth off, and the first client and its copy keep it off
+    ///    - the second client and its copy have it on
+    ///
+    func testSessionAuthIsOffWhenConfigureClientRunsAndItCanTurnItBackOn() throws {
+        hideTheMachinesAWSSettings(for: self)
+        setEnvironment(["AWS_S3_DISABLE_EXPRESS_SESSION_AUTH": "false"], for: self)
+        func makeClient(_ configureClient: @escaping AmplifyS3ClientSDKConfigurationProvider) throws -> AmplifyS3Client {
+            var dependencies = ClientDependencies.test()
+            dependencies.makeConfiguration = ClientDependencies.live.makeConfiguration
+            return try AmplifyS3Client.test(options: AmplifyS3ClientOptions(configureClient: configureClient), dependencies: dependencies)
+        }
+        var seen: Bool?
+        let recorded = try makeClient { seen = $0.disableS3ExpressSessionAuth }
+        let turnedOn = try makeClient { $0.disableS3ExpressSessionAuth = false }
+
+        XCTAssertEqual(seen, true)
+        for (client, disabled) in [(recorded, true), (turnedOn, false)] {
+            let copy = try XCTUnwrap(
+                client.core.context.clients.client(for: ServiceClientCache.Key(region: "eu-west-1", accelerate: false)) as? S3Client
+            )
+            XCTAssertEqual(client.s3Client.config.disableS3ExpressSessionAuth, disabled)
+            XCTAssertEqual(copy.config.disableS3ExpressSessionAuth, disabled)
         }
     }
 
@@ -157,10 +195,43 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
         XCTAssertEqual(throughOptions.s3Client.config.retryStrategyOptions.maxRetriesBase, baseline + 7)
     }
 
+    /// A failing request is retried as `retryStrategyOptions` says, whatever `maxAttempts` says.
+    ///
+    /// - Given: an engine that answers every request with a retryable 503, and a backoff with no delay
+    /// - When:
+    ///    - a client whose `configureClient` sets 2 retries in `retryStrategyOptions` and `maxAttempts` to 1 sends a
+    ///      HeadObject, and so does one whose `configureClient` sets 0 retries
+    /// - Then:
+    ///    - the first sends 3 requests, and the second 1
+    ///
+    func testARequestIsRetriedAsRetryStrategyOptionsSay() async throws {
+        let engine = CapturingHTTPClient(respond: { _ in
+            HTTPResponse(headers: Headers(["Content-Length": "0"]), body: .noStream, statusCode: .serviceUnavailable)
+        })
+        func requestsSent(_ configureClient: @escaping AmplifyS3ClientSDKConfigurationProvider) async throws -> Int {
+            let before = engine.requests.count
+            let client = try AmplifyS3Client.test(
+                options: AmplifyS3ClientOptions(configureClient: configureClient),
+                dependencies: .test(engine: engine)
+            )
+            _ = try? await client.s3Client.headObject(input: HeadObjectInput(bucket: "my-app-bucket", key: "a.txt"))
+            return engine.requests.count - before
+        }
+        let retried = try await requestsSent { configuration in
+            configuration.retryStrategyOptions = RetryStrategyOptions(backoffStrategy: NoBackoff(), maxRetriesBase: 2)
+            configuration.maxAttempts = 1
+        }
+        let notRetried = try await requestsSent { configuration in
+            configuration.retryStrategyOptions = RetryStrategyOptions(backoffStrategy: NoBackoff(), maxRetriesBase: 0)
+        }
+        XCTAssertEqual(retried, 3)
+        XCTAssertEqual(notRetried, 1)
+    }
+
     /// Endpoint URLs from the environment are ignored unless `configureClient` opts back in, and its `endpoint` wins.
     ///
-    /// - Given: `AWS_ENDPOINT_URL_S3` and `AWS_ENDPOINT_URL` set to another host, `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`
-    ///   set to false, and the live SDK configuration
+    /// - Given: the machine's AWS settings hidden, then `AWS_ENDPOINT_URL_S3` and `AWS_ENDPOINT_URL` set to another
+    ///   host and `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` set to false, and the live SDK configuration
     /// - When:
     ///    - a client without `configureClient` sends a HeadObject through `s3Client` and through its copy for another
     ///      region, and presigns a GET with `s3Client`'s configuration
@@ -171,11 +242,12 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
     ///    - the second client's request goes to the environment's host, and the third's to its `endpoint`
     ///
     func testEndpointURLsFromTheEnvironmentAreIgnoredUnlessTheAppOptsIn() async throws {
+        hideTheMachinesAWSSettings(for: self)
         setEnvironment([
             "AWS_ENDPOINT_URL_S3": "https://configured.example.com",
             "AWS_ENDPOINT_URL": "https://configured.example.com",
             "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "false"
-        ])
+        ], for: self)
         let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
         func makeClient(_ configureClient: AmplifyS3ClientSDKConfigurationProvider? = nil) throws -> AmplifyS3Client {
             var dependencies = ClientDependencies.test(engine: engine)
@@ -203,19 +275,11 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
         ])
         XCTAssertEqual(url?.host, "my-app-bucket.s3.us-east-1.amazonaws.com")
     }
+}
 
-    /// Sets each variable for this test, and restores its previous value, or unsets it, when the test ends.
-    private func setEnvironment(_ variables: [String: String]) {
-        for (name, value) in variables {
-            let previous = ProcessInfo.processInfo.environment[name]
-            setenv(name, value, 1)
-            addTeardownBlock {
-                if let previous {
-                    setenv(name, previous, 1)
-                } else {
-                    unsetenv(name)
-                }
-            }
-        }
+/// A retry backoff with no delay, so retries run at once.
+private struct NoBackoff: RetryBackoffStrategy {
+    func computeNextBackoffDelay(attempt: Int) -> TimeInterval {
+        0
     }
 }

@@ -64,4 +64,9 @@ struct S3ResponseDetails: Equatable, Sendable {
     var blamesRegion: Bool {
         expectedRegion != nil || message?.contains("region") == true
     }
+
+    /// Whether S3 refused a presigned URL because it had expired: its 403 `AccessDenied` "Request has expired".
+    var isExpiredPresignedURL: Bool {
+        statusCode == 403 && errorCode == "AccessDenied" && message?.hasPrefix("Request has expired") == true
+    }
 }

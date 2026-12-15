@@ -12,6 +12,8 @@ import Foundation
 ///
 /// The entry for the default region without acceleration is the public `s3Client`. The others copy its
 /// configuration, so they share its credentials, its user-agent engine and the changes `configureClient` made.
+///
+/// Lock-guarded rather than an actor, so a lookup never suspends an operation; a build runs outside the lock.
 final class ServiceClientCache: @unchecked Sendable {
     struct Key: Hashable, Sendable {
         let region: String

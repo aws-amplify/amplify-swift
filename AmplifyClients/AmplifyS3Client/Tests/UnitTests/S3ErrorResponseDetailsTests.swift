@@ -6,7 +6,10 @@
 //
 
 @_spi(AmplifyExperimental) import AmplifyFoundation
+import AmplifyFoundationBridge
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import Smithy
+import SmithyIdentity
 import XCTest
 
 final class S3ErrorResponseDetailsTests: XCTestCase {
@@ -57,30 +60,87 @@ final class S3ErrorResponseDetailsTests: XCTestCase {
         }
     }
 
-    /// The recording provider throws the provider's errors unchanged, and records outcomes only inside `perform`.
+    /// The recording resolver passes the identity properties through, returns the identity and throws the resolver's
+    /// errors unchanged, and records outcomes only inside `perform`.
     ///
-    /// - Given: providers that return credentials and that throw an error of their own
+    /// - Given: a resolver that throws an error of its own, and one that returns an identity with properties of its own
+    ///   and keeps the identity properties it gets
     /// - When:
-    ///    - each is resolved through `RecordingCredentialsProvider`, with and without a recorder
+    ///    - each is resolved through `RecordingCredentialIdentityResolver`, with and without a recorder, the second with
+    ///      identity properties
     /// - Then:
-    ///    - the error comes back unchanged, the recorder holds the last outcome, and a success clears a failure
+    ///    - the error comes back unchanged; the second resolver gets the same identity properties, and its identity
+    ///      comes back unchanged; the recorder holds the last outcome, and a success clears a failure
     ///
-    func testTheRecordingProviderRecordsOutcomes() async throws {
-        let failing = RecordingCredentialsProvider(provider: FailingCredentialsProvider(error: URLError(.timedOut)))
+    func testTheRecordingResolverRecordsOutcomes() async throws {
+        let failing = RecordingCredentialIdentityResolver(
+            resolver: FoundationToSDKCredentialsAdapter(provider: FailingCredentialsProvider(error: URLError(.timedOut)))
+        )
         do {
-            _ = try await failing.resolve()
+            _ = try await failing.getIdentity(identityProperties: nil)
             XCTFail("Expected an error")
         } catch {
             XCTAssertEqual((error as? URLError)?.code, .timedOut)
         }
 
+        let key = AttributeKey<String>(name: "S3ClientTestIdentityProperty")
+        var properties = Attributes()
+        properties.set(key: key, value: "passed through")
+        let capturing = CapturingCredentialIdentityResolver()
         let recorder = CredentialsProviderRecorder()
         try await CredentialsProviderRecorder.$current.withValue(recorder) {
-            _ = try? await failing.resolve()
+            _ = try? await failing.getIdentity(identityProperties: nil)
             XCTAssertEqual((recorder.lastFailure as? URLError)?.code, .timedOut)
-            let credentials = try await RecordingCredentialsProvider(provider: TestCredentialsProvider()).resolve()
-            XCTAssertEqual(credentials.accessKeyId, "AKIDEXAMPLE")
+            let identity = try await RecordingCredentialIdentityResolver(resolver: capturing)
+                .getIdentity(identityProperties: properties)
             XCTAssertNil(recorder.lastFailure)
+            XCTAssertEqual(capturing.receivedProperties?.get(key: key), "passed through")
+            XCTAssertEqual(identity.accessKey, capturing.identity.accessKey)
+            XCTAssertEqual(identity.secret, capturing.identity.secret)
+            XCTAssertEqual(identity.accountID, capturing.identity.accountID)
+            XCTAssertEqual(identity.sessionToken, capturing.identity.sessionToken)
+            XCTAssertEqual(identity.expiration, capturing.identity.expiration)
+            XCTAssertEqual(identity.properties.get(key: CapturingCredentialIdentityResolver.featureKey), "feature")
         }
+    }
+}
+
+/// Returns `identity`, and keeps the identity properties of its last call.
+///
+/// - Note: `@unchecked Sendable`: `properties` is only touched while holding `lock`.
+private final class CapturingCredentialIdentityResolver: AWSCredentialIdentityResolver, @unchecked Sendable {
+    static let featureKey = AttributeKey<String>(name: "S3ClientTestIdentityFeature")
+
+    let identity: AWSCredentialIdentity = {
+        var properties = Attributes()
+        properties.set(key: CapturingCredentialIdentityResolver.featureKey, value: "feature")
+        return AWSCredentialIdentity(
+            accessKey: "AKIDCAPTURED",
+            secret: "captured-secret",
+            accountID: "test-account",
+            expiration: Date(timeIntervalSince1970: 2_000_000_000),
+            sessionToken: "captured-token",
+            properties: properties
+        )
+    }()
+
+    private let lock = NSLock()
+    private var properties: Attributes?
+
+    var receivedProperties: Attributes? {
+        lock.lock()
+        defer { lock.unlock() }
+        return properties
+    }
+
+    func getIdentity(identityProperties: Attributes?) async throws -> AWSCredentialIdentity {
+        keep(identityProperties)
+        return identity
+    }
+
+    private func keep(_ identityProperties: Attributes?) {
+        lock.lock()
+        properties = identityProperties
+        lock.unlock()
     }
 }

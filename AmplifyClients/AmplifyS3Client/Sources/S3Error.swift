@@ -13,6 +13,9 @@ import Foundation
 public enum S3Error {
     /// S3 refused the request: HTTP 401, a 403 other than for an archived object, or a code such as `ExpiredToken` that
     /// rejects its credentials.
+    ///
+    /// A HEAD's error response has no body, so a HEAD whose credentials S3 refuses with 400, as for an expired session
+    /// token, is `.service`, with `statusCode` 400 and no `s3ErrorCode`.
     case accessDenied(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// The credentials provider or the identity ID provider failed, or the identity ID provider returned an empty
     /// identity ID; the underlying error is the one it threw, if any.
@@ -25,7 +28,8 @@ public enum S3Error {
     case validation(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// A local file is missing, unreadable or unwritable, or an upload's source changed.
     case localFile(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// A transfer stalled, its multipart upload was aborted, or its transfer store failed.
+    /// A transfer stalled, or its multipart upload was aborted. A transfer store that can't be read or written fails no
+    /// transfer: the transfer runs on in memory.
     case transfer(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// `S3Operation.cancel()` stopped the transfer.
     case cancelled(ErrorDescription, RecoverySuggestion, Error? = nil)
@@ -100,8 +104,8 @@ extension S3Error: AmplifyError {
 public extension S3Error {
     /// The HTTP status of S3's response, for `.accessDenied`, `.notFound` and `.service`; `nil` for the other cases.
     ///
-    /// It is the status the SDK, or the URLSession transfer, reports. With the default URLSession engine, the SDK
-    /// turns a 200 whose body is an error into 500, and a status it does not know into 507.
+    /// It is the status the SDK, or the URLSession transfer, reports. The SDK reports a 200 whose body is S3's error as
+    /// 500, with any HTTP engine, and the default URLSession engine reports a status it does not know as 507.
     var statusCode: Int? {
         responseDetails?.statusCode
     }

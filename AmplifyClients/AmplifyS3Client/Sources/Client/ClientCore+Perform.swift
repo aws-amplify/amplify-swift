@@ -11,12 +11,14 @@ import Foundation
 extension ClientCore {
     /// Runs one SDK call for an API, mapping what it throws to `S3Error`.
     ///
-    /// - A task cancelled before the call starts, or by the time the client's credentials provider answers, throws
-    ///   `CancellationError` before that attempt is sent; a later cancel is not seen until the call ends.
+    /// - A task cancelled before the call starts, or by the time the credentials provider, or a resolver set in
+    ///   `configureClient`, answers, throws `CancellationError` before that attempt is sent; a later cancel is not
+    ///   seen until the call ends.
     /// - The SDK does not stop a request it has sent, so a call that succeeds after the task is cancelled returns its
     ///   result. One that fails after the cancellation, such as a retry cut short, throws `CancellationError`.
-    /// - A failure of the credentials provider's last call is `.credentials`, with the provider's error underneath.
-    /// - The provider resolves in the calling task, since the client signs directory buckets with SigV4 too; a
+    /// - A failure of the last call to the credentials provider, or to a resolver set in `configureClient`, is
+    ///   `.credentials`, with the error it threw underneath.
+    /// - The credentials resolve in the calling task, since the client signs directory buckets with SigV4 too; a
     ///   `configureClient` that turns S3 Express session auth back on loses that.
     ///
     /// - Parameter action: A fixed phrase that reads after "could not", such as "get the object's properties". It is
@@ -29,11 +31,11 @@ extension ClientCore {
                 try await call()
             }
         } catch {
+            let mapped = recorder.lastFailure.map(S3ErrorMapper.credentials) ?? S3ErrorMapper.map(error, action: action)
             if Task.isCancelled {
-                Self.log("Could not \(action): cancelled, after \(Self.describe(error)).")
+                Self.log("Could not \(action): cancelled, after \(Self.describe(mapped)).")
                 throw CancellationError()
             }
-            let mapped = recorder.lastFailure.map(S3ErrorMapper.credentials) ?? S3ErrorMapper.map(error, action: action)
             Self.log("Could not \(action): \(Self.describe(mapped)).")
             throw mapped
         }

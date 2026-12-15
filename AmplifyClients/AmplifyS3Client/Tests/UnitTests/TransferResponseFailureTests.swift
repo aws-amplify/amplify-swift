@@ -74,6 +74,35 @@ final class TransferResponseFailureTests: XCTestCase {
         ))
     }
 
+    /// The reader keeps the text of a CDATA section, alone or between plain text, which an endpoint set in
+    /// `configureClient` may send S3's message in: `XMLParser` passes it to `parser(_:foundCharacters:)`.
+    ///
+    /// - Given: an error body whose `Code` and `Message` are CDATA sections, the message about the region, and one whose
+    ///   `Message` mixes plain text and a CDATA section
+    /// - When:
+    ///    - each is read, and the first mapped
+    /// - Then:
+    ///    - the code and messages are the whole text, and the first is a region error, as with plain text
+    ///
+    func testCDATAInTheErrorBodyIsRead() throws {
+        let cdata = Data("""
+        <Error><Code><![CDATA[AuthorizationHeaderMalformed]]></Code>\
+        <Message><![CDATA[The authorization header is malformed; the region 'us-east-1' is wrong]]></Message>\
+        <RequestId>REQUEST1</RequestId></Error>
+        """.utf8)
+        let body = try XCTUnwrap(S3ErrorBody(xml: cdata))
+        XCTAssertEqual(body.code, "AuthorizationHeaderMalformed")
+        XCTAssertEqual(body.message, "The authorization header is malformed; the region 'us-east-1' is wrong")
+        let failure = TransferResponseFailure(statusCode: 400, header: { _ in nil }, body: cdata)
+        XCTAssertEqual(
+            (S3ErrorMapper.map(failure, action: "x") as? S3Error)?.errorDescription,
+            "The request was signed for another region than the bucket's. S3 returned HTTP 400 AuthorizationHeaderMalformed."
+        )
+
+        let mixed = Data("<Error><Code>AccessDenied</Code><Message>Access <![CDATA[<Denied>]]> here</Message></Error>".utf8)
+        XCTAssertEqual(try XCTUnwrap(S3ErrorBody(xml: mixed)).message, "Access <Denied> here")
+    }
+
     /// A body that is not S3's error XML gives no code, and the request ID comes from the header.
     ///
     /// - Given: a 502 response whose body is HTML, one with no body, one with XML whose root is not `<Error>`, and one
@@ -146,6 +175,47 @@ final class TransferResponseFailureTests: XCTestCase {
         let padding = String(repeating: " ", count: S3ErrorBody.maximumSize)
         let large = Data("<Error><Code>AccessDenied</Code><Message>Denied\(padding)</Message></Error>".utf8)
         XCTAssertNil(S3ErrorBody(xml: large))
+    }
+
+    /// A presigned URL that S3 refuses as expired names the device clock, by which the client signs its URLs, not the
+    /// IAM and bucket policies.
+    ///
+    /// - Given: transfer failures with S3's 403 `AccessDenied` "Request has expired", alone and with more text after
+    ///   it, and with 403 `AccessDenied` "Access Denied"
+    /// - When:
+    ///    - each is mapped
+    /// - Then:
+    ///    - the expired ones are `.accessDenied` saying the presigned URL had expired and to check the device's date and
+    ///      time, with status 403, the code and the failure underneath; the other says S3 denied access, as before
+    ///
+    func testAnExpiredPresignedURLNamesTheDeviceClock() {
+        let expired = ExpectedS3Error(
+            caseName: "accessDenied",
+            description: "The presigned URL had expired when S3 got the request. S3 returned HTTP 403 AccessDenied.",
+            suggestion: "Check that the device's date and time are correct: the client signs its URLs by the device's clock. "
+                + "Then retry the operation.",
+            statusCode: 403,
+            s3ErrorCode: "AccessDenied"
+        )
+        for message in ["Request has expired", "Request has expired since 12:00"] {
+            let failure = TransferResponseFailure(
+                statusCode: 403,
+                header: { _ in nil },
+                body: S3Responses.errorXML(code: "AccessDenied", message: message)
+            )
+            let error = S3ErrorMapper.map(failure, action: "download the file")
+            assertS3Error(error, expired)
+            XCTAssertEqual((error as? S3Error)?.underlyingError as? TransferResponseFailure, failure)
+        }
+        let denied = TransferResponseFailure(
+            statusCode: 403,
+            header: { _ in nil },
+            body: S3Responses.errorXML(code: "AccessDenied", message: "Access Denied")
+        )
+        XCTAssertEqual(
+            (S3ErrorMapper.map(denied, action: "download the file") as? S3Error)?.errorDescription,
+            "S3 denied access. S3 returned HTTP 403 AccessDenied."
+        )
     }
 
     /// Transfer failures map like the SDK's for S3's XML and bodiless responses, by code first and then by status.

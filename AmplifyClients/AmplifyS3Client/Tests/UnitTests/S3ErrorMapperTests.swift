@@ -6,6 +6,7 @@
 //
 
 @_spi(AmplifyExperimental) import AmplifyFoundation
+import AmplifyFoundationBridge
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
 import ClientRuntime
@@ -27,7 +28,8 @@ final class S3ErrorMapperTests: XCTestCase {
     private let retryLater = "This is usually temporary. Retry the operation later."
     private let setRegion = "Set the bucket's region in AmplifyS3ClientConfiguration, or in the S3Bucket passed in the options."
     private let checkNetwork = "Check the network connection, then retry the operation."
-    private let providerFailed = "Check the credentials provider passed to AmplifyS3Client; the underlying error is the one it threw."
+    private let providerFailed = "Check the credentials provider passed to AmplifyS3Client, or the resolver set in configureClient; "
+        + "the underlying error is the one it threw."
     private let checkEndpoint = "Check the region, the bucket name and useAccelerateEndpoint, and any endpoint setting made in "
         + "configureClient."
 
@@ -172,15 +174,15 @@ final class S3ErrorMapperTests: XCTestCase {
     ///   `IllegalLocationConstraintException`, each with the bucket's region, 400 `AuthorizationHeaderMalformed` whose
     ///   message doesn't say "region" but whose body names the region S3 expected, with no region header, 400
     ///   `AuthorizationQueryParametersError` about the region, about `X-Amz-Expires` and about the credential's form,
-    ///   403 `InvalidObjectState`, 403 `ObjectNotInActiveTierError`, a bodiless 429, 304, a bodiless 400 with the
-    ///   bucket's region, 400 `InvalidArgument`, 501 `NotImplemented` and a bodiless 412, with no retries
+    ///   403 `InvalidObjectState`, 403 `ObjectNotInActiveTierError`, a bodiless 408, 429 and 304, a bodiless 400 with
+    ///   the bucket's region, 400 `InvalidArgument`, 501 `NotImplemented` and a bodiless 412, with no retries
     /// - When:
     ///    - each call fails
     /// - Then:
     ///    - each is `.service` with the text for its code or status, naming the bucket's region where S3 gave it, in the
     ///      header or the error body; the presigned query errors that don't blame the region say S3 refused the
-    ///      presigned request's parameters, the bodiless 400 points at the credentials, the clock and the region, and
-    ///      the default text names the error code only when there is one
+    ///      presigned request's parameters, the bodiless 400 points at the credentials, the clock, the region and
+    ///      SSE-C, and the default text names the error code only when there is one
     ///
     func testServiceResponses() async throws {
         func expected(_ description: String, _ suggestion: String, _ status: Int, _ code: String?) -> ExpectedS3Error {
@@ -301,6 +303,9 @@ final class S3ErrorMapperTests: XCTestCase {
             (403, [:], S3Responses.errorXML(code: "ObjectNotInActiveTierError", message: "Not in the active tier"), expected(
                 "The object is archived. S3 returned HTTP 403 ObjectNotInActiveTierError.", archived, 403, "ObjectNotInActiveTierError"
             )),
+            (408, [:], nil, expected(
+                "S3 could not complete the request. S3 returned HTTP 408 with no error code.", retryLater, 408, nil
+            )),
             (429, [:], nil, expected(
                 "S3 could not complete the request. S3 returned HTTP 429 with no error code.", retryLater, 429, nil
             )),
@@ -313,8 +318,9 @@ final class S3ErrorMapperTests: XCTestCase {
             (400, ["x-amz-bucket-region": "eu-west-1"], nil, expected(
                 "S3 refused the request. S3 returned HTTP 400 with no error code. The bucket is in eu-west-1.",
                 "S3 sent no error code (a HEAD response never has one); a 400 without one usually means expired or invalid "
-                    + "credentials, or a request signed for another region. Check the credentials provider, the device clock "
-                    + "and the bucket's region.",
+                    + "credentials, a request signed for another region, or an object encrypted with a customer-provided key "
+                    + "(SSE-C), which AmplifyS3Client can't read. Check the credentials provider, the device clock, the "
+                    + "bucket's region and the object's encryption.",
                 400,
                 nil
             )),
@@ -339,17 +345,22 @@ final class S3ErrorMapperTests: XCTestCase {
 
     /// Failures without an S3 response map by what failed, keeping the error underneath.
     ///
-    /// - Given: an engine that throws network failures in the URL, CFNetwork and POSIX domains, host-lookup failures in
-    ///   the URL and CFNetwork domains, a cancellation, the unreadable-response codes, the file errors, an App Transport
-    ///   Security error, the background-session errors -995, -996 and -997, and an error of its own; and S3 answering
-    ///   with a body that is not XML
+    /// - Given: an engine that throws network failures in the URL, CFNetwork and POSIX domains, -1200, a broken pipe
+    ///   and a protocol error among them, host-lookup failures in the URL and CFNetwork domains, a cancellation, one the
+    ///   system made in the background, the server-certificate errors -1201 to -1204, the unreadable-response codes,
+    ///   the file errors, a download's file errors -3000 to -3005 and the content-decoding error -3006 after them,
+    ///   POSIX's `ENOSPC` and `EDQUOT` and Cocoa's out-of-space error, an App Transport Security error, the
+    ///   background-session errors -995, -996 and -997, and an error of its own; and S3 answering with a body that is
+    ///   not XML
     /// - When:
     ///    - each call fails
     /// - Then:
     ///    - network failures say to check the network, host-lookup failures to also check the region, the bucket name
-    ///      and any endpoint, -995 and -996 are `.configuration`, the file errors are `.localFile`, other URL errors
-    ///      quote the system's text, and none has a status or code; the body that is not XML has the SDK's decoding
-    ///      error underneath
+    ///      and any endpoint, a cancellation to check a TLS certificate set in `configureClient` unless the system
+    ///      made it, the certificate errors to check the device clock and any proxy, -995 and -996 are
+    ///      `.configuration`, the file errors are `.localFile`, a download's file errors and a device with no storage
+    ///      left are `.localFile` saying to free storage, other URL errors, -3006 among them, quote the system's text,
+    ///      and none has a status or code; the body that is not XML has the SDK's decoding error underneath
     ///
     func testFailuresWithoutAResponse() async throws {
         let unreadable = ExpectedS3Error(caseName: "unknown", description: "S3's response could not be read.", suggestion: retryLater)
@@ -368,29 +379,78 @@ final class S3ErrorMapperTests: XCTestCase {
             description: "The file to send could not be read.",
             suggestion: "Check that the file exists, is not a folder, and that the app can read it."
         )
+        let downloadFile = ExpectedS3Error(
+            caseName: "localFile",
+            description: "The downloaded data could not be written to the device's storage.",
+            suggestion: "Check that the device has free storage, then start the download again."
+        )
+        let noStorage = ExpectedS3Error(
+            caseName: "localFile",
+            description: "The device has no free storage left.",
+            suggestion: "Free some storage on the device, then start the transfer again."
+        )
+        func certificate(_ code: Int) -> ExpectedS3Error {
+            ExpectedS3Error(
+                caseName: "unknown",
+                description: "The server's TLS certificate could not be trusted (NSURLErrorDomain \(code)).",
+                suggestion: "Check that the device's date and time are correct, and that no proxy or filter intercepts HTTPS, "
+                    + "then retry the operation."
+            )
+        }
         let ats = URLError(.appTransportSecurityRequiresSecureConnection)
+        let decoding = URLError(.downloadDecodingFailedMidStream)
+        let systemCancel = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled, userInfo: [
+            NSURLErrorBackgroundTaskCancelledReasonKey: NSURLErrorCancelledReasonInsufficientSystemResources
+        ])
         let cases: [(Error, ExpectedS3Error)] = [
             (URLError(.notConnectedToInternet), network),
             (URLError(.timedOut), network),
             (URLError(.networkConnectionLost), network),
             (NSError(domain: "kCFErrorDomainCFNetwork", code: NSURLErrorTimedOut), network),
             (NSError(domain: NSPOSIXErrorDomain, code: Int(ECONNREFUSED)), network),
+            (NSError(domain: NSPOSIXErrorDomain, code: Int(EPIPE)), network),
+            (NSError(domain: NSPOSIXErrorDomain, code: Int(EPROTO)), network),
             (URLError(.cannotFindHost), host),
             (URLError(.dnsLookupFailed), host),
             (NSError(domain: "kCFErrorDomainCFNetwork", code: 1), host),
             (NSError(domain: "kCFErrorDomainCFNetwork", code: 2), host),
             (NSError(domain: "kCFErrorDomainCFNetwork", code: NSURLErrorCannotFindHost), host),
+            (URLError(.secureConnectionFailed), network),
             (URLError(.cancelled), ExpectedS3Error(
                 caseName: "unknown",
-                description: "The request was cancelled before S3 answered.",
-                suggestion: "Retry the operation."
+                description: "The request was cancelled before S3 answered, as it is when the server's certificate fails "
+                    + "the trust check of a TLS certificate set in configureClient.",
+                suggestion: "Check any TLS certificate set in configureClient against the endpoint's, then retry the operation."
             )),
+            (systemCancel, ExpectedS3Error(
+                caseName: "unknown",
+                description: "The system cancelled the background request before S3 answered.",
+                suggestion: "Retry the transfer."
+            )),
+            (URLError(.serverCertificateHasBadDate), certificate(NSURLErrorServerCertificateHasBadDate)),
+            (URLError(.serverCertificateUntrusted), certificate(NSURLErrorServerCertificateUntrusted)),
+            (URLError(.serverCertificateHasUnknownRoot), certificate(NSURLErrorServerCertificateHasUnknownRoot)),
+            (URLError(.serverCertificateNotYetValid), certificate(NSURLErrorServerCertificateNotYetValid)),
             (URLError(.badServerResponse), unreadable),
             (URLError(.cannotParseResponse), unreadable),
             (URLError(.cannotDecodeContentData), unreadable),
             (URLError(.fileDoesNotExist), localFile),
             (URLError(.noPermissionsToReadFile), localFile),
             (URLError(.fileIsDirectory), localFile),
+            (URLError(.cannotCreateFile), downloadFile),
+            (URLError(.cannotOpenFile), downloadFile),
+            (URLError(.cannotCloseFile), downloadFile),
+            (URLError(.cannotWriteToFile), downloadFile),
+            (URLError(.cannotRemoveFile), downloadFile),
+            (URLError(.cannotMoveFile), downloadFile),
+            (decoding, ExpectedS3Error(
+                caseName: "unknown",
+                description: "The request to S3 failed: \(decoding.localizedDescription)",
+                suggestion: "Retry the operation; the underlying error says what failed."
+            )),
+            (NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)), noStorage),
+            (NSError(domain: NSPOSIXErrorDomain, code: Int(EDQUOT)), noStorage),
+            (NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError), noStorage),
             (ats, ExpectedS3Error(
                 caseName: "unknown",
                 description: "The request to S3 failed: \(ats.localizedDescription)",
@@ -435,6 +495,62 @@ final class S3ErrorMapperTests: XCTestCase {
         XCTAssertTrue((plainText as? S3Error)?.underlyingError is ResponseDecodingError)
     }
 
+    /// A URL loading failure goes underneath with its domain, code and description, but without the request's URL,
+    /// which names the key and the identity ID.
+    ///
+    /// - Given: an engine that throws an error shaped as URLSession's for a lost connection, whose failing URL, task and
+    ///   underlying error hold the URL of a `fromIdentityID` path
+    /// - When:
+    ///    - a HeadObject through `perform` fails with it
+    /// - Then:
+    ///    - it is the network failure, whose error underneath has the same domain, code, description and stream error,
+    ///      and an underlying error of the same domain and code; no printed form of the `S3Error` holds the key or the
+    ///      identity ID, which the thrown error's did
+    ///
+    func testAURLErrorGoesUnderneathWithoutTheRequestsURL() async throws {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let address = "https://my-app-bucket.s3.us-east-1.amazonaws.com/private/us-east-1%3A1b2c3d4e-0000/tax-2025.pdf"
+        let url = try XCTUnwrap(URL(string: address))
+        let task = session.dataTask(with: url)
+        let stream: [String: Any] = ["_kCFStreamErrorCodeKey": 57, "_kCFStreamErrorDomainKey": 1]
+        let cause = NSError(
+            domain: "kCFErrorDomainCFNetwork",
+            code: NSURLErrorNetworkConnectionLost,
+            userInfo: stream.merging([NSURLErrorFailingURLErrorKey: url, NSURLErrorFailingURLStringErrorKey: address]) { $1 }
+        )
+        let thrown = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost, userInfo: stream.merging([
+            NSLocalizedDescriptionKey: "The network connection was lost.",
+            NSUnderlyingErrorKey: cause,
+            NSURLErrorFailingURLErrorKey: url,
+            NSURLErrorFailingURLStringErrorKey: address,
+            "_NSURLErrorFailingURLSessionTaskErrorKey": task,
+            "_NSURLErrorRelatedURLSessionTaskErrorKey": [task]
+        ]) { $1 })
+        XCTAssertTrue("\(thrown)".contains("tax-2025.pdf"))
+
+        let error = try await failure(.head, S3Responses.fail(with: thrown))
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "unknown",
+            description: "A network problem stopped the request. It may not have reached S3.",
+            suggestion: checkNetwork
+        ))
+        let kept = try XCTUnwrap((error as? S3Error)?.underlyingError) as NSError
+        XCTAssertEqual(kept.domain, NSURLErrorDomain)
+        XCTAssertEqual(kept.code, NSURLErrorNetworkConnectionLost)
+        XCTAssertEqual(kept.localizedDescription, "The network connection was lost.")
+        XCTAssertEqual(kept.userInfo["_kCFStreamErrorCodeKey"] as? Int, 57)
+        let keptCause = try XCTUnwrap(kept.userInfo[NSUnderlyingErrorKey] as? NSError)
+        XCTAssertEqual(keptCause.domain, "kCFErrorDomainCFNetwork")
+        XCTAssertEqual(keptCause.code, NSURLErrorNetworkConnectionLost)
+        for text in ["\(error)", String(reflecting: error), "\(kept)", String(reflecting: kept)] {
+            for secret in ["tax-2025.pdf", "1b2c3d4e-0000"] {
+                XCTAssertFalse(text.contains(secret), "\(secret) in \(text)")
+            }
+        }
+    }
+
     /// Every failure of the credentials provider maps to `.credentials`, and no request is sent.
     ///
     /// - Given: providers that throw a `CredentialsError`, an error of their own, and a `URLError`
@@ -461,6 +577,74 @@ final class S3ErrorMapperTests: XCTestCase {
             assertS3Error(error, expected)
             let underlying = (error as? S3Error)?.underlyingError
             XCTAssertEqual(underlying.map { String(describing: type(of: $0)) }, String(describing: type(of: thrown)))
+            XCTAssertTrue(engine.requests.isEmpty)
+        }
+    }
+
+    /// A credentials resolver set in `configureClient` fails as the client's own provider does: as `.credentials`,
+    /// never as S3's answer, and before anything is sent.
+    ///
+    /// - Given: resolvers set in `configureClient`, with no retries, that throw a Cognito-style HTTP 400
+    ///   `NotAuthorizedException`, an STS-style HTTP 403 `AccessDenied`, an error of their own, and a `URLError`
+    /// - When:
+    ///    - each client sends a HeadObject through `perform`
+    /// - Then:
+    ///    - each is the generic `.credentials`, with no status or code and the resolver's error underneath, and the
+    ///      engine sends nothing
+    ///
+    func testAResolverSetInConfigureClientFailsAsCredentials() async throws {
+        let noRetries = try XCTUnwrap(AmplifyS3ClientOptions.noRetries.configureClient)
+        let errors: [Error] = [
+            ResolverServiceError(status: 400, typeName: "NotAuthorizedException"),
+            ResolverServiceError(status: 403, typeName: "AccessDenied"),
+            FixtureError(),
+            URLError(.notConnectedToInternet)
+        ]
+        for thrown in errors {
+            let options = AmplifyS3ClientOptions(configureClient: { configuration in
+                noRetries(&configuration)
+                configuration.awsCredentialIdentityResolver = FoundationToSDKCredentialsAdapter(
+                    provider: FailingCredentialsProvider(error: thrown)
+                )
+            })
+            let (error, engine) = try await failureAndEngine(.head, options: options)
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "credentials",
+                description: "The credentials provider could not provide credentials.",
+                suggestion: providerFailed
+            ))
+            let underlying = (error as? S3Error)?.underlyingError
+            XCTAssertEqual(underlying.map { String(describing: type(of: $0)) }, String(describing: type(of: thrown)))
+            XCTAssertEqual((underlying as? ResolverServiceError)?.typeName, (thrown as? ResolverServiceError)?.typeName)
+            XCTAssertTrue(engine.requests.isEmpty)
+        }
+    }
+
+    /// Credentials with an empty key fail as the credentials' fault, not as a call to retry: the SDK's signer refuses
+    /// them before anything is sent.
+    ///
+    /// - Given: providers that return an empty access key ID, and an empty secret access key
+    /// - When:
+    ///    - each client sends a HeadObject through `perform`
+    /// - Then:
+    ///    - each is `.credentials` naming the empty key, with a `CredentialsError` underneath, and nothing is sent
+    ///
+    func testCredentialsWithAnEmptyKeyAreACredentialsFailure() async throws {
+        let cases: [(KeyCredentials, String)] = [
+            (KeyCredentials(accessKeyId: "", secretAccessKey: "secret"), "access key ID"),
+            (KeyCredentials(accessKeyId: "AKIDEXAMPLE", secretAccessKey: ""), "secret access key")
+        ]
+        for (credentials, key) in cases {
+            let (error, engine) = try await failureAndEngine(.head, provider: KeyCredentialsProvider(credentials: credentials))
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "credentials",
+                description: "The credentials provider returned an empty \(key).",
+                suggestion: "Check the credentials provider passed to AmplifyS3Client, or the resolver set in configureClient; "
+                    + "it must return an access key ID and a secret access key."
+            ))
+            guard case .notConfigured? = (error as? S3Error)?.underlyingError as? CredentialsError else {
+                return XCTFail("No CredentialsError underneath: \(error)")
+            }
             XCTAssertTrue(engine.requests.isEmpty)
         }
     }
@@ -608,6 +792,45 @@ final class S3ErrorMapperTests: XCTestCase {
         XCTAssertTrue(engine.requests.isEmpty)
     }
 
+    /// A region that isn't a valid host label is a configuration error whatever the bucket: the endpoint rules refuse it
+    /// for a bucket the SDK addresses virtual-hosted, and the SDK's own check for one it addresses path-style.
+    ///
+    /// - Given: a client for the region "eu-west-1-", which passes the client's own region check
+    /// - When:
+    ///    - it sends a HeadObject through `perform` for "my-app-bucket", and for "my.dotted.bucket", which the SDK
+    ///      addresses path-style
+    /// - Then:
+    ///    - both are `.configuration` with the invalid-region text, the first with the rules' `EndpointError` underneath
+    ///      and the second with the SDK's `ClientError`, and nothing is sent
+    ///
+    func testAnInvalidRegionIsAConfigurationErrorWhateverTheBucket() async throws {
+        let engine = CapturingHTTPClient()
+        let client = try AmplifyS3Client.test(
+            configuration: AmplifyS3ClientConfiguration(region: "eu-west-1-", bucket: "my-app-bucket"),
+            options: .noRetries,
+            dependencies: .test(engine: engine)
+        )
+        var underlying: [Error] = []
+        for bucket in ["my-app-bucket", "my.dotted.bucket"] {
+            do {
+                _ = try await client.core.perform("get the object's properties") {
+                    try await client.s3Client.headObject(input: HeadObjectInput(bucket: bucket, key: "a.txt"))
+                }
+                XCTFail("Expected an error for \(bucket)")
+            } catch {
+                assertS3Error(error, ExpectedS3Error(
+                    caseName: "configuration",
+                    description: "No S3 endpoint fits this request: Invalid region: region was not a valid DNS name.",
+                    suggestion: checkEndpoint
+                ))
+                underlying.append(try XCTUnwrap((error as? S3Error)?.underlyingError))
+            }
+        }
+        XCTAssertTrue(underlying.first is EndpointError, "\(underlying)")
+        XCTAssertTrue(underlying.last is ClientError, "\(underlying)")
+        XCTAssertTrue(engine.requests.isEmpty)
+    }
+
     /// The mapper passes `S3Error` and `CancellationError` through, and maps errors the wire tests cannot produce.
     ///
     /// - Given: an `S3Error`, a `CancellationError`, a bare `CredentialsError`, and `EndpointError`s of every case: the
@@ -739,5 +962,34 @@ final class S3ErrorMapperTests: XCTestCase {
         }
         XCTFail("Expected the call to fail")
         throw FixtureError()
+    }
+}
+
+/// Credentials with the given keys, which may be empty.
+private struct KeyCredentials: AWSCredentials {
+    let accessKeyId: String
+    let secretAccessKey: String
+}
+
+/// Resolves `credentials`.
+private struct KeyCredentialsProvider: AWSCredentialsProvider {
+    let credentials: KeyCredentials
+
+    func resolve() async throws -> AWSCredentials {
+        credentials
+    }
+}
+
+/// An error that a credentials resolver's own service call throws, such as Cognito's or STS's: an HTTP status and a
+/// code, as an S3 error response has.
+private struct ResolverServiceError: Error, HTTPError, ServiceError {
+    var httpResponse: HTTPResponse
+    var typeName: String?
+    var message: String?
+
+    init(status: Int, typeName: String) {
+        self.httpResponse = HTTPResponse(body: .noStream, statusCode: HTTPStatusCode(rawValue: status) ?? .internalServerError)
+        self.typeName = typeName
+        self.message = "The resolver's service refused the request."
     }
 }

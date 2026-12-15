@@ -781,7 +781,9 @@ let s3ClientTargets: [Target] = [
             .product(name: "AWSS3", package: "aws-sdk-swift"),
             .product(name: "AWSClientRuntime", package: "aws-sdk-swift"),
             .product(name: "ClientRuntime", package: "smithy-swift"),
+            .product(name: "Smithy", package: "smithy-swift"),
             .product(name: "SmithyHTTPAPI", package: "smithy-swift"),
+            .product(name: "SmithyIdentity", package: "smithy-swift"),
             .product(name: "SmithySerialization", package: "smithy-swift"),
             // The transfer store.
             .product(name: "SQLite", package: "SQLite.swift"),
@@ -804,6 +806,7 @@ let s3ClientTargets: [Target] = [
             .product(name: "ClientRuntime", package: "smithy-swift"),
             .product(name: "Smithy", package: "smithy-swift"),
             .product(name: "SmithyHTTPAPI", package: "smithy-swift"),
+            .product(name: "SmithyIdentity", package: "smithy-swift"),
             .product(name: "SmithyRetries", package: "smithy-swift"),
             .product(name: "SmithyRetriesAPI", package: "smithy-swift"),
             .product(name: "SmithySerialization", package: "smithy-swift"),

@@ -19,8 +19,9 @@ final class AmplifyS3ClientSmokeTests: XCTestCase {
     ///    - `s3Client` lists the objects under a new, empty prefix
     /// - Then:
     ///    - the list succeeds with no keys, and echoes the prefix
-    ///    - at least one request was sent, and every User-Agent ends with
-    ///      `lib/amplify-swift#<version> md/amplify-s3#<version>`, each token once
+    ///    - at least one request was sent, and every User-Agent has the SDK's `aws-sdk-swift/`, `api/s3`, `os/` and
+    ///      `lang/swift` tokens, then ends with `lib/amplify-swift#<version> md/amplify-s3#<version>`, each Amplify
+    ///      token once
     ///
     func testS3ClientListsWithTheAmplifyUserAgent() async throws {
         let environment = try S3IntegrationEnvironment.shared()
@@ -40,8 +41,10 @@ final class AmplifyS3ClientSmokeTests: XCTestCase {
         XCTAssertEqual(output.keyCount, 0)
         XCTAssertEqual(output.contents?.count ?? 0, 0)
         XCTAssertEqual(output.prefix, prefix)
-        XCTAssertFalse(recorder.userAgents.isEmpty)
-        for userAgent in recorder.userAgents {
+        let userAgents = await recorder.userAgents
+        XCTAssertFalse(userAgents.isEmpty)
+        for userAgent in userAgents {
+            assertSDKTokens(userAgent)
             assertAmplifyTokensOnce(userAgent)
         }
     }
@@ -59,4 +62,21 @@ func assertAmplifyTokensOnce(_ userAgent: String?, file: StaticString = #filePat
     XCTAssertEqual(Array(tokens.suffix(2)), [library, client], userAgent, file: file, line: line)
     XCTAssertEqual(tokens.count(where: { $0 == library }), 1, userAgent, file: file, line: line)
     XCTAssertEqual(tokens.count(where: { $0 == client }), 1, userAgent, file: file, line: line)
+}
+
+/// Fails unless the tokens before Amplify's two include the SDK's: its version, S3's API, the OS and Swift.
+/// A request without a User-Agent fails in `assertAmplifyTokensOnce`.
+private func assertSDKTokens(_ userAgent: String?, file: StaticString = #filePath, line: UInt = #line) {
+    guard let userAgent else {
+        return
+    }
+    let tokens = userAgent.split(separator: " ").dropLast(2)
+    for prefix in ["aws-sdk-swift/", "api/s3", "os/", "lang/swift"] {
+        XCTAssertTrue(
+            tokens.contains { $0.hasPrefix(prefix) },
+            "\(userAgent) has no \(prefix) token before Amplify's",
+            file: file,
+            line: line
+        )
+    }
 }

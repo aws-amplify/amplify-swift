@@ -8,6 +8,7 @@
 @_spi(AmplifyExperimental) import AmplifyFoundation
 import ClientRuntime
 import Foundation
+import Smithy
 import SmithySerialization
 
 /// Maps what an SDK call or a transfer threw to `S3Error`. An `S3Error` and a `CancellationError` pass through.
@@ -27,6 +28,9 @@ enum S3ErrorMapper {
         if let endpointError = error as? EndpointError {
             return endpoint(endpointError)
         }
+        if isInvalidRegion(error) {
+            return invalidRegion(error)
+        }
         if let details = S3ResponseDetails(error) {
             return response(details, underlying: error)
         }
@@ -41,14 +45,16 @@ enum S3ErrorMapper {
 
     // MARK: - Credentials
 
-    /// A failure of the credentials provider, with the error it threw underneath.
+    /// A failure of the credentials provider, or of a resolver set in `configureClient`, with the error it threw
+    /// underneath.
     static func credentials(_ error: Error) -> S3Error {
         if let credentialsError = error as? CredentialsError {
             return .credentials(credentialsError.errorDescription, credentialsError.recoverySuggestion, credentialsError)
         }
         return .credentials(
             "The credentials provider could not provide credentials.",
-            "Check the credentials provider passed to AmplifyS3Client; the underlying error is the one it threw.",
+            "Check the credentials provider passed to AmplifyS3Client, or the resolver set in configureClient; the "
+                + "underlying error is the one it threw.",
             error
         )
     }
@@ -82,14 +88,28 @@ enum S3ErrorMapper {
                 error
             )
         case let text? where text.contains("Invalid region: region was not a valid DNS name"):
-            return .configuration(
-                "No S3 endpoint fits this request: Invalid region: region was not a valid DNS name.",
-                Text.checkEndpoint,
-                error
-            )
+            return invalidRegion(error)
         default:
             return .configuration("No S3 endpoint fits this request.", Text.checkEndpoint, error)
         }
+    }
+
+    /// Whether `error` is the SDK's own region check, which it makes where the endpoint rules don't, as for a bucket it
+    /// addresses path-style. Only the start of its message is read; it isn't quoted.
+    private static func isInvalidRegion(_ error: Error) -> Bool {
+        guard case .invalidValue(let text)? = error as? ClientError else {
+            return false
+        }
+        return text.hasPrefix("Invalid region: ")
+    }
+
+    /// A region that isn't a valid host label, which the endpoint rules or the SDK refuse.
+    private static func invalidRegion(_ error: Error) -> S3Error {
+        .configuration(
+            "No S3 endpoint fits this request: Invalid region: region was not a valid DNS name.",
+            Text.checkEndpoint,
+            error
+        )
     }
 
     // MARK: - S3 responses
@@ -170,6 +190,13 @@ enum S3ErrorMapper {
                 "Check the credentials provider, and any endpoint set in configureClient.",
                 underlying
             )
+        case 403 where details.isExpiredPresignedURL:
+            return .accessDenied(
+                "The presigned URL had expired when S3 got the request. \(summary)",
+                "Check that the device's date and time are correct: the client signs its URLs by the device's clock. "
+                    + "Then retry the operation.",
+                underlying
+            )
         case 403:
             let noCodeSentence = details.errorCode == nil
                 ? " S3 sent no error code (a HEAD response never has one), so this can also be a wrong device clock or "
@@ -186,8 +213,9 @@ enum S3ErrorMapper {
             return .service(
                 "S3 refused the request. \(summary)\(regionSentence(details))",
                 "S3 sent no error code (a HEAD response never has one); a 400 without one usually means expired or "
-                    + "invalid credentials, or a request signed for another region. Check the credentials provider, the "
-                    + "device clock and the bucket's region.",
+                    + "invalid credentials, a request signed for another region, or an object encrypted with a "
+                    + "customer-provided key (SSE-C), which AmplifyS3Client can't read. Check the credentials provider, "
+                    + "the device clock, the bucket's region and the object's encryption.",
                 underlying
             )
         case 304:
@@ -202,7 +230,7 @@ enum S3ErrorMapper {
                 Text.setRegion,
                 underlying
             )
-        case 429, 500, 502, 503, 504:
+        case 408, 429, 500, 502, 503, 504:
             return .service("S3 could not complete the request. \(summary)", Text.retryLater, underlying)
         default:
             return .service(
