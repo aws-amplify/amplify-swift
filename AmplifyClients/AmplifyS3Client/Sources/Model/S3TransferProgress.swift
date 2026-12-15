@@ -32,8 +32,12 @@ public struct S3TransferProgress: Sendable, Equatable {
     public let totalBytes: Int64?
     public let state: S3TransferState
 
-    /// `nil` when the total is unknown or 0; clamped to 1.
+    /// 1 once the transfer has completed, as an empty one does at 0 of 0 bytes; before that, `nil` while the total is
+    /// unknown or 0, and clamped to 1.
     public var fractionCompleted: Double? {
+        guard state != .completed else {
+            return 1
+        }
         guard let totalBytes, totalBytes > 0 else {
             return nil
         }
