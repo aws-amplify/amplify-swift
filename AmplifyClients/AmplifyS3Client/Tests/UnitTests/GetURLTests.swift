@@ -6,6 +6,7 @@
 //
 
 import AmplifyFoundation
+import AmplifyFoundationBridge
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
 import ClientRuntime
@@ -769,6 +770,62 @@ final class GetURLTests: XCTestCase {
         XCTAssertEqual(sink.recorded.dropFirst(linesBefore).filter { $0.contains("create the URL") }, [
             "debug AmplifyS3Client: Could not create the URL: credentials."
         ])
+    }
+
+    /// A credentials resolver set in `configureClient` signs the URL as the client's credentials: its failure is
+    /// `.credentials`, and a cancel while it resolves stops the call.
+    ///
+    /// - Given: a client whose `configureClient` sets a credentials resolver that throws, and a second whose resolver
+    ///   holds its answer until the test lets it go; both HTTP engines record requests
+    /// - When:
+    ///    - the first presigns a GET
+    ///    - the second presigns a GET, and its task is cancelled while the resolver is held
+    /// - Then:
+    ///    - the first throws `.credentials` naming the resolver, with its error underneath
+    ///    - the second throws `CancellationError`, so it returns no URL
+    ///    - neither sends a request
+    ///
+    func testAResolverSetInConfigureClientSignsAsTheClientsCredentials() async throws {
+        let failingEngine = CapturingHTTPClient()
+        let failing = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(configureClient: { configuration in
+                configuration.awsCredentialIdentityResolver = FoundationToSDKCredentialsAdapter(
+                    provider: FailingCredentialsProvider(error: FixtureError())
+                )
+            }),
+            dependencies: .test(engine: failingEngine)
+        )
+
+        let error = try await failure { try await failing.getURL(path: .fromString("a.txt")) }
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "credentials",
+            description: "The credentials provider could not provide credentials.",
+            suggestion: "Check the credentials provider passed to AmplifyS3Client, or the resolver set in "
+                + "configureClient; the underlying error is the one it threw."
+        ))
+        XCTAssertTrue((error as? S3Error)?.underlyingError is FixtureError, "\(error)")
+        XCTAssertTrue(failingEngine.requests.isEmpty)
+
+        let gate = Gate()
+        let provider = ScriptedCredentialsProvider(gate: gate)
+        let heldEngine = CapturingHTTPClient()
+        let held = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(configureClient: { configuration in
+                configuration.awsCredentialIdentityResolver = FoundationToSDKCredentialsAdapter(provider: provider)
+            }),
+            dependencies: .test(engine: heldEngine)
+        )
+        let signed = Task { try await held.getURL(path: .fromString("a.txt")) }
+        let resolving = await waitUntil { provider.calls == 1 }
+        XCTAssertTrue(resolving)
+        signed.cancel()
+        await gate.open()
+
+        let cancelled = try await failure { try await signed.value }
+
+        XCTAssertTrue(cancelled is CancellationError, "\(cancelled)")
+        XCTAssertTrue(heldEngine.requests.isEmpty)
     }
 
     /// A cancelled task signs and sends nothing.
