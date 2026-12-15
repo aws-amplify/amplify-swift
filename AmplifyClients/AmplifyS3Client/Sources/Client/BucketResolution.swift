@@ -11,11 +11,6 @@ import Foundation
 struct BucketTarget: Sendable, Hashable {
     let bucketName: String
     let region: String
-
-    /// The scope whose coordinator runs this target's transfers.
-    var scope: TransferScope {
-        TransferScope(bucket: bucketName, region: region)
-    }
 }
 
 extension TransferScope {
@@ -56,6 +51,12 @@ extension ServiceContext {
     /// accelerated: `useAccelerateEndpoint` applies only to presigned requests.
     func client(for target: BucketTarget) -> any S3ServiceClient {
         clients.client(for: ServiceClientCache.Key(region: target.region, accelerate: false))
+    }
+
+    /// The scope whose coordinator runs `target`'s transfers: its bucket and region, under the client's
+    /// `cacheIdentifier`.
+    func scope(of target: BucketTarget) -> TransferScope {
+        TransferScope(bucket: target.bucketName, region: target.region, cacheIdentifier: settings.cacheIdentifier)
     }
 
     /// The checks `ClientSettings` makes on each `buckets` entry. Bucket names are not private, so the texts name them.

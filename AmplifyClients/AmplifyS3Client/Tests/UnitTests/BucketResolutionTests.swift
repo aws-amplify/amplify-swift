@@ -182,20 +182,25 @@ final class BucketResolutionTests: XCTestCase {
     }
 
     /// A configured bucket's target has its configured scope however it is named, so its transfers share that scope's
-    /// coordinator, and a scope converts back to the target.
+    /// coordinator; each scope carries the client's `cacheIdentifier`, and converts back to the target.
     ///
-    /// - Given: a client whose default bucket is "my-app-bucket" in us-east-1, with "app", "photos" and "archive" in
-    ///   `buckets`
+    /// - Given: two clients whose default bucket is "my-app-bucket" in us-east-1, with "app", "photos" and "archive"
+    ///   in `buckets`: one with no `cacheIdentifier`, and one with "user-a"
     /// - When:
-    ///    - `nil`, the three `buckets` names, and a `fromBucketInfo` with the "archive" entry's bucket name and region
-    ///      are resolved; so are a `fromBucketInfo` bucket that isn't configured, and one with the "photos" entry's
-    ///      bucket name in another region
+    ///    - on each client, `nil`, the three `buckets` names, and a `fromBucketInfo` with the "archive" entry's bucket
+    ///      name and region are resolved; so are a `fromBucketInfo` bucket that isn't configured, and one with the
+    ///      "photos" entry's bucket name in another region
     /// - Then:
-    ///    - the first five targets' scopes are among the client's configured scopes and the last two's aren't, and
-    ///      each target's scope converts back to that target
+    ///    - on each client, the first five targets' scopes are among its configured scopes and the last two's aren't,
+    ///      every scope has the client's `cacheIdentifier`, and each scope converts back to its target
+    ///    - "user-a"'s scope for each target is not the other client's, nor among that client's configured scopes
     ///
     func testATargetsScopeIsTheConfiguredScopeOfItsBucket() throws {
-        let context = try makeContext()
+        let shared = try makeContext()
+        let userA = try AmplifyS3Client.test(
+            configuration: configuration,
+            options: AmplifyS3ClientOptions(cacheIdentifier: "user-a")
+        ).core.context
         let configured: [S3Bucket?] = [
             nil,
             .fromOutputs(name: "app"),
@@ -203,20 +208,27 @@ final class BucketResolutionTests: XCTestCase {
             .fromOutputs(name: "archive"),
             .fromBucketInfo(S3BucketInfo(bucketName: "my-archive", region: "eu-west-1"))
         ]
-        let unconfigured: [S3Bucket] = [
+        let unconfigured: [S3Bucket?] = [
             .fromBucketInfo(S3BucketInfo(bucketName: "my-other-bucket", region: "us-east-1")),
             .fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: "eu-west-1"))
         ]
-        let scopes = context.settings.configuredScopes
-        for bucket in configured {
-            let target = try context.target(for: bucket)
-            XCTAssertTrue(scopes.contains(target.scope), "\(target)")
-            XCTAssertEqual(target.scope.target, target)
+        let contexts: [(ServiceContext, String?)] = [(shared, nil), (userA, "user-a")]
+        for (context, cacheIdentifier) in contexts {
+            let scopes = context.settings.configuredScopes
+            for (buckets, isConfigured) in [(configured, true), (unconfigured, false)] {
+                for bucket in buckets {
+                    let target = try context.target(for: bucket)
+                    let scope = context.scope(of: target)
+                    XCTAssertEqual(scopes.contains(scope), isConfigured, "\(scope)")
+                    XCTAssertEqual(scope.cacheIdentifier, cacheIdentifier, "\(scope)")
+                    XCTAssertEqual(scope.target, target, "\(scope)")
+                }
+            }
         }
-        for bucket in unconfigured {
-            let target = try context.target(for: bucket)
-            XCTAssertFalse(scopes.contains(target.scope), "\(target)")
-            XCTAssertEqual(target.scope.target, target)
+        for bucket in configured + unconfigured {
+            let scope = try userA.scope(of: shared.target(for: bucket))
+            XCTAssertNotEqual(scope, try shared.scope(of: shared.target(for: bucket)), "\(scope)")
+            XCTAssertFalse(shared.settings.configuredScopes.contains(scope), "\(scope)")
         }
     }
 
