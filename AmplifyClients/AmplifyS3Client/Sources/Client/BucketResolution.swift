@@ -34,7 +34,7 @@ extension ServiceContext {
             // `ClientSettings` checked every entry when the client was created.
             guard let info = configuration.buckets[name] else {
                 throw S3Error.validation(
-                    "No bucket named \"\(name)\" is in AmplifyS3ClientConfiguration.buckets.",
+                    "No bucket named \(name.quoted) is in AmplifyS3ClientConfiguration.buckets.",
                     "Pass a name from buckets, or S3Bucket.fromBucketInfo with the bucket's name and region."
                 )
             }
@@ -58,10 +58,11 @@ extension ServiceContext {
     }
 
     /// The checks `ClientSettings` makes on each `buckets` entry, in its order and with its suggestions and wording,
-    /// which a test keeps the same. Bucket names are not private, so the texts name them.
+    /// which a test keeps the same. Bucket names are not private, so the texts name them, quoted with escapes.
     private static func validate(_ info: S3BucketInfo) throws {
         let nameSuggestion = "Set its S3BucketInfo.bucketName to the bucket's name."
         let regionSuggestion = "Set its S3BucketInfo.region to the bucket's region, such as \"us-east-1\"."
+        let name = info.bucketName.quoted
         guard !info.bucketName.isBlank else {
             throw S3Error.validation(
                 "The bucket in S3Bucket.fromBucketInfo has an empty or blank bucket name.",
@@ -70,43 +71,68 @@ extension ServiceContext {
         }
         guard !info.bucketName.containsWhitespace else {
             throw S3Error.validation(
-                "The bucket in S3Bucket.fromBucketInfo has the bucket name \"\(info.bucketName)\", which contains whitespace.",
+                "The bucket in S3Bucket.fromBucketInfo has the bucket name \(name), which contains whitespace.",
                 nameSuggestion
             )
         }
         guard info.bucketName.hasOnlyBucketNameCharacters else {
             throw S3Error.validation(
-                "The bucket in S3Bucket.fromBucketInfo has the bucket name \"\(info.bucketName)\", which contains a "
+                "The bucket in S3Bucket.fromBucketInfo has the bucket name \(name), which contains a "
                     + "character other than a letter, a digit, a period, a hyphen or an underscore.",
                 "Set its S3BucketInfo.bucketName to the bucket's name or an access point alias."
             )
         }
         guard ClientSettings.bucketNameLengths.contains(info.bucketName.count) else {
             throw S3Error.validation(
-                "The bucket in S3Bucket.fromBucketInfo has the bucket name \"\(info.bucketName)\", which is "
+                "The bucket in S3Bucket.fromBucketInfo has the bucket name \(name), which is "
                     + "\(info.bucketName.count) characters long; it must be from 3 to 255 characters.",
                 nameSuggestion
             )
         }
+        let region = info.region.quoted
         guard !info.region.isBlank else {
             throw S3Error.validation(
-                "The bucket \"\(info.bucketName)\" in S3Bucket.fromBucketInfo has an empty or blank region.",
+                "The bucket \(name) in S3Bucket.fromBucketInfo has an empty or blank region.",
                 regionSuggestion
             )
         }
         guard !info.region.containsWhitespace else {
             throw S3Error.validation(
-                "The bucket \"\(info.bucketName)\" in S3Bucket.fromBucketInfo has the region \"\(info.region)\", which "
-                    + "contains whitespace.",
+                "The bucket \(name) in S3Bucket.fromBucketInfo has the region \(region), which contains whitespace.",
                 regionSuggestion
             )
         }
         guard info.region.hasOnlyRegionCharacters else {
             throw S3Error.validation(
-                "The bucket \"\(info.bucketName)\" in S3Bucket.fromBucketInfo has the region \"\(info.region)\", which "
-                    + "contains a character other than a lowercase letter, a digit or a hyphen.",
+                "The bucket \(name) in S3Bucket.fromBucketInfo has the region \(region), which contains a character "
+                    + "other than a lowercase letter, a digit or a hyphen.",
                 regionSuggestion
             )
         }
+    }
+}
+
+private extension String {
+    /// The string in double quotes, with `"`, `\` and every character but printable ASCII escaped as in a Swift string
+    /// literal, so a text that quotes it stays on one line and shows an invisible character.
+    var quoted: String {
+        var result = "\""
+        for scalar in unicodeScalars {
+            switch scalar {
+            case "\"", "\\":
+                result += "\\\(scalar)"
+            case "\n":
+                result += "\\n"
+            case "\r":
+                result += "\\r"
+            case "\t":
+                result += "\\t"
+            case " " ... "~":
+                result.unicodeScalars.append(scalar)
+            default:
+                result += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            }
+        }
+        return result + "\""
     }
 }

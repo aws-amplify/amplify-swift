@@ -149,12 +149,12 @@ final class BucketResolutionTests: XCTestCase {
             (S3BucketInfo(bucketName: "my photos", region: "eu-west-1"), spacedName, nameSuggestion),
             (
                 S3BucketInfo(bucketName: "my-photos\n", region: "eu-west-1"),
-                "The bucket in S3Bucket.fromBucketInfo has the bucket name \"my-photos\n\", which contains whitespace.",
+                "The bucket in S3Bucket.fromBucketInfo has the bucket name \"my-photos\\n\", which contains whitespace.",
                 nameSuggestion
             ),
             (S3BucketInfo(bucketName: "a/b", region: "eu-west-1"), nameCharacters("a/b"), nameCharacterSuggestion),
             (S3BucketInfo(bucketName: accessPointARN, region: "us-west-2"), nameCharacters(accessPointARN), nameCharacterSuggestion),
-            (S3BucketInfo(bucketName: "caf\u{E9}", region: "eu-west-1"), nameCharacters("caf\u{E9}"), nameCharacterSuggestion),
+            (S3BucketInfo(bucketName: "caf\u{E9}", region: "eu-west-1"), nameCharacters("caf\\u{E9}"), nameCharacterSuggestion),
             (S3BucketInfo(bucketName: "ab", region: "eu-west-1"), nameLength("ab", 2), nameSuggestion),
             (S3BucketInfo(bucketName: tooLong, region: "eu-west-1"), nameLength(tooLong, 256), nameSuggestion),
             (S3BucketInfo(bucketName: "my-photos", region: ""), emptyRegion, regionSuggestion),
@@ -179,6 +179,57 @@ final class BucketResolutionTests: XCTestCase {
         for (info, description, suggestion) in cases {
             assertInvalid(.fromBucketInfo(info), in: context, description, suggestion)
         }
+    }
+
+    /// A text quotes the value it names with escapes, so that it stays on one line and shows a character that can't
+    /// be seen.
+    ///
+    /// - Given: `fromBucketInfo` bucket names with a line break, a tab, a line separator, a byte order mark, an escape
+    ///   sequence, an accented letter, a quote or a backslash; regions with a tab, a carriage return or a circled
+    ///   digit; and a `fromOutputs` name with a line break
+    /// - When:
+    ///    - each is resolved
+    /// - Then:
+    ///    - each is `.validation` whose text quotes the value with `\n`, `\t`, `\r`, `\"`, `\\` or `\u{...}` for those
+    ///      characters, and printable ASCII as it is
+    ///
+    func testATextQuotesItsValueWithEscapes() throws {
+        let context = try makeContext()
+        let nameWhitespace = { (name: String) in
+            "The bucket in S3Bucket.fromBucketInfo has the bucket name \(name), which contains whitespace."
+        }
+        let nameCharacters = { (name: String) in
+            "The bucket in S3Bucket.fromBucketInfo has the bucket name \(name), which contains a character other than a "
+                + "letter, a digit, a period, a hyphen or an underscore."
+        }
+        let regionWhitespace = { (region: String) in
+            "The bucket \"my-photos\" in S3Bucket.fromBucketInfo has the region \(region), which contains whitespace."
+        }
+        let regionCharacters = { (region: String) in
+            "The bucket \"my-photos\" in S3Bucket.fromBucketInfo has the region \(region), which contains a character "
+                + "other than a lowercase letter, a digit or a hyphen."
+        }
+        let characterSuggestion = "Set its S3BucketInfo.bucketName to the bucket's name or an access point alias."
+        let named = { (name: String) in S3BucketInfo(bucketName: name, region: "eu-west-1") }
+        let inRegion = { (region: String) in S3BucketInfo(bucketName: "my-photos", region: region) }
+        let cases: [(S3BucketInfo, String, String)] = [
+            (named("my-photos\n"), nameWhitespace(#""my-photos\n""#), nameSuggestion),
+            (named("my\tphotos"), nameWhitespace(#""my\tphotos""#), nameSuggestion),
+            (named("my\u{2028}photos"), nameWhitespace(#""my\u{2028}photos""#), nameSuggestion),
+            (named("\u{FEFF}my-photos"), nameCharacters(#""\u{FEFF}my-photos""#), characterSuggestion),
+            (named("\u{1B}[31mmy-photos"), nameCharacters(#""\u{1B}[31mmy-photos""#), characterSuggestion),
+            (named("caf\u{E9}"), nameCharacters(#""caf\u{E9}""#), characterSuggestion),
+            (named("my\"photos"), nameCharacters(#""my\"photos""#), characterSuggestion),
+            (named("my\\photos"), nameCharacters(#""my\\photos""#), characterSuggestion),
+            (inRegion("eu-west-1\t"), regionWhitespace(#""eu-west-1\t""#), regionSuggestion),
+            (inRegion("eu-west-1\r"), regionWhitespace(#""eu-west-1\r""#), regionSuggestion),
+            (inRegion("eu-west-\u{2460}"), regionCharacters(#""eu-west-\u{2460}""#), regionSuggestion)
+        ]
+        for (info, description, suggestion) in cases {
+            assertInvalid(.fromBucketInfo(info), in: context, description, suggestion)
+        }
+        let lineBreakName = #"No bucket named "photos\n" is in AmplifyS3ClientConfiguration.buckets."#
+        assertInvalid(.fromOutputs(name: "photos\n"), in: context, lineBreakName, missingNameSuggestion)
     }
 
     /// A `fromBucketInfo` bucket is refused exactly when a `buckets` entry with its name and region is, so the two
