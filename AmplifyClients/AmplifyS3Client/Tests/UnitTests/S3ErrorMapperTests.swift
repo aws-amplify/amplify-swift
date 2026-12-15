@@ -81,8 +81,7 @@ final class S3ErrorMapperTests: XCTestCase {
     /// - Given: S3 answering with 403 `AccessDenied`, 400 `ExpiredToken`, 400 `InvalidToken`, 400
     ///   `TokenRefreshRequired`, 403 `InvalidAccessKeyId`, 403 `SignatureDoesNotMatch`, 403 `InvalidSecurity`, 403
     ///   `RequestTimeTooSkewed`, 400 `AuthorizationHeaderMalformed` about the access key and about the credential's
-    ///   form (whose message has a `REGION` placeholder), 400 `AuthorizationQueryParametersError` about the credential's
-    ///   form, a bodiless HEAD 403 and a bodiless HEAD 401
+    ///   form (whose message has a `REGION` placeholder), a bodiless HEAD 403 and a bodiless HEAD 401
     /// - When:
     ///    - each call fails
     /// - Then:
@@ -145,16 +144,6 @@ final class S3ErrorMapperTests: XCTestCase {
                 ),
                 rejected(400, "AuthorizationHeaderMalformed")
             ),
-            (
-                .get,
-                400,
-                S3Responses.errorXML(
-                    code: "AuthorizationQueryParametersError",
-                    message: "Error parsing the X-Amz-Credential parameter; the Credential is mal-formed; expecting "
-                        + "&quot;&lt;YOUR-AKID&gt;/YYYYMMDD/REGION/SERVICE/aws4_request&quot;."
-                ),
-                rejected(400, "AuthorizationQueryParametersError")
-            ),
             (.head, 403, nil, ExpectedS3Error(
                 caseName: "accessDenied",
                 description: "S3 denied access. S3 returned HTTP 403 with no error code.",
@@ -181,12 +170,14 @@ final class S3ErrorMapperTests: XCTestCase {
     /// - Given: S3 answering with 500 `InternalError`, 503 `SlowDown`, 400 `RequestTimeout`, 409 `OperationAborted`, 301
     ///   `PermanentRedirect`, 400 `AuthorizationHeaderMalformed` about the region and 400
     ///   `IllegalLocationConstraintException`, each with the bucket's region, 400 `AuthorizationQueryParametersError`
-    ///   about the region, 403 `InvalidObjectState`, 403 `ObjectNotInActiveTierError`, a bodiless 429, 304, a bodiless
-    ///   400 with the bucket's region, 400 `InvalidArgument`, 501 `NotImplemented` and a bodiless 412, with no retries
+    ///   about the region, about `X-Amz-Expires` and about the credential's form, 403 `InvalidObjectState`, 403
+    ///   `ObjectNotInActiveTierError`, a bodiless 429, 304, a bodiless 400 with the bucket's region, 400
+    ///   `InvalidArgument`, 501 `NotImplemented` and a bodiless 412, with no retries
     /// - When:
     ///    - each call fails
     /// - Then:
     ///    - each is `.service` with the text for its code or status, naming the bucket's region where S3 gave it; the
+    ///      presigned query errors that don't blame the region say S3 refused the presigned request's parameters, the
     ///      bodiless 400 points at the credentials, the clock and the region, and the default text names the error
     ///      code only when there is one
     ///
@@ -196,6 +187,14 @@ final class S3ErrorMapperTests: XCTestCase {
         }
         let archived = "Restore the archived object, then try again."
         let checkWithCode = "The description has S3's status and error code: check the request against them before retrying."
+        let presignedParameters = expected(
+            "S3 refused the presigned request's parameters. S3 returned HTTP 400 AuthorizationQueryParametersError.",
+            "Check any endpoint set in configureClient, and that the credentials provider returns a valid access key ID. "
+                + "If both are right, this is a bug in AmplifyS3Client: report it with the underlying error, which has "
+                + "S3's message.",
+            400,
+            "AuthorizationQueryParametersError"
+        )
         let cases: [(Int, [String: String], Data?, ExpectedS3Error)] = [
             (500, [:], S3Responses.errorXML(code: "InternalError", message: "We encountered an internal error."), expected(
                 "S3 could not complete the request. S3 returned HTTP 500 InternalError.", retryLater, 500, "InternalError"
@@ -259,6 +258,25 @@ final class S3ErrorMapperTests: XCTestCase {
                     400,
                     "AuthorizationQueryParametersError"
                 )
+            ),
+            (
+                400,
+                [:],
+                S3Responses.errorXML(
+                    code: "AuthorizationQueryParametersError",
+                    message: "X-Amz-Expires must be less than a week (in seconds) that is 604800"
+                ),
+                presignedParameters
+            ),
+            (
+                400,
+                [:],
+                S3Responses.errorXML(
+                    code: "AuthorizationQueryParametersError",
+                    message: "Error parsing the X-Amz-Credential parameter; the Credential is mal-formed; expecting "
+                        + "&quot;&lt;YOUR-AKID&gt;/YYYYMMDD/REGION/SERVICE/aws4_request&quot;."
+                ),
+                presignedParameters
             ),
             (403, [:], S3Responses.errorXML(code: "InvalidObjectState", message: "Not valid for the storage class"), expected(
                 "The object is archived. S3 returned HTTP 403 InvalidObjectState.", archived, 403, "InvalidObjectState"

@@ -100,7 +100,8 @@ enum S3ErrorMapper {
         "RequestTimeTooSkewed", "InvalidSecurity"
     ]
 
-    /// Codes for a malformed signature, in a header or a presigned query: a wrong region, or rejected credentials.
+    /// Codes for a malformed signature, in a header or a presigned query. Either can blame the signing region;
+    /// otherwise the header's is about the credentials, and the query's about the presigned URL's parameters.
     static let signatureFormatCodes: Set<String> = ["AuthorizationHeaderMalformed", "AuthorizationQueryParametersError"]
 
     /// Codes for a failure that a later retry may not hit, whatever their status.
@@ -129,12 +130,8 @@ enum S3ErrorMapper {
             return .notFound("The bucket does not exist. \(summary)", Text.checkBucket, underlying)
         case "NoSuchUpload":
             return .notFound("The multipart upload no longer exists. \(summary)", "Start the upload again.", underlying)
-        case let code? where signatureFormatCodes.contains(code) && details.mentionsRegion:
-            return .service(
-                "The request was signed for another region than the bucket's. \(summary)\(regionSentence(details))",
-                Text.setRegion,
-                underlying
-            )
+        case let code? where signatureFormatCodes.contains(code):
+            return signatureFormat(code, details, underlying: underlying)
         case "IllegalLocationConstraintException":
             return .service(
                 "The request was sent to another region than the bucket's. \(summary)\(regionSentence(details))",
@@ -147,13 +144,8 @@ enum S3ErrorMapper {
                 "Turn on Transfer Acceleration for the bucket, or turn off useAccelerateEndpoint.",
                 underlying
             )
-        case let code? where rejectedCredentialsCodes.contains(code) || signatureFormatCodes.contains(code):
-            return .accessDenied(
-                "S3 did not accept the request's credentials. \(summary)",
-                "Check that the credentials provider returns current, valid credentials and that the device clock is "
-                    + "correct, then retry the operation.",
-                underlying
-            )
+        case let code? where rejectedCredentialsCodes.contains(code):
+            return rejectedCredentials(summary, underlying: underlying)
         case let code? where transientCodes.contains(code):
             return .service("S3 could not complete the request. \(summary)", Text.retryLater, underlying)
         case let code? where archivedCodes.contains(code):
@@ -221,6 +213,37 @@ enum S3ErrorMapper {
                 underlying
             )
         }
+    }
+
+    /// A wrong signing region if S3 blames one; otherwise the presigned query's parameters, or the header's credentials.
+    private static func signatureFormat(_ code: String, _ details: S3ResponseDetails, underlying: Error) -> S3Error {
+        let summary = details.summary
+        if details.mentionsRegion {
+            return .service(
+                "The request was signed for another region than the bucket's. \(summary)\(regionSentence(details))",
+                Text.setRegion,
+                underlying
+            )
+        }
+        guard code == "AuthorizationQueryParametersError" else {
+            return rejectedCredentials(summary, underlying: underlying)
+        }
+        return .service(
+            "S3 refused the presigned request's parameters. \(summary)",
+            "Check any endpoint set in configureClient, and that the credentials provider returns a valid access key ID. "
+                + "If both are right, this is a bug in AmplifyS3Client: report it with the underlying error, which has "
+                + "S3's message.",
+            underlying
+        )
+    }
+
+    private static func rejectedCredentials(_ summary: String, underlying: Error) -> S3Error {
+        .accessDenied(
+            "S3 did not accept the request's credentials. \(summary)",
+            "Check that the credentials provider returns current, valid credentials and that the device clock is "
+                + "correct, then retry the operation.",
+            underlying
+        )
     }
 
     private static func regionSentence(_ details: S3ResponseDetails) -> String {

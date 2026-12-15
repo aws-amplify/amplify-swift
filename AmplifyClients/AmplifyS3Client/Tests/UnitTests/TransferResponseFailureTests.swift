@@ -123,15 +123,17 @@ final class TransferResponseFailureTests: XCTestCase {
     ///
     /// - Given: responses with HTTP 301, 307, 401, 403, 404, 409 and 503, each with S3's error XML and without a body,
     ///   and 400 `ExpiredToken`, 404 `NoSuchUpload`, 400 `AuthorizationHeaderMalformed` about the credential's form
-    ///   with the bucket's region header, a body with 400 `AuthorizationHeaderMalformed` about the region, a 301
-    ///   with the bucket's region, and 400 `InvalidRequest` about Transfer Acceleration and about something else
+    ///   with the bucket's region header, a body with 400 `AuthorizationQueryParametersError` about `X-Amz-Expires`, a
+    ///   body with 400 `AuthorizationHeaderMalformed` about the region, a 301 with the bucket's region, and 400
+    ///   `InvalidRequest` about Transfer Acceleration and about something else
     /// - When:
     ///    - each is read and mapped
     /// - Then:
     ///    - each is the expected case, with its status and code, and the code rules give their own texts; neither the
-    ///      header nor the `REGION` placeholder in S3's message makes the malformed header a region error, the body's
-    ///      region message does, the 301 names the bucket's region, and only the acceleration `InvalidRequest` names
-    ///      acceleration
+    ///      header nor the `REGION` placeholder in S3's message makes the malformed header a region error, the
+    ///      `X-Amz-Expires` error is `.service` about the presigned request's parameters, with the failure underneath,
+    ///      the body's region message is a region error, the 301 names the bucket's region, and only the acceleration
+    ///      `InvalidRequest` names acceleration
     ///
     func testTransferFailuresMapByCodeThenStatus() {
         let cases: [(Int, String, String)] = [
@@ -167,6 +169,22 @@ final class TransferResponseFailureTests: XCTestCase {
             credential?.errorDescription,
             "S3 did not accept the request's credentials. S3 returned HTTP 400 AuthorizationHeaderMalformed."
         )
+        let expires = TransferResponseFailure(
+            statusCode: 400,
+            header: { _ in nil },
+            body: S3Responses.errorXML(code: "AuthorizationQueryParametersError", message: "X-Amz-Expires must be non-negative")
+        )
+        let parameters = S3ErrorMapper.map(expires, action: "x")
+        assertS3Error(parameters, ExpectedS3Error(
+            caseName: "service",
+            description: "S3 refused the presigned request's parameters. S3 returned HTTP 400 AuthorizationQueryParametersError.",
+            suggestion: "Check any endpoint set in configureClient, and that the credentials provider returns a valid access "
+                + "key ID. If both are right, this is a bug in AmplifyS3Client: report it with the underlying error, which "
+                + "has S3's message.",
+            statusCode: 400,
+            s3ErrorCode: "AuthorizationQueryParametersError"
+        ))
+        XCTAssertEqual((parameters as? S3Error)?.underlyingError as? TransferResponseFailure, expires)
         let bodiless = S3ErrorMapper.map(TransferResponseFailure(statusCode: 404), action: "download the file") as? S3Error
         XCTAssertEqual(bodiless?.errorDescription, "The object or its bucket does not exist. S3 returned HTTP 404 with no error code.")
 
