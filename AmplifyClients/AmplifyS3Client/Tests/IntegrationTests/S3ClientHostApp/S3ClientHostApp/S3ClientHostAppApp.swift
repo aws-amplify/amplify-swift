@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-/// The app the integration tests run in, so they have an app's keychain and, later, background sessions.
+/// The app the integration tests run in, so they have an app's keychain and can use background sessions.
 @main
 struct S3ClientHostAppApp: App {
     var body: some Scene {

@@ -10,7 +10,8 @@ import Foundation
 @_spi(AmplifyExperimental)
 public extension AmplifyS3Client {
     /// Returns a bucket's unfinished uploads and file downloads, including those started by earlier app sessions,
-    /// and finished ones no handle has seen yet. `downloadData` transfers are never listed.
+    /// and finished ones no handle has seen yet. `downloadData` transfers are never listed. It lists only the
+    /// transfers of clients with this client's `cacheIdentifier`, or with none if it has none.
     func listTransfers(options: S3ListTransfersOptions = S3ListTransfersOptions()) async throws -> [S3Transfer] {
         throw S3Error.notYetImplemented("listTransfers")
     }

@@ -7,8 +7,10 @@
 
 import Foundation
 
-/// The bucket and region transfers run against; each scope gets its own coordinator and transfer store.
+/// The bucket, region and cacheIdentifier transfers run under; each scope gets its own coordinator, transfer store,
+/// staging directory and background session.
 struct TransferScope: Hashable, Sendable {
     let bucket: String
     let region: String
+    let cacheIdentifier: String?
 }

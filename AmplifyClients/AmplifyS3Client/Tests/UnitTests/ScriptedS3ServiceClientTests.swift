@@ -11,13 +11,13 @@ import XCTest
 
 final class ScriptedS3ServiceClientTests: XCTestCase {
 
-    /// An unscripted call throws, naming the operation.
+    /// An unscripted call throws, naming the operation, and is reported even if its error is caught.
     ///
     /// - Given: a scripted client with no scripts
     /// - When:
-    ///    - it is asked for a ListObjectsV2
+    ///    - it is asked for a ListObjectsV2, and the error is caught
     /// - Then:
-    ///    - it throws `.notScripted("ListObjectsV2")` and records the call
+    ///    - it throws `.notScripted("ListObjectsV2")` and records the call, and `assertConsumed()` reports the call
     ///
     func testAnUnscriptedCallThrows() async {
         let scripted = ScriptedS3ServiceClient()
@@ -28,6 +28,7 @@ final class ScriptedS3ServiceClientTests: XCTestCase {
             XCTAssertEqual(error as? ScriptedS3Error, .notScripted("ListObjectsV2"))
         }
         XCTAssertEqual(scripted.operations, ["ListObjectsV2"])
+        XCTAssertEqual(scripted.unconsumed, ["ListObjectsV2 (unscripted)"])
     }
 
     /// `once` answers are used in order, before `always`.
@@ -50,6 +51,22 @@ final class ScriptedS3ServiceClientTests: XCTestCase {
         }
         XCTAssertEqual(lengths, [1, 2, 3])
         scripted.assertConsumed()
+    }
+
+    /// An `always` answer that replaces a used one must be used too.
+    ///
+    /// - Given: an `always` answer for HeadObject, which one HeadObject uses, then another `always` answer for it
+    /// - When:
+    ///    - no other HeadObject is sent
+    /// - Then:
+    ///    - the scripts left unused, which `assertConsumed()` reports, name the second answer
+    ///
+    func testAReplacedAlwaysAnswerMustBeUsedToo() async throws {
+        let scripted = ScriptedS3ServiceClient()
+        scripted.always("HeadObject") { (_: HeadObjectInput) in HeadObjectOutput(contentLength: 1) }
+        _ = try await scripted.headObject(input: HeadObjectInput(bucket: "my-app-bucket", key: "a.txt"))
+        scripted.always("HeadObject") { (_: HeadObjectInput) in HeadObjectOutput(contentLength: 2) }
+        XCTAssertEqual(scripted.unconsumed, ["HeadObject (always)"])
     }
 
     /// A call's input is recorded.

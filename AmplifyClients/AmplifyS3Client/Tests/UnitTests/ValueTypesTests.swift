@@ -108,17 +108,24 @@ final class ValueTypesTests: XCTestCase {
 
     /// The completed fraction of a transfer.
     ///
-    /// - Given: progress with an unknown, a zero, a partial and an overshooting total
+    /// - Given: progress with an unknown, a zero, a partial and an overshooting total, and completed transfers of no
+    ///   bytes, of an unknown total and short of their total
     /// - When:
     ///    - `fractionCompleted` is read
     /// - Then:
-    ///    - it is `nil` without a positive total, and is clamped to 1
+    ///    - it is `nil` without a positive total until the transfer completes, and is clamped to 1
+    ///    - a completed transfer's is 1, so an empty upload's progress bar ends full
     ///
     func testFractionCompleted() {
         XCTAssertNil(S3TransferProgress(transferredBytes: 10, totalBytes: nil, state: .inProgress).fractionCompleted)
         XCTAssertNil(S3TransferProgress(transferredBytes: 10, totalBytes: 0, state: .inProgress).fractionCompleted)
+        XCTAssertNil(S3TransferProgress(transferredBytes: 0, totalBytes: 0, state: .failed).fractionCompleted)
         XCTAssertEqual(S3TransferProgress(transferredBytes: 25, totalBytes: 100, state: .inProgress).fractionCompleted, 0.25)
         XCTAssertEqual(S3TransferProgress(transferredBytes: 150, totalBytes: 100, state: .completed).fractionCompleted, 1)
+
+        XCTAssertEqual(S3TransferProgress(transferredBytes: 0, totalBytes: 0, state: .completed).fractionCompleted, 1)
+        XCTAssertEqual(S3TransferProgress(transferredBytes: 0, totalBytes: nil, state: .completed).fractionCompleted, 1)
+        XCTAssertEqual(S3TransferProgress(transferredBytes: 50, totalBytes: 100, state: .completed).fractionCompleted, 1)
     }
 
     /// Whether a list page has a successor.

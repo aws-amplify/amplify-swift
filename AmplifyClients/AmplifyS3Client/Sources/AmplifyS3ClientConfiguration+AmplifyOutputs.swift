@@ -47,13 +47,10 @@ extension AmplifyS3ClientConfiguration {
         self.init(region: region, bucket: bucket, buckets: buckets)
     }
 
-    /// The refusal of a Gen1 `amplifyconfiguration.json`, which the client does not read.
+    /// The refusal of a Gen1 `amplifyconfiguration.json` or `awsconfiguration.json`, named as it was loaded.
     static func gen1ConfigurationUnsupported(_ resourceName: String) -> S3Error {
-        let file = resourceName == "amplifyconfiguration"
-            ? "amplifyconfiguration.json"
-            : "\(resourceName).json (an amplifyconfiguration.json)"
-        return .configuration(
-            "\(file) is a Gen1 configuration, which AmplifyS3Client does not support.",
+        .configuration(
+            "\(resourceName).json is a Gen1 configuration, which AmplifyS3Client does not support.",
             "Use the Gen2 amplify_outputs.json from your Amplify backend, or build an AmplifyS3ClientConfiguration in code."
         )
     }
@@ -63,7 +60,8 @@ extension AmplifyS3ClientConfiguration {
 private struct OutputsReader {
     let resourceName: String
 
-    func string(_ key: String, in object: [String: Any], at path: String) throws -> String {
+    /// A blank value is empty. One with whitespace is invalid unless `allowsWhitespace`, as no region or bucket name has any.
+    func string(_ key: String, in object: [String: Any], at path: String, allowsWhitespace: Bool = false) throws -> String {
         let keyPath = "\(path).\(key)"
         guard let raw = object[key], !(raw is NSNull) else {
             throw error("is missing \"\(keyPath)\"")
@@ -71,8 +69,11 @@ private struct OutputsReader {
         guard let value = raw as? String else {
             throw error("has an invalid \"\(keyPath)\"")
         }
-        guard !value.isEmpty else {
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw error("has an empty \"\(keyPath)\"")
+        }
+        guard allowsWhitespace || value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            throw error("has an invalid \"\(keyPath)\"")
         }
         return value
     }
@@ -91,7 +92,8 @@ private struct OutputsReader {
             guard let object = entry as? [String: Any] else {
                 throw error("has an invalid \"\(path)\"")
             }
-            let name = try string("name", in: object, at: path)
+            // `defineStorage` allows spaces in a friendly name.
+            let name = try string("name", in: object, at: path, allowsWhitespace: true)
             let bucket = try S3BucketInfo(
                 bucketName: string("bucket_name", in: object, at: path),
                 region: string("aws_region", in: object, at: path)

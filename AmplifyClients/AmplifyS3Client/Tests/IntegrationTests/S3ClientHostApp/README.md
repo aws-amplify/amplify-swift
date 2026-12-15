@@ -17,9 +17,10 @@ uploads, after a day. On CI that is the V2 storage backend's bucket, which its o
 ## Running locally
 
 1. Put `AWSS3StoragePluginTests-amplifyconfiguration.json` in `~/.aws-amplify/amplify-ios/testconfiguration/`. CI
-   downloads it from the `storage` folder of the integration-test configuration. To make your own, deploy the V2
-   storage backend as `AmplifyPlugins/Storage/Tests/StorageHostApp/AWSS3StoragePluginIntegrationTests/README.md`
-   describes; it creates the file under this name.
+   downloads it from the `storage` folder of the integration-test configuration. To make your own, follow the first
+   section, "Schema: AWSS3StoragePluginIntegrationTests" (Gen1), of
+   `AmplifyPlugins/Storage/Tests/StorageHostApp/AWSS3StoragePluginIntegrationTests/README.md`: its step 4 copies
+   `amplifyconfiguration.json` under this name. The harness doesn't read its Gen2 section's `amplify_outputs.json`.
 2. Run the scheme from this folder:
 
    ```bash
@@ -28,12 +29,15 @@ uploads, after a day. On CI that is the V2 storage backend's bucket, which its o
    ```
 
 A build phase copies only that file into the test bundle's `testconfiguration/`, replacing the copy from the last
-build. Without the file, the tests fail rather than skip.
+build. Without the file, the build warns that the tests will fail, and they fail rather than skip.
 
 ## CI
 
 `.github/workflows/integ_test_s3_client.yml` runs the scheme on iOS and tvOS. `integ_test.yml` calls it on pull
 requests to `main` that change `AmplifyClients/AmplifyS3Client/`, and on every push to `main` and manual run.
+
+The scheme's test plan, `AmplifyS3ClientIntegrationTests.xctestplan`, fails a test that runs for more than 5 minutes.
+A hung test then fails by name, and the retries run it again, instead of the job reaching its 60-minute limit.
 
 `build_s3_client_host_app.yml` builds the scheme for testing, without running it, on iOS and tvOS for every pull
 request to `feat/amplify-s3-client` or a `feat/s3-client-*` branch, with no backend and no credentials.

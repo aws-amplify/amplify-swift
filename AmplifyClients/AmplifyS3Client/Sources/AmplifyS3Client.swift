@@ -18,7 +18,8 @@ public typealias AmplifyS3ClientSDKConfigurationProvider = (inout S3Client.S3Cli
 @_spi(AmplifyExperimental)
 public typealias AmplifyS3ClientIdentityIDProvider = @Sendable () async throws -> String
 
-/// A client for one S3 bucket and region, whose uploads and file downloads survive app restarts.
+/// A client for S3 objects in the bucket and region of its `clientConfiguration`, and in any other bucket, in any
+/// region, that a call's options name. Its uploads and file downloads survive app restarts.
 @_spi(AmplifyExperimental)
 public final class AmplifyS3Client: Sendable {
     /// The SDK client for `clientConfiguration.region`; the client's own default-region requests without acceleration use it.
