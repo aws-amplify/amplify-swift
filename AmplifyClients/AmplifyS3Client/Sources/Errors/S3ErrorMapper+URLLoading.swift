@@ -9,42 +9,72 @@ import Foundation
 
 extension S3ErrorMapper {
     /// A URL loading failure, or a POSIX or Cocoa error a task ends with, by its domain and code; `nil` for any other
-    /// error.
+    /// error. The error goes underneath without the request: see `withoutRequest(_:)`.
     static func urlLoading(_ error: Error) -> S3Error? {
         let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain, let mapped = urlLoadingCode(nsError.code, error) {
+        let underlying = withoutRequest(error)
+        if nsError.domain == NSURLErrorDomain, let mapped = urlLoadingCode(nsError.code, underlying) {
             return mapped
         }
         if isOutOfStorage(nsError) {
             return .localFile(
                 "The device has no free storage left.",
                 "Free some storage on the device, then start the transfer again.",
-                error
+                underlying
             )
         }
         if isHostLookupFailure(nsError) {
             return .unknown(
                 "S3's host could not be found.",
                 "Check the network connection, and the region, the bucket name and any endpoint set in configureClient.",
-                error
+                underlying
             )
         }
         if isNetworkFailure(nsError) {
             return .unknown(
                 "A network problem stopped the request. It may not have reached S3.",
                 Text.checkNetwork,
-                error
+                underlying
             )
         }
         if nsError.domain == NSURLErrorDomain {
             return .unknown(
                 "The request to S3 failed: \(nsError.localizedDescription)",
                 "Retry the operation; the underlying error says what failed.",
-                error
+                underlying
             )
         }
         return nil
     }
+
+    /// `error` with its domain, code and description, but none of the request: URLSession's failing URL names the
+    /// bucket, the key and any identity ID, which a printed `S3Error` would show. Only keys that can't hold the request
+    /// are kept, in its underlying error too; an error without others is passed on as it is.
+    static func withoutRequest(_ error: Error) -> Error {
+        redacted(error) ?? error
+    }
+
+    /// `error` without the keys it shouldn't keep, or `nil` if it has none.
+    private static func redacted(_ error: Error) -> NSError? {
+        let nsError = error as NSError
+        var userInfo = nsError.userInfo.filter { keptErrorKeys.contains($0.key) }
+        var isChanged = userInfo.count < nsError.userInfo.count
+        if let underlying = userInfo[NSUnderlyingErrorKey] as? Error, let cleaned = redacted(underlying) {
+            userInfo[NSUnderlyingErrorKey] = cleaned
+            isChanged = true
+        }
+        return isChanged ? NSError(domain: nsError.domain, code: nsError.code, userInfo: userInfo) : nil
+    }
+
+    /// The keys of URLSession's errors that hold nothing of the request.
+    private static let keptErrorKeys: Set<String> = [
+        NSLocalizedDescriptionKey,
+        NSUnderlyingErrorKey,
+        NSURLErrorBackgroundTaskCancelledReasonKey,
+        NSURLErrorNetworkUnavailableReasonKey,
+        "_kCFStreamErrorCodeKey",
+        "_kCFStreamErrorDomainKey"
+    ]
 
     private static func urlLoadingCode(_ code: Int, _ error: Error) -> S3Error? {
         switch code {
