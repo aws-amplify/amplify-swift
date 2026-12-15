@@ -241,37 +241,42 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
         )
     }
 
-    /// A Gen1 configuration is refused as Gen1, with or without a `storage` section.
+    /// A Gen1 configuration is refused as Gen1, with or without a `storage` section, by the name it was loaded with.
     ///
-    /// - Given: an `amplifyconfiguration.json` with storage under `storage.plugins`, one with only auth, and a
-    ///   `storage.plugins` section without the top-level Gen1 keys
+    /// - Given: an `amplifyconfiguration.json` with storage under `storage.plugins`, one with only auth, a
+    ///   `storage.plugins` section without the top-level Gen1 keys, and an AWS Mobile SDK `awsconfiguration.json`
     /// - When:
-    ///    - each is parsed under its own name and under another name
+    ///    - each is parsed as `amplifyconfiguration`, as `awsconfiguration`, under another name, in a folder, and with
+    ///      other case
     /// - Then:
-    ///    - each throws `.configuration` saying Gen1 is not supported, not that a Gen2 key or section is missing
+    ///    - each throws `.configuration` saying the file, by its name, is a Gen1 configuration, not that a Gen2 key or
+    ///      section is missing, and without calling an `awsconfiguration.json` an `amplifyconfiguration.json`
     ///
     func testAGen1ConfigurationIsRefusedAsGen1() throws {
         let gen1Keys: [String: Any] = ["UserAgent": "aws-amplify-cli/2.0", "Version": "1.0"]
         let storagePlugins = ["plugins": ["awsS3StoragePlugin": ["bucket": "my-app-bucket", "region": "us-east-1"]]]
         let authPlugins = ["plugins": ["awsCognitoAuthPlugin": ["UserAgent": "aws-amplify-cli/0.1.0", "Version": "0.1.0"]]]
+        let awsConfiguration: [String: Any] = [
+            "UserAgent": "aws-amplify/cli",
+            "Version": "0.1.0",
+            "S3TransferUtility": ["Default": ["Bucket": "my-app-bucket", "Region": "us-east-1"]]
+        ]
         let files: [[String: Any]] = [
             gen1Keys.merging(["storage": storagePlugins]) { $1 },
             gen1Keys.merging(["auth": authPlugins]) { $1 },
-            ["storage": storagePlugins]
+            ["storage": storagePlugins],
+            awsConfiguration
         ]
         let suggestion = "Use the Gen2 amplify_outputs.json from your Amplify backend, or build an AmplifyS3ClientConfiguration in code."
         for file in files {
             let data = try JSONSerialization.data(withJSONObject: file)
-            assertConfigurationError(
-                try AmplifyS3ClientConfiguration(outputsData: data, resourceName: "amplifyconfiguration"),
-                "amplifyconfiguration.json is a Gen1 configuration, which AmplifyS3Client does not support.",
-                suggestion: suggestion
-            )
-            assertConfigurationError(
-                try AmplifyS3ClientConfiguration(outputsData: data, resourceName: "config"),
-                "config.json (an amplifyconfiguration.json) is a Gen1 configuration, which AmplifyS3Client does not support.",
-                suggestion: suggestion
-            )
+            for name in ["amplifyconfiguration", "awsconfiguration", "config", "gen1/amplifyconfiguration", "AmplifyConfiguration"] {
+                assertConfigurationError(
+                    try AmplifyS3ClientConfiguration(outputsData: data, resourceName: name),
+                    "\(name).json is a Gen1 configuration, which AmplifyS3Client does not support.",
+                    suggestion: suggestion
+                )
+            }
         }
     }
 

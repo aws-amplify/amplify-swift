@@ -47,13 +47,10 @@ extension AmplifyS3ClientConfiguration {
         self.init(region: region, bucket: bucket, buckets: buckets)
     }
 
-    /// The refusal of a Gen1 `amplifyconfiguration.json`, which the client does not read.
+    /// The refusal of a Gen1 `amplifyconfiguration.json` or `awsconfiguration.json`, named as it was loaded.
     static func gen1ConfigurationUnsupported(_ resourceName: String) -> S3Error {
-        let file = resourceName == "amplifyconfiguration"
-            ? "amplifyconfiguration.json"
-            : "\(resourceName).json (an amplifyconfiguration.json)"
-        return .configuration(
-            "\(file) is a Gen1 configuration, which AmplifyS3Client does not support.",
+        .configuration(
+            "\(resourceName).json is a Gen1 configuration, which AmplifyS3Client does not support.",
             "Use the Gen2 amplify_outputs.json from your Amplify backend, or build an AmplifyS3ClientConfiguration in code."
         )
     }

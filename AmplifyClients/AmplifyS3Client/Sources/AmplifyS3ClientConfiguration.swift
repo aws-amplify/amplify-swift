@@ -24,8 +24,8 @@ public struct AmplifyS3ClientConfiguration: Sendable, Equatable {
         self.buckets = buckets
     }
 
-    /// Reads the `storage` section of a Gen2 `amplify_outputs` JSON resource. A Gen1 `amplifyconfiguration.json` is
-    /// refused with an error that says so.
+    /// Reads the `storage` section of a Gen2 `amplify_outputs` JSON resource. A Gen1 `amplifyconfiguration.json` or
+    /// `awsconfiguration.json` is refused with an error that says so.
     ///
     /// - Parameters:
     ///   - resource: The file name **without** its `.json` extension: `"amplify_outputs"` for `amplify_outputs.json`,
