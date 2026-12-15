@@ -285,6 +285,62 @@ final class GetURLTests: XCTestCase {
         XCTAssertFalse(sink.recorded.contains { $0.contains(key) })
     }
 
+    /// A `defaultURLExpiration` above 7 days logs one warning when the client is created, and a URL signed with it
+    /// still logs its own.
+    ///
+    /// - Given: a sink recording every log line
+    /// - When:
+    ///    - clients are created with a `defaultURLExpiration` of 604,801 seconds, `Int64.max` seconds, 604,800.9
+    ///      seconds and 604,800 seconds
+    ///    - a client with 604,801 seconds is created with a `configureClient` that turns on acceleration
+    ///    - the first client presigns a URL with its default
+    /// - Then:
+    ///    - creating each of the first two logs one warning, naming the option and its whole seconds, the largest as
+    ///      2^63; creating the next two logs none, as rounded down neither is over 604,800 seconds
+    ///    - the client with acceleration is refused, and logs no warning
+    ///    - the URL logs only `getURL`'s own warning
+    ///
+    func testADefaultExpiryAboveSevenDaysWarnsWhenTheClientIsCreated() async throws {
+        let sink = RecordingLogSink.shared
+        let warnings = { (offset: Int) in sink.recorded.dropFirst(offset).filter { $0.hasPrefix("warn AmplifyS3Client:") } }
+        let warning = { (seconds: String) in
+            "warn AmplifyS3Client: defaultURLExpiration is \(seconds) seconds, but S3 refuses a presigned URL that is "
+                + "valid for more than 604800 seconds (7 days)."
+        }
+        let cases: [(TimeInterval, [String])] = [
+            (604_801, [warning("604801")]),
+            (TimeInterval(Int64.max), [warning("9223372036854775808")]),
+            (604_800.9, []),
+            (604_800, [])
+        ]
+        var clients: [AmplifyS3Client] = []
+        for (expiry, expected) in cases {
+            let linesBefore = sink.recorded.count
+            let client = try AmplifyS3Client.test(options: AmplifyS3ClientOptions(defaultURLExpiration: expiry))
+
+            XCTAssertEqual(warnings(linesBefore), expected, "\(expiry)")
+            clients.append(client)
+        }
+
+        let refusedBefore = sink.recorded.count
+        XCTAssertThrowsError(try AmplifyS3Client.test(options: AmplifyS3ClientOptions(
+            defaultURLExpiration: 604_801,
+            configureClient: { $0.accelerate = true }
+        ))) { error in
+            assertValidation(error, "configureClient turned on S3 Transfer Acceleration.")
+        }
+        XCTAssertEqual(warnings(refusedBefore), [])
+
+        let urlBefore = sink.recorded.count
+        let result = try await clients[0].getURL(path: .fromString("a.txt"))
+
+        XCTAssertEqual(queryItems(of: result.url)["X-Amz-Expires"], "604801")
+        XCTAssertEqual(warnings(urlBefore), [
+            "warn AmplifyS3Client: The URL's expiry is 604801 seconds, but S3 refuses a presigned URL that is valid for "
+                + "more than 604800 seconds (7 days)."
+        ])
+    }
+
     /// A GET URL is presigned for GetObject and a PUT URL for PutObject.
     ///
     /// - Given: a client

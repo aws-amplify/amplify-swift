@@ -16,7 +16,8 @@ public struct AmplifyS3ClientOptions {
     public let identityIDProvider: AmplifyS3ClientIdentityIDProvider?
     /// How long a `getURL` URL is valid when its options set no expiry, in seconds, from 1 to 2^63, which is
     /// `TimeInterval(Int64.max)`; URLs are signed in whole seconds. S3 refuses a URL valid for more than 604,800
-    /// seconds (7 days); the client signs one anyway, and logs a warning.
+    /// seconds (7 days); the client signs one anyway and logs a warning, and a default above that also logs one when
+    /// the client is created.
     public let defaultURLExpiration: TimeInterval
     /// Whether presigned data requests use S3 Transfer Acceleration.
     public let useAccelerateEndpoint: Bool

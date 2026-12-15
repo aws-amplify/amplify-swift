@@ -63,6 +63,20 @@ public extension AmplifyS3Client {
     }
 }
 
+extension AmplifyS3Client {
+    /// Logs a warning if `expiry`, rounded down as `getURL` signs it, is longer than S3 accepts. `expiry` must be in
+    /// `ClientSettings.urlExpirationRange`.
+    static func warnIfTheDefaultExpiryIsTooLong(_ expiry: TimeInterval) {
+        let seconds = expiry.rounded(.down)
+        if seconds > longestURLLifetimeS3Accepts {
+            AmplifyLogging.logger(for: "AmplifyS3Client").warn(
+                "defaultURLExpiration is \(UInt64(seconds)) seconds, but S3 refuses a presigned URL that is valid for "
+                    + "more than 604800 seconds (7 days)."
+            )
+        }
+    }
+}
+
 private extension AmplifyS3Client {
     /// The longest a presigned URL can be valid for S3 to accept it, 7 days.
     static let longestURLLifetimeS3Accepts: TimeInterval = 604_800

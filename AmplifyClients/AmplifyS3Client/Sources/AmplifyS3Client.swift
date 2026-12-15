@@ -77,6 +77,8 @@ public final class AmplifyS3Client: Sendable {
             configureClient: options.configureClient,
             dependencies: dependencies
         )
+        // After the last step that throws, so a client that is refused logs nothing.
+        Self.warnIfTheDefaultExpiryIsTooLong(settings.defaultURLExpiration)
         let context = ServiceContext(
             settings: settings,
             clients: ServiceClientCache(
