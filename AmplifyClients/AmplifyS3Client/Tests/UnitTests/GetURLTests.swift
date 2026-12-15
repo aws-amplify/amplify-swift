@@ -164,7 +164,7 @@ final class GetURLTests: XCTestCase {
         let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
         let client = try AmplifyS3Client.test(
             configuration: configuration,
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -209,7 +209,7 @@ final class GetURLTests: XCTestCase {
     ///
     func testLocalFailuresSignAndSendNothing() async throws {
         let identityCalls = Counter()
-        let counting: AmplifyS3ClientIdentityIdProvider = {
+        let counting: AmplifyS3ClientIdentityIDProvider = {
             identityCalls.increment()
             return "us-east-1:identity-1"
         }
@@ -219,7 +219,7 @@ final class GetURLTests: XCTestCase {
             description: "No bucket named \"videos\" is in AmplifyS3ClientConfiguration.buckets.",
             suggestion: "Pass a name from buckets, or S3Bucket.fromBucketInfo with the bucket's name and region."
         )
-        let cases: [(S3Path, S3Bucket?, AmplifyS3ClientIdentityIdProvider?, ExpectedS3Error)] = [
+        let cases: [(S3Path, S3Bucket?, AmplifyS3ClientIdentityIDProvider?, ExpectedS3Error)] = [
             (.fromString(""), nil, counting, ExpectedS3Error(
                 caseName: "validation",
                 description: "The path is empty.",
@@ -230,15 +230,15 @@ final class GetURLTests: XCTestCase {
             (identityPath, nil, nil, ExpectedS3Error(
                 caseName: "configuration",
                 description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-                suggestion: "Pass identityIdProvider when you create the AmplifyS3Client."
+                suggestion: "Pass identityIDProvider when you create the AmplifyS3Client."
             ))
         ]
-        for (index, (path, bucket, identityIdProvider, expected)) in cases.enumerated() {
+        for (index, (path, bucket, identityIDProvider, expected)) in cases.enumerated() {
             let credentials = ScriptedCredentialsProvider()
             let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
             let client = try AmplifyS3Client.test(
                 configuration: configuration,
-                options: AmplifyS3ClientOptions(identityIdProvider: identityIdProvider),
+                options: AmplifyS3ClientOptions(identityIDProvider: identityIDProvider),
                 dependencies: .test(engine: engine),
                 credentialsProvider: credentials
             )
@@ -416,7 +416,7 @@ final class GetURLTests: XCTestCase {
         let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
         let client = try AmplifyS3Client.test(
             configuration: configuration,
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -677,7 +677,7 @@ final class GetURLTests: XCTestCase {
         let credentials = ScriptedCredentialsProvider()
         let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
