@@ -802,6 +802,41 @@ class DefaultStorageMultipartUploadClientTests: XCTestCase, @unchecked Sendable 
         XCTAssertFalse(database.removedTransferIDs.get().contains(otherSubTask.transferID))
     }
 
+    /// The `getAllTasks` pass is the only one that reaches an upload task whose transfer task is not registered.
+    ///
+    /// - Given: two running upload tasks whose transfer tasks are not registered, as after `reset()`
+    /// - When:
+    ///    - cancelUploadTasks is invoked with the identifier of the first task
+    /// - Then:
+    ///    - the first task is cancelled and the second keeps running
+    ///
+    func testCancelUploadTasks_taskNotRegistered_shouldCancelItThroughURLSession() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StallingURLProtocol.self]
+        let urlSession = URLSession(configuration: configuration)
+        addTeardownBlock { urlSession.invalidateAndCancel() }
+        serviceProxy.urlSession = urlSession
+        let uploadTasks = try (1 ... 2).map { partNumber in
+            var request = try URLRequest(url: XCTUnwrap(URL(string: "https://bucket.s3.invalid/key?partNumber=\(partNumber)")))
+            request.httpMethod = "PUT"
+            let uploadTask = urlSession.uploadTask(with: request, fromFile: uploadFile.fileURL)
+            uploadTask.resume()
+            return uploadTask
+        }
+
+        let cancelExpectation = expectation(description: "Cancel Upload Tasks")
+        client.cancelUploadTasks(taskIdentifiers: [uploadTasks[0].taskIdentifier], done: {
+            cancelExpectation.fulfill()
+        })
+        await fulfillment(of: [cancelExpectation], timeout: 1)
+
+        XCTAssertTrue(
+            [.canceling, .completed].contains(uploadTasks[0].state),
+            "The task was not cancelled, state = \(uploadTasks[0].state.rawValue)"
+        )
+        XCTAssertEqual(uploadTasks[1].state, .running)
+    }
+
     /// Given: a DefaultStorageMultipartUploadClient
     /// When: filter is invoked with some disallowed values
     /// Then: a  dictionary is returned with the disallowed values removed
@@ -1272,6 +1307,10 @@ class DefaultStorageMultipartUploadClientTests: XCTestCase, @unchecked Sendable 
     }
 
     /// 15 MB, so three 5 MB parts.
+    private var threePartFile: UploadFile {
+        UploadFile(fileURL: uploadFile.fileURL, temporaryFileCreated: false, size: UInt64(Bytes.megabytes(15).bytes))
+    }
+
     /// Registers a part's transfer task as `uploadPart` does, and stops before `resume()`.
     /// Nothing is sent: the upload task is cancelled when the test ends, if it was not before.
     private func registerPartTaskWithoutResuming(
@@ -1292,10 +1331,6 @@ class DefaultStorageMultipartUploadClientTests: XCTestCase, @unchecked Sendable 
         subTask.sessionTask = uploadTask
         serviceProxy.register(task: subTask)
         return (subTask, uploadTask)
-    }
-
-    private var threePartFile: UploadFile {
-        UploadFile(fileURL: uploadFile.fileURL, temporaryFileCreated: false, size: UInt64(Bytes.megabytes(15).bytes))
     }
 
     /// A 3-part upload started through a real session and client, in `.parts` with every part `.queued`. Partial-file
@@ -1419,10 +1454,6 @@ private final class MultipartUploadEventRecorder: @unchecked Sendable {
     }
 }
 
-// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
-
-// by a single test at a time.
-
 /// A session task that is not in any `URLSession` and reports its cancellation.
 private final class RecordingSessionTask: StorageSessionTask, @unchecked Sendable {
     let taskIdentifier: TaskIdentifier
@@ -1448,6 +1479,18 @@ private final class RecordingStorageTransferDatabase: MockStorageTransferDatabas
         super.removeTransferRequest(task: task)
     }
 }
+
+/// Loads nothing and never finishes, so a task keeps running until it is cancelled.
+private final class StallingURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {}
+    override func stopLoading() {}
+}
+
+// `@unchecked Sendable`: the protocol it conforms to now requires `Sendable`. Test double driven
+
+// by a single test at a time.
 
 private class MockStorageServiceProxy: StorageServiceProxy, @unchecked Sendable {
     var preSignedURLBuilder: AWSS3PreSignedURLBuilderBehavior! = MockAWSS3PreSignedURLBuilder()
