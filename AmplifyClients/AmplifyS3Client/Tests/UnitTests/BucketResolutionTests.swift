@@ -181,6 +181,45 @@ final class BucketResolutionTests: XCTestCase {
         }
     }
 
+    /// A configured bucket's target has its configured scope however it is named, so its transfers share that scope's
+    /// coordinator, and a scope converts back to the target.
+    ///
+    /// - Given: a client whose default bucket is "my-app-bucket" in us-east-1, with "app", "photos" and "archive" in
+    ///   `buckets`
+    /// - When:
+    ///    - `nil`, the three `buckets` names, and a `fromBucketInfo` with the "archive" entry's bucket name and region
+    ///      are resolved; so are a `fromBucketInfo` bucket that isn't configured, and one with the "photos" entry's
+    ///      bucket name in another region
+    /// - Then:
+    ///    - the first five targets' scopes are among the client's configured scopes and the last two's aren't, and
+    ///      each target's scope converts back to that target
+    ///
+    func testATargetsScopeIsTheConfiguredScopeOfItsBucket() throws {
+        let context = try makeContext()
+        let configured: [S3Bucket?] = [
+            nil,
+            .fromOutputs(name: "app"),
+            .fromOutputs(name: "photos"),
+            .fromOutputs(name: "archive"),
+            .fromBucketInfo(S3BucketInfo(bucketName: "my-archive", region: "eu-west-1"))
+        ]
+        let unconfigured: [S3Bucket] = [
+            .fromBucketInfo(S3BucketInfo(bucketName: "my-other-bucket", region: "us-east-1")),
+            .fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: "eu-west-1"))
+        ]
+        let scopes = context.settings.configuredScopes
+        for bucket in configured {
+            let target = try context.target(for: bucket)
+            XCTAssertTrue(scopes.contains(target.scope), "\(target)")
+            XCTAssertEqual(target.scope.target, target)
+        }
+        for bucket in unconfigured {
+            let target = try context.target(for: bucket)
+            XCTAssertFalse(scopes.contains(target.scope), "\(target)")
+            XCTAssertEqual(target.scope.target, target)
+        }
+    }
+
     /// The default region's client is `s3Client`, whichever bucket resolves to that region.
     ///
     /// - Given: a client whose default bucket is in us-east-1

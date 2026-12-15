@@ -11,6 +11,18 @@ import Foundation
 struct BucketTarget: Sendable, Hashable {
     let bucketName: String
     let region: String
+
+    /// The scope whose coordinator runs this target's transfers.
+    var scope: TransferScope {
+        TransferScope(bucket: bucketName, region: region)
+    }
+}
+
+extension TransferScope {
+    /// This scope as the target of a request.
+    var target: BucketTarget {
+        BucketTarget(bucketName: bucket, region: region)
+    }
 }
 
 extension ServiceContext {
