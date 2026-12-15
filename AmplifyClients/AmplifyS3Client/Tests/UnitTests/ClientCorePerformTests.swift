@@ -71,7 +71,8 @@ final class ClientCorePerformTests: XCTestCase {
         XCTAssertEqual(engine.requests.count, 1)
     }
 
-    /// A cancel during the SDK's retry backoff stops the retries, and the failure it hides is logged without S3's message.
+    /// A cancel during the SDK's retry backoff stops the retries, and the failure it hides is logged as any other is:
+    /// with its case and S3's details, without S3's message.
     ///
     /// - Given: S3 answering 500 to every request, with a distinctive message, a 30-second backoff between attempts, and
     ///   a sink recording every log line
@@ -79,7 +80,7 @@ final class ClientCorePerformTests: XCTestCase {
     ///    - the task is cancelled after the first answer
     /// - Then:
     ///    - `perform` throws `CancellationError` without a second attempt, and logs one debug line saying the call was
-    ///      cancelled, which names the SDK error's type but not S3's message
+    ///      cancelled, which names the case, the status, the code and the request ID, but not S3's message
     ///
     func testACancelDuringTheBackoffStopsTheRetries() async throws {
         let sink = RecordingLogSink.shared
@@ -110,7 +111,9 @@ final class ClientCorePerformTests: XCTestCase {
         }
         XCTAssertEqual(engine.requests.count, 1)
         let lines = sink.recorded.filter { $0.contains(action) }
-        XCTAssertEqual(lines, ["debug AmplifyS3Client: Could not \(action): cancelled, after UnknownAWSHTTPServiceError."])
+        XCTAssertEqual(lines, [
+            "debug AmplifyS3Client: Could not \(action): cancelled, after service, HTTP 500 InternalError, request REQUEST1."
+        ])
         XCTAssertFalse(sink.recorded.contains { $0.contains(marker) })
     }
 
