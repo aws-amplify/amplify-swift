@@ -11,12 +11,12 @@ import Foundation
 /// Resolves one operation's paths to object keys. Make one per operation: it keeps the identity ID provider's first
 /// successful answer, so every `fromIdentityID` path of the operation gets the same identity ID.
 struct PathResolver: Sendable {
-    private let identityIdProvider: AmplifyS3ClientIdentityIdProvider?
+    private let identityIDProvider: AmplifyS3ClientIdentityIDProvider?
     /// The provider's answer, once a call succeeds; a failed call is not kept, so the next path asks again.
-    private var identityId: String?
+    private var identityID: String?
 
-    init(identityIdProvider: AmplifyS3ClientIdentityIdProvider?) {
-        self.identityIdProvider = identityIdProvider
+    init(identityIDProvider: AmplifyS3ClientIdentityIDProvider?) {
+        self.identityIDProvider = identityIDProvider
     }
 
     /// The object key for `path`: the string exactly as given, never trimmed, or what the resolver builds from the
@@ -31,26 +31,26 @@ struct PathResolver: Sendable {
         case .string(let key):
             key
         case .identityID(let resolver):
-            try await resolver(fetchIdentityId())
+            try await resolver(fetchIdentityID())
         }
         try Self.validate(key)
         return key
     }
 
-    private mutating func fetchIdentityId() async throws -> String {
-        if let identityId {
-            return identityId
+    private mutating func fetchIdentityID() async throws -> String {
+        if let identityID {
+            return identityID
         }
-        guard let identityIdProvider else {
+        guard let identityIDProvider else {
             throw S3Error.configuration(
                 "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-                "Pass identityIdProvider when you create the AmplifyS3Client."
+                "Pass identityIDProvider when you create the AmplifyS3Client."
             )
         }
         try Task.checkCancellation()
-        let identityId: String
+        let identityID: String
         do {
-            identityId = try await identityIdProvider()
+            identityID = try await identityIDProvider()
         } catch {
             // As in `ClientCore.perform`, a failure after a cancel is the cancel.
             if Task.isCancelled {
@@ -58,8 +58,8 @@ struct PathResolver: Sendable {
             }
             throw Self.providerFailure(error)
         }
-        self.identityId = identityId
-        return identityId
+        self.identityID = identityID
+        return identityID
     }
 
     /// A `CredentialsError` keeps its own texts, as it does from the credentials provider.
@@ -69,7 +69,7 @@ struct PathResolver: Sendable {
         }
         return .credentials(
             "The identity ID provider could not provide an identity ID.",
-            "Check the identityIdProvider passed to AmplifyS3Client; the underlying error is the one it threw.",
+            "Check the identityIDProvider passed to AmplifyS3Client; the underlying error is the one it threw.",
             error
         )
     }
@@ -92,6 +92,6 @@ struct PathResolver: Sendable {
 extension ServiceContext {
     /// A resolver for one operation's paths, with this client's identity ID provider.
     func pathResolver() -> PathResolver {
-        PathResolver(identityIdProvider: identityIdProvider)
+        PathResolver(identityIDProvider: identityIDProvider)
     }
 }
