@@ -14,8 +14,8 @@ import Foundation
 @_spi(AmplifyExperimental)
 public typealias AmplifyS3ClientSDKConfigurationProvider = (inout S3Client.S3ClientConfig) -> Void
 
-/// Returns the identity ID that `S3Path.fromIdentityID` paths are resolved with. An empty identity ID is a failure, as
-/// a thrown error is: the path fails with `S3Error.credentials`.
+/// Returns the identity ID that `S3Path.fromIdentityID` paths are resolved with. An identity ID that is empty or blank,
+/// or has a "/" or a control character, is a failure, as a thrown error is: the path fails with `S3Error.credentials`.
 @_spi(AmplifyExperimental)
 public typealias AmplifyS3ClientIdentityIDProvider = @Sendable () async throws -> String
 

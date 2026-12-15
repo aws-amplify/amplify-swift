@@ -12,7 +12,7 @@ import Foundation
 /// successful answer, so every `fromIdentityID` path of the operation gets the same identity ID.
 struct PathResolver: Sendable {
     private let identityIDProvider: AmplifyS3ClientIdentityIDProvider?
-    /// The provider's answer, once a call returns a non-empty one; a failed call or an empty answer is not kept, so the
+    /// The provider's answer, once a call returns a usable one; a failed call or an unusable answer is not kept, so the
     /// next path asks again.
     private var identityID: String?
 
@@ -25,8 +25,9 @@ struct PathResolver: Sendable {
     ///
     /// - Throws: `S3Error.validation` if the key is empty, starts with "/" or is longer than 1,024 bytes in UTF-8. For
     ///   a `fromIdentityID` path, `S3Error.configuration` if the client has no identity ID provider,
-    ///   `S3Error.credentials` if the provider fails, as an empty identity ID counts, and `CancellationError` if the
-    ///   task is cancelled before the provider is asked or by the time it fails; nothing else checks for a cancel.
+    ///   `S3Error.credentials` if the provider fails, as an identity ID that is empty or blank, or has a "/" or a
+    ///   control character, counts, and `CancellationError` if the task is cancelled before the provider is asked or by
+    ///   the time it fails; nothing else checks for a cancel.
     mutating func key(for path: S3Path) async throws -> String {
         switch path.source {
         case .string(let key):
@@ -64,18 +65,33 @@ struct PathResolver: Sendable {
             }
             throw Self.providerFailure(error)
         }
-        // An empty answer is a failure too: it is not kept, and after a cancel it is the cancel.
-        guard !identityID.isEmpty else {
+        // An unusable answer is a failure too: it is not kept, and after a cancel it is the cancel.
+        if let refusal = Self.refusal(of: identityID) {
             if Task.isCancelled {
                 throw CancellationError()
             }
             throw S3Error.credentials(
-                "The identity ID provider returned an empty identity ID.",
+                "The identity ID provider returned \(refusal).",
                 "Check AmplifyS3ClientOptions.identityIDProvider; it must return the current identity's ID."
             )
         }
         self.identityID = identityID
         return identityID
+    }
+
+    /// What makes `identityID` unusable, if anything, to follow "returned": empty or blank, or a "/", which would put
+    /// the key under another prefix, or a control character, such as a line break.
+    private static func refusal(of identityID: String) -> String? {
+        if identityID.isEmpty {
+            return "an empty identity ID"
+        }
+        if identityID.allSatisfy(\.isWhitespace) {
+            return "a blank identity ID"
+        }
+        if identityID.unicodeScalars.contains(where: { $0 == "/" || $0.properties.generalCategory == .control }) {
+            return "an identity ID with a \"/\" or a control character in it"
+        }
+        return nil
     }
 
     /// A `CredentialsError` keeps its own texts, as it does from the credentials provider.

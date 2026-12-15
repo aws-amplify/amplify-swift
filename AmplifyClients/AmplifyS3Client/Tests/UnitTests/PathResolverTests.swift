@@ -39,6 +39,16 @@ final class PathResolverTests: XCTestCase {
         description: "The identity ID provider returned an empty identity ID.",
         suggestion: "Check AmplifyS3ClientOptions.identityIDProvider; it must return the current identity's ID."
     )
+    private let blankIdentityID = ExpectedS3Error(
+        caseName: "credentials",
+        description: "The identity ID provider returned a blank identity ID.",
+        suggestion: "Check AmplifyS3ClientOptions.identityIDProvider; it must return the current identity's ID."
+    )
+    private let identityIDWithSlashOrControl = ExpectedS3Error(
+        caseName: "credentials",
+        description: "The identity ID provider returned an identity ID with a \"/\" or a control character in it.",
+        suggestion: "Check AmplifyS3ClientOptions.identityIDProvider; it must return the current identity's ID."
+    )
     private let noProvider = ExpectedS3Error(
         caseName: "configuration",
         description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
@@ -206,8 +216,8 @@ final class PathResolverTests: XCTestCase {
 
     /// A failed call is not kept: the resolver's next identity path asks the provider again.
     ///
-    /// - Given: identity ID providers whose first call fails, one by throwing and one by answering "", and whose later
-    ///   calls succeed
+    /// - Given: identity ID providers whose first call fails, by throwing, by answering "" and by answering an identity
+    ///   ID with a "/", and whose later calls succeed
     /// - When:
     ///    - one resolver resolves an identity path three times, with each provider
     /// - Then:
@@ -217,7 +227,11 @@ final class PathResolverTests: XCTestCase {
     func testAFailedCallIsRetriedByTheNextPath() async throws {
         let cases: [(ScriptedIdentityIDProvider, ExpectedS3Error)] = [
             (ScriptedIdentityIDProvider([FixtureError()]), providerFailed),
-            (ScriptedIdentityIDProvider(answer: { $0 == 1 ? "" : "us-east-1:identity-\($0)" }), emptyIdentityID)
+            (ScriptedIdentityIDProvider(answer: { $0 == 1 ? "" : "us-east-1:identity-\($0)" }), emptyIdentityID),
+            (
+                ScriptedIdentityIDProvider(answer: { $0 == 1 ? "us-east-1:a/b" : "us-east-1:identity-\($0)" }),
+                identityIDWithSlashOrControl
+            )
         ]
         let path = S3Path.fromIdentityID { "private/\($0)/a.txt" }
         for (provider, firstFailure) in cases {
@@ -299,6 +313,41 @@ final class PathResolverTests: XCTestCase {
             assertS3Error(error, emptyIdentityID)
             XCTAssertNil((error as? S3Error)?.underlyingError)
         }
+    }
+
+    /// A blank identity ID, or one with a "/" or a control character, is a provider failure too; other characters,
+    /// spaces among them, are kept.
+    ///
+    /// - Given: identity ID providers that answer " ", a tab and a line break, "us-east-1:a/b", "/", a line break at
+    ///   the end, a NUL and a DEL inside, and "us-east-1:a b"
+    /// - When:
+    ///    - `fromIdentityID { "private/\($0)/a.txt" }` is resolved with each
+    /// - Then:
+    ///    - the blank ones are `.credentials` saying the identity ID is blank, the next five `.credentials` saying it has
+    ///      a "/" or a control character, each with no error underneath, rather than a key outside the identity's prefix
+    ///    - "us-east-1:a b" gives the key "private/us-east-1:a b/a.txt"
+    ///
+    func testABlankIdentityIDOrOneWithASlashOrAControlCharacterIsACredentialsError() async throws {
+        let cases: [(String, ExpectedS3Error)] = [
+            (" ", blankIdentityID),
+            ("\t\n", blankIdentityID),
+            ("us-east-1:a/b", identityIDWithSlashOrControl),
+            ("/", identityIDWithSlashOrControl),
+            ("us-east-1:abc\n", identityIDWithSlashOrControl),
+            ("us-east-1:a\u{0}b", identityIDWithSlashOrControl),
+            ("us-east-1:a\u{7F}b", identityIDWithSlashOrControl)
+        ]
+        let path = S3Path.fromIdentityID { "private/\($0)/a.txt" }
+        for (identityID, expected) in cases {
+            var resolver = try makeContext { identityID }.pathResolver()
+            let error = try await failure(resolving: path, with: &resolver)
+            assertS3Error(error, expected)
+            XCTAssertNil((error as? S3Error)?.underlyingError, "\"\(identityID)\"")
+        }
+
+        var resolver = try makeContext { "us-east-1:a b" }.pathResolver()
+        let key = try await resolver.key(for: path)
+        XCTAssertEqual(key, "private/us-east-1:a b/a.txt")
     }
 
     /// A cancelled task does not ask the identity ID provider.
@@ -400,7 +449,8 @@ final class PathResolverTests: XCTestCase {
 
     /// A provider failure after the task is cancelled is the cancel, not `.credentials`.
     ///
-    /// - Given: identity ID providers that hold their failure until the test lets it go: one throws, and one answers ""
+    /// - Given: identity ID providers that hold their failure until the test lets it go: one throws, one answers "", and
+    ///   one answers an identity ID with a "/"
     /// - When:
     ///    - the task is cancelled while the provider runs, and then the provider fails
     /// - Then:
@@ -409,7 +459,8 @@ final class PathResolverTests: XCTestCase {
     func testAProviderFailureAfterACancelIsCancellationError() async throws {
         let failingProviders: [(Gate) -> ScriptedIdentityIDProvider] = [
             { ScriptedIdentityIDProvider([FixtureError()], gate: $0) },
-            { ScriptedIdentityIDProvider(gate: $0, answer: { _ in "" }) }
+            { ScriptedIdentityIDProvider(gate: $0, answer: { _ in "" }) },
+            { ScriptedIdentityIDProvider(gate: $0, answer: { _ in "us-east-1:a/b" }) }
         ]
         for makeProvider in failingProviders {
             let gate = Gate()
@@ -462,8 +513,8 @@ final class PathResolverTests: XCTestCase {
     ///
     /// - Given: a distinctive identity ID and object name, in paths that fail every way the resolver can: a string
     ///   and an identity key that start with "/", an empty identity key, a string and an identity key over 1,024 bytes,
-    ///   no provider, providers that throw an error of their own and a `CredentialsError`, and one that answers an
-    ///   empty identity ID
+    ///   no provider, providers that throw an error of their own and a `CredentialsError`, one that answers an empty
+    ///   identity ID, and ones that answer the identity ID with a "/" or a line break after it
     /// - When:
     ///    - each path is resolved
     /// - Then:
@@ -492,7 +543,9 @@ final class PathResolverTests: XCTestCase {
             nil,
             ScriptedIdentityIDProvider([FixtureError()]).closure,
             ScriptedIdentityIDProvider([CredentialsError.notSignedIn("No user is signed in.", "Sign in.")]).closure,
-            ScriptedIdentityIDProvider(answer: { _ in "" }).closure
+            ScriptedIdentityIDProvider(answer: { _ in "" }).closure,
+            ScriptedIdentityIDProvider(answer: { _ in identityID + "/x" }).closure,
+            ScriptedIdentityIDProvider(answer: { _ in identityID + "\n" }).closure
         ]
         for provider in providers {
             var resolver = try makeContext(provider).pathResolver()
@@ -500,7 +553,7 @@ final class PathResolverTests: XCTestCase {
             errors.append(error)
         }
 
-        XCTAssertEqual(errors.count, 9)
+        XCTAssertEqual(errors.count, 11)
         for error in errors {
             let s3Error = try XCTUnwrap(error as? S3Error, "\(error)")
             for text in [s3Error.errorDescription, s3Error.recoverySuggestion, String(describing: s3Error)] {

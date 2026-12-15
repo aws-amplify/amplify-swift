@@ -17,8 +17,8 @@ public enum S3Error {
     /// A HEAD's error response has no body, so a HEAD whose credentials S3 refuses with 400, as for an expired session
     /// token, is `.service`, with `statusCode` 400 and no `s3ErrorCode`.
     case accessDenied(ErrorDescription, RecoverySuggestion, Error? = nil)
-    /// The credentials provider or the identity ID provider failed, or the identity ID provider returned an empty
-    /// identity ID; the underlying error is the one it threw, if any.
+    /// The credentials provider or the identity ID provider failed, or the identity ID provider returned an identity ID
+    /// that is empty or blank, or has a "/" or a control character; the underlying error is the one it threw, if any.
     case credentials(ErrorDescription, RecoverySuggestion, Error? = nil)
     /// HTTP 404: no such key, bucket or multipart upload.
     case notFound(ErrorDescription, RecoverySuggestion, Error? = nil)
