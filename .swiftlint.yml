@@ -13,6 +13,8 @@ included:
   - AmplifyClients/Internal/AmplifyBigInteger/Sources
   # The engine's advanced-security encoder and device readers, moved here from InternalAWSCognitoAuth. Keep their lint coverage.
   - AmplifyClients/Internal/AmplifyCognitoASF/Sources
+  # The S3 client.
+  - AmplifyClients/AmplifyS3Client/Sources
 
 excluded:
   - Pods

@@ -35,11 +35,12 @@ jobs:
           cp -r Amplify source
           cp -r AmplifyPlugins source
           # The internal modules moved out of AmplifyPlugins/ (the keychain, the Cognito engine, SRP,
-          # big integer, libtommath and availability), the Cognito client, and the Foundation and
-          # Foundation bridge modules it builds on. Sources only: the scan excludes only
+          # big integer, libtommath and availability), the Cognito and S3 clients, and the Foundation and
+          # Foundation bridge modules they build on. Sources only: the scan excludes only
           # AmplifyPlugins/*/Tests, so copying their tests would scan test code.
           for d in AmplifyClients/Internal/*/Sources \
                    AmplifyClients/AmplifyCognitoClient/Sources \
+                   AmplifyClients/AmplifyS3Client/Sources \
                    AmplifyFoundation/Sources \
                    AmplifyFoundationBridge/Sources; do
             mkdir -p "source/$d"

@@ -1,0 +1,150 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+/// The result of `uploadFile` and `uploadData`.
+@_spi(AmplifyExperimental)
+public struct S3UploadResult: Sendable, Equatable {
+    /// The uploaded object.
+    public let item: S3Item
+
+    public init(item: S3Item) {
+        self.item = item
+    }
+}
+
+/// The result of `downloadFile`.
+@_spi(AmplifyExperimental)
+public struct S3DownloadResult: Sendable, Equatable {
+    /// The downloaded object.
+    public let item: S3Item
+    /// Where the object was written.
+    public let localURL: URL
+
+    public init(item: S3Item, localURL: URL) {
+        self.item = item
+        self.localURL = localURL
+    }
+}
+
+/// The result of `downloadData`.
+@_spi(AmplifyExperimental)
+public struct S3DownloadDataResult: Sendable, Equatable {
+    /// The downloaded object.
+    public let item: S3Item
+    /// The object's bytes, or the requested range of them.
+    public let data: Data
+
+    public init(item: S3Item, data: Data) {
+        self.item = item
+        self.data = data
+    }
+}
+
+/// The result of `getURL`.
+@_spi(AmplifyExperimental)
+public struct S3GetURLResult: Sendable, Equatable {
+    /// The presigned URL.
+    public let url: URL
+    /// When the URL stops working.
+    public let expiresAt: Date
+
+    public init(url: URL, expiresAt: Date) {
+        self.url = url
+        self.expiresAt = expiresAt
+    }
+}
+
+/// One page of `list` results.
+@_spi(AmplifyExperimental)
+public struct S3ListResult: Sendable, Equatable {
+    /// The objects on this page.
+    public let items: [S3Item]
+    /// The common prefixes skipped by `S3SubpathStrategy.exclude`.
+    public let excludedSubpaths: [String]
+    /// Pass this as `S3ListOptions.nextToken` to read the next page.
+    public let nextToken: String?
+
+    /// Whether another page follows.
+    public var hasNextPage: Bool {
+        nextToken != nil
+    }
+
+    public init(items: [S3Item], excludedSubpaths: [String], nextToken: String?) {
+        self.items = items
+        self.excludedSubpaths = excludedSubpaths
+        self.nextToken = nextToken
+    }
+}
+
+/// Every `listAll` result.
+@_spi(AmplifyExperimental)
+public struct S3ListAllResult: Sendable, Equatable {
+    /// Every object under the path.
+    public let items: [S3Item]
+    /// The common prefixes skipped by `S3SubpathStrategy.exclude`.
+    public let excludedSubpaths: [String]
+
+    public init(items: [S3Item], excludedSubpaths: [String]) {
+        self.items = items
+        self.excludedSubpaths = excludedSubpaths
+    }
+}
+
+/// The result of `removeMany`.
+@_spi(AmplifyExperimental)
+public struct S3RemoveManyResult: Sendable, Equatable {
+    /// An object S3 did not remove.
+    public struct Failure: Sendable, Equatable {
+        public let path: String
+        /// The S3 error code.
+        public let code: String?
+        public let message: String?
+        public let versionID: String?
+
+        public init(path: String, code: String?, message: String?, versionID: String?) {
+            self.path = path
+            self.code = code
+            self.message = message
+            self.versionID = versionID
+        }
+    }
+
+    /// The removed objects.
+    public let removedItems: [S3Item]
+    /// The objects S3 did not remove.
+    public let failures: [Failure]
+    /// The keys S3 reported nothing for because the call stopped after a batch.
+    public let unsentPaths: [String]
+
+    public init(removedItems: [S3Item], failures: [Failure], unsentPaths: [String] = []) {
+        self.removedItems = removedItems
+        self.failures = failures
+        self.unsentPaths = unsentPaths
+    }
+}
+
+/// What `AmplifyS3Client.handleBackgroundEvents(identifier:)` did with a background session's events. Whatever it is,
+/// call the completion handler, or complete the background task. An app that routes identifiers by it hands only
+/// `.unrecognized` ones to their owners; one that routes with `AmplifyS3Client.isBackgroundSessionIdentifier(_:)`
+/// first, as the README does, can ignore it. May gain cases in a minor release: switch with `@unknown default`.
+@_spi(AmplifyExperimental)
+public enum S3BackgroundEventsResult: Sendable, Hashable {
+    /// It waited for the session's events and the work they started, until they were done, its 20 seconds ran out, or
+    /// its task was cancelled; reading the bucket's store and opening its session go on if they hadn't finished.
+    case handled
+    /// The identifier is an `AmplifyS3Client` session's, but its events wait for a later call or launch: its bucket
+    /// can't be found now, as when no client or transfer in the process has it and its transfer store is missing or
+    /// can't be read; its store is out of reach, as before the device's first unlock after a restart; or the session
+    /// can't open, as in an app extension. The system delivers them once a process opens the bucket's session.
+    case deferred
+    /// The identifier isn't an `AmplifyS3Client` session's: it isn't `com.amazonaws.amplify.storage.` followed by 16
+    /// lowercase hex characters. On macOS and visionOS, where the client's transfers run in a default session, which
+    /// gets no such events, no identifier is one.
+    case unrecognized
+}
