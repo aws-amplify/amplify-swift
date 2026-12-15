@@ -17,7 +17,7 @@ struct Presigner: Sendable {
 
     let clients: ServiceClientCache
 
-    /// A URL for `method` on `key` in `target`, normalised as V2 does.
+    /// A URL for `method` on `key` in `target`, normalised by `normalized(_:)`.
     ///
     /// The credentials provider is asked in the calling task, so inside `ClientCore.perform` its failure is
     /// `.credentials`.
@@ -49,13 +49,18 @@ struct Presigner: Sendable {
     }
 
     /// V2's normalisation: the session token re-encoded with `.alphanumerics`, so a `+`, `/` or `=` in it stays escaped
-    /// whatever reads the URL, and an explicit port removed. Without a token only the port goes. `nil` if
+    /// whatever reads the URL, and the scheme's default port removed; unlike V2, another port stays. `nil` if
     /// `URLComponents` cannot read `url`.
     static func normalized(_ url: URL) -> URL? {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return nil
         }
-        components.port = nil
+        switch (components.scheme?.lowercased(), components.port) {
+        case ("https", 443), ("http", 80):
+            components.port = nil
+        default:
+            break
+        }
         if let items = components.percentEncodedQueryItems, items.contains(where: { $0.name == securityTokenName }) {
             components.percentEncodedQueryItems = items.map { item in
                 guard item.name == securityTokenName,

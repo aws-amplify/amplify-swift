@@ -16,7 +16,8 @@ public extension AmplifyS3Client {
     /// Signing sends nothing to S3, so a URL is returned whether or not the object exists. With
     /// `validateObjectExistence`, a GET URL is presigned only after one HeadObject finds the object; a PUT URL never
     /// checks. The expiry is checked before anything else, then the bucket and the path, so an invalid one signs and
-    /// sends nothing. An explicit port, such as a `configureClient` endpoint's, is removed from the URL, as V2 does.
+    /// sends nothing. The scheme's default port, such as a `configureClient` endpoint's `:443`, is removed from the
+    /// URL, as V2 does; any other port is kept.
     ///
     /// The URL is valid for `expires`, or `defaultURLExpiration` when that is `nil`, in whole seconds rounded down, so it
     /// never lasts longer than asked. Anyone who has it can use it until then. It stops working when the credentials

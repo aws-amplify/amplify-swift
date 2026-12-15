@@ -531,7 +531,7 @@ final class GetURLTests: XCTestCase {
         }
     }
 
-    /// An explicit port is removed, as V2 does; the SDK keeps one from an endpoint set in `configureClient`.
+    /// The scheme's default port is removed, as V2 does; the SDK keeps one from an endpoint set in `configureClient`.
     ///
     /// - Given: a client whose `configureClient` sets the endpoint "https://s3.us-east-1.amazonaws.com:443"
     /// - When:
@@ -540,7 +540,7 @@ final class GetURLTests: XCTestCase {
     ///    - the SDK's URL has port 443, so the configuration keeps `configureClient`'s endpoint
     ///    - the client's URL has the bucket's host, the key's path and the expiry, with no port
     ///
-    func testAnExplicitPortIsRemoved() async throws {
+    func testTheDefaultPortIsRemoved() async throws {
         let client = try AmplifyS3Client.test(options: AmplifyS3ClientOptions(configureClient: { configuration in
             configuration.endpoint = "https://s3.us-east-1.amazonaws.com:443"
         }))
@@ -561,24 +561,70 @@ final class GetURLTests: XCTestCase {
         XCTAssertEqual(queryItems(of: result.url)["X-Amz-Expires"], "900")
     }
 
-    /// The normalisation re-encodes a token's raw `+`, `/` and `=`, removes any explicit port, and leaves the rest.
+    /// A port other than the scheme's default is kept, so a URL for a `configureClient` endpoint on one, such as a
+    /// local S3-compatible server's, goes to that port.
     ///
-    /// - Given: URLs with port 443 and a token holding a raw `+`, with port 9000 and no token, and with neither
+    /// - Given: a client whose `configureClient` sets the endpoint "http://localhost:4566" and path-style addressing
+    /// - When:
+    ///    - `getURL` presigns a GET and a PUT for "a.txt"
+    /// - Then:
+    ///    - each URL is an HTTP URL for "localhost" on port 4566, with the bucket and the key in its path, the expiry
+    ///      and a signature
+    ///
+    func testAPortOtherThanTheDefaultIsKept() async throws {
+        let client = try AmplifyS3Client.test(options: AmplifyS3ClientOptions(configureClient: { configuration in
+            configuration.endpoint = "http://localhost:4566"
+            configuration.forcePathStyle = true
+        }))
+
+        for method in [S3AccessMethod.get, .put] {
+            let result = try await client.getURL(path: .fromString("a.txt"), options: S3GetURLOptions(method: method))
+
+            let components = try XCTUnwrap(URLComponents(url: result.url, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(components.scheme, "http", "\(method)")
+            XCTAssertEqual(components.host, "localhost", "\(method)")
+            XCTAssertEqual(components.port, 4_566, "\(method)")
+            XCTAssertEqual(components.percentEncodedPath, "/my-app-bucket/a.txt", "\(method)")
+            XCTAssertEqual(queryItems(of: result.url)["X-Amz-Expires"], "900", "\(method)")
+            XCTAssertNotNil(queryItems(of: result.url)["X-Amz-Signature"], "\(method)")
+        }
+    }
+
+    /// The normalisation re-encodes a token's raw `+`, `/` and `=`, removes only the scheme's default port, and leaves
+    /// the rest.
+    ///
+    /// - Given: an HTTPS URL on port 443 with a token holding a raw `+`; HTTP URLs on ports 80, 9000 and 443 with no
+    ///   token; the HTTPS URL on port 443 with its scheme in upper case; and an HTTPS URL with neither a port nor a
+    ///   token
     /// - When:
     ///    - each is normalised
     /// - Then:
-    ///    - the token is percent-encoded in place, every port is gone, as V2 removes any, and the other query items and
-    ///      the path are as they were
+    ///    - the token is percent-encoded in place
+    ///    - port 443 on HTTPS, whatever the scheme's case, and port 80 on HTTP are gone, as V2 removes them; ports 9000
+    ///      and 443 on HTTP stay
+    ///    - the other query items and the path are as they were
     ///
-    func testTheNormalisationReencodesTheTokenAndRemovesThePort() throws {
+    func testTheNormalisationReencodesTheTokenAndRemovesOnlyTheDefaultPort() throws {
         let cases = [
             (
                 "https://my-app-bucket.s3.us-east-1.amazonaws.com:443/a%20b.txt?Key=a%20b.txt&X-Amz-Security-Token=ab+c/d=&X-Amz-Signature=abc",
                 "https://my-app-bucket.s3.us-east-1.amazonaws.com/a%20b.txt?Key=a%20b.txt&X-Amz-Security-Token=ab%2Bc%2Fd%3D&X-Amz-Signature=abc"
             ),
             (
-                "http://localhost:9000/my-app-bucket/a.txt?X-Amz-Expires=900&X-Amz-Signature=abc",
+                "http://localhost:80/my-app-bucket/a.txt?X-Amz-Expires=900&X-Amz-Signature=abc",
                 "http://localhost/my-app-bucket/a.txt?X-Amz-Expires=900&X-Amz-Signature=abc"
+            ),
+            (
+                "http://localhost:9000/my-app-bucket/a.txt?X-Amz-Expires=900&X-Amz-Signature=abc",
+                "http://localhost:9000/my-app-bucket/a.txt?X-Amz-Expires=900&X-Amz-Signature=abc"
+            ),
+            (
+                "http://localhost:443/my-app-bucket/a.txt?X-Amz-Expires=900&X-Amz-Signature=abc",
+                "http://localhost:443/my-app-bucket/a.txt?X-Amz-Expires=900&X-Amz-Signature=abc"
+            ),
+            (
+                "HTTPS://my-app-bucket.s3.us-east-1.amazonaws.com:443/a.txt?X-Amz-Signature=abc",
+                "HTTPS://my-app-bucket.s3.us-east-1.amazonaws.com/a.txt?X-Amz-Signature=abc"
             ),
             (
                 "https://my-app-bucket.s3.us-east-1.amazonaws.com/a.txt?X-Amz-Signature=abc",
