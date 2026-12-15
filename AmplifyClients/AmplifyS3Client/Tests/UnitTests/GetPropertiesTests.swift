@@ -116,24 +116,107 @@ final class GetPropertiesTests: XCTestCase {
         }
     }
 
-    /// Header values the SDK cannot read: Content-Length becomes 0, as the SDK defaults it, and Last-Modified `nil`.
+    /// Header values that aren't a size or a date give no value, where the SDK would give a size of 0, from the
+    /// default region's SDK client and from another region's.
     ///
-    /// - Given: S3 answering the HEAD with `Content-Length: twelve` and `Last-Modified: yesterday`
+    /// - Given: S3 answering the HEAD with `Last-Modified: yesterday` and a Content-Length of "twelve", "-1", or one
+    ///   past `Int64.max`
+    /// - When:
+    ///    - `getProperties` is called for each, for the default bucket and for the "archive" entry in eu-west-1
+    /// - Then:
+    ///    - no item has a size or a date
+    ///
+    func testUnreadableHeadersGiveNoValue() async throws {
+        for contentLength in ["twelve", "-1", "9223372036854775808"] {
+            let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 200, headers: [
+                "Content-Length": contentLength,
+                "Last-Modified": "yesterday"
+            ]))
+            let client = try AmplifyS3Client.test(configuration: configuration, dependencies: .test(engine: engine))
+
+            for bucket in [nil, S3Bucket.fromOutputs(name: "archive")] {
+                let options = S3GetPropertiesOptions(bucket: bucket)
+                let item = try await client.getProperties(path: .fromString("a.txt"), options: options)
+                XCTAssertEqual(item, S3Item(path: "a.txt"), "\(contentLength), \(String(describing: bucket))")
+            }
+            XCTAssertEqual(engine.requests.map { $0.destination.host }, [
+                "my-app-bucket.s3.us-east-1.amazonaws.com",
+                "my-archive.s3.eu-west-1.amazonaws.com"
+            ])
+        }
+    }
+
+    /// The size is read from the response, though `configureClient` replaces the SDK configuration's interceptors.
+    ///
+    /// - Given: a client whose `configureClient` sets `httpInterceptorProviders` to none, and S3 answering the HEAD
+    ///   with `Content-Length: twelve`
     /// - When:
     ///    - `getProperties` is called
     /// - Then:
-    ///    - the item's size is 0, and it has no date
+    ///    - the item has no size, not the SDK's 0: the client adds its interceptor after `configureClient`
     ///
-    func testUnreadableHeadersGiveTheSDKDefaults() async throws {
-        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 200, headers: [
-            "Content-Length": "twelve",
-            "Last-Modified": "yesterday"
-        ]))
-        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+    func testAConfigureClientThatReplacesTheInterceptorsKeepsTheSizeRead() async throws {
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 200, headers: ["Content-Length": "twelve"]))
+        let client = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(configureClient: { $0.httpInterceptorProviders = [] }),
+            dependencies: .test(engine: engine)
+        )
 
         let item = try await client.getProperties(path: .fromString("a.txt"))
 
-        XCTAssertEqual(item, S3Item(path: "a.txt", size: 0))
+        XCTAssertEqual(item, S3Item(path: "a.txt"))
+    }
+
+    /// The size is the response's own, not the SDK's `Int`, which can't hold 2 GiB or more on arm64_32 and gives 0
+    /// there. CI can't run arm64_32, so a scripted HeadObject stands in for that SDK.
+    ///
+    /// - Given: a client whose HeadObject is scripted to record a response with `Content-Length: 3221225472`, 3 GiB,
+    ///   and to return an output whose `contentLength` is 0, as the SDK does on arm64_32
+    /// - When:
+    ///    - `getProperties` is called
+    /// - Then:
+    ///    - the item's size is 3 GiB
+    ///
+    func testTheSizeIsTheResponsesNotTheSDKsInt() async throws {
+        let scripted = ScriptedS3ServiceClient()
+        scripted.once("HeadObject") { (_: HeadObjectInput) in
+            HeadObjectRecorder.current?.record(HeadObjectHeaders(Headers(["Content-Length": "3221225472"])))
+            return HeadObjectOutput(contentLength: 0)
+        }
+        let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
+
+        let item = try await client.getProperties(path: .fromString("video.mp4"))
+
+        XCTAssertEqual(item, S3Item(path: "video.mp4", size: 3_221_225_472))
+        scripted.assertConsumed()
+    }
+
+    /// Calls that run at the same time each get their own response's size.
+    ///
+    /// - Given: S3 answering a HEAD for "a.txt" with `Content-Length: 1` and one for "b.txt" with
+    ///   `Content-Length: twelve`, each held until both are in flight
+    /// - When:
+    ///    - `getProperties` is called for both at once
+    /// - Then:
+    ///    - "a.txt" has size 1, and "b.txt" none
+    ///
+    func testConcurrentCallsGetTheirOwnSizes() async throws {
+        let gate = Gate()
+        let engine = CapturingHTTPClient(respond: { request in
+            await gate.wait()
+            let contentLength = request.path.hasSuffix("/a.txt") ? "1" : "twelve"
+            return HTTPResponse(headers: Headers(["Content-Length": contentLength]), body: .noStream, statusCode: .ok)
+        })
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        async let first = client.getProperties(path: .fromString("a.txt"))
+        async let second = client.getProperties(path: .fromString("b.txt"))
+        let bothSent = await waitUntil { engine.requests.count == 2 }
+        await gate.open()
+        let items = try await [first, second]
+
+        XCTAssertTrue(bothSent)
+        XCTAssertEqual(items, [S3Item(path: "a.txt", size: 1), S3Item(path: "b.txt")])
     }
 
     /// A missing object is `.notFound`, and neither the error nor the log holds the key.

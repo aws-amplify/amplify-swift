@@ -21,9 +21,9 @@ public extension AmplifyS3Client {
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
     ///   - options: The bucket, when it is not `clientConfiguration.bucket`.
-    /// - Returns: The object, with its key as `path`. `eTag` is as S3 sends it, quotes included. `metadata` holds the
-    ///   `x-amz-meta-` headers without that prefix, their names in lowercase, as S3 stores them. On 32-bit watchOS
-    ///   (arm64_32), `size` is 0 for an object of 2 GiB or more, because the SDK reads the size into an `Int`.
+    /// - Returns: The object, with its key as `path`. `size` is `nil` if the response has no Content-Length, or one
+    ///   that isn't a whole number of bytes. `eTag` is as S3 sends it, quotes included. `metadata` holds the
+    ///   `x-amz-meta-` headers without that prefix, their names in lowercase, as S3 stores them.
     /// - Throws: `S3Error.notFound` if the object or its bucket does not exist; `S3Error.accessDenied` if the
     ///   credentials may not read the object, which S3 also answers for a missing object when they may not list the
     ///   bucket, or if the device clock is more than 15 minutes off; `S3Error.validation` for a key that is empty,
@@ -38,13 +38,20 @@ public extension AmplifyS3Client {
         let target = try context.target(for: options.bucket)
         var paths = context.pathResolver()
         let key = try await paths.key(for: path)
+        let recorder = HeadObjectRecorder()
         let output = try await core.perform("get the object's properties") {
-            try await context.client(for: target).headObject(input: HeadObjectInput(bucket: target.bucketName, key: key))
+            try await HeadObjectRecorder.$current.withValue(recorder) {
+                let input = HeadObjectInput(bucket: target.bucketName, key: key)
+                return try await context.client(for: target).headObject(input: input)
+            }
         }
+        // A service client that runs no interceptor, such as a test's, records nothing; its output is used then.
+        let recorded = recorder.headers
+        // The response's own value: the SDK's `Int` loses 2 GiB or more on arm64_32 and reads a bad value as 0.
+        let size = if let recorded { recorded.size } else { output.contentLength.map(Int64.init) }
         return S3Item(
             path: key,
-            // The SDK reads Content-Length into an `Int`, so an unreadable value, or 2 GiB or more on arm64_32, is 0.
-            size: output.contentLength.map(Int64.init),
+            size: size,
             lastModified: output.lastModified,
             eTag: output.eTag,
             contentType: output.contentType,

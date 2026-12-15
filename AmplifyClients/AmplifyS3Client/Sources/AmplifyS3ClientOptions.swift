@@ -39,9 +39,10 @@ public struct AmplifyS3ClientOptions {
     /// `S3Error.credentials`, and a call cancelled while its credentials resolve can still be sent. Amplify then wraps
     /// the credentials resolver and the HTTP engine. So a resolver it sets is the client's credentials: its failures
     /// are `S3Error.credentials`, and a call cancelled while it resolves is not sent. An engine it sets carries
-    /// Amplify's user agent. The clients for other regions and for acceleration copy the result, with their own
-    /// region, signing region and acceleration. Changing the region or the signing region, or turning on
-    /// acceleration, throws `S3Error.validation`.
+    /// Amplify's user agent. Amplify's interceptors, such as one that reads HEAD responses' sizes, are added after any
+    /// it sets. The clients for other regions and for acceleration copy the result, with their own region, signing
+    /// region and acceleration. Changing the region or the signing region, or turning on acceleration, throws
+    /// `S3Error.validation`.
     ///
     /// The SDK reads some settings before this runs. It builds the HTTP engine from `httpClientConfiguration`, so a
     /// new connect timeout, say, needs a new `httpClientEngine` too. It computes `retryStrategyOptions` from
