@@ -28,7 +28,7 @@ uploads, after a day. On CI that is the V2 storage backend's bucket, which its o
    ```
 
 A build phase copies only that file into the test bundle's `testconfiguration/`, replacing the copy from the last
-build. Without the file, the tests fail rather than skip.
+build. Without the file, the build warns that the tests will fail, and they fail rather than skip.
 
 ## CI
 

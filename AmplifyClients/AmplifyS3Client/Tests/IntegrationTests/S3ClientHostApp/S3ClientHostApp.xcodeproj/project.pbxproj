@@ -225,7 +225,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SOURCE=\"$HOME/.aws-amplify/amplify-ios/testconfiguration\"\nDEST_PATH=\"${TARGET_BUILD_DIR:?}/${UNLOCALIZED_RESOURCES_FOLDER_PATH:?}/testconfiguration\"\n# Only the files the suites read, so other suites' configuration and credentials stay out of the bundle.\nFILES=\"AWSS3StoragePluginTests-amplifyconfiguration.json\"\n\nrm -rf \"$DEST_PATH\"\nif [ ! -d \"$SOURCE\" ]; then\n    echo \"$SOURCE does not exist. Using empty configuration.\"\n    exit 0\nfi\nmkdir -p \"$DEST_PATH\"\nfor FILE in $FILES; do\n    if [ -f \"$SOURCE/$FILE\" ]; then\n        cp \"$SOURCE/$FILE\" \"$DEST_PATH/\"\n    else\n        echo \"$SOURCE/$FILE does not exist.\"\n    fi\ndone\n";
+			shellScript = "SOURCE=\"$HOME/.aws-amplify/amplify-ios/testconfiguration\"\nDEST_PATH=\"${TARGET_BUILD_DIR:?}/${UNLOCALIZED_RESOURCES_FOLDER_PATH:?}/testconfiguration\"\n# Only the files the suites read, so other suites' configuration and credentials stay out of the bundle.\nFILES=\"AWSS3StoragePluginTests-amplifyconfiguration.json\"\n\nrm -rf \"$DEST_PATH\"\nmkdir -p \"$DEST_PATH\"\nfor FILE in $FILES; do\n    if [ -f \"$SOURCE/$FILE\" ]; then\n        cp \"$SOURCE/$FILE\" \"$DEST_PATH/\"\n    else\n        # A warning, not an error, so the scheme still builds for testing without the file.\n        echo \"warning: $SOURCE/$FILE is missing, so the tests will fail; see S3ClientHostApp/README.md.\"\n    fi\ndone\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
