@@ -374,6 +374,31 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         XCTAssertEqual(registry.entryCount, 0)
     }
 
+    /// An invalid option is refused before any SDK work too.
+    ///
+    /// - Given: an invalid `defaultURLExpiration`, a `configureClient` that counts its runs, and a dependency that
+    ///   counts SDK configurations
+    /// - When:
+    ///    - the client is created
+    /// - Then:
+    ///    - it throws `.validation`, no SDK configuration was built, and `configureClient` never ran
+    ///
+    func testAnInvalidOptionIsRefusedBeforeAnySDKWork() {
+        let builds = Counter()
+        let runs = Counter()
+        var dependencies = ClientDependencies.test()
+        dependencies.makeConfiguration = { credentials, region, engine in
+            builds.increment()
+            return try ClientDependencies.makeHermeticConfiguration(credentials: credentials, region: region, engine: engine)
+        }
+        let options = AmplifyS3ClientOptions(defaultURLExpiration: 0, configureClient: { _ in runs.increment() })
+        XCTAssertThrowsError(try AmplifyS3Client.test(options: options, dependencies: dependencies)) { error in
+            assertValidation(error, "defaultURLExpiration is 0.0 seconds; it must be from 1 to 9223372036854775808 seconds.")
+        }
+        XCTAssertEqual(builds.value, 0)
+        XCTAssertEqual(runs.value, 0)
+    }
+
     /// A client refused after its SDK configuration is built registers nothing.
     ///
     /// - Given: a `configureClient` that changes the region
