@@ -31,7 +31,8 @@ public struct AmplifyS3ClientOptions {
     /// It runs once, in `AmplifyS3Client.init`, after the region, signing region and credentials are set, so it can
     /// replace the credentials. Amplify then wraps the HTTP engine for its user agent, so a custom engine is wrapped
     /// too. The clients for other regions and for acceleration copy the result, with their own region, signing region
-    /// and acceleration. Changing the region or turning on acceleration throws `S3Error.validation`.
+    /// and acceleration. Changing the region or the signing region, or turning on acceleration, throws
+    /// `S3Error.validation`.
     ///
     /// The SDK reads some settings before this runs. It builds the HTTP engine from `httpClientConfiguration`, so a
     /// new connect timeout, say, needs a new `httpClientEngine` too. It computes `retryStrategyOptions` from

@@ -86,15 +86,16 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
         }
     }
 
-    /// `configureClient` must not change the region or turn on acceleration.
+    /// `configureClient` must not change the region or the signing region, or turn on acceleration.
     ///
-    /// - Given: closures that set another region, clear the region, or turn on acceleration, and one that turns it off
+    /// - Given: closures that set another region or signing region, clear either, or turn on acceleration, and ones
+    ///   that set the signing region to the region or turn acceleration off
     /// - When:
     ///    - each client is created
     /// - Then:
-    ///    - the first three throw `.validation` pointing at the client's own setting, and the last succeeds
+    ///    - the first five throw `.validation` pointing at the client's own setting, and the last two succeed
     ///
-    func testItMustNotChangeTheRegionOrAcceleration() {
+    func testItMustNotChangeTheRegionTheSigningRegionOrAcceleration() {
         let changes: [(AmplifyS3ClientSDKConfigurationProvider, String, String)] = [
             (
                 { $0.region = "eu-west-1" },
@@ -104,6 +105,16 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
             (
                 { $0.region = nil },
                 "configureClient changed the region from \"us-east-1\" to \"nil\".",
+                "Set AmplifyS3ClientConfiguration.region instead."
+            ),
+            (
+                { $0.signingRegion = "eu-west-1" },
+                "configureClient changed the signing region from \"us-east-1\" to \"eu-west-1\".",
+                "Set AmplifyS3ClientConfiguration.region instead."
+            ),
+            (
+                { $0.signingRegion = nil },
+                "configureClient changed the signing region from \"us-east-1\" to \"nil\".",
                 "Set AmplifyS3ClientConfiguration.region instead."
             ),
             (
@@ -118,6 +129,7 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
                 assertValidation(error, description, suggestion: suggestion)
             }
         }
+        XCTAssertNoThrow(try AmplifyS3Client.test(options: AmplifyS3ClientOptions(configureClient: { $0.signingRegion = "us-east-1" })))
         XCTAssertNoThrow(try AmplifyS3Client.test(options: AmplifyS3ClientOptions(configureClient: { $0.accelerate = false })))
     }
 

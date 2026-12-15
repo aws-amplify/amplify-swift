@@ -38,8 +38,8 @@ public final class AmplifyS3Client: Sendable {
     ///   - clientConfiguration: The default bucket and region, and the buckets `S3Bucket.fromOutputs(name:)` names.
     ///   - options: Client tuning.
     /// - Throws: `S3Error.validation` for an invalid configuration or option, such as an empty region, or for a
-    ///   `configureClient` that changes the region or turns on acceleration; `S3Error.configuration` if the SDK
-    ///   configuration cannot be built.
+    ///   `configureClient` that changes the region or the signing region, or turns on acceleration;
+    ///   `S3Error.configuration` if the SDK configuration cannot be built.
     public convenience init(
         credentialsProvider: any AmplifyFoundation.AWSCredentialsProvider,
         clientConfiguration: AmplifyS3ClientConfiguration,
