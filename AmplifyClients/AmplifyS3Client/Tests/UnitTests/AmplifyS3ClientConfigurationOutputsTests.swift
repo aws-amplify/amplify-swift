@@ -404,6 +404,7 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
     ///    - each throws `.configuration` saying what is wrong, and the suggestion names the file the caller meant
     ///    - a name with whitespace at either end is refused rather than trimmed and loaded, `.json` or not: its
     ///      description shows a tab or newline escaped, and its suggestion has neither the whitespace nor `.json`
+    ///    - the missing file's error names the bundle that was searched
     ///
     func testResourceNameRules() throws {
         let bundle = try makeBundle(with: ["amplify_outputs.json": outputs(defaultStorage)])
@@ -441,10 +442,29 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
                 suggestion: "Pass the file name without .json, e.g. \"\(withoutExtension)\"."
             )
         }
+        let bundleName = bundle.bundleURL.lastPathComponent
         assertConfigurationError(
             try AmplifyS3ClientConfiguration(from: "amplify_outputs.production", bundle: bundle),
-            "amplify_outputs.production.json was not found in the bundle.",
-            suggestion: "Add amplify_outputs.production.json to your app target."
+            "amplify_outputs.production.json was not found in \(bundleName).",
+            suggestion: "Add amplify_outputs.production.json to the target that builds \(bundleName), or pass the bundle that holds it."
+        )
+    }
+
+    /// A missing file is reported with the bundle that was searched.
+    ///
+    /// - Given: a bundle named `MyShare.appex`, as an app extension's main bundle is, without `amplify_outputs.json`
+    /// - When:
+    ///    - the configuration is loaded from it
+    /// - Then:
+    ///    - it throws `.configuration` naming `MyShare.appex`, and suggesting to add the file to the target that builds
+    ///      it or to pass the bundle that holds the file, rather than to add it to the app target
+    ///
+    func testAMissingFileNamesTheBundleThatWasSearched() throws {
+        let bundle = try makeBundle(named: "MyShare.appex", with: [:])
+        assertConfigurationError(
+            try AmplifyS3ClientConfiguration(bundle: bundle),
+            "amplify_outputs.json was not found in MyShare.appex.",
+            suggestion: "Add amplify_outputs.json to the target that builds MyShare.appex, or pass the bundle that holds it."
         )
     }
 
@@ -468,14 +488,21 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
 
     /// The no-argument initializer loads `amplify_outputs.json` from the main bundle.
     ///
-    /// - Given: a main bundle without `amplify_outputs.json`
+    /// - Given: a main bundle without `amplify_outputs.json`, which isn't the bundle the client's code is in
     /// - When:
     ///    - the configuration is created with no arguments
     /// - Then:
-    ///    - it throws that the file was not found
+    ///    - it throws that the file was not found in the main bundle, by that bundle's name, so a default of another
+    ///      bundle, such as the client's own, fails
     ///
     func testTheNoArgumentInitializerLoadsAmplifyOutputsFromTheMainBundle() {
-        assertConfigurationError(try AmplifyS3ClientConfiguration(), "amplify_outputs.json was not found in the bundle.")
+        let main = Bundle.main.bundleURL.lastPathComponent
+        XCTAssertNotEqual(main, Bundle(for: AmplifyS3Client.self).bundleURL.lastPathComponent)
+        assertConfigurationError(
+            try AmplifyS3ClientConfiguration(),
+            "amplify_outputs.json was not found in \(main).",
+            suggestion: "Add amplify_outputs.json to the target that builds \(main), or pass the bundle that holds it."
+        )
     }
 
     /// A loaded configuration stays editable.
@@ -517,10 +544,12 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
         return entry
     }
 
-    private func makeBundle(with files: [String: Data], directories: [String] = []) throws -> Bundle {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    /// A bundle directory holding `files`, named `name` if given.
+    private func makeBundle(named name: String? = nil, with files: [String: Data], directories: [String] = []) throws -> Bundle {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = name.map { base.appendingPathComponent($0) } ?? base
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
         for name in directories {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: false)
         }

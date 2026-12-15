@@ -63,9 +63,11 @@ public struct AmplifyS3ClientConfiguration: Sendable, Equatable {
             )
         }
         guard let url = bundle.url(forResource: resource, withExtension: "json") else {
+            // Named, since the main bundle of an app extension is the extension's, not the app's.
+            let bundleName = bundle.bundleURL.lastPathComponent
             throw S3Error.configuration(
-                "\(resource).json was not found in the bundle.",
-                "Add \(resource).json to your app target."
+                "\(resource).json was not found in \(bundleName).",
+                "Add \(resource).json to the target that builds \(bundleName), or pass the bundle that holds it."
             )
         }
         let data: Data
