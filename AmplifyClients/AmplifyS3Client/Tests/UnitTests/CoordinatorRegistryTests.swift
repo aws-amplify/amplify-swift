@@ -84,6 +84,28 @@ final class CoordinatorRegistryTests: XCTestCase {
         )
     }
 
+    /// A registration forgets the released contexts of every scope, not only of the scopes it registers for.
+    ///
+    /// - Given: a released client whose only scope is the photos bucket
+    /// - When:
+    ///    - a client for the default bucket registers
+    /// - Then:
+    ///    - the released client's entry is gone, and the registry holds only the new client's
+    ///
+    func testARegistrationForgetsReleasedContextsOfOtherScopes() throws {
+        let registry = CoordinatorRegistry()
+        let photos = AmplifyS3ClientConfiguration(region: photosScope.region, bucket: photosScope.bucket)
+        func makeAndRelease() throws {
+            _ = try AmplifyS3Client.test(configuration: photos, dependencies: .test(registry: registry))
+        }
+        try makeAndRelease()
+        XCTAssertEqual(registry.entryCount, 1)
+
+        let client = try AmplifyS3Client.test(dependencies: .test(registry: registry))
+        XCTAssertEqual(registry.entryCount, 1)
+        XCTAssertEqual(registry.contexts(for: defaultScope).map(ObjectIdentifier.init), [ObjectIdentifier(client.core.context)])
+    }
+
     /// Concurrent registrations are all kept.
     ///
     /// - Given: eight live contexts and a registry
