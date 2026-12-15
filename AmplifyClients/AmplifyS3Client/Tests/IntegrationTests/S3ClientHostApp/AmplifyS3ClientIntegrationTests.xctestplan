@@ -1,0 +1,25 @@
+{
+  "configurations" : [
+    {
+      "id" : "D0BA8676-EF72-4558-AA00-D6D514FC3F9E",
+      "name" : "Configuration 1",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "defaultTestExecutionTimeAllowance" : 300,
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "target" : {
+        "containerPath" : "container:S3ClientHostApp.xcodeproj",
+        "identifier" : "53C1E000000000000000001C",
+        "name" : "AmplifyS3ClientIntegrationTests"
+      }
+    }
+  ],
+  "version" : 1
+}
