@@ -341,8 +341,9 @@ final class S3ErrorMapperTests: XCTestCase {
 
     /// Failures without an S3 response map by what failed, keeping the error underneath.
     ///
-    /// - Given: an engine that throws network failures in the URL, CFNetwork and POSIX domains, host-lookup failures in
-    ///   the URL and CFNetwork domains, a cancellation, the unreadable-response codes, the file errors, a download's
+    /// - Given: an engine that throws network failures in the URL, CFNetwork and POSIX domains, -1200 among them,
+    ///   host-lookup failures in the URL and CFNetwork domains, a cancellation, one the system made in the background,
+    ///   the server-certificate errors -1201 to -1204, the unreadable-response codes, the file errors, a download's
     ///   file errors -3000 to -3005 and the content-decoding error -3006 after them, POSIX's `ENOSPC` and `EDQUOT` and
     ///   Cocoa's out-of-space error, an App Transport Security error, the background-session errors -995, -996 and
     ///   -997, and an error of its own; and S3 answering with a body that is not XML
@@ -350,10 +351,11 @@ final class S3ErrorMapperTests: XCTestCase {
     ///    - each call fails
     /// - Then:
     ///    - network failures say to check the network, host-lookup failures to also check the region, the bucket name
-    ///      and any endpoint, -995 and -996 are `.configuration`, the file errors are `.localFile`, a download's file
-    ///      errors and a device with no storage left are `.localFile` saying to free storage, other URL errors, -3006
-    ///      among them, quote the system's text, and none has a status or code; the body that is not XML has the SDK's
-    ///      decoding error underneath
+    ///      and any endpoint, a cancellation to check a TLS certificate set in `configureClient` unless the system
+    ///      made it, the certificate errors to check the device clock and any proxy, -995 and -996 are
+    ///      `.configuration`, the file errors are `.localFile`, a download's file errors and a device with no storage
+    ///      left are `.localFile` saying to free storage, other URL errors, -3006 among them, quote the system's text,
+    ///      and none has a status or code; the body that is not XML has the SDK's decoding error underneath
     ///
     func testFailuresWithoutAResponse() async throws {
         let unreadable = ExpectedS3Error(caseName: "unknown", description: "S3's response could not be read.", suggestion: retryLater)
@@ -382,8 +384,19 @@ final class S3ErrorMapperTests: XCTestCase {
             description: "The device has no free storage left.",
             suggestion: "Free some storage on the device, then start the transfer again."
         )
+        func certificate(_ code: Int) -> ExpectedS3Error {
+            ExpectedS3Error(
+                caseName: "unknown",
+                description: "The server's TLS certificate could not be trusted (NSURLErrorDomain \(code)).",
+                suggestion: "Check that the device's date and time are correct, and that no proxy or filter intercepts HTTPS, "
+                    + "then retry the operation."
+            )
+        }
         let ats = URLError(.appTransportSecurityRequiresSecureConnection)
         let decoding = URLError(.downloadDecodingFailedMidStream)
+        let systemCancel = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled, userInfo: [
+            NSURLErrorBackgroundTaskCancelledReasonKey: NSURLErrorCancelledReasonInsufficientSystemResources
+        ])
         let cases: [(Error, ExpectedS3Error)] = [
             (URLError(.notConnectedToInternet), network),
             (URLError(.timedOut), network),
@@ -395,11 +408,22 @@ final class S3ErrorMapperTests: XCTestCase {
             (NSError(domain: "kCFErrorDomainCFNetwork", code: 1), host),
             (NSError(domain: "kCFErrorDomainCFNetwork", code: 2), host),
             (NSError(domain: "kCFErrorDomainCFNetwork", code: NSURLErrorCannotFindHost), host),
+            (URLError(.secureConnectionFailed), network),
             (URLError(.cancelled), ExpectedS3Error(
                 caseName: "unknown",
-                description: "The request was cancelled before S3 answered.",
-                suggestion: "Retry the operation."
+                description: "The request was cancelled before S3 answered, as it is when the server's certificate fails "
+                    + "the trust check of a TLS certificate set in configureClient.",
+                suggestion: "Check any TLS certificate set in configureClient against the endpoint's, then retry the operation."
             )),
+            (systemCancel, ExpectedS3Error(
+                caseName: "unknown",
+                description: "The system cancelled the background request before S3 answered.",
+                suggestion: "Retry the transfer."
+            )),
+            (URLError(.serverCertificateHasBadDate), certificate(NSURLErrorServerCertificateHasBadDate)),
+            (URLError(.serverCertificateUntrusted), certificate(NSURLErrorServerCertificateUntrusted)),
+            (URLError(.serverCertificateHasUnknownRoot), certificate(NSURLErrorServerCertificateHasUnknownRoot)),
+            (URLError(.serverCertificateNotYetValid), certificate(NSURLErrorServerCertificateNotYetValid)),
             (URLError(.badServerResponse), unreadable),
             (URLError(.cannotParseResponse), unreadable),
             (URLError(.cannotDecodeContentData), unreadable),
