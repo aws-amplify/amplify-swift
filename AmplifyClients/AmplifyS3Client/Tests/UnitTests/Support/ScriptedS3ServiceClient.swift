@@ -26,12 +26,13 @@ enum ScriptedS3Error: Error, Equatable {
 }
 
 /// Answers S3 calls from scripts, in place of an SDK client. It records every call in order. An operation with no
-/// script throws `ScriptedS3Error.notScripted`, and `assertConsumed()` fails the test if a script was never used.
+/// script throws `ScriptedS3Error.notScripted`, and `assertConsumed()` fails the test if a script was never used or a
+/// call had no script, even one whose error the code under test caught.
 ///
 /// Operations are named as in the S3 API (`"HeadObject"`).
 ///
-/// - Note: `@unchecked Sendable`: `recorded`, `queued`, `fallbacks` and `usedFallbacks` are only touched while holding
-///   `lock`.
+/// - Note: `@unchecked Sendable`: `recorded`, `queued`, `fallbacks`, `usedFallbacks` and `unscripted` are only touched
+///   while holding `lock`.
 final class ScriptedS3ServiceClient: S3ServiceClient, @unchecked Sendable {
     typealias Script = @Sendable (Any) async throws -> Any
 
@@ -40,6 +41,7 @@ final class ScriptedS3ServiceClient: S3ServiceClient, @unchecked Sendable {
     private var queued: [String: [Script]] = [:]
     private var fallbacks: [String: Script] = [:]
     private var usedFallbacks: Set<String> = []
+    private var unscripted: [String] = []
 
     /// Every call, in order.
     var calls: [S3Call] {
@@ -81,17 +83,19 @@ final class ScriptedS3ServiceClient: S3ServiceClient, @unchecked Sendable {
         }
     }
 
-    /// What `assertConsumed()` reports, sorted: each script that was never used.
+    /// What `assertConsumed()` reports, sorted: each script that was never used, and each call that had no script.
     var unconsumed: [String] {
         withLock {
             queued.filter { !$0.value.isEmpty }.map { "\($0.key) ×\($0.value.count)" }
                 + fallbacks.keys.filter { !usedFallbacks.contains($0) }.map { "\($0) (always)" }
+                + unscripted.map { "\($0) (unscripted)" }
         }.sorted()
     }
 
-    /// Fails the test if a script was never used: a call it scripted never happened. Call it from `tearDown`.
+    /// Fails the test if a script was never used, so a call it scripted never happened, or if a call had no script,
+    /// which the code under test may have caught. Call it from `tearDown`.
     func assertConsumed(file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(unconsumed, [], "scripted S3 answers were never used", file: file, line: line)
+        XCTAssertEqual(unconsumed, [], "scripted S3 answers were never used, or calls had none", file: file, line: line)
     }
 
     func headObject(input: HeadObjectInput) async throws -> HeadObjectOutput {
@@ -142,6 +146,7 @@ final class ScriptedS3ServiceClient: S3ServiceClient, @unchecked Sendable {
                 usedFallbacks.insert(operation)
                 return fallback
             }
+            unscripted.append(operation)
             return nil
         }
         guard let script else {
