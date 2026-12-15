@@ -235,7 +235,7 @@ final class GetURLTests: XCTestCase {
             (identityPath, nil, nil, ExpectedS3Error(
                 caseName: "configuration",
                 description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-                suggestion: "Pass identityIDProvider when you create the AmplifyS3Client."
+                suggestion: "Set AmplifyS3ClientOptions.identityIDProvider when you create the AmplifyS3Client."
             ))
         ]
         for (index, (path, bucket, identityIDProvider, expected)) in cases.enumerated() {
@@ -758,7 +758,8 @@ final class GetURLTests: XCTestCase {
         assertS3Error(error, ExpectedS3Error(
             caseName: "credentials",
             description: "The credentials provider could not provide credentials.",
-            suggestion: "Check the credentials provider passed to AmplifyS3Client; the underlying error is the one it threw."
+            suggestion: "Check the credentials provider passed to AmplifyS3Client, or the resolver set in "
+                + "configureClient; the underlying error is the one it threw."
         ))
         guard case .credentials(_, _, let underlying) = error as? S3Error else {
             return XCTFail("Unexpected error: \(error)")
