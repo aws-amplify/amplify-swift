@@ -53,7 +53,9 @@ extension ClientDependencies {
     }
 
     /// The live configuration, with every value the SDK would otherwise read from the shared AWS files or the
-    /// environment given explicitly.
+    /// environment given explicitly. The SDK still opens those files on each request, as it looks for an endpoint,
+    /// though it uses none of their values, so an `AWS_CONFIG_FILE` or `AWS_SHARED_CREDENTIALS_FILE` set to an empty
+    /// path fails every request.
     static func makeHermeticConfiguration(
         credentials: FoundationToSDKCredentialsAdapter,
         region: String,
@@ -137,4 +139,43 @@ func makeTemporaryDirectory(for test: XCTestCase) throws -> URL {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     test.addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
     return directory
+}
+
+extension TransferScope {
+    /// The scope of a client with no `cacheIdentifier`. Tests only: sources name the identifier in every scope.
+    init(bucket: String, region: String) {
+        self.init(bucket: bucket, region: region, cacheIdentifier: nil)
+    }
+}
+
+/// Sets each variable, or unsets it if its value is `nil`, until `test` ends, when each gets its previous value back.
+func setEnvironment(_ variables: [String: String?], for test: XCTestCase) {
+    for (name, value) in variables {
+        let previous = ProcessInfo.processInfo.environment[name]
+        if let value {
+            setenv(name, value, 1)
+        } else {
+            unsetenv(name)
+        }
+        test.addTeardownBlock {
+            if let previous {
+                setenv(name, previous, 1)
+            } else {
+                unsetenv(name)
+            }
+        }
+    }
+}
+
+/// Until `test` ends, hides the machine's AWS settings, which the live SDK configuration reads: every `AWS_`
+/// environment variable is unset, and the shared config and credentials files are at a path that doesn't exist.
+func hideTheMachinesAWSSettings(for test: XCTestCase) {
+    let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+    var variables: [String: String?] = [:]
+    for name in ProcessInfo.processInfo.environment.keys where name.hasPrefix("AWS_") {
+        variables[name] = .some(nil)
+    }
+    variables["AWS_CONFIG_FILE"] = missing
+    variables["AWS_SHARED_CREDENTIALS_FILE"] = missing
+    setEnvironment(variables, for: test)
 }

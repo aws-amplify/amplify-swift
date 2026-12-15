@@ -15,7 +15,8 @@ struct ClientSettings: Sendable, Equatable {
     static let maximumPartSize: Int64 = 5 * 1_024 * 1_024 * 1_024
     /// The largest object one PUT can upload, 5 GiB.
     static let maximumSingleUploadSize: Int64 = 5 * 1_024 * 1_024 * 1_024
-    /// The URL expiries the signer can carry, in seconds: S3's minimum of 1, up to where its integer conversion holds.
+    /// The URL expiries the client accepts, in seconds: S3's minimum of 1, up to `TimeInterval(Int64.max)`, which is
+    /// 2^63, so that V2's largest `Int` expiry bridges.
     static let urlExpirationRange: ClosedRange<TimeInterval> = 1 ... TimeInterval(Int64.max)
     /// The lengths a bucket name can have: 3 to 63, or up to 255 for a us-east-1 bucket made before March 2018.
     static let bucketNameLengths: ClosedRange<Int> = 3 ... 255
@@ -26,6 +27,7 @@ struct ClientSettings: Sendable, Equatable {
     let multipartUploadThreshold: Int64
     let multipartUploadPartSize: Int64
     let progressStallTimeout: S3StallTimeout
+    let cacheIdentifier: String?
 
     /// Throws `S3Error.validation` naming the first invalid value: the configuration's, then the options'.
     init(configuration: AmplifyS3ClientConfiguration, options: AmplifyS3ClientOptions) throws {
@@ -37,13 +39,16 @@ struct ClientSettings: Sendable, Equatable {
         self.multipartUploadThreshold = options.multipartUploadThreshold
         self.multipartUploadPartSize = options.multipartUploadPartSize
         self.progressStallTimeout = options.progressStallTimeout
+        self.cacheIdentifier = options.cacheIdentifier
     }
 
-    /// The default bucket and every `buckets` entry, each with its region.
+    /// The default bucket and every `buckets` entry, each with its region, under the client's `cacheIdentifier`.
     var configuredScopes: Set<TransferScope> {
-        var scopes: Set = [TransferScope(bucket: configuration.bucket, region: configuration.region)]
+        var scopes: Set = [
+            TransferScope(bucket: configuration.bucket, region: configuration.region, cacheIdentifier: cacheIdentifier)
+        ]
         for info in configuration.buckets.values {
-            scopes.insert(TransferScope(bucket: info.bucketName, region: info.region))
+            scopes.insert(TransferScope(bucket: info.bucketName, region: info.region, cacheIdentifier: cacheIdentifier))
         }
         return scopes
     }
@@ -61,7 +66,7 @@ struct ClientSettings: Sendable, Equatable {
         let regionSuggestion = "Set AmplifyS3ClientConfiguration.region to the bucket's region, such as \"us-east-1\"."
         let bucketSuggestion = "Set AmplifyS3ClientConfiguration.bucket to the bucket's name."
         guard !configuration.region.isBlank else {
-            throw S3Error.validation("The region is empty.", regionSuggestion)
+            throw S3Error.validation("The region is empty or blank.", regionSuggestion)
         }
         guard !configuration.region.containsWhitespace else {
             throw S3Error.validation("The region \"\(configuration.region)\" contains whitespace.", regionSuggestion)
@@ -74,7 +79,7 @@ struct ClientSettings: Sendable, Equatable {
             )
         }
         guard !configuration.bucket.isBlank else {
-            throw S3Error.validation("The bucket is empty.", bucketSuggestion)
+            throw S3Error.validation("The bucket is empty or blank.", bucketSuggestion)
         }
         guard !configuration.bucket.containsWhitespace else {
             throw S3Error.validation("The bucket \"\(configuration.bucket)\" contains whitespace.", bucketSuggestion)
@@ -101,7 +106,10 @@ struct ClientSettings: Sendable, Equatable {
         let nameSuggestion = "Set its S3BucketInfo.bucketName to the bucket's name."
         let entryRegionSuggestion = "Set its S3BucketInfo.region to the bucket's region, such as \"us-east-1\"."
         guard !info.bucketName.isBlank else {
-            throw S3Error.validation("The bucket \"\(name)\" in buckets has an empty bucket name.", nameSuggestion)
+            throw S3Error.validation(
+                "The bucket \"\(name)\" in buckets has an empty or blank bucket name.",
+                nameSuggestion
+            )
         }
         guard !info.bucketName.containsWhitespace else {
             throw S3Error.validation(
@@ -124,7 +132,10 @@ struct ClientSettings: Sendable, Equatable {
             )
         }
         guard !info.region.isBlank else {
-            throw S3Error.validation("The bucket \"\(name)\" in buckets has an empty region.", entryRegionSuggestion)
+            throw S3Error.validation(
+                "The bucket \"\(name)\" in buckets has an empty or blank region.",
+                entryRegionSuggestion
+            )
         }
         guard !info.region.containsWhitespace else {
             throw S3Error.validation(
@@ -144,7 +155,8 @@ struct ClientSettings: Sendable, Equatable {
     private static func validate(_ options: AmplifyS3ClientOptions) throws {
         guard urlExpirationRange.contains(options.defaultURLExpiration) else {
             throw S3Error.validation(
-                "defaultURLExpiration is \(options.defaultURLExpiration) seconds; it must be from 1 to \(Int64.max) seconds.",
+                "defaultURLExpiration is \(options.defaultURLExpiration) seconds; it must be from 1 to "
+                    + "\(UInt64(urlExpirationRange.upperBound)) seconds.",
                 "Pass a number of seconds, such as 900 for 15 minutes."
             )
         }
@@ -165,6 +177,13 @@ struct ClientSettings: Sendable, Equatable {
             suggestion: "Pass .seconds(_:) with a positive number of seconds, or .disabled to turn the stall timeout off."
         ) {
             throw invalid
+        }
+        guard options.cacheIdentifier?.isEmpty != true else {
+            throw S3Error.validation(
+                "cacheIdentifier is empty.",
+                "Pass a non-empty identifier, such as the user's identity ID, or nil to share the transfers of the "
+                    + "bucket's clients that have none."
+            )
         }
     }
 }

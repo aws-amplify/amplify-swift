@@ -8,6 +8,7 @@
 import AmplifyFoundationBridge
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
+import SmithyHTTPAPI
 import SmithyRetriesAPI
 import XCTest
 
@@ -157,10 +158,43 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
         XCTAssertEqual(throughOptions.s3Client.config.retryStrategyOptions.maxRetriesBase, baseline + 7)
     }
 
+    /// A failing request is retried as `retryStrategyOptions` says, whatever `maxAttempts` says.
+    ///
+    /// - Given: an engine that answers every request with a retryable 503, and a backoff with no delay
+    /// - When:
+    ///    - a client whose `configureClient` sets 2 retries in `retryStrategyOptions` and `maxAttempts` to 1 sends a
+    ///      HeadObject, and so does one whose `configureClient` sets 0 retries
+    /// - Then:
+    ///    - the first sends 3 requests, and the second 1
+    ///
+    func testARequestIsRetriedAsRetryStrategyOptionsSay() async throws {
+        let engine = CapturingHTTPClient(respond: { _ in
+            HTTPResponse(headers: Headers(["Content-Length": "0"]), body: .noStream, statusCode: .serviceUnavailable)
+        })
+        func requestsSent(_ configureClient: @escaping AmplifyS3ClientSDKConfigurationProvider) async throws -> Int {
+            let before = engine.requests.count
+            let client = try AmplifyS3Client.test(
+                options: AmplifyS3ClientOptions(configureClient: configureClient),
+                dependencies: .test(engine: engine)
+            )
+            _ = try? await client.s3Client.headObject(input: HeadObjectInput(bucket: "my-app-bucket", key: "a.txt"))
+            return engine.requests.count - before
+        }
+        let retried = try await requestsSent { configuration in
+            configuration.retryStrategyOptions = RetryStrategyOptions(backoffStrategy: NoBackoff(), maxRetriesBase: 2)
+            configuration.maxAttempts = 1
+        }
+        let notRetried = try await requestsSent { configuration in
+            configuration.retryStrategyOptions = RetryStrategyOptions(backoffStrategy: NoBackoff(), maxRetriesBase: 0)
+        }
+        XCTAssertEqual(retried, 3)
+        XCTAssertEqual(notRetried, 1)
+    }
+
     /// Endpoint URLs from the environment are ignored unless `configureClient` opts back in, and its `endpoint` wins.
     ///
-    /// - Given: `AWS_ENDPOINT_URL_S3` and `AWS_ENDPOINT_URL` set to another host, `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`
-    ///   set to false, and the live SDK configuration
+    /// - Given: the machine's AWS settings hidden, then `AWS_ENDPOINT_URL_S3` and `AWS_ENDPOINT_URL` set to another
+    ///   host and `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` set to false, and the live SDK configuration
     /// - When:
     ///    - a client without `configureClient` sends a HeadObject through `s3Client` and through its copy for another
     ///      region, and presigns a GET with `s3Client`'s configuration
@@ -171,11 +205,12 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
     ///    - the second client's request goes to the environment's host, and the third's to its `endpoint`
     ///
     func testEndpointURLsFromTheEnvironmentAreIgnoredUnlessTheAppOptsIn() async throws {
+        hideTheMachinesAWSSettings(for: self)
         setEnvironment([
             "AWS_ENDPOINT_URL_S3": "https://configured.example.com",
             "AWS_ENDPOINT_URL": "https://configured.example.com",
             "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "false"
-        ])
+        ], for: self)
         let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
         func makeClient(_ configureClient: AmplifyS3ClientSDKConfigurationProvider? = nil) throws -> AmplifyS3Client {
             var dependencies = ClientDependencies.test(engine: engine)
@@ -203,19 +238,11 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
         ])
         XCTAssertEqual(url?.host, "my-app-bucket.s3.us-east-1.amazonaws.com")
     }
+}
 
-    /// Sets each variable for this test, and restores its previous value, or unsets it, when the test ends.
-    private func setEnvironment(_ variables: [String: String]) {
-        for (name, value) in variables {
-            let previous = ProcessInfo.processInfo.environment[name]
-            setenv(name, value, 1)
-            addTeardownBlock {
-                if let previous {
-                    setenv(name, previous, 1)
-                } else {
-                    unsetenv(name)
-                }
-            }
-        }
+/// A retry backoff with no delay, so retries run at once.
+private struct NoBackoff: RetryBackoffStrategy {
+    func computeNextBackoffDelay(attempt: Int) -> TimeInterval {
+        0
     }
 }
