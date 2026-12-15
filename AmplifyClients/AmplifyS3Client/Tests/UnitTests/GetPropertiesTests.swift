@@ -660,6 +660,47 @@ final class GetPropertiesTests: XCTestCase {
         XCTAssertEqual(identityCalls.value, 0)
     }
 
+    /// A cancel is seen until the credentials provider answers; a later one doesn't stop the HEAD, and one that
+    /// succeeds returns its item, as the doc says.
+    ///
+    /// - Given: a client whose credentials provider waits at a gate, and a client whose HTTP engine cancels the calling
+    ///   task and then answers 200 with `Content-Length: 3`
+    /// - When:
+    ///    - the first client's call is cancelled while its provider waits, and the gate then opens
+    ///    - the second client's call is made
+    /// - Then:
+    ///    - the first throws `CancellationError` and sends nothing
+    ///    - the second sends one HEAD and returns its item
+    ///
+    func testACancelIsSeenUntilTheCredentialsProviderAnswers() async throws {
+        let gate = Gate()
+        let credentials = ScriptedCredentialsProvider(gate: gate)
+        let unsent = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
+        let waiting = try AmplifyS3Client.test(dependencies: .test(engine: unsent), credentialsProvider: credentials)
+        let task = Task { try await waiting.getProperties(path: .fromString("a.txt")) }
+        let asked = await waitUntil { credentials.calls == 1 }
+        task.cancel()
+        await gate.open()
+        do {
+            let item = try await task.value
+            XCTFail("Expected CancellationError, not \(item)")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+
+        let cancelling = CapturingHTTPClient(respond: { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return HTTPResponse(headers: Headers(["Content-Length": "3"]), body: .noStream, statusCode: .ok)
+        })
+        let sending = try AmplifyS3Client.test(dependencies: .test(engine: cancelling))
+        let item = try await Task { try await sending.getProperties(path: .fromString("a.txt")) }.value
+
+        XCTAssertTrue(asked)
+        XCTAssertTrue(unsent.requests.isEmpty)
+        XCTAssertEqual(cancelling.requests.count, 1)
+        XCTAssertEqual(item, S3Item(path: "a.txt", size: 3))
+    }
+
     // MARK: - Helpers
 
     /// What `body` throws; fails the test if it returns.

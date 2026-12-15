@@ -36,8 +36,8 @@ public extension AmplifyS3Client {
     ///   if the credentials provider or the identity ID provider fails; `S3Error.service`, with `statusCode` 400 and no
     ///   `s3ErrorCode`, if S3 refuses the credentials with 400, as for an expired session token, or if the object is
     ///   encrypted with a customer-provided key (SSE-C), which this client can't read; `S3Error.service` or
-    ///   `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before the request is sent,
-    ///   or before it fails.
+    ///   `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled by the time the credentials
+    ///   provider answers, or before the request fails, while a later cancel doesn't stop a HEAD that succeeds.
     func getProperties(path: S3Path, options: S3GetPropertiesOptions = S3GetPropertiesOptions()) async throws -> S3Item {
         let context = core.context
         let target = try context.target(for: options.bucket)
