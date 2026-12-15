@@ -36,10 +36,16 @@ enum S3ClientFactory {
             )
         }
         configureClient?(&configuration)
-        // The cache keys the base client by the configured region, without acceleration.
+        // The cache keys the base client by its region, without acceleration; it signs for that region, as copies do.
         guard configuration.region == region else {
             throw S3Error.validation(
                 "configureClient changed the region from \"\(region)\" to \"\(configuration.region ?? "nil")\".",
+                "Set AmplifyS3ClientConfiguration.region instead."
+            )
+        }
+        guard configuration.signingRegion == region else {
+            throw S3Error.validation(
+                "configureClient changed the signing region from \"\(region)\" to \"\(configuration.signingRegion ?? "nil")\".",
                 "Set AmplifyS3ClientConfiguration.region instead."
             )
         }
@@ -65,6 +71,8 @@ enum S3ClientFactory {
     ) throws -> S3Client.S3ClientConfig {
         try S3Client.S3ClientConfig(
             awsCredentialIdentityResolver: credentials,
+            // endpoint_url and AWS_ENDPOINT_URL* belong to the machine, not the app; configureClient can set endpoint.
+            ignoreConfiguredEndpointURLs: true,
             region: region,
             signingRegion: region,
             httpClientEngine: engine

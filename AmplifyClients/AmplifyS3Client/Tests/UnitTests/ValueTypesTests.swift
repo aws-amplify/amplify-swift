@@ -68,13 +68,42 @@ final class ValueTypesTests: XCTestCase {
     ///
     func testServerSideEncryption() {
         XCTAssertEqual(S3ServerSideEncryption.aes256.algorithm, "AES256")
-        XCTAssertNil(S3ServerSideEncryption.aes256.keyId)
-        XCTAssertEqual(S3ServerSideEncryption.awsKms.algorithm, "aws:kms")
-        XCTAssertNil(S3ServerSideEncryption.awsKms.keyId)
-        XCTAssertEqual(S3ServerSideEncryption.awsKms(keyId: "alias/my-key").algorithm, "aws:kms")
-        XCTAssertEqual(S3ServerSideEncryption.awsKms(keyId: "alias/my-key").keyId, "alias/my-key")
-        XCTAssertNotEqual(S3ServerSideEncryption.awsKms, .awsKms(keyId: "alias/my-key"))
-        XCTAssertNotEqual(S3ServerSideEncryption.awsKms, .aes256)
+        XCTAssertNil(S3ServerSideEncryption.aes256.keyID)
+        XCTAssertEqual(S3ServerSideEncryption.awsKMS.algorithm, "aws:kms")
+        XCTAssertNil(S3ServerSideEncryption.awsKMS.keyID)
+        XCTAssertEqual(S3ServerSideEncryption.awsKMS(keyID: "alias/my-key").algorithm, "aws:kms")
+        XCTAssertEqual(S3ServerSideEncryption.awsKMS(keyID: "alias/my-key").keyID, "alias/my-key")
+        XCTAssertNotEqual(S3ServerSideEncryption.awsKMS, .awsKMS(keyID: "alias/my-key"))
+        XCTAssertNotEqual(S3ServerSideEncryption.awsKMS, .aes256)
+    }
+
+    /// A stall timeout that is off never equals one of some seconds.
+    ///
+    /// - Given: stall timeouts of the same seconds, and `.disabled` beside `.seconds(0)`
+    /// - When:
+    ///    - they are compared
+    /// - Then:
+    ///    - the same seconds are equal, and `.disabled` differs from `.seconds(0)`
+    ///
+    func testStallTimeoutEquality() {
+        XCTAssertEqual(S3StallTimeout.seconds(30), .seconds(30))
+        XCTAssertNotEqual(S3StallTimeout.disabled, .seconds(0))
+    }
+
+    /// Byte ranges are equal only with the same case and bounds.
+    ///
+    /// - Given: closed ranges and ranges from an offset, and a range from 0 beside the closed range to `Int64.max`
+    /// - When:
+    ///    - they are compared
+    /// - Then:
+    ///    - the same bounds are equal, other bounds differ, and `.from(0)` differs from `.closed(0 ... .max)`
+    ///
+    func testByteRangeEquality() {
+        XCTAssertEqual(S3ByteRange.closed(0 ... 1_023), .closed(0 ... 1_023))
+        XCTAssertNotEqual(S3ByteRange.closed(0 ... 1_023), .closed(0 ... 1_024))
+        XCTAssertEqual(S3ByteRange.from(1_024), .from(1_024))
+        XCTAssertNotEqual(S3ByteRange.from(1_024), .from(1_023))
+        XCTAssertNotEqual(S3ByteRange.from(0), .closed(0 ... .max))
     }
 
     /// The completed fraction of a transfer.

@@ -10,9 +10,10 @@ import Foundation
 /// A bucket and its region.
 @_spi(AmplifyExperimental)
 public struct S3BucketInfo: Sendable, Hashable {
-    /// The bucket's name.
+    /// The bucket's name: 3 to 255 letters, digits, periods, hyphens and underscores, as a bucket name or an access
+    /// point alias has; an access point ARN is refused.
     public let bucketName: String
-    /// The bucket's region.
+    /// The bucket's region, such as "us-east-1": lowercase letters, digits and hyphens.
     public let region: String
 
     public init(bucketName: String, region: String) {

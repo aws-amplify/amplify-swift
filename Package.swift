@@ -161,9 +161,6 @@ let amplifyTargets: [Target] = [
             "InternalAmplifyCredentials",
             "AmplifyTestCommon",
             // For the version-parity test: the clients' copy of the version and their user-agent engine.
-            // The unit-test selector maps a test target to its direct dependencies' groups, so an edit to
-            // these tests also selects the AmplifyFoundation and AmplifyFoundationBridge groups, whose
-            // schemes don't run them. That is cheap, and accepted.
             "AmplifyFoundation",
             "AmplifyFoundationBridge",
             .product(name: "AWSClientRuntime", package: "aws-sdk-swift")
@@ -796,14 +793,16 @@ let s3ClientTargets: [Target] = [
             .enableUpcomingFeature("StrictConcurrency")
         ]
     ),
-    // No AmplifyFoundation target dependencies: they would make CI run the Foundation groups on every change here.
     .testTarget(
         name: "AmplifyS3ClientTests",
         dependencies: [
             "AmplifyS3Client",
+            .target(name: "AmplifyFoundation"),
+            .target(name: "AmplifyFoundationBridge"),
             .product(name: "AWSS3", package: "aws-sdk-swift"),
             .product(name: "SmithyHTTPAPI", package: "smithy-swift"),
-            .product(name: "SQLite", package: "SQLite.swift"),
+            .product(name: "SmithyRetries", package: "smithy-swift"),
+            .product(name: "SmithyRetriesAPI", package: "smithy-swift"),
         ],
         path: "AmplifyClients/AmplifyS3Client/Tests/UnitTests"
     ),

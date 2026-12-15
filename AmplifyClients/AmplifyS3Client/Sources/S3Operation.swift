@@ -12,7 +12,7 @@ import Foundation
 @_spi(AmplifyExperimental)
 public final class S3Operation<Value: Sendable>: Sendable {
     /// Identifies the transfer; stable across app launches.
-    public let transferId: String
+    public let transferID: String
 
     private let failure: S3Error
 
@@ -51,7 +51,7 @@ public final class S3Operation<Value: Sendable>: Sendable {
 
     // An already-failed handle, until the transfer engine lands.
     init(failedWith error: S3Error) {
-        self.transferId = UUID().uuidString
+        self.transferID = UUID().uuidString
         self.failure = error
     }
 }

@@ -261,17 +261,21 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
     /// A Gen2 file with Gen1-looking keys is read as Gen2.
     ///
     /// - Given: a Gen2 file that also has top-level `UserAgent` and `Version` keys, or a `storage.plugins` object,
-    ///   complete or missing one Gen2 key
+    ///   complete or missing one Gen2 key, and Gen2 files whose `storage` holds only `plugins`, with and without the
+    ///   top-level keys
     /// - When:
     ///    - each is parsed
     /// - Then:
-    ///    - the complete ones load, and the others name their missing Gen2 key rather than refusing the file as Gen1
+    ///    - the complete ones load, and the others name their missing Gen2 key rather than refusing the file as Gen1,
+    ///      since its top-level `version` makes it Gen2
     ///
     func testAGen2FileWithGen1LookingKeysIsReadAsGen2() throws {
+        let gen1Keys: [String: Any] = ["UserAgent": "aws-amplify-cli/2.0", "Version": "1.0"]
+        let plugins: [String: Any] = ["awsS3StoragePlugin": ["bucket": "my-app-bucket"]]
         var withPlugins = defaultStorage
-        withPlugins["plugins"] = ["awsS3StoragePlugin": ["bucket": "my-app-bucket"]]
+        withPlugins["plugins"] = plugins
         let fixtures: [(storage: [String: Any], extra: [String: Any])] = [
-            (defaultStorage, ["UserAgent": "aws-amplify-cli/2.0", "Version": "1.0"]),
+            (defaultStorage, gen1Keys),
             (withPlugins, [:])
         ]
         for (storage, extra) in fixtures {
@@ -286,6 +290,13 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
                     "amplify_outputs.json is missing \"storage.\(missing)\"."
                 )
             }
+        }
+        for extra in [[:], gen1Keys] {
+            assertConfigurationError(
+                try AmplifyS3ClientConfiguration(outputsData: outputs(["plugins": plugins], extra: extra), resourceName: "amplify_outputs"),
+                "amplify_outputs.json is missing \"storage.aws_region\".",
+                suggestion: regenerate
+            )
         }
     }
 
@@ -309,24 +320,29 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
 
     /// The configuration is read from a bundle resource.
     ///
-    /// - Given: a bundle holding `amplify_outputs.json`, `amplify_outputs.staging.json` and `test/amplify_outputs.json`
+    /// - Given: a bundle holding `amplify_outputs.json`, `amplify_outputs.staging.json`, `amplify outputs.json` and
+    ///   `test/amplify_outputs.json`
     /// - When:
     ///    - each is loaded by its name without `.json`
     /// - Then:
-    ///    - each file's storage settings are read
+    ///    - each file's storage settings are read, including the one with a space inside its name
     ///
     func testLoadsFromABundle() throws {
         var staging = defaultStorage
         staging["bucket_name"] = "my-staging-bucket"
+        var spaced = defaultStorage
+        spaced["bucket_name"] = "my-spaced-bucket"
         var test = defaultStorage
         test["bucket_name"] = "my-test-bucket"
         let bundle = try makeBundle(with: [
             "amplify_outputs.json": outputs(defaultStorage),
             "amplify_outputs.staging.json": outputs(staging),
+            "amplify outputs.json": outputs(spaced),
             "test/amplify_outputs.json": outputs(test)
         ], directories: ["test"])
         XCTAssertEqual(try AmplifyS3ClientConfiguration(bundle: bundle).bucket, "my-app-bucket")
         XCTAssertEqual(try AmplifyS3ClientConfiguration(from: "amplify_outputs.staging", bundle: bundle).bucket, "my-staging-bucket")
+        XCTAssertEqual(try AmplifyS3ClientConfiguration(from: "amplify outputs", bundle: bundle).bucket, "my-spaced-bucket")
         XCTAssertEqual(try AmplifyS3ClientConfiguration(from: "test/amplify_outputs", bundle: bundle).bucket, "my-test-bucket")
     }
 
@@ -363,11 +379,14 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
 
     /// Resource names that cannot name a file are refused, and a missing file is reported.
     ///
-    /// - Given: an empty name, a blank name, names ending in `.json`, and a name with no file in the bundle
+    /// - Given: a bundle holding `amplify_outputs.json`, and an empty name, a blank name, names with whitespace at
+    ///   either end, names ending in `.json`, and a name with no file in the bundle
     /// - When:
     ///    - each is loaded
     /// - Then:
     ///    - each throws `.configuration` saying what is wrong, and the suggestion names the file the caller meant
+    ///    - a name with whitespace at either end is refused rather than trimmed and loaded, `.json` or not: its
+    ///      description shows a tab or newline escaped, and its suggestion has neither the whitespace nor `.json`
     ///
     func testResourceNameRules() throws {
         let bundle = try makeBundle(with: ["amplify_outputs.json": outputs(defaultStorage)])
@@ -376,6 +395,21 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
                 try AmplifyS3ClientConfiguration(from: name, bundle: bundle),
                 "The resource name is empty.",
                 suggestion: "Pass the file name without .json, e.g. \"amplify_outputs\"."
+            )
+        }
+        // `shown` is the name as the description prints it, with its escapes.
+        for (name, shown, suggested) in [
+            (" amplify_outputs", "\" amplify_outputs\"", "amplify_outputs"),
+            ("amplify_outputs ", "\"amplify_outputs \"", "amplify_outputs"),
+            ("amplify_outputs\n", "\"amplify_outputs\\n\"", "amplify_outputs"),
+            ("\tamplify_outputs.staging", "\"\\tamplify_outputs.staging\"", "amplify_outputs.staging"),
+            (" amplify_outputs.json", "\" amplify_outputs.json\"", "amplify_outputs"),
+            (" test/amplify_outputs.JSON ", "\" test/amplify_outputs.JSON \"", "test/amplify_outputs")
+        ] {
+            assertConfigurationError(
+                try AmplifyS3ClientConfiguration(from: name, bundle: bundle),
+                "Resource name \(shown) must not start or end with whitespace.",
+                suggestion: "Pass the file name without the whitespace, e.g. \"\(suggested)\"."
             )
         }
         for (name, withoutExtension) in [

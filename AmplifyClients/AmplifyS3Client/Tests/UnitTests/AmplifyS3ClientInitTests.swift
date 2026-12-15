@@ -6,6 +6,7 @@
 //
 
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import AWSS3
 import XCTest
 
 final class AmplifyS3ClientInitTests: XCTestCase {
@@ -31,12 +32,12 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             buckets: ["photos": S3BucketInfo(bucketName: "my-photos", region: "us-west-2")]
         )
         let options = AmplifyS3ClientOptions(
-            identityIdProvider: { "us-east-1:identity" },
+            identityIDProvider: { "us-east-1:identity" },
             defaultURLExpiration: 60,
             useAccelerateEndpoint: true,
             multipartUploadThreshold: 0,
             multipartUploadPartSize: ClientSettings.maximumPartSize,
-            progressStallTimeout: 30
+            progressStallTimeout: .seconds(30)
         )
         let client = try AmplifyS3Client.test(configuration: configuration, options: options)
 
@@ -46,9 +47,9 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         XCTAssertTrue(settings.useAccelerateEndpoint)
         XCTAssertEqual(settings.multipartUploadThreshold, 0)
         XCTAssertEqual(settings.multipartUploadPartSize, ClientSettings.maximumPartSize)
-        XCTAssertEqual(settings.progressStallTimeout, 30)
-        let identityId = try await XCTUnwrap(client.core.context.identityIdProvider)()
-        XCTAssertEqual(identityId, "us-east-1:identity")
+        XCTAssertEqual(settings.progressStallTimeout, .seconds(30))
+        let identityID = try await XCTUnwrap(client.core.context.identityIDProvider)()
+        XCTAssertEqual(identityID, "us-east-1:identity")
         XCTAssertEqual(client.s3Client.config.region, "eu-west-1")
         XCTAssertEqual(client.s3Client.config.signingRegion, "eu-west-1")
         XCTAssertNotEqual(client.s3Client.config.accelerate, true)
@@ -75,8 +76,10 @@ final class AmplifyS3ClientInitTests: XCTestCase {
 
     /// An invalid configuration is refused with a message naming the value.
     ///
-    /// - Given: an empty, blank or whitespace-holding region or bucket, and `buckets` entries with such a bucket name or
-    ///   region
+    /// - Given: a region or bucket that is empty, blank or holds whitespace; a region with a character other than a
+    ///   lowercase letter, a digit or a hyphen, such as a host name's period; a bucket with a character other than a
+    ///   letter, a digit, a period, a hyphen or an underscore, such as an ARN's, or with fewer than 3 or more than 255
+    ///   characters; and `buckets` entries with such a bucket name or region
     /// - When:
     ///    - each client is created
     /// - Then:
@@ -90,6 +93,21 @@ final class AmplifyS3ClientInitTests: XCTestCase {
                 buckets: ["photos": S3BucketInfo(bucketName: bucketName, region: region)]
             )
         }
+        let regionNamed = { (region: String) in AmplifyS3ClientConfiguration(region: region, bucket: "my-app-bucket") }
+        let bucketNamed = { (bucket: String) in AmplifyS3ClientConfiguration(region: "us-east-1", bucket: bucket) }
+        let regionCharacters = { (region: String) in
+            "The region \"\(region)\" contains a character other than a lowercase letter, a digit or a hyphen."
+        }
+        let bucketCharacters = { (bucket: String) in
+            "The bucket \"\(bucket)\" contains a character other than a letter, a digit, a period, a hyphen or an underscore."
+        }
+        let bucketLength = { (bucket: String, length: Int) in
+            "The bucket \"\(bucket)\" is \(length) characters long; it must be from 3 to 255 characters."
+        }
+        let bucketCharacterSuggestion = "Set AmplifyS3ClientConfiguration.bucket to the bucket's name or an access point alias."
+        let bucketARN = "arn:aws:s3:::my-app-bucket"
+        let accessPointARN = "arn:aws:s3:us-west-2:111122223333:accesspoint/my-access-point"
+        let tooLong = String(repeating: "a", count: 256)
         let cases: [(AmplifyS3ClientConfiguration, String, String)] = [
             (AmplifyS3ClientConfiguration(region: "", bucket: "my-app-bucket"), "The region is empty.", regionSuggestion),
             (AmplifyS3ClientConfiguration(region: " \n", bucket: "my-app-bucket"), "The region is empty.", regionSuggestion),
@@ -103,6 +121,9 @@ final class AmplifyS3ClientInitTests: XCTestCase {
                 "The region \"us east 1\" contains whitespace.",
                 regionSuggestion
             ),
+            (regionNamed("us-east-1.example.com"), regionCharacters("us-east-1.example.com"), regionSuggestion),
+            (regionNamed("US-EAST-1"), regionCharacters("US-EAST-1"), regionSuggestion),
+            (regionNamed("eu_west_1"), regionCharacters("eu_west_1"), regionSuggestion),
             (AmplifyS3ClientConfiguration(region: "us-east-1", bucket: ""), "The bucket is empty.", bucketSuggestion),
             (AmplifyS3ClientConfiguration(region: "us-east-1", bucket: "  "), "The bucket is empty.", bucketSuggestion),
             (
@@ -110,11 +131,30 @@ final class AmplifyS3ClientInitTests: XCTestCase {
                 "The bucket \" my-app-bucket\" contains whitespace.",
                 bucketSuggestion
             ),
+            (bucketNamed("a/b"), bucketCharacters("a/b"), bucketCharacterSuggestion),
+            (bucketNamed("bucket?x"), bucketCharacters("bucket?x"), bucketCharacterSuggestion),
+            (bucketNamed(bucketARN), bucketCharacters(bucketARN), bucketCharacterSuggestion),
+            (bucketNamed(accessPointARN), bucketCharacters(accessPointARN), bucketCharacterSuggestion),
+            (bucketNamed("caf\u{E9}-uploads"), bucketCharacters("caf\u{E9}-uploads"), bucketCharacterSuggestion),
+            (bucketNamed("ab"), bucketLength("ab", 2), bucketSuggestion),
+            (bucketNamed(tooLong), bucketLength(tooLong, 256), bucketSuggestion),
             (photos("", "us-east-1"), "The bucket \"photos\" in buckets has an empty bucket name.", entryNameSuggestion),
             (photos(" ", "us-east-1"), "The bucket \"photos\" in buckets has an empty bucket name.", entryNameSuggestion),
             (
                 photos("my photos", "us-east-1"),
                 "The bucket \"photos\" in buckets has the bucket name \"my photos\", which contains whitespace.",
+                entryNameSuggestion
+            ),
+            (
+                photos("a/b", "us-east-1"),
+                "The bucket \"photos\" in buckets has the bucket name \"a/b\", which contains a character other than a "
+                    + "letter, a digit, a period, a hyphen or an underscore.",
+                "Set its S3BucketInfo.bucketName to the bucket's name or an access point alias."
+            ),
+            (
+                photos("ab", "us-east-1"),
+                "The bucket \"photos\" in buckets has the bucket name \"ab\", which is 2 characters long; it must be from 3 "
+                    + "to 255 characters.",
                 entryNameSuggestion
             ),
             (photos("my-photos", ""), "The bucket \"photos\" in buckets has an empty region.", entryRegionSuggestion),
@@ -123,12 +163,49 @@ final class AmplifyS3ClientInitTests: XCTestCase {
                 photos("my-photos", "eu-west-1\t"),
                 "The bucket \"photos\" in buckets has the region \"eu-west-1\t\", which contains whitespace.",
                 entryRegionSuggestion
+            ),
+            (
+                photos("my-photos", "eu-west-1.example.com"),
+                "The bucket \"photos\" in buckets has the region \"eu-west-1.example.com\", which contains a character "
+                    + "other than a lowercase letter, a digit or a hyphen.",
+                entryRegionSuggestion
             )
         ]
         for (configuration, description, suggestion) in cases {
             XCTAssertThrowsError(try AmplifyS3Client.test(configuration: configuration)) { error in
                 assertValidation(error, description, suggestion: suggestion)
             }
+        }
+    }
+
+    /// Bucket names and regions at the edges of the rules are accepted.
+    ///
+    /// - Given: bucket names of 3 and 255 characters, a name from before March 2018 with uppercase letters and an
+    ///   underscore, a dotted name, a directory bucket's name and an access point alias, and regions in the GovCloud
+    ///   and China partitions
+    /// - When:
+    ///    - a client is created with each name as its default bucket, and one with each name in a `buckets` entry
+    /// - Then:
+    ///    - none throws
+    ///
+    func testBucketNamesAndRegionsAtTheEdgesAreAccepted() {
+        let names = [
+            "abc",
+            String(repeating: "a", count: 255),
+            "My.Legacy_Bucket",
+            "my.dotted.bucket",
+            "my-app-bucket--use1-az4--x-s3",
+            "my-access-point-hrzrlukc5m36ft7okagglf3gmwluquse1b-s3alias"
+        ]
+        for name in names {
+            let asDefault = AmplifyS3ClientConfiguration(region: "us-gov-west-1", bucket: name)
+            let asEntry = AmplifyS3ClientConfiguration(
+                region: "us-east-1",
+                bucket: "my-app-bucket",
+                buckets: ["photos": S3BucketInfo(bucketName: name, region: "cn-northwest-1")]
+            )
+            XCTAssertNoThrow(try AmplifyS3Client.test(configuration: asDefault), name)
+            XCTAssertNoThrow(try AmplifyS3Client.test(configuration: asEntry), name)
         }
     }
 
@@ -151,7 +228,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         let partSize = { (value: Int64) in "multipartUploadPartSize is \(value) bytes; it must be from 5 MiB to 5 GiB." }
         let partSizeSuggestion = "Pass a part size from 5242880 to 5368709120 bytes; the default is 5 MiB."
         let stall = { (value: String) in "progressStallTimeout is \(value) seconds; it must be finite and greater than 0." }
-        let stallSuggestion = "Pass a positive number of seconds, or nil to turn the stall timeout off."
+        let stallSuggestion = "Pass .seconds(_:) with a positive number of seconds, or .disabled to turn the stall timeout off."
         let cases: [(AmplifyS3ClientOptions, String, String)] = [
             (AmplifyS3ClientOptions(defaultURLExpiration: 0), expiry("0.0"), expirySuggestion),
             (AmplifyS3ClientOptions(defaultURLExpiration: 0.999), expiry("0.999"), expirySuggestion),
@@ -164,10 +241,10 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             (AmplifyS3ClientOptions(multipartUploadPartSize: 0), partSize(0), partSizeSuggestion),
             (AmplifyS3ClientOptions(multipartUploadPartSize: 5_242_879), partSize(5_242_879), partSizeSuggestion),
             (AmplifyS3ClientOptions(multipartUploadPartSize: 5_368_709_121), partSize(5_368_709_121), partSizeSuggestion),
-            (AmplifyS3ClientOptions(progressStallTimeout: 0), stall("0.0"), stallSuggestion),
-            (AmplifyS3ClientOptions(progressStallTimeout: -5), stall("-5.0"), stallSuggestion),
-            (AmplifyS3ClientOptions(progressStallTimeout: .nan), stall("nan"), stallSuggestion),
-            (AmplifyS3ClientOptions(progressStallTimeout: .infinity), stall("inf"), stallSuggestion)
+            (AmplifyS3ClientOptions(progressStallTimeout: .seconds(0)), stall("0.0"), stallSuggestion),
+            (AmplifyS3ClientOptions(progressStallTimeout: .seconds(-5)), stall("-5.0"), stallSuggestion),
+            (AmplifyS3ClientOptions(progressStallTimeout: .seconds(.nan)), stall("nan"), stallSuggestion),
+            (AmplifyS3ClientOptions(progressStallTimeout: .seconds(.infinity)), stall("inf"), stallSuggestion)
         ]
         for (options, description, suggestion) in cases {
             XCTAssertThrowsError(try AmplifyS3Client.test(options: options)) { error in
@@ -178,7 +255,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
 
     /// Values at the edges of each range are accepted.
     ///
-    /// - Given: the smallest and largest expiry, threshold and part size, a tiny stall timeout, and none
+    /// - Given: the smallest and largest expiry, threshold and part size, a tiny stall timeout, and `.disabled`
     /// - When:
     ///    - each client is created
     /// - Then:
@@ -197,8 +274,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             AmplifyS3ClientOptions(multipartUploadThreshold: 5_368_709_120),
             AmplifyS3ClientOptions(multipartUploadPartSize: 5_242_880),
             AmplifyS3ClientOptions(multipartUploadPartSize: 5_368_709_120),
-            AmplifyS3ClientOptions(progressStallTimeout: 0.001),
-            AmplifyS3ClientOptions(progressStallTimeout: nil)
+            AmplifyS3ClientOptions(progressStallTimeout: .seconds(0.001)),
+            AmplifyS3ClientOptions(progressStallTimeout: .disabled)
         ]
         for option in options {
             XCTAssertNoThrow(try AmplifyS3Client.test(options: option))
@@ -309,6 +386,25 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         _ = try AmplifyS3Client.test(dependencies: .test(baseDirectory: directory, engine: engine))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
         XCTAssertTrue(engine.requests.isEmpty)
+    }
+
+    /// The live SDK configuration ignores the endpoint URLs the shared AWS config files and the environment set.
+    ///
+    /// - Given: the live SDK configuration builder
+    /// - When:
+    ///    - a client is created, and builds its client for another region
+    /// - Then:
+    ///    - `ignoreConfiguredEndpointURLs` is true on `s3Client` and on the copy
+    ///
+    func testTheLiveConfigurationIgnoresConfiguredEndpointURLs() throws {
+        var dependencies = ClientDependencies.test()
+        dependencies.makeConfiguration = ClientDependencies.live.makeConfiguration
+        let client = try AmplifyS3Client.test(dependencies: dependencies)
+        let copy = try XCTUnwrap(
+            client.core.context.clients.client(for: ServiceClientCache.Key(region: "eu-west-1", accelerate: false)) as? S3Client
+        )
+        XCTAssertEqual(client.s3Client.config.ignoreConfiguredEndpointURLs, true)
+        XCTAssertEqual(copy.config.ignoreConfiguredEndpointURLs, true)
     }
 }
 
