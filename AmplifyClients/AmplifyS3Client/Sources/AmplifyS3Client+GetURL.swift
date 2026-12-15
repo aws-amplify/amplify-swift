@@ -32,8 +32,7 @@ public extension AmplifyS3Client {
     /// - Returns: The URL, and `expiresAt`: the time just before signing plus the seconds it was signed for.
     /// - Throws: `S3Error.validation` for an expiry below 1 second, above `Int64.max` seconds or NaN, a key that is
     ///   empty, starts with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not
-    ///   have, or a `fromBucketInfo` bucket whose name or region is empty or contains whitespace;
-    ///   `S3Error.configuration` for a
+    ///   have, or a `fromBucketInfo` bucket whose name or region is not valid; `S3Error.configuration` for a
     ///   `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket, acceleration or
     ///   `configureClient` endpoint setting that S3's endpoint rules refuse, such as acceleration for a bucket name
     ///   that contains a dot; `S3Error.credentials` if the credentials provider or the identity ID provider fails; for
