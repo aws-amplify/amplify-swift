@@ -53,7 +53,9 @@ extension ClientDependencies {
     }
 
     /// The live configuration, with every value the SDK would otherwise read from the shared AWS files or the
-    /// environment given explicitly.
+    /// environment given explicitly. The SDK still opens those files on each request, as it looks for an endpoint,
+    /// though it uses none of their values, so an `AWS_CONFIG_FILE` or `AWS_SHARED_CREDENTIALS_FILE` set to an empty
+    /// path fails every request.
     static func makeHermeticConfiguration(
         credentials: FoundationToSDKCredentialsAdapter,
         region: String,
