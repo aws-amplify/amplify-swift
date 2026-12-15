@@ -31,11 +31,11 @@ extension ClientCore {
                 try await call()
             }
         } catch {
+            let mapped = recorder.lastFailure.map(S3ErrorMapper.credentials) ?? S3ErrorMapper.map(error, action: action)
             if Task.isCancelled {
-                Self.log("Could not \(action): cancelled, after \(Self.describe(error)).")
+                Self.log("Could not \(action): cancelled, after \(Self.describe(mapped)).")
                 throw CancellationError()
             }
-            let mapped = recorder.lastFailure.map(S3ErrorMapper.credentials) ?? S3ErrorMapper.map(error, action: action)
             Self.log("Could not \(action): \(Self.describe(mapped)).")
             throw mapped
         }
