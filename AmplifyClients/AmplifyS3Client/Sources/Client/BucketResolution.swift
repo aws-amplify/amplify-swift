@@ -40,9 +40,10 @@ extension ServiceContext {
         }
     }
 
-    /// The cached SDK client for `target`'s region; without acceleration, the default region's is `s3Client` itself.
-    func client(for target: BucketTarget, accelerate: Bool = false) -> any S3ServiceClient {
-        clients.client(for: ServiceClientCache.Key(region: target.region, accelerate: accelerate))
+    /// The cached SDK client for `target`'s region, which in the default region is `s3Client` itself. It is never
+    /// accelerated: `useAccelerateEndpoint` applies only to presigned requests.
+    func client(for target: BucketTarget) -> any S3ServiceClient {
+        clients.client(for: ServiceClientCache.Key(region: target.region, accelerate: false))
     }
 
     /// The checks `ClientSettings` makes on each `buckets` entry. Bucket names are not private, so the texts name them.

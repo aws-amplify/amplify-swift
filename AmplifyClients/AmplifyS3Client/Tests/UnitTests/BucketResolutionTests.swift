@@ -181,7 +181,7 @@ final class BucketResolutionTests: XCTestCase {
         }
     }
 
-    /// The default region's client without acceleration is `s3Client`, whichever bucket resolves to that region.
+    /// The default region's client is `s3Client`, whichever bucket resolves to that region.
     ///
     /// - Given: a client whose default bucket is in us-east-1
     /// - When:
@@ -202,17 +202,14 @@ final class BucketResolutionTests: XCTestCase {
         }
     }
 
-    /// Another region gets one cached client, which its buckets share; acceleration gets another in each region.
+    /// Another region gets one cached client, which its buckets share.
     ///
     /// - Given: a client whose default bucket is in us-east-1
     /// - When:
-    ///    - the SDK client is looked up twice for a `fromBucketInfo` bucket in eu-west-1, once for the "archive" entry
-    ///      in eu-west-1, and twice for `nil` with acceleration; then for "archive" and the eu-west-1 bucket with
-    ///      acceleration
+    ///    - the SDK client is looked up twice for a `fromBucketInfo` bucket in eu-west-1, and once for the "archive"
+    ///      entry in eu-west-1
     /// - Then:
-    ///    - the eu-west-1 lookups return one instance, other than `s3Client`, for eu-west-1; the accelerated `nil`
-    ///      lookups return a third instance, for us-east-1 with acceleration on; the accelerated eu-west-1 lookups
-    ///      return a fourth, for eu-west-1 with acceleration on
+    ///    - the lookups return one instance, other than `s3Client`, configured for eu-west-1 without acceleration
     ///
     func testAnotherRegionGetsItsOwnCachedClient() throws {
         let client = try AmplifyS3Client.test(configuration: configuration)
@@ -225,24 +222,27 @@ final class BucketResolutionTests: XCTestCase {
         let regionalConfig = try XCTUnwrap(regional as? S3Client).config
         XCTAssertEqual(regionalConfig.region, "eu-west-1")
         XCTAssertNotEqual(regionalConfig.accelerate, true)
+    }
 
-        let defaultTarget = try context.target(for: nil)
-        let accelerated = context.client(for: defaultTarget, accelerate: true)
-        XCTAssertTrue(context.client(for: defaultTarget, accelerate: true) === accelerated)
-        XCTAssertFalse(accelerated === client.s3Client)
-        XCTAssertFalse(accelerated === regional)
-        let acceleratedConfig = try XCTUnwrap(accelerated as? S3Client).config
-        XCTAssertEqual(acceleratedConfig.region, "us-east-1")
-        XCTAssertEqual(acceleratedConfig.accelerate, true)
-
-        let acceleratedRegional = try context.client(for: context.target(for: .fromOutputs(name: "archive")), accelerate: true)
-        XCTAssertTrue(context.client(for: photos, accelerate: true) === acceleratedRegional)
-        XCTAssertFalse(acceleratedRegional === client.s3Client)
-        XCTAssertFalse(acceleratedRegional === regional)
-        XCTAssertFalse(acceleratedRegional === accelerated)
-        let acceleratedRegionalConfig = try XCTUnwrap(acceleratedRegional as? S3Client).config
-        XCTAssertEqual(acceleratedRegionalConfig.region, "eu-west-1")
-        XCTAssertEqual(acceleratedRegionalConfig.accelerate, true)
+    /// SDK clients are never accelerated: `useAccelerateEndpoint` applies only to presigned requests.
+    ///
+    /// - Given: a client created with `useAccelerateEndpoint` on, whose default bucket is in us-east-1
+    /// - When:
+    ///    - the SDK client is looked up for `nil`, and for the "archive" entry in eu-west-1
+    /// - Then:
+    ///    - `nil` gets the `s3Client` instance, and "archive" a client configured for eu-west-1 without acceleration
+    ///
+    func testSDKClientsIgnoreUseAccelerateEndpoint() throws {
+        let client = try AmplifyS3Client.test(
+            configuration: configuration,
+            options: AmplifyS3ClientOptions(useAccelerateEndpoint: true)
+        )
+        let context = client.core.context
+        XCTAssertTrue(try context.client(for: context.target(for: nil)) === client.s3Client)
+        let archive = try context.client(for: context.target(for: .fromOutputs(name: "archive")))
+        let archiveConfig = try XCTUnwrap(archive as? S3Client).config
+        XCTAssertEqual(archiveConfig.region, "eu-west-1")
+        XCTAssertNotEqual(archiveConfig.accelerate, true)
     }
 
     /// A request through a resolved client goes to the bucket in the target's region, signed for that region.
