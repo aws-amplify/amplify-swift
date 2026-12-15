@@ -31,6 +31,10 @@ public struct AmplifyS3ClientOptions {
     /// listed to, or resumed with the credentials of, another user's client. It must not be empty.
     public let cacheIdentifier: String?
     /// Customizes the S3 SDK client configuration; it runs once, in `AmplifyS3Client.init`.
+    ///
+    /// The transfer APIs move an object's bytes with URLSession, on URLs presigned with this configuration, so its HTTP
+    /// engine, timeouts and retry strategy don't apply to those requests, only to the ones the SDK client sends, such
+    /// as `list`'s, or a multipart upload's CreateMultipartUpload.
     public let configureClient: AmplifyS3ClientSDKConfigurationProvider?
 
     public init(
