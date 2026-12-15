@@ -10,9 +10,12 @@ import Foundation
 /// Where a transfer is in its life. May gain cases in a minor release: switch with `@unknown default`.
 @_spi(AmplifyExperimental)
 public enum S3TransferState: Sendable, Hashable {
-    /// Queued, or waiting for connectivity or credentials.
+    /// No request of the transfer is with URLSession: it waits for its turn, the identity ID, credentials, a URL, an
+    /// S3 call or a retry. A request that URLSession holds back, as a background session does while the device is
+    /// offline, is `.inProgress`: neither state tells whether the device is online.
     case waiting
-    /// Moving bytes.
+    /// A request of the transfer is with URLSession, which may hold it back before any byte moves; or every byte has
+    /// moved, and the transfer is finishing.
     case inProgress
     /// Paused by `S3Operation.pause()`.
     case paused
