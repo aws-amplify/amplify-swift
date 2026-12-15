@@ -17,9 +17,10 @@ uploads, after a day. On CI that is the V2 storage backend's bucket, which its o
 ## Running locally
 
 1. Put `AWSS3StoragePluginTests-amplifyconfiguration.json` in `~/.aws-amplify/amplify-ios/testconfiguration/`. CI
-   downloads it from the `storage` folder of the integration-test configuration. To make your own, deploy the V2
-   storage backend as `AmplifyPlugins/Storage/Tests/StorageHostApp/AWSS3StoragePluginIntegrationTests/README.md`
-   describes; it creates the file under this name.
+   downloads it from the `storage` folder of the integration-test configuration. To make your own, follow the first
+   section, "Schema: AWSS3StoragePluginIntegrationTests" (Gen1), of
+   `AmplifyPlugins/Storage/Tests/StorageHostApp/AWSS3StoragePluginIntegrationTests/README.md`: its step 4 copies
+   `amplifyconfiguration.json` under this name. The harness doesn't read its Gen2 section's `amplify_outputs.json`.
 2. Run the scheme from this folder:
 
    ```bash
