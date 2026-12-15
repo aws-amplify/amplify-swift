@@ -41,6 +41,7 @@ final class GetPropertiesTests: XCTestCase {
         XCTAssertEqual(item.metadata, ["color": "blue", "camera-model": "X100"])
         XCTAssertNotNil(item.eTag)
         XCTAssertEqual(item.eTag, stored.eTag)
+        // Both nil on the test bucket, which isn't versioned; the unit tests read x-amz-version-id from a response.
         XCTAssertEqual(item.versionID, stored.versionId)
         let lastModified = try XCTUnwrap(item.lastModified)
         XCTAssertLessThan(abs(lastModified.timeIntervalSinceNow), 3_600)
