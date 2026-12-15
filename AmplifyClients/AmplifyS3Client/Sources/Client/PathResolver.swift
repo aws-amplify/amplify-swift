@@ -116,7 +116,8 @@ struct PathResolver: Sendable {
     /// S3's limit on a key's length, in UTF-8 bytes.
     private static let maximumKeyBytes = 1_024
 
-    /// Keys are used verbatim: nothing is trimmed. As in V2, an empty key and a leading "/" are refused; so is a key
+    /// Keys are used verbatim: nothing is trimmed. An empty key and a leading "/" are refused, as in V2, but the "/" is
+    /// found by Unicode scalar, so a "/" followed by a combining mark, which V2 accepted, is refused too. So is a key
     /// longer than S3's limit of 1,024 bytes in UTF-8, which V2 leaves to S3.
     ///
     /// - Parameter suggestion: The suggestion for an empty key.
