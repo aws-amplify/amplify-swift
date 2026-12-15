@@ -13,13 +13,16 @@ import XCTest
 // Not @testable: this file sees only what an app that imports the SPI sees.
 final class PublicAPISurfaceTests: XCTestCase {
 
-    /// Pins every public method and initializer, effects included.
+    /// Pins every public method and initializer, effects included, the cases of every public enum but `S3Error`, which
+    /// `testDefaultArguments` builds, and the result type of `S3Operation.value`.
     ///
     /// - Given: the public API
     /// - When:
-    ///    - each member's type is compared with its exact expected type, `async` and `throws` included
+    ///    - each method's and initializer's type is compared with its exact expected type, `async` and `throws`
+    ///      included, and each enum's cases are named
     /// - Then:
-    ///    - the file compiles, so changing a label, a parameter or result type, or an effect fails the build
+    ///    - the file compiles, so changing a label, a parameter or result type, a method's effect, or a case fails the
+    ///      build. A getter's effects can't be pinned that way: dropping `value`'s `async` or `throws` only warns
     ///
     func testSignatures() {
         sameType(
@@ -105,8 +108,11 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: (S3Operation<S3DownloadResult>) -> S3Transfer.Kind = S3Transfer.Kind.download
         let _: S3ServerSideEncryption = .awsKMS
         let _: S3ServerSideEncryption = .aes256
+        let _: S3SubpathStrategy = .include
         let _: S3SubpathStrategy = .exclude
         let _: (String) -> S3SubpathStrategy = S3SubpathStrategy.exclude(delimitedBy:)
+        let _: [S3AccessMethod] = [.get, .put]
+        let _: [S3TransferState] = [.waiting, .inProgress, .paused, .completed, .failed, .cancelled]
         let _: [S3StallTimeout] = [.disabled, .seconds(1)]
         let _: [S3ByteRange] = [.closed(0 ... 1), .from(1)]
         let _: [S3BackgroundEventsResult] = [.handled, .deferred, .unrecognized]
@@ -132,6 +138,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: KeyPath<AmplifyS3ClientOptions, Int64> = \.multipartUploadThreshold
         let _: KeyPath<AmplifyS3ClientOptions, Int64> = \.multipartUploadPartSize
         let _: KeyPath<AmplifyS3ClientOptions, S3StallTimeout> = \.progressStallTimeout
+        let _: KeyPath<AmplifyS3ClientOptions, String?> = \.cacheIdentifier
         let _: KeyPath<AmplifyS3ClientOptions, AmplifyS3ClientSDKConfigurationProvider?> = \.configureClient
 
         let _: KeyPath<S3UploadFileOptions, [String: String]> = \.metadata
@@ -316,11 +323,11 @@ final class PublicAPISurfaceTests: XCTestCase {
 
     /// The documented defaults.
     ///
-    /// - Given: every options type built with no arguments
+    /// - Given: every options type built with no arguments, and the client options built with every label
     /// - When:
     ///    - its fields are read
     /// - Then:
-    ///    - each field has its documented default
+    ///    - each field has its documented default, and the labelled client options keep the given values
     ///
     func testDefaults() {
         let client = AmplifyS3ClientOptions()
@@ -330,6 +337,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         XCTAssertEqual(client.multipartUploadThreshold, 5_242_880)
         XCTAssertEqual(client.multipartUploadPartSize, 5_242_880)
         XCTAssertEqual(client.progressStallTimeout, .disabled)
+        XCTAssertNil(client.cacheIdentifier)
         XCTAssertNil(client.configureClient)
 
         let labelled = AmplifyS3ClientOptions(
@@ -339,6 +347,7 @@ final class PublicAPISurfaceTests: XCTestCase {
             multipartUploadThreshold: 10_485_760,
             multipartUploadPartSize: 10_485_760,
             progressStallTimeout: .seconds(120),
+            cacheIdentifier: "user-a",
             configureClient: nil
         )
         XCTAssertEqual(labelled.defaultURLExpiration, 1_800)
@@ -346,6 +355,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         XCTAssertEqual(labelled.multipartUploadThreshold, 10_485_760)
         XCTAssertEqual(labelled.multipartUploadPartSize, 10_485_760)
         XCTAssertEqual(labelled.progressStallTimeout, .seconds(120))
+        XCTAssertEqual(labelled.cacheIdentifier, "user-a")
 
         XCTAssertEqual(
             S3UploadFileOptions(),
@@ -385,7 +395,8 @@ final class PublicAPISurfaceTests: XCTestCase {
         XCTAssertEqual(AmplifyS3ClientConfiguration(region: "us-east-1", bucket: "my-app-bucket").buckets, [:])
     }
 
-    /// Apps can build every model and result, for their own test doubles.
+    /// Apps can build every model and result, for their own test doubles. The handle types, `S3Operation` and the
+    /// `S3Transfer` that holds one, have no public initializer.
     ///
     /// - Given: the public initializers
     /// - When:

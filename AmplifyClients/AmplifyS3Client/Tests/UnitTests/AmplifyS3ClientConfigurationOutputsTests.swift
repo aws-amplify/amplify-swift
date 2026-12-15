@@ -29,22 +29,25 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
 
     /// Named buckets are keyed by their friendly name.
     ///
-    /// - Given: a Gen2 file whose `buckets` list the default bucket and a second one, each with `paths`
+    /// - Given: a Gen2 file whose `buckets` list the default bucket and a second one, each with `paths`, and a third
+    ///   whose friendly name has a space, as `defineStorage` allows
     /// - When:
     ///    - it is parsed
     /// - Then:
-    ///    - `buckets` maps each name to its bucket and region, and `paths` is ignored
+    ///    - `buckets` maps each name, as written, to its bucket and region, and `paths` is ignored
     ///
     func testParsesNamedBuckets() throws {
         var storage = defaultStorage
         storage["buckets"] = [
             ["name": "default", "bucket_name": "my-app-bucket", "aws_region": "us-east-1", "paths": ["public/*": ["guest": ["get"]]]],
-            ["name": "photos", "bucket_name": "my-photos", "aws_region": "eu-west-1", "paths": ["photos/*": ["authenticated": ["get"]]]]
+            ["name": "photos", "bucket_name": "my-photos", "aws_region": "eu-west-1", "paths": ["photos/*": ["authenticated": ["get"]]]],
+            ["name": "team files", "bucket_name": "my-team-files", "aws_region": "us-west-2"]
         ] as [[String: Any]]
         let configuration = try AmplifyS3ClientConfiguration(outputsData: outputs(storage), resourceName: "amplify_outputs")
         XCTAssertEqual(configuration.buckets, [
             "default": S3BucketInfo(bucketName: "my-app-bucket", region: "us-east-1"),
-            "photos": S3BucketInfo(bucketName: "my-photos", region: "eu-west-1")
+            "photos": S3BucketInfo(bucketName: "my-photos", region: "eu-west-1"),
+            "team files": S3BucketInfo(bucketName: "my-team-files", region: "us-west-2")
         ])
     }
 
@@ -89,35 +92,44 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
         }
     }
 
-    /// A required key that is not a string, or is empty, is named.
+    /// A required key that is not a string, is empty or blank, or has whitespace, is named.
     ///
-    /// - Given: a file whose `storage.aws_region` or `storage.bucket_name` is a number, or empty
+    /// - Given: a file whose `storage.aws_region` or `storage.bucket_name` is a number, empty, blank, or has whitespace
+    ///   at either end or inside it
     /// - When:
     ///    - it is parsed
     /// - Then:
-    ///    - it throws `.configuration` saying the key is invalid, or empty
+    ///    - it throws `.configuration` saying the key is empty, for an empty or blank value, or invalid, and suggesting
+    ///      to regenerate the file, rather than loading a value `AmplifyS3Client` would refuse
     ///
     func testAnInvalidOrEmptyRequiredKeyIsNamed() throws {
+        let cases: [(Any, String)] = [
+            (42, "has an invalid"),
+            ("", "has an empty"),
+            (" ", "has an empty"),
+            ("\n\t", "has an empty"),
+            (" us-east-1", "has an invalid"),
+            ("my-app-bucket\n", "has an invalid"),
+            ("my app bucket", "has an invalid")
+        ]
         for key in ["aws_region", "bucket_name"] {
-            var invalid = defaultStorage
-            invalid[key] = 42
-            assertConfigurationError(
-                try AmplifyS3ClientConfiguration(outputsData: outputs(invalid), resourceName: "amplify_outputs"),
-                "amplify_outputs.json has an invalid \"storage.\(key)\"."
-            )
-            var empty = defaultStorage
-            empty[key] = ""
-            assertConfigurationError(
-                try AmplifyS3ClientConfiguration(outputsData: outputs(empty), resourceName: "amplify_outputs"),
-                "amplify_outputs.json has an empty \"storage.\(key)\"."
-            )
+            for (value, problem) in cases {
+                var storage = defaultStorage
+                storage[key] = value
+                assertConfigurationError(
+                    try AmplifyS3ClientConfiguration(outputsData: outputs(storage), resourceName: "amplify_outputs"),
+                    "amplify_outputs.json \(problem) \"storage.\(key)\".",
+                    suggestion: regenerate
+                )
+            }
         }
     }
 
     /// Invalid named buckets are named by their position and key.
     ///
-    /// - Given: `buckets` that is not a list, an entry that is not an object, and entries whose `name`, `bucket_name` or
-    ///   `aws_region` is missing, null, not a string, or empty
+    /// - Given: `buckets` that is not a list, an entry that is not an object, entries whose `name`, `bucket_name` or
+    ///   `aws_region` is missing, null, not a string, empty or blank, and entries whose `bucket_name` or `aws_region`
+    ///   has whitespace
     /// - When:
     ///    - each is parsed
     /// - Then:
@@ -131,14 +143,19 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
             ([photos(with: "name", NSNull())], "is missing \"storage.buckets[0].name\""),
             ([photos(with: "name", 7)], "has an invalid \"storage.buckets[0].name\""),
             ([photos(with: "name", "")], "has an empty \"storage.buckets[0].name\""),
+            ([photos(with: "name", " ")], "has an empty \"storage.buckets[0].name\""),
             ([photos, photos(with: "bucket_name", nil)], "is missing \"storage.buckets[1].bucket_name\""),
             ([photos(with: "bucket_name", NSNull())], "is missing \"storage.buckets[0].bucket_name\""),
             ([photos(with: "bucket_name", 3)], "has an invalid \"storage.buckets[0].bucket_name\""),
             ([photos(with: "bucket_name", "")], "has an empty \"storage.buckets[0].bucket_name\""),
+            ([photos(with: "bucket_name", "\t")], "has an empty \"storage.buckets[0].bucket_name\""),
+            ([photos(with: "bucket_name", "my-photos ")], "has an invalid \"storage.buckets[0].bucket_name\""),
             ([photos(with: "aws_region", nil)], "is missing \"storage.buckets[0].aws_region\""),
             ([photos(with: "aws_region", NSNull())], "is missing \"storage.buckets[0].aws_region\""),
             ([photos(with: "aws_region", 5)], "has an invalid \"storage.buckets[0].aws_region\""),
-            ([photos(with: "aws_region", "")], "has an empty \"storage.buckets[0].aws_region\"")
+            ([photos(with: "aws_region", "")], "has an empty \"storage.buckets[0].aws_region\""),
+            ([photos(with: "aws_region", "\n")], "has an empty \"storage.buckets[0].aws_region\""),
+            ([photos(with: "aws_region", "eu west 1")], "has an invalid \"storage.buckets[0].aws_region\"")
         ]
         for (buckets, problem) in cases {
             var storage = defaultStorage
@@ -224,37 +241,42 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
         )
     }
 
-    /// A Gen1 configuration is refused as Gen1, with or without a `storage` section.
+    /// A Gen1 configuration is refused as Gen1, with or without a `storage` section, by the name it was loaded with.
     ///
-    /// - Given: an `amplifyconfiguration.json` with storage under `storage.plugins`, one with only auth, and a
-    ///   `storage.plugins` section without the top-level Gen1 keys
+    /// - Given: an `amplifyconfiguration.json` with storage under `storage.plugins`, one with only auth, a
+    ///   `storage.plugins` section without the top-level Gen1 keys, and an AWS Mobile SDK `awsconfiguration.json`
     /// - When:
-    ///    - each is parsed under its own name and under another name
+    ///    - each is parsed as `amplifyconfiguration`, as `awsconfiguration`, under another name, in a folder, and with
+    ///      other case
     /// - Then:
-    ///    - each throws `.configuration` saying Gen1 is not supported, not that a Gen2 key or section is missing
+    ///    - each throws `.configuration` saying the file, by its name, is a Gen1 configuration, not that a Gen2 key or
+    ///      section is missing, and without calling an `awsconfiguration.json` an `amplifyconfiguration.json`
     ///
     func testAGen1ConfigurationIsRefusedAsGen1() throws {
         let gen1Keys: [String: Any] = ["UserAgent": "aws-amplify-cli/2.0", "Version": "1.0"]
         let storagePlugins = ["plugins": ["awsS3StoragePlugin": ["bucket": "my-app-bucket", "region": "us-east-1"]]]
         let authPlugins = ["plugins": ["awsCognitoAuthPlugin": ["UserAgent": "aws-amplify-cli/0.1.0", "Version": "0.1.0"]]]
+        let awsConfiguration: [String: Any] = [
+            "UserAgent": "aws-amplify/cli",
+            "Version": "0.1.0",
+            "S3TransferUtility": ["Default": ["Bucket": "my-app-bucket", "Region": "us-east-1"]]
+        ]
         let files: [[String: Any]] = [
             gen1Keys.merging(["storage": storagePlugins]) { $1 },
             gen1Keys.merging(["auth": authPlugins]) { $1 },
-            ["storage": storagePlugins]
+            ["storage": storagePlugins],
+            awsConfiguration
         ]
         let suggestion = "Use the Gen2 amplify_outputs.json from your Amplify backend, or build an AmplifyS3ClientConfiguration in code."
         for file in files {
             let data = try JSONSerialization.data(withJSONObject: file)
-            assertConfigurationError(
-                try AmplifyS3ClientConfiguration(outputsData: data, resourceName: "amplifyconfiguration"),
-                "amplifyconfiguration.json is a Gen1 configuration, which AmplifyS3Client does not support.",
-                suggestion: suggestion
-            )
-            assertConfigurationError(
-                try AmplifyS3ClientConfiguration(outputsData: data, resourceName: "config"),
-                "config.json (an amplifyconfiguration.json) is a Gen1 configuration, which AmplifyS3Client does not support.",
-                suggestion: suggestion
-            )
+            for name in ["amplifyconfiguration", "awsconfiguration", "config", "gen1/amplifyconfiguration", "AmplifyConfiguration"] {
+                assertConfigurationError(
+                    try AmplifyS3ClientConfiguration(outputsData: data, resourceName: name),
+                    "\(name).json is a Gen1 configuration, which AmplifyS3Client does not support.",
+                    suggestion: suggestion
+                )
+            }
         }
     }
 
@@ -387,6 +409,7 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
     ///    - each throws `.configuration` saying what is wrong, and the suggestion names the file the caller meant
     ///    - a name with whitespace at either end is refused rather than trimmed and loaded, `.json` or not: its
     ///      description shows a tab or newline escaped, and its suggestion has neither the whitespace nor `.json`
+    ///    - the missing file's error names the bundle that was searched
     ///
     func testResourceNameRules() throws {
         let bundle = try makeBundle(with: ["amplify_outputs.json": outputs(defaultStorage)])
@@ -424,11 +447,54 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
                 suggestion: "Pass the file name without .json, e.g. \"\(withoutExtension)\"."
             )
         }
+        let bundleName = bundle.bundleURL.lastPathComponent
         assertConfigurationError(
             try AmplifyS3ClientConfiguration(from: "amplify_outputs.production", bundle: bundle),
-            "amplify_outputs.production.json was not found in the bundle.",
-            suggestion: "Add amplify_outputs.production.json to your app target."
+            "amplify_outputs.production.json was not found in \(bundleName).",
+            suggestion: "Add amplify_outputs.production.json to the target that builds \(bundleName), or pass the bundle that holds it."
         )
+    }
+
+    /// A missing file is reported with the bundle that was searched.
+    ///
+    /// - Given: a bundle named `MyShare.appex`, as an app extension's main bundle is, without `amplify_outputs.json`
+    /// - When:
+    ///    - the configuration is loaded from it
+    /// - Then:
+    ///    - it throws `.configuration` naming `MyShare.appex`, and suggesting to add the file to the target that builds
+    ///      it or to pass the bundle that holds the file, rather than to add it to the app target
+    ///
+    func testAMissingFileNamesTheBundleThatWasSearched() throws {
+        let bundle = try makeBundle(named: "MyShare.appex", with: [:])
+        assertConfigurationError(
+            try AmplifyS3ClientConfiguration(bundle: bundle),
+            "amplify_outputs.json was not found in MyShare.appex.",
+            suggestion: "Add amplify_outputs.json to the target that builds MyShare.appex, or pass the bundle that holds it."
+        )
+    }
+
+    /// A name with a folder finds the file only in that folder of the bundle, and its not-found error says so.
+    ///
+    /// - Given: a bundle named `MyApp.app` that holds `amplify_outputs.json` at its top level, where an Xcode group
+    ///   copies a `test/amplify_outputs.json`
+    /// - When:
+    ///    - the configuration is loaded as `"test/amplify_outputs"` and as `"config/env/amplify_outputs"`
+    /// - Then:
+    ///    - each throws `.configuration` saying the file was not found, rather than loading the top-level file, and the
+    ///      suggestion says the bundle must keep the folder, as a folder reference or a SwiftPM `.copy` of the folder
+    ///      does and a group doesn't
+    ///
+    func testANameWithAFolderNeedsTheFolderInTheBundle() throws {
+        let bundle = try makeBundle(named: "MyApp.app", with: ["amplify_outputs.json": outputs(defaultStorage)])
+        for folder in ["test", "config/env"] {
+            assertConfigurationError(
+                try AmplifyS3ClientConfiguration(from: "\(folder)/amplify_outputs", bundle: bundle),
+                "\(folder)/amplify_outputs.json was not found in MyApp.app.",
+                suggestion: "Add \(folder)/amplify_outputs.json to the target that builds MyApp.app, or pass the bundle that " +
+                    "holds it. The bundle must keep the \(folder) folder: a folder reference or a SwiftPM .copy of the " +
+                    "folder does, an Xcode group doesn't."
+            )
+        }
     }
 
     /// A file that cannot be read is refused with its read error.
@@ -451,14 +517,21 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
 
     /// The no-argument initializer loads `amplify_outputs.json` from the main bundle.
     ///
-    /// - Given: a main bundle without `amplify_outputs.json`
+    /// - Given: a main bundle without `amplify_outputs.json`, which isn't the bundle the client's code is in
     /// - When:
     ///    - the configuration is created with no arguments
     /// - Then:
-    ///    - it throws that the file was not found
+    ///    - it throws that the file was not found in the main bundle, by that bundle's name, so a default of another
+    ///      bundle, such as the client's own, fails
     ///
     func testTheNoArgumentInitializerLoadsAmplifyOutputsFromTheMainBundle() {
-        assertConfigurationError(try AmplifyS3ClientConfiguration(), "amplify_outputs.json was not found in the bundle.")
+        let main = Bundle.main.bundleURL.lastPathComponent
+        XCTAssertNotEqual(main, Bundle(for: AmplifyS3Client.self).bundleURL.lastPathComponent)
+        assertConfigurationError(
+            try AmplifyS3ClientConfiguration(),
+            "amplify_outputs.json was not found in \(main).",
+            suggestion: "Add amplify_outputs.json to the target that builds \(main), or pass the bundle that holds it."
+        )
     }
 
     /// A loaded configuration stays editable.
@@ -500,10 +573,12 @@ final class AmplifyS3ClientConfigurationOutputsTests: XCTestCase {
         return entry
     }
 
-    private func makeBundle(with files: [String: Data], directories: [String] = []) throws -> Bundle {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    /// A bundle directory holding `files`, named `name` if given.
+    private func makeBundle(named name: String? = nil, with files: [String: Data], directories: [String] = []) throws -> Bundle {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = name.map { base.appendingPathComponent($0) } ?? base
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
         for name in directories {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: false)
         }
