@@ -21,6 +21,10 @@
     "defaultTestExecutionTimeAllowance" : 60,
     "environmentVariableEntries" : [
       {
+        "key" : "AMPLIFY_S3_CLIENT_TEST_PLAN",
+        "value" : "1"
+      },
+      {
         "key" : "LIBDISPATCH_COOPERATIVE_POOL_STRICT",
         "value" : "1"
       }
