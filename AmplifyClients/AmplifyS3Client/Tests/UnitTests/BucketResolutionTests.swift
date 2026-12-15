@@ -60,22 +60,49 @@ final class BucketResolutionTests: XCTestCase {
         XCTAssertEqual(try context.target(for: .fromOutputs(name: "app")), try context.target(for: nil))
     }
 
-    /// A `fromOutputs` name that `buckets` does not have is invalid.
+    /// A `fromOutputs` name that `buckets` does not have is invalid, and an entry's bucket name passed as one points at
+    /// the entry.
     ///
-    /// - Given: a client with "app", "photos" and "archive" in `buckets`, and a client with no `buckets`
+    /// - Given: a client with "app", "photos" and "archive" in `buckets`, a client with no `buckets`, and five clients
+    ///   whose 20 entries, "photos-00" to "photos-19", have the same bucket name, each added in reverse order
     /// - When:
     ///    - names that are not keys of `buckets` are resolved: another name, "photos" with other case or a trailing
-    ///      space, an empty name, and an entry's bucket name; and "photos" on the client with no `buckets`
+    ///      space, an empty name, and "photos" on the client with no `buckets`; and the bucket names of "photos",
+    ///      "archive" and "app", and the shared bucket name
     /// - Then:
-    ///    - each is `.validation` naming the name, with no error underneath
+    ///    - each is `.validation` with no error underneath; an entry's bucket name says whose it is and suggests that
+    ///      entry's name, "photos-00" for the shared one on every client, and any other names the name
     ///
     func testAnOutputsNameNotInBucketsIsInvalid() throws {
         let context = try makeContext()
-        for name in ["videos", "Photos", "photos ", "", "my-photos"] {
+        for name in ["videos", "Photos", "photos ", ""] {
             assertInvalid(.fromOutputs(name: name), in: context, missingName(name), missingNameSuggestion)
         }
         let noBuckets = try AmplifyS3Client.test().core.context
         assertInvalid(.fromOutputs(name: "photos"), in: noBuckets, missingName("photos"), missingNameSuggestion)
+
+        let bucketName = { (name: String, entry: String) in
+            (
+                "AmplifyS3ClientConfiguration.buckets has no entry named \"\(name)\"; it is the bucket name of the entry "
+                    + "\"\(entry)\".",
+                "Pass S3Bucket.fromOutputs(name: \"\(entry)\"): fromOutputs takes an entry's name, not its bucket name."
+            )
+        }
+        for (name, entry) in [("my-photos", "photos"), ("my-archive", "archive"), ("my-app-bucket", "app")] {
+            let (description, suggestion) = bucketName(name, entry)
+            assertInvalid(.fromOutputs(name: name), in: context, description, suggestion)
+        }
+        // Five dictionaries, since each orders its keys its own way.
+        for _ in 0 ..< 5 {
+            var buckets: [String: S3BucketInfo] = [:]
+            for index in (0 ..< 20).reversed() {
+                buckets[String(format: "photos-%02d", index)] = S3BucketInfo(bucketName: "my-photos", region: "us-east-1")
+            }
+            let configuration = AmplifyS3ClientConfiguration(region: "us-east-1", bucket: "my-app-bucket", buckets: buckets)
+            let shared = try AmplifyS3Client.test(configuration: configuration).core.context
+            let (description, suggestion) = bucketName("my-photos", "photos-00")
+            assertInvalid(.fromOutputs(name: "my-photos"), in: shared, description, suggestion)
+        }
     }
 
     /// A `fromBucketInfo` bucket is used as given, in the default region or another.

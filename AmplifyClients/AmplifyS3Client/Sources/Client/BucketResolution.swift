@@ -35,10 +35,7 @@ extension ServiceContext {
         case .outputs(let name):
             // `ClientSettings` checked every entry when the client was created.
             guard let info = configuration.buckets[name] else {
-                throw S3Error.validation(
-                    "No bucket named \(name.quoted) is in AmplifyS3ClientConfiguration.buckets.",
-                    "Pass a name from buckets, or S3Bucket.fromBucketInfo with the bucket's name and region."
-                )
+                throw Self.missingEntry(name, in: configuration.buckets)
             }
             return BucketTarget(bucketName: info.bucketName, region: info.region)
         case .bucketInfo(let info):
@@ -57,6 +54,23 @@ extension ServiceContext {
     /// `cacheIdentifier`.
     func scope(of target: BucketTarget) -> TransferScope {
         TransferScope(bucket: target.bucketName, region: target.region, cacheIdentifier: settings.cacheIdentifier)
+    }
+
+    /// The error for a `fromOutputs` name that `buckets` doesn't have, which points at the entry the name is the bucket
+    /// name of, if there is one.
+    private static func missingEntry(_ name: String, in buckets: [String: S3BucketInfo]) -> S3Error {
+        // Sorted, so the same configuration always names the same entry.
+        guard let entry = buckets.keys.sorted().first(where: { buckets[$0]?.bucketName == name }) else {
+            return S3Error.validation(
+                "No bucket named \(name.quoted) is in AmplifyS3ClientConfiguration.buckets.",
+                "Pass a name from buckets, or S3Bucket.fromBucketInfo with the bucket's name and region."
+            )
+        }
+        return S3Error.validation(
+            "AmplifyS3ClientConfiguration.buckets has no entry named \(name.quoted); it is the bucket name of the entry "
+                + "\(entry.quoted).",
+            "Pass S3Bucket.fromOutputs(name: \(entry.quoted)): fromOutputs takes an entry's name, not its bucket name."
+        )
     }
 
     /// The checks `ClientSettings` makes on each `buckets` entry, in its order and with its suggestions and wording,
