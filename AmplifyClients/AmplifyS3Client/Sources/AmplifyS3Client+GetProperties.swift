@@ -46,7 +46,7 @@ public extension AmplifyS3Client {
             contentType: output.contentType,
             // The SDK takes the headers named with a lowercase `x-amz-meta-`, as S3 sends them, and strips that prefix.
             metadata: output.metadata ?? [:],
-            versionId: output.versionId
+            versionID: output.versionId
         )
     }
 }

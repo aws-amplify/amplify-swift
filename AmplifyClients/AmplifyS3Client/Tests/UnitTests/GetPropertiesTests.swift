@@ -90,7 +90,7 @@ final class GetPropertiesTests: XCTestCase {
             eTag: "\"3858f62230ac3c915f300c664312c11f-9\"",
             contentType: "image/jpeg",
             metadata: ["color": "blue", "camera-model": "X100"],
-            versionId: "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo"
+            versionID: "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo"
         ))
     }
 
@@ -221,18 +221,18 @@ final class GetPropertiesTests: XCTestCase {
     ///
     func testLocalFailuresSendNothing() async throws {
         let identityCalls = Counter()
-        let counting: AmplifyS3ClientIdentityIdProvider = {
+        let counting: AmplifyS3ClientIdentityIDProvider = {
             identityCalls.increment()
             return "us-east-1:identity-1"
         }
-        let throwing: AmplifyS3ClientIdentityIdProvider = { throw FixtureError() }
+        let throwing: AmplifyS3ClientIdentityIDProvider = { throw FixtureError() }
         let identityPath = S3Path.fromIdentityID { "private/\($0)/a.txt" }
         let unknownName = ExpectedS3Error(
             caseName: "validation",
             description: "No bucket named \"videos\" is in AmplifyS3ClientConfiguration.buckets.",
             suggestion: "Pass a name from buckets, or S3Bucket.fromBucketInfo with the bucket's name and region."
         )
-        let cases: [(S3Path, S3Bucket?, AmplifyS3ClientIdentityIdProvider?, ExpectedS3Error)] = [
+        let cases: [(S3Path, S3Bucket?, AmplifyS3ClientIdentityIDProvider?, ExpectedS3Error)] = [
             (.fromString(""), nil, counting, ExpectedS3Error(
                 caseName: "validation",
                 description: "The path is empty.",
@@ -259,12 +259,12 @@ final class GetPropertiesTests: XCTestCase {
             (identityPath, nil, nil, ExpectedS3Error(
                 caseName: "configuration",
                 description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-                suggestion: "Pass identityIdProvider when you create the AmplifyS3Client."
+                suggestion: "Pass identityIDProvider when you create the AmplifyS3Client."
             )),
             (identityPath, nil, throwing, ExpectedS3Error(
                 caseName: "credentials",
                 description: "The identity ID provider could not provide an identity ID.",
-                suggestion: "Check the identityIdProvider passed to AmplifyS3Client; the underlying error is the one it threw."
+                suggestion: "Check the identityIDProvider passed to AmplifyS3Client; the underlying error is the one it threw."
             )),
             (
                 .fromString("a.txt"),
@@ -278,12 +278,12 @@ final class GetPropertiesTests: XCTestCase {
                 )
             )
         ]
-        for (index, (path, bucket, identityIdProvider, expected)) in cases.enumerated() {
+        for (index, (path, bucket, identityIDProvider, expected)) in cases.enumerated() {
             let credentials = ScriptedCredentialsProvider()
             let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
             let client = try AmplifyS3Client.test(
                 configuration: configuration,
-                options: AmplifyS3ClientOptions(identityIdProvider: identityIdProvider),
+                options: AmplifyS3ClientOptions(identityIDProvider: identityIDProvider),
                 dependencies: .test(engine: engine),
                 credentialsProvider: credentials
             )
@@ -313,7 +313,7 @@ final class GetPropertiesTests: XCTestCase {
         let scripted = ScriptedS3ServiceClient()
         scripted.always("HeadObject") { (_: HeadObjectInput) in HeadObjectOutput(contentLength: 3) }
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -401,7 +401,7 @@ final class GetPropertiesTests: XCTestCase {
         let credentials = ScriptedCredentialsProvider()
         let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),

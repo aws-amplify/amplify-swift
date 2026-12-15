@@ -21,7 +21,7 @@ struct S3IntegrationEnvironment: Sendable {
     let clientConfiguration: AmplifyS3ClientConfiguration
     let credentialsProvider: SDKToFoundationCredentialsAdapter
     /// The guest's identity ID. Guests can only reach `public/`, so a path must put it under `makePrefix()`.
-    let identityIdProvider: AmplifyS3ClientIdentityIdProvider
+    let identityIDProvider: AmplifyS3ClientIdentityIDProvider
 
     /// Configures Amplify once per process; later calls return the same environment, or throw the same error.
     static func shared() throws -> S3IntegrationEnvironment {
@@ -46,12 +46,12 @@ struct S3IntegrationEnvironment: Sendable {
             credentialsProvider: SDKToFoundationCredentialsAdapter(
                 resolver: AWSAuthService().getCredentialIdentityResolver()
             ),
-            identityIdProvider: { try await guestIdentityId() }
+            identityIDProvider: { try await guestIdentityID() }
         )
     }
 
     /// The identity ID of the Cognito plugin's session, which is a guest's: the harness never signs in.
-    private static func guestIdentityId() async throws -> String {
+    private static func guestIdentityID() async throws -> String {
         guard let session = try await Amplify.Auth.fetchAuthSession() as? AuthCognitoIdentityProvider else {
             throw S3IntegrationError.noCognitoSession
         }

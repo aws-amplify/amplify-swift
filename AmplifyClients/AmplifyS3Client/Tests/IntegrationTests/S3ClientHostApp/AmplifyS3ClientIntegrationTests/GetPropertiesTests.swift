@@ -41,7 +41,7 @@ final class GetPropertiesTests: XCTestCase {
         XCTAssertEqual(item.metadata, ["color": "blue", "camera-model": "X100"])
         XCTAssertNotNil(item.eTag)
         XCTAssertEqual(item.eTag, stored.eTag)
-        XCTAssertEqual(item.versionId, stored.versionId)
+        XCTAssertEqual(item.versionID, stored.versionId)
         let lastModified = try XCTUnwrap(item.lastModified)
         XCTAssertLessThan(abs(lastModified.timeIntervalSinceNow), 3_600)
     }
@@ -88,11 +88,11 @@ final class GetPropertiesTests: XCTestCase {
         let client = try AmplifyS3Client(
             credentialsProvider: environment.credentialsProvider,
             clientConfiguration: environment.clientConfiguration,
-            options: AmplifyS3ClientOptions(identityIdProvider: environment.identityIdProvider)
+            options: AmplifyS3ClientOptions(identityIDProvider: environment.identityIDProvider)
         )
         let prefix = S3IntegrationEnvironment.makePrefix()
-        let identityId = try await environment.identityIdProvider()
-        let key = "\(prefix)\(identityId)/identity.txt"
+        let identityID = try await environment.identityIDProvider()
+        let key = "\(prefix)\(identityID)/identity.txt"
         let data = Data("An identity path reads this object.".utf8)
         let stored = try await put(data, at: key, metadata: [:], with: client)
 
