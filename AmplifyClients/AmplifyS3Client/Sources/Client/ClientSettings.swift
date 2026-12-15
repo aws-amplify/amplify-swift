@@ -49,6 +49,15 @@ struct ClientSettings: Sendable, Equatable {
     }
 
     private static func validate(_ configuration: AmplifyS3ClientConfiguration) throws {
+        try validateRegionAndBucket(of: configuration)
+        // Sorted, so the same configuration always reports the same entry.
+        for (name, info) in configuration.buckets.sorted(by: { $0.key < $1.key }) {
+            try validateEntry(name, info)
+        }
+    }
+
+    /// Checks the default bucket's region, then its name.
+    private static func validateRegionAndBucket(of configuration: AmplifyS3ClientConfiguration) throws {
         let regionSuggestion = "Set AmplifyS3ClientConfiguration.region to the bucket's region, such as \"us-east-1\"."
         let bucketSuggestion = "Set AmplifyS3ClientConfiguration.bucket to the bucket's name."
         guard !configuration.region.isBlank else {
@@ -85,49 +94,50 @@ struct ClientSettings: Sendable, Equatable {
                 bucketSuggestion
             )
         }
-        // Sorted, so the same configuration always reports the same entry.
-        for (name, info) in configuration.buckets.sorted(by: { $0.key < $1.key }) {
-            let nameSuggestion = "Set its S3BucketInfo.bucketName to the bucket's name."
-            let entryRegionSuggestion = "Set its S3BucketInfo.region to the bucket's region, such as \"us-east-1\"."
-            guard !info.bucketName.isBlank else {
-                throw S3Error.validation("The bucket \"\(name)\" in buckets has an empty bucket name.", nameSuggestion)
-            }
-            guard !info.bucketName.containsWhitespace else {
-                throw S3Error.validation(
-                    "The bucket \"\(name)\" in buckets has the bucket name \"\(info.bucketName)\", which contains whitespace.",
-                    nameSuggestion
-                )
-            }
-            guard info.bucketName.hasOnlyBucketNameCharacters else {
-                throw S3Error.validation(
-                    "The bucket \"\(name)\" in buckets has the bucket name \"\(info.bucketName)\", which contains a "
-                        + "character other than a letter, a digit, a period, a hyphen or an underscore.",
-                    "Set its S3BucketInfo.bucketName to the bucket's name or an access point alias."
-                )
-            }
-            guard bucketNameLengths.contains(info.bucketName.count) else {
-                throw S3Error.validation(
-                    "The bucket \"\(name)\" in buckets has the bucket name \"\(info.bucketName)\", which is "
-                        + "\(info.bucketName.count) characters long; it must be from 3 to 255 characters.",
-                    nameSuggestion
-                )
-            }
-            guard !info.region.isBlank else {
-                throw S3Error.validation("The bucket \"\(name)\" in buckets has an empty region.", entryRegionSuggestion)
-            }
-            guard !info.region.containsWhitespace else {
-                throw S3Error.validation(
-                    "The bucket \"\(name)\" in buckets has the region \"\(info.region)\", which contains whitespace.",
-                    entryRegionSuggestion
-                )
-            }
-            guard info.region.hasOnlyRegionCharacters else {
-                throw S3Error.validation(
-                    "The bucket \"\(name)\" in buckets has the region \"\(info.region)\", which contains a character "
-                        + "other than a lowercase letter, a digit or a hyphen.",
-                    entryRegionSuggestion
-                )
-            }
+    }
+
+    /// Checks the `buckets` entry `name`: its bucket name, then its region.
+    private static func validateEntry(_ name: String, _ info: S3BucketInfo) throws {
+        let nameSuggestion = "Set its S3BucketInfo.bucketName to the bucket's name."
+        let entryRegionSuggestion = "Set its S3BucketInfo.region to the bucket's region, such as \"us-east-1\"."
+        guard !info.bucketName.isBlank else {
+            throw S3Error.validation("The bucket \"\(name)\" in buckets has an empty bucket name.", nameSuggestion)
+        }
+        guard !info.bucketName.containsWhitespace else {
+            throw S3Error.validation(
+                "The bucket \"\(name)\" in buckets has the bucket name \"\(info.bucketName)\", which contains whitespace.",
+                nameSuggestion
+            )
+        }
+        guard info.bucketName.hasOnlyBucketNameCharacters else {
+            throw S3Error.validation(
+                "The bucket \"\(name)\" in buckets has the bucket name \"\(info.bucketName)\", which contains a "
+                    + "character other than a letter, a digit, a period, a hyphen or an underscore.",
+                "Set its S3BucketInfo.bucketName to the bucket's name or an access point alias."
+            )
+        }
+        guard bucketNameLengths.contains(info.bucketName.count) else {
+            throw S3Error.validation(
+                "The bucket \"\(name)\" in buckets has the bucket name \"\(info.bucketName)\", which is "
+                    + "\(info.bucketName.count) characters long; it must be from 3 to 255 characters.",
+                nameSuggestion
+            )
+        }
+        guard !info.region.isBlank else {
+            throw S3Error.validation("The bucket \"\(name)\" in buckets has an empty region.", entryRegionSuggestion)
+        }
+        guard !info.region.containsWhitespace else {
+            throw S3Error.validation(
+                "The bucket \"\(name)\" in buckets has the region \"\(info.region)\", which contains whitespace.",
+                entryRegionSuggestion
+            )
+        }
+        guard info.region.hasOnlyRegionCharacters else {
+            throw S3Error.validation(
+                "The bucket \"\(name)\" in buckets has the region \"\(info.region)\", which contains a character "
+                    + "other than a lowercase letter, a digit or a hyphen.",
+                entryRegionSuggestion
+            )
         }
     }
 
