@@ -203,6 +203,56 @@ final class GetPropertiesTests: XCTestCase {
         assertNoText(of: error, holds: key)
     }
 
+    /// The SDK doesn't correct a wrong device clock from a HEAD's error, which has no code. Once an SDK update makes
+    /// this fail with 2 requests, it does: drop the clock paragraph from `getProperties`' doc.
+    ///
+    /// - Given: a client with the default retries, and S3 answering every HEAD with a 403 whose `Date` is 20 minutes
+    ///   ahead of the device clock, first with no body, as S3 sends it, and then, for a second bucket, with the
+    ///   `RequestTimeTooSkewed` error a GET would get; each bucket's name is new, since the SDK keeps a host's clock
+    ///   correction for the life of the process
+    /// - When:
+    ///    - `getProperties` is called for a `fromBucketInfo` bucket with each name
+    /// - Then:
+    ///    - the bodiless 403 throws `.accessDenied` with the texts for a 403 with no error code, after one request
+    ///    - the 403 with the code is sent twice: the SDK corrects its clock from the response's `Date` and retries,
+    ///      which shows that the first case would be retried too if the SDK read the clock from a HEAD's error
+    ///
+    func testAWrongDeviceClockIsNotCorrectedForAHead() async throws {
+        let serverDate = Self.httpDate(Date().addingTimeInterval(20 * 60))
+        let skewed = Data("""
+        <Error><Code>RequestTimeTooSkewed</Code><Message>The difference between the request time and the current time \
+        is too large.</Message></Error>
+        """.utf8)
+        func send(body: Data?) async throws -> (error: Error, requests: Int) {
+            let engine = CapturingHTTPClient(respond: S3Responses.respond(
+                status: 403,
+                headers: ["Date": serverDate],
+                body: body
+            ))
+            let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+            let bucket = S3BucketInfo(bucketName: "clock-\(UUID().uuidString.lowercased())", region: "us-east-1")
+            let options = S3GetPropertiesOptions(bucket: .fromBucketInfo(bucket))
+            let error = try await failure { try await client.getProperties(path: .fromString("a.txt"), options: options) }
+            return (error, engine.requests.count)
+        }
+
+        let bodiless = try await send(body: nil)
+        let withCode = try await send(body: skewed)
+
+        assertS3Error(bodiless.error, ExpectedS3Error(
+            caseName: "accessDenied",
+            description: "S3 denied access. S3 returned HTTP 403 with no error code.",
+            suggestion: "Check that the IAM policy of the credentials, and the bucket policy, allow this action on this "
+                + "path. S3 also answers 403 for an object that does not exist when the credentials cannot list the "
+                + "bucket. S3 sent no error code (a HEAD response never has one), so this can also be a wrong device "
+                + "clock or rejected credentials.",
+            statusCode: 403,
+            s3ErrorCode: nil
+        ))
+        XCTAssertEqual(bodiless.requests, 1)
+        XCTAssertEqual(withCode.requests, 2)
+    }
+
     /// A path or bucket that fails before S3 is asked sends nothing, and resolves no credentials.
     ///
     /// - Given: a client whose credentials provider counts its calls, and whose identity ID provider counts its calls,
@@ -464,6 +514,15 @@ final class GetPropertiesTests: XCTestCase {
             return error
         }
         throw FixtureError()
+    }
+
+    /// `date` as an HTTP date, such as "Wed, 21 Oct 2015 07:28:00 GMT".
+    private static func httpDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return formatter.string(from: date)
     }
 
     /// Fails if the description or suggestion of `error`, or its `String(describing:)` with the error underneath, holds

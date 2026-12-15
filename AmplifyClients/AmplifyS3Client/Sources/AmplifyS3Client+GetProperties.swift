@@ -14,6 +14,10 @@ public extension AmplifyS3Client {
     ///
     /// It makes one HeadObject call. The bucket and the path are checked first, so an invalid one sends nothing.
     ///
+    /// With the device clock more than 15 minutes off, every call throws `S3Error.accessDenied`: the SDK corrects its
+    /// clock from S3's error code, and a HEAD error has none. It works again once the SDK has corrected its clock on
+    /// another call to the bucket, such as `list`, `remove` or `copy`, or once the device clock is set right.
+    ///
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
     ///   - options: The bucket, when it is not `clientConfiguration.bucket`.
@@ -22,13 +26,13 @@ public extension AmplifyS3Client {
     ///   (arm64_32), `size` is 0 for an object of 2 GiB or more, because the SDK reads the size into an `Int`.
     /// - Throws: `S3Error.notFound` if the object or its bucket does not exist; `S3Error.accessDenied` if the
     ///   credentials may not read the object, which S3 also answers for a missing object when they may not list the
-    ///   bucket; `S3Error.validation` for a key that is empty, starts with "/" or is longer than 1,024 bytes in UTF-8,
-    ///   a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is not
-    ///   valid; `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or for
-    ///   a region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region that
-    ///   is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID provider fails;
-    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before
-    ///   the request is sent, or before it fails.
+    ///   bucket, or if the device clock is more than 15 minutes off; `S3Error.validation` for a key that is empty,
+    ///   starts with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not have, or
+    ///   a `fromBucketInfo` bucket whose name or region is not valid; `S3Error.configuration` for a `fromIdentityID`
+    ///   path on a client without an identity ID provider, or for a region, bucket or `configureClient` endpoint
+    ///   setting that S3's endpoint rules refuse, such as a region that is not a valid DNS name; `S3Error.credentials`
+    ///   if the credentials provider or the identity ID provider fails; `S3Error.service` or `S3Error.unknown` for
+    ///   other failures; `CancellationError` if the task is cancelled before the request is sent, or before it fails.
     func getProperties(path: S3Path, options: S3GetPropertiesOptions = S3GetPropertiesOptions()) async throws -> S3Item {
         let context = core.context
         let target = try context.target(for: options.bucket)
