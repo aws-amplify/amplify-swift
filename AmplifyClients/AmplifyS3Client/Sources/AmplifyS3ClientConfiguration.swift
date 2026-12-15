@@ -10,9 +10,10 @@ import Foundation
 /// The bucket and region a client targets by default, and the buckets `S3Bucket.fromOutputs(name:)` names.
 @_spi(AmplifyExperimental)
 public struct AmplifyS3ClientConfiguration: Sendable, Equatable {
-    /// The default bucket's region.
+    /// The default bucket's region, such as "us-east-1": lowercase letters, digits and hyphens.
     public var region: String
-    /// The default bucket's name.
+    /// The default bucket's name: 3 to 255 letters, digits, periods, hyphens and underscores, as a bucket name or an
+    /// access point alias has; an access point ARN is refused.
     public var bucket: String
     /// The buckets `S3Bucket.fromOutputs(name:)` can name, keyed by their `amplify_outputs` friendly name. A file from
     /// `defineStorage` with `@aws-amplify/backend-storage` 1.1.0 or later lists the default bucket here too.

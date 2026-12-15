@@ -14,27 +14,41 @@ import Foundation
 public struct AmplifyS3ClientOptions {
     /// Resolves `S3Path.fromIdentityID` paths; required only by them.
     public let identityIDProvider: AmplifyS3ClientIdentityIDProvider?
-    /// How long a `getURL` URL is valid when its options set no expiry, in seconds.
+    /// How long a `getURL` URL is valid when its options set no expiry, in seconds, from 1 to 2^63, which is
+    /// `TimeInterval(Int64.max)`; URLs are signed in whole seconds.
     public let defaultURLExpiration: TimeInterval
     /// Whether presigned data requests use S3 Transfer Acceleration.
     public let useAccelerateEndpoint: Bool
-    /// Uploads larger than this many bytes use multipart upload.
+    /// Uploads larger than this many bytes use multipart upload; from 0 to 5 GiB, the largest single upload.
     public let multipartUploadThreshold: Int64
     /// The multipart part size in bytes, from 5 MiB to 5 GiB; it doubles while an upload would need 10,000 parts or more.
     public let multipartUploadPartSize: Int64
-    /// Fails an upload that makes no progress for this long; `.disabled`, the default, turns it off. An upload's
-    /// options can override it.
+    /// Fails an upload that makes no progress for this long: `.seconds(_:)`, finite and greater than 0, or `.disabled`,
+    /// the default, to turn it off. An upload's options can override it.
     public let progressStallTimeout: S3StallTimeout
     /// Keeps this client's transfers apart from other clients' in the same bucket and region: it lists, resumes and
     /// cleans up only transfers that clients with the same identifier started, or, if `nil`, the default, clients with
     /// none. Give each user's client its own, such as the user's identity ID, so that no user's saved transfers are
     /// listed to, or resumed with the credentials of, another user's client. It must not be empty.
     public let cacheIdentifier: String?
-    /// Customizes the S3 SDK client configuration; it runs once, in `AmplifyS3Client.init`.
+    /// Customizes the S3 SDK client configuration.
+    ///
+    /// It runs once, in `AmplifyS3Client.init`, after the region, signing region and credentials are set, so it can
+    /// replace the credentials. Amplify then wraps the HTTP engine for its user agent, so a custom engine is wrapped
+    /// too. The clients for other regions and for acceleration copy the result, with their own region, signing region
+    /// and acceleration. Changing the region or the signing region, or turning on acceleration, throws
+    /// `S3Error.validation`.
+    ///
+    /// The SDK reads some settings before this runs. It builds the HTTP engine from `httpClientConfiguration`, so a
+    /// new connect timeout, say, needs a new `httpClientEngine` too. It computes `retryStrategyOptions` from
+    /// `maxAttempts` and `awsRetryMode`, so retries change through `retryStrategyOptions` alone.
     ///
     /// The transfer APIs move an object's bytes with URLSession, on URLs presigned with this configuration, so its HTTP
     /// engine, timeouts and retry strategy don't apply to those requests, only to the ones the SDK client sends, such
     /// as `list`'s, or a multipart upload's CreateMultipartUpload.
+    ///
+    /// The configuration ignores endpoint URLs from the shared AWS config files and the environment, so requests and
+    /// presigned URLs go to S3 unless this sets `endpoint`, or sets `ignoreConfiguredEndpointURLs` to false.
     public let configureClient: AmplifyS3ClientSDKConfigurationProvider?
 
     public init(
