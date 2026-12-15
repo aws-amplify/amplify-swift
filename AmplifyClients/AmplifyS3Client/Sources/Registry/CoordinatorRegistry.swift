@@ -10,6 +10,8 @@ import Foundation
 /// The per-process registry of each scope's client contexts. A context is held weakly, so registering never keeps a
 /// client alive.
 final class CoordinatorRegistry: @unchecked Sendable {
+    // Lock-guarded rather than an actor: its callers are synchronous, such as the client's throwing `init`.
+
     /// The registry every client uses outside tests.
     static let shared = CoordinatorRegistry()
 
