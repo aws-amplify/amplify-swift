@@ -125,16 +125,20 @@ class AffectedTargetsTests(unittest.TestCase):
                     self.assertEqual(self.selected(groups, readme), [])
 
     def test_the_s3_client_files_select_only_the_s3_client_group(self):
-        """The S3 client's files, and the files that wire it in, select its unit-test group alone.
+        """The S3 client's files, and the files that wire it in, select only its groups; a workflow alone selects none.
 
         - Given: the real group files, and a package with the S3 client's source and unit-test targets at their real
           paths, the test target depending on the client
         - When:
            - the changed files are the client's sources, tests, README, test plan and scheme, the manifest, group,
-             Fortify and SwiftLint files, the integration host app's project and a test, and the client's
-             integration and build workflows; or an unowned file under the client directory
+             Fortify and SwiftLint files, the integration host app's project, test plan and a test, and the client's
+             integration and build workflows; or one of the host app's files, or an unowned file under the client
+             directory, alone; or one of the workflows alone
         - Then:
-           - each set selects `AmplifyS3Client` in the unit-test group file and `s3_client` in the integration group file
+           - the whole set, and each file under the client directory alone, selects `AmplifyS3Client` in the unit-test
+             group file and `s3_client` in the integration group file
+           - a workflow alone selects nothing, as any file under `.github/` does for every group: a pull request that
+             changes only a workflow runs no S3 job, and the next push to `main` runs it
         """
         package = stub_package()
         package["targets"] = [t for t in package["targets"] if t["name"] != "AmplifyS3Client"]
@@ -143,20 +147,28 @@ class AffectedTargetsTests(unittest.TestCase):
         package["targets"].append({"name": "AmplifyS3ClientTests", "path": S3_CLIENT + "Tests/UnitTests", "type": "test",
                                    "dependencies": [{"byName": ["AmplifyS3Client", None]}]})
         self.use_package(package)
+        host_app = S3_CLIENT + "Tests/IntegrationTests/S3ClientHostApp/"
+        host_app_files = [host_app + "S3ClientHostApp.xcodeproj/project.pbxproj",
+                          host_app + "AmplifyS3ClientIntegrationTests.xctestplan",
+                          host_app + "AmplifyS3ClientIntegrationTests/AmplifyS3ClientSmokeTests.swift"]
+        workflows = [".github/workflows/integ_test.yml", ".github/workflows/integ_test_s3_client.yml",
+                     ".github/workflows/build_s3_client_host_app.yml"]
         wiring = [S3_CLIENT + "Sources/AmplifyS3Client.swift", S3_CLIENT + "Tests/UnitTests/S3ErrorTests.swift",
                   S3_CLIENT + "README.md", S3_CLIENT + "AmplifyS3Client.xctestplan",
                   ".swiftpm/xcode/xcshareddata/xcschemes/AmplifyS3Client.xcscheme", "Package.swift",
-                  S3_CLIENT + "Tests/IntegrationTests/S3ClientHostApp/S3ClientHostApp.xcodeproj/project.pbxproj",
-                  S3_CLIENT + "Tests/IntegrationTests/S3ClientHostApp/AmplifyS3ClientIntegrationTests/"
-                  "AmplifyS3ClientSmokeTests.swift",
-                  ".github/workflows/integ_test.yml", ".github/workflows/integ_test_s3_client.yml",
-                  ".github/workflows/build_s3_client_host_app.yml",
+                  *host_app_files, *workflows,
                   "scripts/python/unit_test_groups.json", ".github/workflows/fortify_scan.yml", ".swiftlint.yml"]
         self.assertEqual(self.selected(UNIT_GROUPS, *wiring), ["AmplifyS3Client"])
         self.assertEqual(self.selected(INTEG_GROUPS, *wiring), ["s3_client"])
-        unowned = S3_CLIENT + "Tests/IntegrationTests/infra/x.py"
-        self.assertEqual(self.selected(UNIT_GROUPS, unowned), ["AmplifyS3Client"])
-        self.assertEqual(self.selected(INTEG_GROUPS, unowned), ["s3_client"])
+        # Alone, so the client's sources in the set can't supply the groups for them.
+        for changed in [*host_app_files, S3_CLIENT + "Tests/IntegrationTests/infra/x.py"]:
+            with self.subTest(changed=changed):
+                self.assertEqual(self.selected(UNIT_GROUPS, changed), ["AmplifyS3Client"])
+                self.assertEqual(self.selected(INTEG_GROUPS, changed), ["s3_client"])
+        for changed in workflows:
+            with self.subTest(changed=changed):
+                for groups in (INTEG_GROUPS, UNIT_GROUPS):
+                    self.assertEqual(self.selected(groups, changed), [])
 
     def test_a_foundation_source_change_selects_the_s3_client_unit_group(self):
         """A change to AmplifyFoundation's or AmplifyFoundationBridge's sources runs the S3 client's unit tests.
