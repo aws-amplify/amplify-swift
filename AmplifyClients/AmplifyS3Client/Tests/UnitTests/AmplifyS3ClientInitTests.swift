@@ -419,14 +419,16 @@ final class AmplifyS3ClientInitTests: XCTestCase {
     ///
     /// - Given: an empty base directory and an engine that records requests
     /// - When:
-    ///    - a client is created
+    ///    - a client is created, and the test waits a tenth of a second, so a task the client started would run
     /// - Then:
     ///    - the directory stays empty and the engine sent nothing
     ///
-    func testCreatingAClientWritesAndSendsNothing() throws {
+    func testCreatingAClientWritesAndSendsNothing() async throws {
         let directory = try makeTemporaryDirectory(for: self)
         let engine = CapturingHTTPClient()
-        _ = try AmplifyS3Client.test(dependencies: .test(baseDirectory: directory, engine: engine))
+        let client = try AmplifyS3Client.test(dependencies: .test(baseDirectory: directory, engine: engine))
+        try await Task.sleep(nanoseconds: 100_000_000)
+        withExtendedLifetime(client) {}
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
         XCTAssertTrue(engine.requests.isEmpty)
     }
