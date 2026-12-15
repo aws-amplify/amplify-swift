@@ -14,7 +14,8 @@ import Foundation
 @_spi(AmplifyExperimental)
 public typealias AmplifyS3ClientSDKConfigurationProvider = (inout S3Client.S3ClientConfig) -> Void
 
-/// Returns the identity ID that `S3Path.fromIdentityID` paths are resolved with.
+/// Returns the identity ID that `S3Path.fromIdentityID` paths are resolved with. An identity ID that is empty or blank,
+/// or has a "/" or a control character, is a failure, as a thrown error is: the path fails with `S3Error.credentials`.
 @_spi(AmplifyExperimental)
 public typealias AmplifyS3ClientIdentityIDProvider = @Sendable () async throws -> String
 
@@ -26,6 +27,9 @@ public final class AmplifyS3Client: Sendable {
     ///
     /// Its configuration has S3 Express session auth off, unless `configureClient` turned it back on, so it signs
     /// directory buckets with SigV4.
+    ///
+    /// Its requests keep a key's trailing "/", which a plain `S3Client` drops, so pass a key such as "photos/" as it
+    /// is, without doubling the "/". An `S3Client` made from a copy of its configuration does the same.
     public let s3Client: S3Client
 
     let core: ClientCore

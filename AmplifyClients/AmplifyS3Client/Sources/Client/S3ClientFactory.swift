@@ -16,7 +16,7 @@ enum S3ClientFactory {
     static let userAgentMetadata = "md/amplify-s3"
 
     /// The client for the default region, after `configureClient`, with its credentials resolver wrapped for
-    /// `ClientCore.perform` and its HTTP engine for the user agent.
+    /// `ClientCore.perform`, its HTTP engine for the user agent, and an interceptor that keeps a key's trailing "/".
     ///
     /// Synchronous on purpose: in async code `S3ClientConfig(...)` binds to its async overload, which ignores
     /// `signingRegion`.
@@ -61,6 +61,8 @@ enum S3ClientFactory {
         configuration.awsCredentialIdentityResolver = RecordingCredentialIdentityResolver(
             resolver: configuration.awsCredentialIdentityResolver
         )
+        // Added after configureClient, so a list of interceptors it assigned doesn't drop it.
+        configuration.addInterceptorProvider(TrailingSlashInterceptorProvider())
         configuration.httpClientEngine = UserAgentClientEngine(
             target: configuration.httpClientEngine,
             additionalMetadata: [userAgentMetadata]
@@ -87,7 +89,7 @@ enum S3ClientFactory {
     }
 
     /// A copy of the base configuration for another region or acceleration setting. Its credentials resolver and
-    /// engine are already wrapped, so they are not wrapped again.
+    /// engine are already wrapped, and its interceptor added, so none of that is done again.
     static func configuration(
         copying base: S3Client.S3ClientConfig,
         for key: ServiceClientCache.Key
