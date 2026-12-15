@@ -486,6 +486,46 @@ final class GetURLTests: XCTestCase {
         XCTAssertFalse(sink.recorded.contains { $0.contains(key) })
     }
 
+    /// A bodiless 400 from the existence check, which S3 answers a HEAD with for an expired session token or an SSE-C
+    /// object, is `.service` with no error code, not `.accessDenied` as a GET's `ExpiredToken` is, and no URL is signed.
+    ///
+    /// - Given: S3 answering the HEAD with a bodiless 400, no retries, and a credentials provider that counts its calls
+    /// - When:
+    ///    - `getURL` is called with `validateObjectExistence` for a distinctive key
+    /// - Then:
+    ///    - it throws `.service`, with status 400 and no error code, whose suggestion names expired credentials, another
+    ///      region and SSE-C, after one request
+    ///    - the credentials were asked once, for the HEAD, so no URL was signed, and no error text holds the key
+    ///
+    func testABodiless400FromTheCheckIsAServiceErrorWithNoCode() async throws {
+        let key = "private/secret-\(UUID().uuidString).txt"
+        let credentials = ScriptedCredentialsProvider()
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 400))
+        let client = try AmplifyS3Client.test(
+            options: .noRetries,
+            dependencies: .test(engine: engine),
+            credentialsProvider: credentials
+        )
+
+        let error = try await failure {
+            try await client.getURL(path: .fromString(key), options: S3GetURLOptions(validateObjectExistence: true))
+        }
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "service",
+            description: "S3 refused the request. S3 returned HTTP 400 with no error code.",
+            suggestion: "S3 sent no error code (a HEAD response never has one); a 400 without one usually means expired "
+                + "or invalid credentials, a request signed for another region, or an object encrypted with a "
+                + "customer-provided key (SSE-C), which AmplifyS3Client can't read. Check the credentials provider, the "
+                + "device clock, the bucket's region and the object's encryption.",
+            statusCode: 400,
+            s3ErrorCode: nil
+        ))
+        XCTAssertEqual(engine.requests.map(\.method), [.head])
+        XCTAssertEqual(credentials.calls, 1)
+        assertNoText(of: error, holds: key)
+    }
+
     /// `validateObjectExistence` checks the bucket and key the URL is for, and an identity path asks for the identity
     /// ID once.
     ///

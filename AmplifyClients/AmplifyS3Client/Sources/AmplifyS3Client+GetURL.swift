@@ -37,11 +37,13 @@ public extension AmplifyS3Client {
     ///   endpoint setting that S3's endpoint rules refuse, such as acceleration for a bucket name that contains a dot;
     ///   `S3Error.credentials` if the credentials provider, a resolver set in `configureClient`, or the identity ID
     ///   provider fails; for a GET with `validateObjectExistence`, `S3Error.notFound` if the object or its bucket does
-    ///   not exist, and `S3Error.accessDenied` if the credentials may not read the object, which S3 also answers for a
-    ///   missing object when they may not list the bucket; `S3Error.service` or `S3Error.unknown` for other failures;
-    ///   `CancellationError` if the task is cancelled by the time the credentials provider, or a resolver set in
-    ///   `configureClient`, answers for signing the URL, even once the HeadObject is sent; a later cancel still gets
-    ///   the URL.
+    ///   not exist, `S3Error.accessDenied` if the credentials may not read the object, which S3 also answers for a
+    ///   missing object when they may not list the bucket, or if the device clock is more than 15 minutes off, and
+    ///   `S3Error.service`, with `statusCode` 400 and no `s3ErrorCode`, if S3 refuses the credentials with 400, as for
+    ///   an expired session token, or if the object is encrypted with a customer-provided key (SSE-C), which this
+    ///   client can't read; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task
+    ///   is cancelled by the time the credentials provider, or a resolver set in `configureClient`, answers for signing
+    ///   the URL, even once the HeadObject is sent; a later cancel still gets the URL.
     func getURL(path: S3Path, options: S3GetURLOptions = S3GetURLOptions()) async throws -> S3GetURLResult {
         let context = core.context
         let seconds = try Self.signedSeconds(for: options.expires ?? context.settings.defaultURLExpiration)
