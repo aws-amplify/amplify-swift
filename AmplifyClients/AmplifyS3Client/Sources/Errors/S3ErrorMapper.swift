@@ -8,6 +8,7 @@
 @_spi(AmplifyExperimental) import AmplifyFoundation
 import ClientRuntime
 import Foundation
+import Smithy
 import SmithySerialization
 
 /// Maps what an SDK call or a transfer threw to `S3Error`. An `S3Error` and a `CancellationError` pass through.
@@ -26,6 +27,9 @@ enum S3ErrorMapper {
         }
         if let endpointError = error as? EndpointError {
             return endpoint(endpointError)
+        }
+        if isInvalidRegion(error) {
+            return invalidRegion(error)
         }
         if let details = S3ResponseDetails(error) {
             return response(details, underlying: error)
@@ -84,14 +88,28 @@ enum S3ErrorMapper {
                 error
             )
         case let text? where text.contains("Invalid region: region was not a valid DNS name"):
-            return .configuration(
-                "No S3 endpoint fits this request: Invalid region: region was not a valid DNS name.",
-                Text.checkEndpoint,
-                error
-            )
+            return invalidRegion(error)
         default:
             return .configuration("No S3 endpoint fits this request.", Text.checkEndpoint, error)
         }
+    }
+
+    /// Whether `error` is the SDK's own region check, which it makes where the endpoint rules don't, as for a bucket it
+    /// addresses path-style. Only the start of its message is read; it isn't quoted.
+    private static func isInvalidRegion(_ error: Error) -> Bool {
+        guard case .invalidValue(let text)? = error as? ClientError else {
+            return false
+        }
+        return text.hasPrefix("Invalid region: ")
+    }
+
+    /// A region that isn't a valid host label, which the endpoint rules or the SDK refuse.
+    private static func invalidRegion(_ error: Error) -> S3Error {
+        .configuration(
+            "No S3 endpoint fits this request: Invalid region: region was not a valid DNS name.",
+            Text.checkEndpoint,
+            error
+        )
     }
 
     // MARK: - S3 responses

@@ -788,6 +788,45 @@ final class S3ErrorMapperTests: XCTestCase {
         XCTAssertTrue(engine.requests.isEmpty)
     }
 
+    /// A region that isn't a valid host label is a configuration error whatever the bucket: the endpoint rules refuse it
+    /// for a bucket the SDK addresses virtual-hosted, and the SDK's own check for one it addresses path-style.
+    ///
+    /// - Given: a client for the region "eu-west-1-", which passes the client's own region check
+    /// - When:
+    ///    - it sends a HeadObject through `perform` for "my-app-bucket", and for "my.dotted.bucket", which the SDK
+    ///      addresses path-style
+    /// - Then:
+    ///    - both are `.configuration` with the invalid-region text, the first with the rules' `EndpointError` underneath
+    ///      and the second with the SDK's `ClientError`, and nothing is sent
+    ///
+    func testAnInvalidRegionIsAConfigurationErrorWhateverTheBucket() async throws {
+        let engine = CapturingHTTPClient()
+        let client = try AmplifyS3Client.test(
+            configuration: AmplifyS3ClientConfiguration(region: "eu-west-1-", bucket: "my-app-bucket"),
+            options: .noRetries,
+            dependencies: .test(engine: engine)
+        )
+        var underlying: [Error] = []
+        for bucket in ["my-app-bucket", "my.dotted.bucket"] {
+            do {
+                _ = try await client.core.perform("get the object's properties") {
+                    try await client.s3Client.headObject(input: HeadObjectInput(bucket: bucket, key: "a.txt"))
+                }
+                XCTFail("Expected an error for \(bucket)")
+            } catch {
+                assertS3Error(error, ExpectedS3Error(
+                    caseName: "configuration",
+                    description: "No S3 endpoint fits this request: Invalid region: region was not a valid DNS name.",
+                    suggestion: checkEndpoint
+                ))
+                underlying.append(try XCTUnwrap((error as? S3Error)?.underlyingError))
+            }
+        }
+        XCTAssertTrue(underlying.first is EndpointError, "\(underlying)")
+        XCTAssertTrue(underlying.last is ClientError, "\(underlying)")
+        XCTAssertTrue(engine.requests.isEmpty)
+    }
+
     /// The mapper passes `S3Error` and `CancellationError` through, and maps errors the wire tests cannot produce.
     ///
     /// - Given: an `S3Error`, a `CancellationError`, a bare `CredentialsError`, and `EndpointError`s of every case: the
