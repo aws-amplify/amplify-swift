@@ -381,6 +381,32 @@ final class GetURLTests: XCTestCase {
         XCTAssertNotEqual(queryItems(of: get.url)["X-Amz-Signature"], queryItems(of: put.url)["X-Amz-Signature"])
     }
 
+    /// A header that an HTTP interceptor set in `configureClient` adds before signing is signed into the URL, so only a
+    /// request that sends it can use the URL.
+    ///
+    /// - Given: a client whose `configureClient` adds an interceptor that sets `x-amz-expected-bucket-owner` before
+    ///   signing
+    /// - When:
+    ///    - `getURL` presigns a GET and a PUT
+    /// - Then:
+    ///    - each URL is signed with the `host` header and that one, not the `host` header alone
+    ///
+    func testAHeaderAConfigureClientInterceptorAddsIsSignedIntoTheURL() async throws {
+        let client = try AmplifyS3Client.test(options: AmplifyS3ClientOptions(configureClient: { configuration in
+            configuration.addInterceptorProvider(ExpectedBucketOwnerInterceptorProvider())
+        }))
+
+        for method in [S3AccessMethod.get, .put] {
+            let result = try await client.getURL(path: .fromString("a.txt"), options: S3GetURLOptions(method: method))
+
+            XCTAssertEqual(
+                queryItems(of: result.url)["X-Amz-SignedHeaders"],
+                "host;x-amz-expected-bucket-owner",
+                "\(method)"
+            )
+        }
+    }
+
     /// A key that ends in "/" is signed with it, so the URL is for that key, not the one without the "/".
     ///
     /// - Given: a client whose HTTP engine records requests
@@ -1104,6 +1130,26 @@ private struct TemporaryCredentialsProvider: AWSCredentialsProvider {
 
     func resolve() async throws -> AWSCredentials {
         TemporaryCredentials(sessionToken: sessionToken)
+    }
+}
+
+/// Adds `ExpectedBucketOwnerInterceptor` to every SDK operation.
+private struct ExpectedBucketOwnerInterceptorProvider: HttpInterceptorProvider {
+    func create<InputType, OutputType>() -> any Interceptor<InputType, OutputType, HTTPRequest, HTTPResponse> {
+        ExpectedBucketOwnerInterceptor<InputType, OutputType>()
+    }
+}
+
+/// Sets `x-amz-expected-bucket-owner` on the request before it is signed, as an app's own interceptor might.
+private struct ExpectedBucketOwnerInterceptor<InputType, OutputType>: Interceptor {
+    typealias RequestType = HTTPRequest
+    typealias ResponseType = HTTPResponse
+
+    func modifyBeforeSigning(context: some MutableRequest<InputType, HTTPRequest>) async throws {
+        let request = context.getRequest().toBuilder()
+            .withHeader(name: "x-amz-expected-bucket-owner", value: "test-account")
+            .build()
+        context.updateRequest(updated: request)
     }
 }
 

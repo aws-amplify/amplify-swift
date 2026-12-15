@@ -54,6 +54,9 @@ public struct AmplifyS3ClientOptions {
     /// engine, timeouts and retry strategy don't apply to those requests, only to the ones the SDK client sends, such
     /// as `list`'s, or a multipart upload's CreateMultipartUpload.
     ///
+    /// The interceptors it adds also run when `getURL` presigns a URL, so a header one adds before signing is signed
+    /// into the URL, and only a request that sends that header can use it.
+    ///
     /// The configuration ignores endpoint URLs from the shared AWS config files and the environment, so requests and
     /// presigned URLs go to S3 unless this sets `endpoint`, or sets `ignoreConfiguredEndpointURLs` to false.
     public let configureClient: AmplifyS3ClientSDKConfigurationProvider?
