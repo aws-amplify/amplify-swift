@@ -63,7 +63,8 @@ final class PathResolverTests: XCTestCase {
             let key = try await resolver.key(for: .fromString(path))
             XCTAssertEqual(Array(key.utf8), Array(path.utf8), "\"\(path)\"")
         }
-        XCTAssertEqual(provider.calls, 0)
+        let calls = await provider.calls
+        XCTAssertEqual(calls, 0)
     }
 
     /// An empty path, and a path that starts with "/", are invalid.
@@ -105,7 +106,8 @@ final class PathResolverTests: XCTestCase {
         var resolver = try makeContext(provider.closure).pathResolver()
         let key = try await resolver.key(for: .fromIdentityID { "private/\($0)/a.txt" })
         XCTAssertEqual(key, "private/us-east-1:identity-1/a.txt")
-        XCTAssertEqual(provider.calls, 1)
+        let calls = await provider.calls
+        XCTAssertEqual(calls, 1)
     }
 
     /// The key an identity path builds is checked as a string path is.
@@ -184,12 +186,14 @@ final class PathResolverTests: XCTestCase {
         _ = try await resolver.key(for: .fromString("public/c.txt"))
         XCTAssertEqual(source, "private/us-east-1:identity-1/a.txt")
         XCTAssertEqual(destination, "protected/us-east-1:identity-1/b.txt")
-        XCTAssertEqual(provider.calls, 1)
+        let callsAfterFirst = await provider.calls
+        XCTAssertEqual(callsAfterFirst, 1)
 
         var next = context.pathResolver()
         let key = try await next.key(for: .fromIdentityID { "private/\($0)/a.txt" })
         XCTAssertEqual(key, "private/us-east-1:identity-2/a.txt")
-        XCTAssertEqual(provider.calls, 2)
+        let callsAfterSecond = await provider.calls
+        XCTAssertEqual(callsAfterSecond, 2)
     }
 
     /// A failed call is not kept: the resolver's next identity path asks the provider again.
@@ -215,7 +219,8 @@ final class PathResolverTests: XCTestCase {
             let third = try await resolver.key(for: path)
             XCTAssertEqual(second, "private/us-east-1:identity-2/a.txt")
             XCTAssertEqual(third, second)
-            XCTAssertEqual(provider.calls, 2)
+            let calls = await provider.calls
+            XCTAssertEqual(calls, 2)
         }
     }
 
@@ -310,7 +315,8 @@ final class PathResolverTests: XCTestCase {
         } catch {
             XCTAssertTrue(error is CancellationError, "\(error)")
         }
-        XCTAssertEqual(provider.calls, 0)
+        let calls = await provider.calls
+        XCTAssertEqual(calls, 0)
     }
 
     /// A cancelled task still resolves a string path: only a call to the provider checks for a cancel.
@@ -332,7 +338,8 @@ final class PathResolverTests: XCTestCase {
         let key = try await task.value
         XCTAssertTrue(task.isCancelled)
         XCTAssertEqual(key, "public/a.txt")
-        XCTAssertEqual(provider.calls, 0)
+        let calls = await provider.calls
+        XCTAssertEqual(calls, 0)
     }
 
     /// A cancelled task still resolves an identity path from the identity ID its resolver already has.
@@ -355,7 +362,8 @@ final class PathResolverTests: XCTestCase {
         let key = try await task.value
         XCTAssertTrue(task.isCancelled)
         XCTAssertEqual(key, "protected/us-east-1:identity-1/b.txt")
-        XCTAssertEqual(provider.calls, 1)
+        let calls = await provider.calls
+        XCTAssertEqual(calls, 1)
     }
 
     /// With no provider, a cancelled task's identity path is still `.configuration`, not `CancellationError`.
@@ -403,7 +411,7 @@ final class PathResolverTests: XCTestCase {
                 var resolver = context.pathResolver()
                 return try await resolver.key(for: .fromIdentityID { "private/\($0)/a.txt" })
             }
-            let asked = await waitUntil { provider.calls == 1 }
+            let asked = await provider.waitForCalls(1)
             XCTAssertTrue(asked)
             task.cancel()
             await gate.open()
@@ -433,7 +441,7 @@ final class PathResolverTests: XCTestCase {
             var resolver = context.pathResolver()
             return try await resolver.key(for: .fromIdentityID { "private/\($0)/a.txt" })
         }
-        let asked = await waitUntil { provider.calls == 1 }
+        let asked = await provider.waitForCalls(1)
         XCTAssertTrue(asked)
         task.cancel()
         await gate.open()
@@ -520,14 +528,12 @@ final class PathResolverTests: XCTestCase {
 
 /// An identity ID provider that answers from a script, one outcome per call, and counts its calls. A call that
 /// succeeds returns `answer` for its call number, "us-east-1:identity-<call number>" by default.
-///
-/// - Note: `@unchecked Sendable`: `script` and `count` are only touched while holding `lock`.
-private final class ScriptedIdentityIDProvider: @unchecked Sendable {
-    private let lock = NSLock()
+private actor ScriptedIdentityIDProvider {
     private var script: [Error?]
-    private var count = 0
     private let gate: Gate?
     private let answer: @Sendable (Int) -> String
+    /// How many times it was called.
+    private(set) var calls = 0
 
     /// - Parameters:
     ///   - script: What each call throws, in order; `nil`, or the end of the script, returns an identity ID.
@@ -543,30 +549,28 @@ private final class ScriptedIdentityIDProvider: @unchecked Sendable {
         self.answer = answer
     }
 
-    var calls: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return count
-    }
-
     /// The closure to pass as `identityIDProvider`.
-    var closure: AmplifyS3ClientIdentityIDProvider {
+    nonisolated var closure: AmplifyS3ClientIdentityIDProvider {
         { try await self.identityID() }
     }
 
+    /// Whether it has been called `count` times, checked every millisecond for at most 10 seconds.
+    func waitForCalls(_ count: Int) async -> Bool {
+        let deadline = Date().addingTimeInterval(10)
+        while calls < count, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return calls == count
+    }
+
     private func identityID() async throws -> String {
-        let (call, outcome) = next()
+        calls += 1
+        let call = calls
+        let outcome = script.isEmpty ? nil : script.removeFirst()
         await gate?.wait()
         if let outcome {
             throw outcome
         }
         return answer(call)
-    }
-
-    private func next() -> (call: Int, outcome: Error?) {
-        lock.lock()
-        defer { lock.unlock() }
-        count += 1
-        return (count, script.isEmpty ? nil : script.removeFirst())
     }
 }
