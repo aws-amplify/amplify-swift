@@ -292,11 +292,13 @@ final class AmplifyS3ClientInitTests: XCTestCase {
 
     /// The first invalid value is the one reported: the configuration's before the options', and `buckets` by name.
     ///
-    /// - Given: an empty region with an invalid expiry, and two invalid `buckets` entries
+    /// - Given: an empty region with an invalid expiry, and five fresh `buckets` of 20 invalid entries each, the one
+    ///   whose name sorts first inserted last
     /// - When:
     ///    - each client is created
     /// - Then:
-    ///    - the first reports the region, and the second the entry whose name sorts first
+    ///    - the first reports the region, and each of the others the entry whose name sorts first, so the report
+    ///      doesn't follow the dictionary's order
     ///
     func testTheFirstInvalidValueIsReported() {
         XCTAssertThrowsError(
@@ -307,16 +309,17 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         ) { error in
             assertValidation(error, "The region is empty or blank.")
         }
-        let configuration = AmplifyS3ClientConfiguration(
-            region: "us-east-1",
-            bucket: "my-app-bucket",
-            buckets: [
-                "zebra": S3BucketInfo(bucketName: "", region: "us-east-1"),
-                "apple": S3BucketInfo(bucketName: "", region: "us-east-1")
-            ]
-        )
-        XCTAssertThrowsError(try AmplifyS3Client.test(configuration: configuration)) { error in
-            assertValidation(error, "The bucket \"apple\" in buckets has an empty or blank bucket name.")
+        // 20 entries, so a report in the dictionary's order names "bucket-00" only about 1 time in 20.
+        let names = (1 ..< 20).map { String(format: "bucket-%02d", $0) } + ["bucket-00"]
+        for _ in 0 ..< 5 {
+            var buckets: [String: S3BucketInfo] = [:]
+            for name in names {
+                buckets[name] = S3BucketInfo(bucketName: "", region: "us-east-1")
+            }
+            let configuration = AmplifyS3ClientConfiguration(region: "us-east-1", bucket: "my-app-bucket", buckets: buckets)
+            XCTAssertThrowsError(try AmplifyS3Client.test(configuration: configuration)) { error in
+                assertValidation(error, "The bucket \"bucket-00\" in buckets has an empty or blank bucket name.")
+            }
         }
     }
 
