@@ -213,8 +213,9 @@ enum S3ErrorMapper {
             return .service(
                 "S3 refused the request. \(summary)\(regionSentence(details))",
                 "S3 sent no error code (a HEAD response never has one); a 400 without one usually means expired or "
-                    + "invalid credentials, or a request signed for another region. Check the credentials provider, the "
-                    + "device clock and the bucket's region.",
+                    + "invalid credentials, a request signed for another region, or an object encrypted with a "
+                    + "customer-provided key (SSE-C), which AmplifyS3Client can't read. Check the credentials provider, "
+                    + "the device clock, the bucket's region and the object's encryption.",
                 underlying
             )
         case 304:

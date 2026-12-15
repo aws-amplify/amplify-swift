@@ -181,8 +181,8 @@ final class S3ErrorMapperTests: XCTestCase {
     /// - Then:
     ///    - each is `.service` with the text for its code or status, naming the bucket's region where S3 gave it, in the
     ///      header or the error body; the presigned query errors that don't blame the region say S3 refused the
-    ///      presigned request's parameters, the bodiless 400 points at the credentials, the clock and the region, and
-    ///      the default text names the error code only when there is one
+    ///      presigned request's parameters, the bodiless 400 points at the credentials, the clock, the region and
+    ///      SSE-C, and the default text names the error code only when there is one
     ///
     func testServiceResponses() async throws {
         func expected(_ description: String, _ suggestion: String, _ status: Int, _ code: String?) -> ExpectedS3Error {
@@ -318,8 +318,9 @@ final class S3ErrorMapperTests: XCTestCase {
             (400, ["x-amz-bucket-region": "eu-west-1"], nil, expected(
                 "S3 refused the request. S3 returned HTTP 400 with no error code. The bucket is in eu-west-1.",
                 "S3 sent no error code (a HEAD response never has one); a 400 without one usually means expired or invalid "
-                    + "credentials, or a request signed for another region. Check the credentials provider, the device clock "
-                    + "and the bucket's region.",
+                    + "credentials, a request signed for another region, or an object encrypted with a customer-provided key "
+                    + "(SSE-C), which AmplifyS3Client can't read. Check the credentials provider, the device clock, the "
+                    + "bucket's region and the object's encryption.",
                 400,
                 nil
             )),
