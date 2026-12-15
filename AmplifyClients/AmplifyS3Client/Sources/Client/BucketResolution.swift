@@ -5,8 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-import Foundation
-
 /// The bucket and region an operation's `S3Bucket` resolves to.
 struct BucketTarget: Sendable, Hashable {
     let bucketName: String
