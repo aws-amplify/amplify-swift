@@ -198,11 +198,11 @@ final class GetURLTests: XCTestCase {
     /// - Given: a client whose credentials provider counts its calls, whose identity ID provider counts its calls or is
     ///   missing, and whose HTTP engine records requests
     /// - When:
-    ///    - `getURL` is called with the default expiry and `validateObjectExistence`, for an empty path, a
-    ///      `fromOutputs` name that `buckets` does not have, an identity path with that unknown name, and an identity
-    ///      path with no identity ID provider
+    ///    - `getURL` is called with the default expiry and `validateObjectExistence`, for an empty path, a key of 1,025
+    ///      bytes, a `fromOutputs` name that `buckets` does not have, an identity path with that unknown name, and an
+    ///      identity path with no identity ID provider
     /// - Then:
-    ///    - each throws what the resolvers do: `.validation` for the path and the buckets, `.configuration` without a
+    ///    - each throws what the resolvers do: `.validation` for the paths and the buckets, `.configuration` without a
     ///      provider
     ///    - none sends a request or resolves credentials, and the counting identity ID provider is never called: the
     ///      bucket is checked before the path
@@ -224,6 +224,11 @@ final class GetURLTests: XCTestCase {
                 caseName: "validation",
                 description: "The path is empty.",
                 suggestion: "Pass the object's key, such as \"public/photo.jpg\"."
+            )),
+            (.fromString(String(repeating: "a", count: 1_025)), nil, counting, ExpectedS3Error(
+                caseName: "validation",
+                description: "The path is 1025 bytes long in UTF-8; S3 keys are at most 1024 bytes.",
+                suggestion: "Use a shorter path."
             )),
             (.fromString("a.txt"), .fromOutputs(name: "videos"), counting, unknownName),
             (identityPath, .fromOutputs(name: "videos"), counting, unknownName),
