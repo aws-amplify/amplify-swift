@@ -21,7 +21,7 @@ struct PathResolver: Sendable {
     }
 
     /// The object key for `path`: the string exactly as given, never trimmed, or what the resolver builds from the
-    /// identity ID.
+    /// identity ID; a trailing "/" reaches S3 too.
     ///
     /// - Throws: `S3Error.validation` if the key is empty, starts with "/" or is longer than 1,024 bytes in UTF-8. For
     ///   a `fromIdentityID` path, `S3Error.configuration` if the client has no identity ID provider,
