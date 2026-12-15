@@ -30,3 +30,6 @@ build. Without the file, the tests fail rather than skip.
 
 `.github/workflows/integ_test_s3_client.yml` runs the scheme on iOS and tvOS. `integ_test.yml` calls it on pull
 requests to `main` that change `AmplifyClients/AmplifyS3Client/`, and on every push to `main` and manual run.
+
+`build_s3_client_host_app.yml` builds the scheme for testing, without running it, on iOS and tvOS for every pull
+request to `feat/amplify-s3-client` or a `feat/s3-client-*` branch, with no backend and no credentials.
