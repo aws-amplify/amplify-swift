@@ -97,8 +97,24 @@ extension S3ErrorMapper {
                 "Retry the transfer.",
                 error
             )
+        case NSURLErrorCancelled where (error as NSError).userInfo[NSURLErrorBackgroundTaskCancelledReasonKey] != nil:
+            .unknown("The system cancelled the background request before S3 answered.", "Retry the transfer.", error)
         case NSURLErrorCancelled:
-            .unknown("The request was cancelled before S3 answered.", Text.retry, error)
+            // The caller's cancel is CancellationError; an SDK engine cancels a request whose server it doesn't trust.
+            .unknown(
+                "The request was cancelled before S3 answered, as it is when the server's certificate fails the trust "
+                    + "check of a TLS certificate set in configureClient.",
+                "Check any TLS certificate set in configureClient against the endpoint's, then retry the operation.",
+                error
+            )
+        case NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
+             NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid:
+            .unknown(
+                "The server's TLS certificate could not be trusted (NSURLErrorDomain \(code)).",
+                "Check that the device's date and time are correct, and that no proxy or filter intercepts HTTPS, then "
+                    + "retry the operation.",
+                error
+            )
         case NSURLErrorBadServerResponse, NSURLErrorCannotParseResponse, NSURLErrorCannotDecodeRawData,
              NSURLErrorCannotDecodeContentData:
             .unknown(Text.unreadableResponse, Text.retryLater, error)
