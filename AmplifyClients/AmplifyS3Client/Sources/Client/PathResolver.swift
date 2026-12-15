@@ -98,7 +98,8 @@ struct PathResolver: Sendable {
         if key.unicodeScalars.first == "/" {
             throw S3Error.validation(
                 "The path starts with \"/\".",
-                "Remove the leading \"/\": paths are used as given, so \"/photo.jpg\" and \"photo.jpg\" are different keys."
+                "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the key, remove it: "
+                    + "\"/photo.jpg\" and \"photo.jpg\" are different keys."
             )
         }
         // S3 counts UTF-8 bytes, not characters.
