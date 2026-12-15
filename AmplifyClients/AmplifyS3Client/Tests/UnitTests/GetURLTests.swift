@@ -148,15 +148,16 @@ final class GetURLTests: XCTestCase {
         XCTAssertLessThanOrEqual(beforeSigning.expiresAt, credentialsReleased.addingTimeInterval(900))
     }
 
-    /// An expiry outside 1 to `Int64.max` seconds is `.validation`, checked before anything else.
+    /// An expiry outside 1 to 2^63 seconds is `.validation`, checked before anything else.
     ///
     /// - Given: a client whose credentials provider and identity ID provider count their calls, and whose HTTP engine
     ///   records requests
     /// - When:
-    ///    - `getURL` is called with 0, 0.999, -1, a NaN, both infinities and 1e20 seconds, each for an identity path,
-    ///      a `fromOutputs` name that `buckets` does not have and `validateObjectExistence`
+    ///    - `getURL` is called with 0, 0.999, -1, a NaN, both infinities, the next value above 2^63 and 1e20
+    ///      seconds, each for an identity path, a `fromOutputs` name that `buckets` does not have and
+    ///      `validateObjectExistence`
     /// - Then:
-    ///    - each throws `.validation` naming the expiry, not the bucket
+    ///    - each throws `.validation` naming the expiry and the largest one accepted, 2^63, not the bucket
     ///    - nothing is sent or signed, and the identity ID provider is never called
     ///
     func testAnInvalidExpiryIsRefusedBeforeAnythingElse() async throws {
@@ -174,7 +175,7 @@ final class GetURLTests: XCTestCase {
         )
         let cases: [(TimeInterval, String)] = [
             (0, "0.0"), (0.999, "0.999"), (-1, "-1.0"), (.nan, "nan"), (.infinity, "inf"), (-.infinity, "-inf"),
-            (1e20, "1e+20")
+            (TimeInterval(Int64.max).nextUp, "9.223372036854778e+18"), (1e20, "1e+20")
         ]
         for (expires, text) in cases {
             let options = S3GetURLOptions(expires: expires, bucket: .fromOutputs(name: "videos"), validateObjectExistence: true)
@@ -185,7 +186,7 @@ final class GetURLTests: XCTestCase {
 
             assertValidation(
                 error,
-                "expires is \(text) seconds; it must be from 1 to 9223372036854775807 seconds.",
+                "expires is \(text) seconds; it must be from 1 to 9223372036854775808 seconds.",
                 suggestion: "Pass a number of seconds, such as 900 for 15 minutes, or nil to use defaultURLExpiration."
             )
         }
@@ -262,7 +263,7 @@ final class GetURLTests: XCTestCase {
     /// An expiry above 7 days logs a warning that S3 refuses such URLs, and is signed anyway.
     ///
     /// - Given: a sink recording every log line, an expiry a random number of seconds above 604,800, and the largest
-    ///   expiry, `Int64.max` seconds
+    ///   expiry, 2^63 seconds, which is `TimeInterval(Int64.max)`
     /// - When:
     ///    - `getURL` is called with each, for a distinctive key
     /// - Then:
@@ -296,8 +297,8 @@ final class GetURLTests: XCTestCase {
     ///
     /// - Given: a sink recording every log line
     /// - When:
-    ///    - clients are created with a `defaultURLExpiration` of 604,801 seconds, `Int64.max` seconds, 604,800.9
-    ///      seconds and 604,800 seconds
+    ///    - clients are created with a `defaultURLExpiration` of 604,801 seconds, 2^63 seconds, 604,800.9 seconds
+    ///      and 604,800 seconds
     ///    - a client with 604,801 seconds is created with a `configureClient` that turns on acceleration
     ///    - the first client presigns a URL with its default
     /// - Then:

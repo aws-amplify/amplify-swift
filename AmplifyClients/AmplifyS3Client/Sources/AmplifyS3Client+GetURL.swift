@@ -30,18 +30,18 @@ public extension AmplifyS3Client {
     ///   - options: The expiry, the bucket when it is not `clientConfiguration.bucket`, the method, the existence
     ///     check, and whether to use S3 Transfer Acceleration instead of the client's `useAccelerateEndpoint`.
     /// - Returns: The URL, and `expiresAt`: the time just before signing plus the seconds it was signed for.
-    /// - Throws: `S3Error.validation` for an expiry below 1 second, above `Int64.max` seconds or NaN, a key that is
-    ///   empty, starts with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not
-    ///   have, or a `fromBucketInfo` bucket whose name or region is not valid; `S3Error.configuration` for a
-    ///   `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket, acceleration or
-    ///   `configureClient` endpoint setting that S3's endpoint rules refuse, such as acceleration for a bucket name
-    ///   that contains a dot; `S3Error.credentials` if the credentials provider, a resolver set in `configureClient`,
-    ///   or the identity ID provider fails; for a GET with `validateObjectExistence`, `S3Error.notFound` if the object
-    ///   or its bucket does not exist, and `S3Error.accessDenied` if the credentials may not read the object, which S3
-    ///   also answers for a missing object when they may not list the bucket; `S3Error.service` or `S3Error.unknown`
-    ///   for other failures; `CancellationError` if the task is cancelled by the time the credentials provider, or a
-    ///   resolver set in `configureClient`, answers for signing the URL, even once the HeadObject is sent; a later
-    ///   cancel still gets the URL.
+    /// - Throws: `S3Error.validation` for an expiry below 1 second, above 2^63 seconds or NaN, a key that is empty,
+    ///   starts with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not have, or
+    ///   a `fromBucketInfo` bucket whose name or region is not valid; `S3Error.configuration` for a `fromIdentityID`
+    ///   path on a client without an identity ID provider, or for a region, bucket, acceleration or `configureClient`
+    ///   endpoint setting that S3's endpoint rules refuse, such as acceleration for a bucket name that contains a dot;
+    ///   `S3Error.credentials` if the credentials provider, a resolver set in `configureClient`, or the identity ID
+    ///   provider fails; for a GET with `validateObjectExistence`, `S3Error.notFound` if the object or its bucket does
+    ///   not exist, and `S3Error.accessDenied` if the credentials may not read the object, which S3 also answers for a
+    ///   missing object when they may not list the bucket; `S3Error.service` or `S3Error.unknown` for other failures;
+    ///   `CancellationError` if the task is cancelled by the time the credentials provider, or a resolver set in
+    ///   `configureClient`, answers for signing the URL, even once the HeadObject is sent; a later cancel still gets
+    ///   the URL.
     func getURL(path: S3Path, options: S3GetURLOptions = S3GetURLOptions()) async throws -> S3GetURLResult {
         let context = core.context
         let seconds = try Self.signedSeconds(for: options.expires ?? context.settings.defaultURLExpiration)
@@ -83,12 +83,13 @@ private extension AmplifyS3Client {
 
     /// `expiry` in whole seconds, rounded down so a URL never lasts longer than asked. Above 7 days it logs a warning.
     ///
-    /// - Throws: `S3Error.validation` unless `expiry` is from 1 to `Int64.max` seconds.
+    /// - Throws: `S3Error.validation` unless `expiry` is from 1 to 2^63 seconds.
     static func signedSeconds(for expiry: TimeInterval) throws -> TimeInterval {
         // `contains` is false for a NaN and the infinities.
         guard ClientSettings.urlExpirationRange.contains(expiry) else {
             throw S3Error.validation(
-                "expires is \(expiry) seconds; it must be from 1 to \(Int64.max) seconds.",
+                "expires is \(expiry) seconds; it must be from 1 to "
+                    + "\(UInt64(ClientSettings.urlExpirationRange.upperBound)) seconds.",
                 "Pass a number of seconds, such as 900 for 15 minutes, or nil to use defaultURLExpiration."
             )
         }

@@ -22,8 +22,8 @@ struct Presigner: Sendable {
     /// The credentials provider is asked in the calling task, so inside `ClientCore.perform` its failure is
     /// `.credentials`.
     ///
-    /// - Parameter seconds: How long the URL is valid, in whole seconds from 1 to `Int64.max`. The signer drops a
-    ///   fraction, and traps on a negative or NaN value.
+    /// - Parameter seconds: How long the URL is valid, in whole seconds from 1 to 2^63. The signer drops a fraction,
+    ///   and traps on a negative or NaN value.
     /// - Throws: What the SDK throws, such as the credentials provider's error or an `EndpointError`, or
     ///   `UnreadableURL`.
     func url(
