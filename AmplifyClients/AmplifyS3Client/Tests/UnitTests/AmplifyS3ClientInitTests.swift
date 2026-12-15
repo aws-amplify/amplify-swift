@@ -111,8 +111,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         let accessPointARN = "arn:aws:s3:us-west-2:111122223333:accesspoint/my-access-point"
         let tooLong = String(repeating: "a", count: 256)
         let cases: [(AmplifyS3ClientConfiguration, String, String)] = [
-            (AmplifyS3ClientConfiguration(region: "", bucket: "my-app-bucket"), "The region is empty.", regionSuggestion),
-            (AmplifyS3ClientConfiguration(region: " \n", bucket: "my-app-bucket"), "The region is empty.", regionSuggestion),
+            (AmplifyS3ClientConfiguration(region: "", bucket: "my-app-bucket"), "The region is empty or blank.", regionSuggestion),
+            (AmplifyS3ClientConfiguration(region: " \n", bucket: "my-app-bucket"), "The region is empty or blank.", regionSuggestion),
             (
                 AmplifyS3ClientConfiguration(region: "us-east-1 ", bucket: "my-app-bucket"),
                 "The region \"us-east-1 \" contains whitespace.",
@@ -126,8 +126,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             (regionNamed("us-east-1.example.com"), regionCharacters("us-east-1.example.com"), regionSuggestion),
             (regionNamed("US-EAST-1"), regionCharacters("US-EAST-1"), regionSuggestion),
             (regionNamed("eu_west_1"), regionCharacters("eu_west_1"), regionSuggestion),
-            (AmplifyS3ClientConfiguration(region: "us-east-1", bucket: ""), "The bucket is empty.", bucketSuggestion),
-            (AmplifyS3ClientConfiguration(region: "us-east-1", bucket: "  "), "The bucket is empty.", bucketSuggestion),
+            (AmplifyS3ClientConfiguration(region: "us-east-1", bucket: ""), "The bucket is empty or blank.", bucketSuggestion),
+            (AmplifyS3ClientConfiguration(region: "us-east-1", bucket: "  "), "The bucket is empty or blank.", bucketSuggestion),
             (
                 AmplifyS3ClientConfiguration(region: "us-east-1", bucket: " my-app-bucket"),
                 "The bucket \" my-app-bucket\" contains whitespace.",
@@ -140,8 +140,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             (bucketNamed("caf\u{E9}-uploads"), bucketCharacters("caf\u{E9}-uploads"), bucketCharacterSuggestion),
             (bucketNamed("ab"), bucketLength("ab", 2), bucketSuggestion),
             (bucketNamed(tooLong), bucketLength(tooLong, 256), bucketSuggestion),
-            (photos("", "us-east-1"), "The bucket \"photos\" in buckets has an empty bucket name.", entryNameSuggestion),
-            (photos(" ", "us-east-1"), "The bucket \"photos\" in buckets has an empty bucket name.", entryNameSuggestion),
+            (photos("", "us-east-1"), "The bucket \"photos\" in buckets has an empty or blank bucket name.", entryNameSuggestion),
+            (photos(" ", "us-east-1"), "The bucket \"photos\" in buckets has an empty or blank bucket name.", entryNameSuggestion),
             (
                 photos("my photos", "us-east-1"),
                 "The bucket \"photos\" in buckets has the bucket name \"my photos\", which contains whitespace.",
@@ -159,8 +159,8 @@ final class AmplifyS3ClientInitTests: XCTestCase {
                     + "to 255 characters.",
                 entryNameSuggestion
             ),
-            (photos("my-photos", ""), "The bucket \"photos\" in buckets has an empty region.", entryRegionSuggestion),
-            (photos("my-photos", " "), "The bucket \"photos\" in buckets has an empty region.", entryRegionSuggestion),
+            (photos("my-photos", ""), "The bucket \"photos\" in buckets has an empty or blank region.", entryRegionSuggestion),
+            (photos("my-photos", " "), "The bucket \"photos\" in buckets has an empty or blank region.", entryRegionSuggestion),
             (
                 photos("my-photos", "eu-west-1\t"),
                 "The bucket \"photos\" in buckets has the region \"eu-west-1\t\", which contains whitespace.",
@@ -305,7 +305,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
                 options: AmplifyS3ClientOptions(defaultURLExpiration: 0)
             )
         ) { error in
-            assertValidation(error, "The region is empty.")
+            assertValidation(error, "The region is empty or blank.")
         }
         let configuration = AmplifyS3ClientConfiguration(
             region: "us-east-1",
@@ -316,7 +316,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
             ]
         )
         XCTAssertThrowsError(try AmplifyS3Client.test(configuration: configuration)) { error in
-            assertValidation(error, "The bucket \"apple\" in buckets has an empty bucket name.")
+            assertValidation(error, "The bucket \"apple\" in buckets has an empty or blank bucket name.")
         }
     }
 
@@ -359,7 +359,7 @@ final class AmplifyS3ClientInitTests: XCTestCase {
         }
         let configuration = AmplifyS3ClientConfiguration(region: "", bucket: "my-app-bucket")
         XCTAssertThrowsError(try AmplifyS3Client.test(configuration: configuration, dependencies: dependencies)) { error in
-            assertValidation(error, "The region is empty.")
+            assertValidation(error, "The region is empty or blank.")
         }
         XCTAssertEqual(builds.value, 0)
         XCTAssertEqual(registry.entryCount, 0)

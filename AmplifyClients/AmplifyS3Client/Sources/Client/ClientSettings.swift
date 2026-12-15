@@ -65,7 +65,7 @@ struct ClientSettings: Sendable, Equatable {
         let regionSuggestion = "Set AmplifyS3ClientConfiguration.region to the bucket's region, such as \"us-east-1\"."
         let bucketSuggestion = "Set AmplifyS3ClientConfiguration.bucket to the bucket's name."
         guard !configuration.region.isBlank else {
-            throw S3Error.validation("The region is empty.", regionSuggestion)
+            throw S3Error.validation("The region is empty or blank.", regionSuggestion)
         }
         guard !configuration.region.containsWhitespace else {
             throw S3Error.validation("The region \"\(configuration.region)\" contains whitespace.", regionSuggestion)
@@ -78,7 +78,7 @@ struct ClientSettings: Sendable, Equatable {
             )
         }
         guard !configuration.bucket.isBlank else {
-            throw S3Error.validation("The bucket is empty.", bucketSuggestion)
+            throw S3Error.validation("The bucket is empty or blank.", bucketSuggestion)
         }
         guard !configuration.bucket.containsWhitespace else {
             throw S3Error.validation("The bucket \"\(configuration.bucket)\" contains whitespace.", bucketSuggestion)
@@ -105,7 +105,10 @@ struct ClientSettings: Sendable, Equatable {
         let nameSuggestion = "Set its S3BucketInfo.bucketName to the bucket's name."
         let entryRegionSuggestion = "Set its S3BucketInfo.region to the bucket's region, such as \"us-east-1\"."
         guard !info.bucketName.isBlank else {
-            throw S3Error.validation("The bucket \"\(name)\" in buckets has an empty bucket name.", nameSuggestion)
+            throw S3Error.validation(
+                "The bucket \"\(name)\" in buckets has an empty or blank bucket name.",
+                nameSuggestion
+            )
         }
         guard !info.bucketName.containsWhitespace else {
             throw S3Error.validation(
@@ -128,7 +131,10 @@ struct ClientSettings: Sendable, Equatable {
             )
         }
         guard !info.region.isBlank else {
-            throw S3Error.validation("The bucket \"\(name)\" in buckets has an empty region.", entryRegionSuggestion)
+            throw S3Error.validation(
+                "The bucket \"\(name)\" in buckets has an empty or blank region.",
+                entryRegionSuggestion
+            )
         }
         guard !info.region.containsWhitespace else {
             throw S3Error.validation(
