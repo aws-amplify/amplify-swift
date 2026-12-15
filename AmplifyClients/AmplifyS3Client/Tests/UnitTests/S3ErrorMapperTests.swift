@@ -6,6 +6,7 @@
 //
 
 @_spi(AmplifyExperimental) import AmplifyFoundation
+import AmplifyFoundationBridge
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
 import ClientRuntime
@@ -27,7 +28,8 @@ final class S3ErrorMapperTests: XCTestCase {
     private let retryLater = "This is usually temporary. Retry the operation later."
     private let setRegion = "Set the bucket's region in AmplifyS3ClientConfiguration, or in the S3Bucket passed in the options."
     private let checkNetwork = "Check the network connection, then retry the operation."
-    private let providerFailed = "Check the credentials provider passed to AmplifyS3Client; the underlying error is the one it threw."
+    private let providerFailed = "Check the credentials provider passed to AmplifyS3Client, or the resolver set in configureClient; "
+        + "the underlying error is the one it threw."
     private let checkEndpoint = "Check the region, the bucket name and useAccelerateEndpoint, and any endpoint setting made in "
         + "configureClient."
 
@@ -492,6 +494,45 @@ final class S3ErrorMapperTests: XCTestCase {
         }
     }
 
+    /// A credentials resolver set in `configureClient` fails as the client's own provider does: as `.credentials`,
+    /// never as S3's answer, and before anything is sent.
+    ///
+    /// - Given: resolvers set in `configureClient`, with no retries, that throw a Cognito-style HTTP 400
+    ///   `NotAuthorizedException`, an STS-style HTTP 403 `AccessDenied`, an error of their own, and a `URLError`
+    /// - When:
+    ///    - each client sends a HeadObject through `perform`
+    /// - Then:
+    ///    - each is the generic `.credentials`, with no status or code and the resolver's error underneath, and the
+    ///      engine sends nothing
+    ///
+    func testAResolverSetInConfigureClientFailsAsCredentials() async throws {
+        let noRetries = try XCTUnwrap(AmplifyS3ClientOptions.noRetries.configureClient)
+        let errors: [Error] = [
+            ResolverServiceError(status: 400, typeName: "NotAuthorizedException"),
+            ResolverServiceError(status: 403, typeName: "AccessDenied"),
+            FixtureError(),
+            URLError(.notConnectedToInternet)
+        ]
+        for thrown in errors {
+            let options = AmplifyS3ClientOptions(configureClient: { configuration in
+                noRetries(&configuration)
+                configuration.awsCredentialIdentityResolver = FoundationToSDKCredentialsAdapter(
+                    provider: FailingCredentialsProvider(error: thrown)
+                )
+            })
+            let (error, engine) = try await failureAndEngine(.head, options: options)
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "credentials",
+                description: "The credentials provider could not provide credentials.",
+                suggestion: providerFailed
+            ))
+            let underlying = (error as? S3Error)?.underlyingError
+            XCTAssertEqual(underlying.map { String(describing: type(of: $0)) }, String(describing: type(of: thrown)))
+            XCTAssertEqual((underlying as? ResolverServiceError)?.typeName, (thrown as? ResolverServiceError)?.typeName)
+            XCTAssertTrue(engine.requests.isEmpty)
+        }
+    }
+
     /// Each call to a directory bucket resolves the credentials in its own task, so each sees the provider's failure.
     ///
     /// - Given: a directory bucket, and a provider that holds its answer until the test lets it go and then fails, with
@@ -766,5 +807,19 @@ final class S3ErrorMapperTests: XCTestCase {
         }
         XCTFail("Expected the call to fail")
         throw FixtureError()
+    }
+}
+
+/// An error that a credentials resolver's own service call throws, such as Cognito's or STS's: an HTTP status and a
+/// code, as an S3 error response has.
+private struct ResolverServiceError: Error, HTTPError, ServiceError {
+    var httpResponse: HTTPResponse
+    var typeName: String?
+    var message: String?
+
+    init(status: Int, typeName: String) {
+        self.httpResponse = HTTPResponse(body: .noStream, statusCode: HTTPStatusCode(rawValue: status) ?? .internalServerError)
+        self.typeName = typeName
+        self.message = "The resolver's service refused the request."
     }
 }

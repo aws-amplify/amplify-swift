@@ -54,6 +54,7 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
     /// - Then:
     ///    - both requests are signed with the closure's credentials and use path-style addresses, each in its own
     ///      region, and both carry Amplify's tokens once, so the closure's engine was wrapped after it ran
+    ///    - both clients' resolver is Amplify's recording one, so the closure's resolver was wrapped after it ran too
     ///
     func testItsChangesWinAndCopiesKeepThem() async throws {
         let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
@@ -69,6 +70,8 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
             client.core.context.clients.client(for: ServiceClientCache.Key(region: "eu-west-1", accelerate: false)) as? S3Client
         )
         XCTAssertTrue(client.s3Client.config.httpClientEngine is UserAgentClientEngine)
+        XCTAssertTrue(client.s3Client.config.awsCredentialIdentityResolver is RecordingCredentialIdentityResolver)
+        XCTAssertTrue(copy.config.awsCredentialIdentityResolver is RecordingCredentialIdentityResolver)
         XCTAssertEqual(copy.config.forcePathStyle, true)
         XCTAssertEqual(copy.config.region, "eu-west-1")
         XCTAssertEqual(copy.config.signingRegion, "eu-west-1")

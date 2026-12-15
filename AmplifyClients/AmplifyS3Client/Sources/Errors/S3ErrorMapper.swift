@@ -41,14 +41,16 @@ enum S3ErrorMapper {
 
     // MARK: - Credentials
 
-    /// A failure of the credentials provider, with the error it threw underneath.
+    /// A failure of the credentials provider, or of a resolver set in `configureClient`, with the error it threw
+    /// underneath.
     static func credentials(_ error: Error) -> S3Error {
         if let credentialsError = error as? CredentialsError {
             return .credentials(credentialsError.errorDescription, credentialsError.recoverySuggestion, credentialsError)
         }
         return .credentials(
             "The credentials provider could not provide credentials.",
-            "Check the credentials provider passed to AmplifyS3Client; the underlying error is the one it threw.",
+            "Check the credentials provider passed to AmplifyS3Client, or the resolver set in configureClient; the "
+                + "underlying error is the one it threw.",
             error
         )
     }
