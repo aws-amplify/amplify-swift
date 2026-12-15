@@ -132,6 +132,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         let _: KeyPath<AmplifyS3ClientOptions, Int64> = \.multipartUploadThreshold
         let _: KeyPath<AmplifyS3ClientOptions, Int64> = \.multipartUploadPartSize
         let _: KeyPath<AmplifyS3ClientOptions, S3StallTimeout> = \.progressStallTimeout
+        let _: KeyPath<AmplifyS3ClientOptions, String?> = \.cacheIdentifier
         let _: KeyPath<AmplifyS3ClientOptions, AmplifyS3ClientSDKConfigurationProvider?> = \.configureClient
 
         let _: KeyPath<S3UploadFileOptions, [String: String]> = \.metadata
@@ -316,11 +317,11 @@ final class PublicAPISurfaceTests: XCTestCase {
 
     /// The documented defaults.
     ///
-    /// - Given: every options type built with no arguments
+    /// - Given: every options type built with no arguments, and the client options built with every label
     /// - When:
     ///    - its fields are read
     /// - Then:
-    ///    - each field has its documented default
+    ///    - each field has its documented default, and the labelled client options keep the given values
     ///
     func testDefaults() {
         let client = AmplifyS3ClientOptions()
@@ -330,6 +331,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         XCTAssertEqual(client.multipartUploadThreshold, 5_242_880)
         XCTAssertEqual(client.multipartUploadPartSize, 5_242_880)
         XCTAssertEqual(client.progressStallTimeout, .disabled)
+        XCTAssertNil(client.cacheIdentifier)
         XCTAssertNil(client.configureClient)
 
         let labelled = AmplifyS3ClientOptions(
@@ -339,6 +341,7 @@ final class PublicAPISurfaceTests: XCTestCase {
             multipartUploadThreshold: 10_485_760,
             multipartUploadPartSize: 10_485_760,
             progressStallTimeout: .seconds(120),
+            cacheIdentifier: "user-a",
             configureClient: nil
         )
         XCTAssertEqual(labelled.defaultURLExpiration, 1_800)
@@ -346,6 +349,7 @@ final class PublicAPISurfaceTests: XCTestCase {
         XCTAssertEqual(labelled.multipartUploadThreshold, 10_485_760)
         XCTAssertEqual(labelled.multipartUploadPartSize, 10_485_760)
         XCTAssertEqual(labelled.progressStallTimeout, .seconds(120))
+        XCTAssertEqual(labelled.cacheIdentifier, "user-a")
 
         XCTAssertEqual(
             S3UploadFileOptions(),
