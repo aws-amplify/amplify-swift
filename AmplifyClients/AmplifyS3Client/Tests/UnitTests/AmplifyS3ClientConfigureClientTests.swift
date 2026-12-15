@@ -54,6 +54,7 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
     /// - Then:
     ///    - both requests are signed with the closure's credentials and use path-style addresses, each in its own
     ///      region, and both carry Amplify's tokens once, so the closure's engine was wrapped after it ran
+    ///    - both clients' resolver is Amplify's recording one, so the closure's resolver was wrapped after it ran too
     ///
     func testItsChangesWinAndCopiesKeepThem() async throws {
         let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
@@ -69,6 +70,8 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
             client.core.context.clients.client(for: ServiceClientCache.Key(region: "eu-west-1", accelerate: false)) as? S3Client
         )
         XCTAssertTrue(client.s3Client.config.httpClientEngine is UserAgentClientEngine)
+        XCTAssertTrue(client.s3Client.config.awsCredentialIdentityResolver is RecordingCredentialIdentityResolver)
+        XCTAssertTrue(copy.config.awsCredentialIdentityResolver is RecordingCredentialIdentityResolver)
         XCTAssertEqual(copy.config.forcePathStyle, true)
         XCTAssertEqual(copy.config.region, "eu-west-1")
         XCTAssertEqual(copy.config.signingRegion, "eu-west-1")
@@ -84,6 +87,40 @@ final class AmplifyS3ClientConfigureClientTests: XCTestCase {
             XCTAssertTrue(authorization.contains("Credential=AKIDOVERRIDE/"), authorization)
             XCTAssertTrue(authorization.contains("/\(region)/s3/aws4_request"), authorization)
             assertAmplifyTokensOnce(request.headers.value(for: "User-Agent"))
+        }
+    }
+
+    /// S3 Express session auth is off by the time `configureClient` runs, whatever the environment says, and
+    /// `configureClient` can turn it back on, for the base client and its copies.
+    ///
+    /// - Given: the machine's AWS settings hidden, `AWS_S3_DISABLE_EXPRESS_SESSION_AUTH` set to false, and the live SDK
+    ///   configuration
+    /// - When:
+    ///    - one client is created with a `configureClient` that records the setting, and one with a `configureClient`
+    ///      that sets it to false, and each builds a client for another region
+    /// - Then:
+    ///    - the first closure saw session auth off, and the first client and its copy keep it off
+    ///    - the second client and its copy have it on
+    ///
+    func testSessionAuthIsOffWhenConfigureClientRunsAndItCanTurnItBackOn() throws {
+        hideTheMachinesAWSSettings(for: self)
+        setEnvironment(["AWS_S3_DISABLE_EXPRESS_SESSION_AUTH": "false"], for: self)
+        func makeClient(_ configureClient: @escaping AmplifyS3ClientSDKConfigurationProvider) throws -> AmplifyS3Client {
+            var dependencies = ClientDependencies.test()
+            dependencies.makeConfiguration = ClientDependencies.live.makeConfiguration
+            return try AmplifyS3Client.test(options: AmplifyS3ClientOptions(configureClient: configureClient), dependencies: dependencies)
+        }
+        var seen: Bool?
+        let recorded = try makeClient { seen = $0.disableS3ExpressSessionAuth }
+        let turnedOn = try makeClient { $0.disableS3ExpressSessionAuth = false }
+
+        XCTAssertEqual(seen, true)
+        for (client, disabled) in [(recorded, true), (turnedOn, false)] {
+            let copy = try XCTUnwrap(
+                client.core.context.clients.client(for: ServiceClientCache.Key(region: "eu-west-1", accelerate: false)) as? S3Client
+            )
+            XCTAssertEqual(client.s3Client.config.disableS3ExpressSessionAuth, disabled)
+            XCTAssertEqual(copy.config.disableS3ExpressSessionAuth, disabled)
         }
     }
 

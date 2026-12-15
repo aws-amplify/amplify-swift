@@ -23,6 +23,9 @@ public typealias AmplifyS3ClientIdentityIDProvider = @Sendable () async throws -
 @_spi(AmplifyExperimental)
 public final class AmplifyS3Client: Sendable {
     /// The SDK client for `clientConfiguration.region`; the client's own default-region requests without acceleration use it.
+    ///
+    /// Its configuration has S3 Express session auth off, unless `configureClient` turned it back on, so it signs
+    /// directory buckets with SigV4.
     public let s3Client: S3Client
 
     let core: ClientCore
@@ -31,7 +34,9 @@ public final class AmplifyS3Client: Sendable {
     ///
     /// As in the other Amplify clients, building the SDK configuration reads the shared AWS config and credentials
     /// files. It ignores endpoint URLs from those files and from `AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_S3`, so
-    /// requests and presigned URLs go to S3 unless `configureClient` sets `endpoint`.
+    /// requests and presigned URLs go to S3 unless `configureClient` sets `endpoint`. It also turns S3 Express session
+    /// auth off, whatever those files and `AWS_S3_DISABLE_EXPRESS_SESSION_AUTH` say, so directory buckets are signed
+    /// with SigV4; `configureClient` can turn it back on.
     ///
     /// - Parameters:
     ///   - credentialsProvider: Supplies the credentials that sign every request, unless `configureClient` replaces the

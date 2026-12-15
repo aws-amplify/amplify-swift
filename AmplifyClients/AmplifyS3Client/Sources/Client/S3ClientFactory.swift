@@ -15,7 +15,8 @@ enum S3ClientFactory {
     /// This client's user-agent token; `UserAgentClientEngine` appends the version.
     static let userAgentMetadata = "md/amplify-s3"
 
-    /// The client for the default region, after `configureClient`, with its HTTP engine wrapped for the user agent.
+    /// The client for the default region, after `configureClient`, with its credentials resolver wrapped for
+    /// `ClientCore.perform` and its HTTP engine for the user agent.
     ///
     /// Synchronous on purpose: in async code `S3ClientConfig(...)` binds to its async overload, which ignores
     /// `signingRegion`.
@@ -56,6 +57,10 @@ enum S3ClientFactory {
                     + "accelerated S3Client, create one from a copy of s3Client.config with accelerate set to true."
             )
         }
+        // Wrapped after configureClient, as the engine is, so a resolver it set is recorded and cancel-checked too.
+        configuration.awsCredentialIdentityResolver = RecordingCredentialIdentityResolver(
+            resolver: configuration.awsCredentialIdentityResolver
+        )
         configuration.httpClientEngine = UserAgentClientEngine(
             target: configuration.httpClientEngine,
             additionalMetadata: [userAgentMetadata]
@@ -75,12 +80,14 @@ enum S3ClientFactory {
             ignoreConfiguredEndpointURLs: true,
             region: region,
             signingRegion: region,
+            // SigV4 for directory buckets too, so credentials resolve in the calling task.
+            disableS3ExpressSessionAuth: true,
             httpClientEngine: engine
         )
     }
 
-    /// A copy of the base configuration for another region or acceleration setting. Its engine is already wrapped,
-    /// so it is not wrapped again.
+    /// A copy of the base configuration for another region or acceleration setting. Its credentials resolver and
+    /// engine are already wrapped, so they are not wrapped again.
     static func configuration(
         copying base: S3Client.S3ClientConfig,
         for key: ServiceClientCache.Key
