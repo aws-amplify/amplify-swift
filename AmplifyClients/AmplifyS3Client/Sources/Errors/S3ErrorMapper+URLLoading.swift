@@ -166,10 +166,10 @@ extension S3ErrorMapper {
     /// CFNetwork's host-lookup errors, by value: `kCFHostErrorHostNotFound` and `kCFHostErrorUnknown`.
     static let cfNetworkHostLookupCodes: Set<Int> = [1, 2]
 
-    /// The POSIX errors that mean the network or host is unreachable, or the connection failed.
+    /// The POSIX errors that mean the network or host is unreachable, or the connection failed or broke.
     static let networkPOSIXCodes: Set<Int32> = [
         ECONNREFUSED, ECONNRESET, ECONNABORTED, ENOTCONN, ETIMEDOUT, ENETDOWN, ENETUNREACH, ENETRESET,
-        EHOSTDOWN, EHOSTUNREACH
+        EHOSTDOWN, EHOSTUNREACH, EPIPE, EPROTO
     ]
 
     private static func isHostLookupFailure(_ error: NSError) -> Bool {
