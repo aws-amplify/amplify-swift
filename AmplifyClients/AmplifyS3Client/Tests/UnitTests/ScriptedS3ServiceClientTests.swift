@@ -52,6 +52,22 @@ final class ScriptedS3ServiceClientTests: XCTestCase {
         scripted.assertConsumed()
     }
 
+    /// An `always` answer that replaces a used one must be used too.
+    ///
+    /// - Given: an `always` answer for HeadObject, which one HeadObject uses, then another `always` answer for it
+    /// - When:
+    ///    - no other HeadObject is sent
+    /// - Then:
+    ///    - the scripts left unused, which `assertConsumed()` reports, name the second answer
+    ///
+    func testAReplacedAlwaysAnswerMustBeUsedToo() async throws {
+        let scripted = ScriptedS3ServiceClient()
+        scripted.always("HeadObject") { (_: HeadObjectInput) in HeadObjectOutput(contentLength: 1) }
+        _ = try await scripted.headObject(input: HeadObjectInput(bucket: "my-app-bucket", key: "a.txt"))
+        scripted.always("HeadObject") { (_: HeadObjectInput) in HeadObjectOutput(contentLength: 2) }
+        XCTAssertEqual(scripted.unconsumed, ["HeadObject (always)"])
+    }
+
     /// A call's input is recorded.
     ///
     /// - Given: a script for HeadObject that returns a length of 7

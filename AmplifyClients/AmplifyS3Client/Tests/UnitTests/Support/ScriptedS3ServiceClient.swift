@@ -72,18 +72,26 @@ final class ScriptedS3ServiceClient: S3ServiceClient, @unchecked Sendable {
         withLock { queued[operation, default: []].append(Self.erase(operation, script)) }
     }
 
-    /// Answers every `operation` call with `script`, once the answers queued with `once` are used up.
+    /// Answers every `operation` call with `script`, once the answers queued with `once` are used up. A script that
+    /// replaces another must be used too.
     func always<Input, Output>(_ operation: String, _ script: @escaping @Sendable (Input) async throws -> Output) {
-        withLock { fallbacks[operation] = Self.erase(operation, script) }
+        withLock {
+            fallbacks[operation] = Self.erase(operation, script)
+            usedFallbacks.remove(operation)
+        }
+    }
+
+    /// What `assertConsumed()` reports, sorted: each script that was never used.
+    var unconsumed: [String] {
+        withLock {
+            queued.filter { !$0.value.isEmpty }.map { "\($0.key) ×\($0.value.count)" }
+                + fallbacks.keys.filter { !usedFallbacks.contains($0) }.map { "\($0) (always)" }
+        }.sorted()
     }
 
     /// Fails the test if a script was never used: a call it scripted never happened. Call it from `tearDown`.
     func assertConsumed(file: StaticString = #filePath, line: UInt = #line) {
-        let unused = withLock {
-            queued.filter { !$0.value.isEmpty }.map { "\($0.key) ×\($0.value.count)" }
-                + fallbacks.keys.filter { !usedFallbacks.contains($0) }.map { "\($0) (always)" }
-        }
-        XCTAssertEqual(unused.sorted(), [], "scripted S3 answers were never used", file: file, line: line)
+        XCTAssertEqual(unconsumed, [], "scripted S3 answers were never used", file: file, line: line)
     }
 
     func headObject(input: HeadObjectInput) async throws -> HeadObjectOutput {
