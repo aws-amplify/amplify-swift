@@ -229,7 +229,7 @@ enum S3ErrorMapper {
                 Text.setRegion,
                 underlying
             )
-        case 429, 500, 502, 503, 504:
+        case 408, 429, 500, 502, 503, 504:
             return .service("S3 could not complete the request. \(summary)", Text.retryLater, underlying)
         default:
             return .service(
