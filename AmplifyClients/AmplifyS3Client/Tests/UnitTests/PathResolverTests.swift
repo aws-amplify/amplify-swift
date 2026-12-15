@@ -25,17 +25,17 @@ final class PathResolverTests: XCTestCase {
     private let providerFailed = ExpectedS3Error(
         caseName: "credentials",
         description: "The identity ID provider could not provide an identity ID.",
-        suggestion: "Check the identityIDProvider passed to AmplifyS3Client; the underlying error is the one it threw."
+        suggestion: "Check AmplifyS3ClientOptions.identityIDProvider; the underlying error is the one it threw."
     )
     private let emptyIdentityID = ExpectedS3Error(
         caseName: "credentials",
         description: "The identity ID provider returned an empty identity ID.",
-        suggestion: "Check the identityIDProvider passed to AmplifyS3Client; it must return the current identity's ID."
+        suggestion: "Check AmplifyS3ClientOptions.identityIDProvider; it must return the current identity's ID."
     )
     private let noProvider = ExpectedS3Error(
         caseName: "configuration",
         description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-        suggestion: "Pass identityIDProvider when you create the AmplifyS3Client."
+        suggestion: "Set AmplifyS3ClientOptions.identityIDProvider when you create the AmplifyS3Client."
     )
 
     /// `.validation` for a key `bytes` long in UTF-8.

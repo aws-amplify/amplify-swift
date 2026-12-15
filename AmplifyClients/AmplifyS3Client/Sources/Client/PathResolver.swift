@@ -45,7 +45,7 @@ struct PathResolver: Sendable {
         guard let identityIDProvider else {
             throw S3Error.configuration(
                 "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-                "Pass identityIDProvider when you create the AmplifyS3Client."
+                "Set AmplifyS3ClientOptions.identityIDProvider when you create the AmplifyS3Client."
             )
         }
         try Task.checkCancellation()
@@ -66,7 +66,7 @@ struct PathResolver: Sendable {
             }
             throw S3Error.credentials(
                 "The identity ID provider returned an empty identity ID.",
-                "Check the identityIDProvider passed to AmplifyS3Client; it must return the current identity's ID."
+                "Check AmplifyS3ClientOptions.identityIDProvider; it must return the current identity's ID."
             )
         }
         self.identityID = identityID
@@ -80,7 +80,7 @@ struct PathResolver: Sendable {
         }
         return .credentials(
             "The identity ID provider could not provide an identity ID.",
-            "Check the identityIDProvider passed to AmplifyS3Client; the underlying error is the one it threw.",
+            "Check AmplifyS3ClientOptions.identityIDProvider; the underlying error is the one it threw.",
             error
         )
     }
