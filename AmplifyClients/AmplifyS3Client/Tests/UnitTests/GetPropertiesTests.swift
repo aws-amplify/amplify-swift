@@ -118,6 +118,28 @@ final class GetPropertiesTests: XCTestCase {
         XCTAssertEqual(item.metadata, ["color": "blue", "camera-model": "X100", "lens": "35mm"])
     }
 
+    /// Metadata values are as S3 sends them: a non-ASCII value stays RFC 2047-encoded, as the doc says.
+    ///
+    /// - Given: a response with `x-amz-meta-caption: =?UTF-8?B?Q2Fmw6k=?=`, as S3 sends a value of "Café", and
+    ///   `x-amz-missing-meta: 1`, as S3 sends for metadata it can't put in a header
+    /// - When:
+    ///    - `getProperties` is called
+    /// - Then:
+    ///    - the metadata is the caption with its value as sent, and nothing else
+    ///
+    func testMetadataValuesAreAsS3SendsThem() async throws {
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 200, headers: [
+            "Content-Length": "0",
+            "x-amz-meta-caption": "=?UTF-8?B?Q2Fmw6k=?=",
+            "x-amz-missing-meta": "1"
+        ]))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let item = try await client.getProperties(path: .fromString("photos/a.jpg"))
+
+        XCTAssertEqual(item.metadata, ["caption": "=?UTF-8?B?Q2Fmw6k=?="])
+    }
+
     /// A response without the optional headers gives `nil` fields and empty metadata.
     ///
     /// - Given: S3 answering the HEAD with only `Content-Length: 0`, and then with no headers at all

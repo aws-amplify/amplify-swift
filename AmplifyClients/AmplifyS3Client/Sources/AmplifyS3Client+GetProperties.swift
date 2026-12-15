@@ -24,7 +24,8 @@ public extension AmplifyS3Client {
     /// - Returns: The object, with its key as `path`. `size` is `nil` if the response has no Content-Length, or one
     ///   that isn't a whole number of bytes. `eTag` is as S3 sends it, quotes included. `metadata` holds the
     ///   `x-amz-meta-` headers, matched in any case, without that prefix and with their names in lowercase, as S3
-    ///   stores them.
+    ///   stores them. Their values are as S3 sends them, so a non-ASCII value comes back RFC 2047-encoded, such as
+    ///   "=?UTF-8?B?Q2Fmw6k=?=" for "Café", and metadata that S3 can't send in a header is left out.
     /// - Throws: `S3Error.notFound` if the object or its bucket does not exist; `S3Error.accessDenied` if the
     ///   credentials may not read the object, which S3 also answers for a missing object when they may not list the
     ///   bucket, or if the device clock is more than 15 minutes off; `S3Error.validation` for a key that is empty,
