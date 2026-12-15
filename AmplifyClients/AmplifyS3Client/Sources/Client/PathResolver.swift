@@ -23,10 +23,10 @@ struct PathResolver: Sendable {
     /// The object key for `path`: the string exactly as given, never trimmed, or what the resolver builds from the
     /// identity ID.
     ///
-    /// - Throws: `S3Error.validation` if the key is empty or starts with "/". For a `fromIdentityID` path,
-    ///   `S3Error.configuration` if the client has no identity ID provider, `S3Error.credentials` if the provider fails,
-    ///   as an empty identity ID counts, and `CancellationError` if the task is cancelled before the provider is asked or
-    ///   by the time it fails; nothing else checks for a cancel.
+    /// - Throws: `S3Error.validation` if the key is empty, starts with "/" or is longer than 1,024 bytes in UTF-8. For
+    ///   a `fromIdentityID` path, `S3Error.configuration` if the client has no identity ID provider,
+    ///   `S3Error.credentials` if the provider fails, as an empty identity ID counts, and `CancellationError` if the
+    ///   task is cancelled before the provider is asked or by the time it fails; nothing else checks for a cancel.
     mutating func key(for path: S3Path) async throws -> String {
         let key = switch path.source {
         case .string(let key):
@@ -85,7 +85,11 @@ struct PathResolver: Sendable {
         )
     }
 
-    /// Keys are used verbatim: as in V2, only an empty key and a leading "/" are refused, but nothing is trimmed.
+    /// S3's limit on a key's length, in UTF-8 bytes.
+    private static let maximumKeyBytes = 1_024
+
+    /// Keys are used verbatim: nothing is trimmed. As in V2, an empty key and a leading "/" are refused; so is a key
+    /// longer than S3's limit of 1,024 bytes in UTF-8, which V2 leaves to S3.
     private static func validate(_ key: String) throws {
         if key.isEmpty {
             throw S3Error.validation("The path is empty.", "Pass the object's key, such as \"public/photo.jpg\".")
@@ -95,6 +99,14 @@ struct PathResolver: Sendable {
             throw S3Error.validation(
                 "The path starts with \"/\".",
                 "Remove the leading \"/\": paths are used as given, so \"/photo.jpg\" and \"photo.jpg\" are different keys."
+            )
+        }
+        // S3 counts UTF-8 bytes, not characters.
+        let bytes = key.utf8.count
+        if bytes > maximumKeyBytes {
+            throw S3Error.validation(
+                "The path is \(bytes) bytes long in UTF-8; S3 keys are at most 1024 bytes.",
+                "Use a shorter path."
             )
         }
     }

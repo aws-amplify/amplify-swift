@@ -38,6 +38,15 @@ final class PathResolverTests: XCTestCase {
         suggestion: "Pass identityIDProvider when you create the AmplifyS3Client."
     )
 
+    /// `.validation` for a key `bytes` long in UTF-8.
+    private func tooLong(_ bytes: Int) -> ExpectedS3Error {
+        ExpectedS3Error(
+            caseName: "validation",
+            description: "The path is \(bytes) bytes long in UTF-8; S3 keys are at most 1024 bytes.",
+            suggestion: "Use a shorter path."
+        )
+    }
+
     /// String paths are used exactly as given, and never ask the identity ID provider.
     ///
     /// - Given: a client whose identity ID provider counts its calls, and string paths with a directory, surrounding
@@ -101,21 +110,58 @@ final class PathResolverTests: XCTestCase {
 
     /// The key an identity path builds is checked as a string path is.
     ///
-    /// - Given: identity paths whose resolvers return "" and a key that starts with "/"
+    /// - Given: identity paths whose resolvers return "", a key that starts with "/" and a key of 1,025 bytes
     /// - When:
     ///    - each is resolved
     /// - Then:
-    ///    - they are `.validation`, saying the path is empty and that it starts with "/"
+    ///    - they are `.validation`, saying the path is empty, that it starts with "/" and that it is 1,025 bytes long
     ///
     func testAnIdentityPathIsValidatedLikeAString() async throws {
         let context = try makeContext(ScriptedIdentityIDProvider().closure)
         let cases: [(S3Path, ExpectedS3Error)] = [
             (.fromIdentityID { _ in "" }, emptyPath),
-            (.fromIdentityID { "/private/\($0)/a.txt" }, leadingSlash)
+            (.fromIdentityID { "/private/\($0)/a.txt" }, leadingSlash),
+            // "private/<identity ID>/" is 29 bytes.
+            (.fromIdentityID { "private/\($0)/" + String(repeating: "a", count: 996) }, tooLong(1_025))
         ]
         for (path, expected) in cases {
             var resolver = context.pathResolver()
             assertS3Error(try await failure(resolving: path, with: &resolver), expected)
+        }
+    }
+
+    /// A key longer than S3's limit of 1,024 bytes in UTF-8 is invalid, counted in bytes rather than characters or
+    /// UTF-16 units; a key of exactly 1,024 bytes is valid.
+    ///
+    /// - Given: string paths of 1,024 bytes made of 1,024 "a", 512 U+00E9 and 256 U+1F600, and the same with one
+    ///   character more: 1,025, 1,026 and 1,028 bytes, though only 513 and 257 characters, and 513 and 514 UTF-16 units
+    /// - When:
+    ///    - each is resolved
+    /// - Then:
+    ///    - the 1,024-byte keys come back byte for byte, and the longer ones are `.validation` giving their length in
+    ///      bytes, with no error underneath
+    ///
+    func testAKeyOver1024BytesIsInvalid() async throws {
+        var resolver = try makeContext(nil).pathResolver()
+        let longest = [
+            String(repeating: "a", count: 1_024),
+            String(repeating: "\u{E9}", count: 512),
+            String(repeating: "\u{1F600}", count: 256)
+        ]
+        for path in longest {
+            let key = try await resolver.key(for: .fromString(path))
+            XCTAssertEqual(Array(key.utf8), Array(path.utf8), "\(path.count) characters")
+        }
+
+        let cases: [(String, ExpectedS3Error)] = [
+            (String(repeating: "a", count: 1_025), tooLong(1_025)),
+            (String(repeating: "\u{E9}", count: 513), tooLong(1_026)),
+            (String(repeating: "\u{1F600}", count: 257), tooLong(1_028))
+        ]
+        for (path, expected) in cases {
+            let error = try await failure(resolving: .fromString(path), with: &resolver)
+            assertS3Error(error, expected)
+            XCTAssertNil((error as? S3Error)?.underlyingError, "\(path.count) characters")
         }
     }
 
@@ -399,8 +445,9 @@ final class PathResolverTests: XCTestCase {
     /// No error text holds the key or the identity ID.
     ///
     /// - Given: a distinctive identity ID and object name, in paths that fail every way the resolver can: a string
-    ///   and an identity key that start with "/", an empty identity key, no provider, providers that throw an error of
-    ///   their own and a `CredentialsError`, and one that answers an empty identity ID
+    ///   and an identity key that start with "/", an empty identity key, a string and an identity key over 1,024 bytes,
+    ///   no provider, providers that throw an error of their own and a `CredentialsError`, and one that answers an
+    ///   empty identity ID
     /// - When:
     ///    - each path is resolved
     /// - Then:
@@ -415,7 +462,9 @@ final class PathResolverTests: XCTestCase {
         let invalid: [S3Path] = [
             .fromString("/\(name)"),
             .fromIdentityID { "/private/\($0)/\(name)" },
-            .fromIdentityID { _ in "" }
+            .fromIdentityID { _ in "" },
+            .fromString(name + String(repeating: "a", count: 1_024)),
+            .fromIdentityID { "private/\($0)/\(name)" + String(repeating: "a", count: 1_024) }
         ]
         for path in invalid {
             var resolver = answering.pathResolver()
@@ -435,7 +484,7 @@ final class PathResolverTests: XCTestCase {
             errors.append(error)
         }
 
-        XCTAssertEqual(errors.count, 7)
+        XCTAssertEqual(errors.count, 9)
         for error in errors {
             let s3Error = try XCTUnwrap(error as? S3Error, "\(error)")
             for text in [s3Error.errorDescription, s3Error.recoverySuggestion, String(describing: s3Error)] {
