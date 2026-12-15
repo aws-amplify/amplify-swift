@@ -232,6 +232,60 @@ final class BucketResolutionTests: XCTestCase {
         assertInvalid(.fromOutputs(name: "photos\n"), in: context, lineBreakName, missingNameSuggestion)
     }
 
+    /// For an operation with two buckets, a `fromBucketInfo` bucket's texts name the option it was passed as, so even
+    /// an empty name's text says which of the two to fix.
+    ///
+    /// - Given: `fromBucketInfo` buckets with an empty or blank name, a name with whitespace, an invalid name with an
+    ///   invalid region, and an empty region; a `fromOutputs` name that `buckets` doesn't have; `nil` and "archive"
+    /// - When:
+    ///    - each is resolved as "S3CopyOptions.sourceBucket" and as "S3CopyOptions.destinationBucket", the options of
+    ///      copy, and with no option
+    /// - Then:
+    ///    - each `fromBucketInfo` bucket is `.validation` whose text names its option after "S3Bucket.fromBucketInfo",
+    ///      so the two options' texts differ, and with no option has the text the other operations get
+    ///    - the missing name's text names only the name, and `nil` and "archive" resolve as without an option
+    ///
+    func testABucketInfosTextsNameTheOptionItWasPassedAs() throws {
+        let context = try makeContext()
+        let named = { (name: String) in S3Bucket.fromBucketInfo(S3BucketInfo(bucketName: name, region: "eu-west-1")) }
+        let regionless = S3Bucket.fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: ""))
+        let characterSuggestion = "Set its S3BucketInfo.bucketName to the bucket's name or an access point alias."
+        for option in ["S3CopyOptions.sourceBucket", "S3CopyOptions.destinationBucket", nil] {
+            let passedAs = option.map { ", passed as \($0)," } ?? ""
+            let subject = "The bucket in S3Bucket.fromBucketInfo\(passedAs)"
+            let cases: [(S3Bucket, String, String)] = [
+                (named(""), "\(subject) has an empty or blank bucket name.", nameSuggestion),
+                (named(" "), "\(subject) has an empty or blank bucket name.", nameSuggestion),
+                (named("my photos"), "\(subject) has the bucket name \"my photos\", which contains whitespace.", nameSuggestion),
+                (
+                    .fromBucketInfo(S3BucketInfo(bucketName: "a/b", region: "EU-WEST-1")),
+                    "\(subject) has the bucket name \"a/b\", which contains a character other than a letter, a digit, a "
+                        + "period, a hyphen or an underscore.",
+                    characterSuggestion
+                ),
+                (
+                    regionless,
+                    "The bucket \"my-photos\" in S3Bucket.fromBucketInfo\(passedAs) has an empty or blank region.",
+                    regionSuggestion
+                ),
+                (.fromOutputs(name: "videos"), missingName("videos"), missingNameSuggestion)
+            ]
+            for (bucket, description, suggestion) in cases {
+                assertInvalid(bucket, in: context, passedAs: option, description, suggestion)
+            }
+            XCTAssertEqual(try context.target(for: nil, passedAs: option), try context.target(for: nil))
+            let archive = S3Bucket.fromOutputs(name: "archive")
+            XCTAssertEqual(try context.target(for: archive, passedAs: option), try context.target(for: archive))
+        }
+        assertInvalid(
+            named(""),
+            in: context,
+            passedAs: "S3CopyOptions.sourceBucket",
+            "The bucket in S3Bucket.fromBucketInfo, passed as S3CopyOptions.sourceBucket, has an empty or blank bucket name.",
+            nameSuggestion
+        )
+    }
+
     /// A `fromBucketInfo` bucket is refused exactly when a `buckets` entry with its name and region is, so the two
     /// copies of the rules can't drift apart unnoticed.
     ///
@@ -484,16 +538,18 @@ final class BucketResolutionTests: XCTestCase {
         "No bucket named \"\(name)\" is in AmplifyS3ClientConfiguration.buckets."
     }
 
-    /// Fails unless resolving `bucket` is `.validation` with `description` and `suggestion`, and no error underneath.
+    /// Fails unless resolving `bucket`, passed as `option`, is `.validation` with `description` and `suggestion`, and
+    /// no error underneath.
     private func assertInvalid(
         _ bucket: S3Bucket,
         in context: ServiceContext,
+        passedAs option: String? = nil,
         _ description: String,
         _ suggestion: String,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        XCTAssertThrowsError(try context.target(for: bucket), file: file, line: line) { error in
+        XCTAssertThrowsError(try context.target(for: bucket, passedAs: option), file: file, line: line) { error in
             let expected = ExpectedS3Error(caseName: "validation", description: description, suggestion: suggestion)
             assertS3Error(error, expected, file: file, line: line)
             XCTAssertNil((error as? S3Error)?.underlyingError, file: file, line: line)
