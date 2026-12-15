@@ -14,8 +14,8 @@ public struct AmplifyS3ClientConfiguration: Sendable, Equatable {
     public var region: String
     /// The default bucket's name.
     public var bucket: String
-    /// The buckets `S3Bucket.fromOutputs(name:)` can name, keyed by their `amplify_outputs` friendly name. A file
-    /// from ampx with `version` 1.1 or later lists the default bucket here too.
+    /// The buckets `S3Bucket.fromOutputs(name:)` can name, keyed by their `amplify_outputs` friendly name. A file from
+    /// `defineStorage` with `@aws-amplify/backend-storage` 1.1.0 or later lists the default bucket here too.
     public var buckets: [String: S3BucketInfo]
 
     public init(region: String, bucket: String, buckets: [String: S3BucketInfo] = [:]) {
