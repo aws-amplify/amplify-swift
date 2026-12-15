@@ -94,6 +94,30 @@ final class GetPropertiesTests: XCTestCase {
         ))
     }
 
+    /// Metadata headers are read in whatever case the response names them, as a server other than S3 may.
+    ///
+    /// - Given: a response with `X-Amz-Meta-Color`, `x-amz-meta-camera-model` and `X-AMZ-META-Lens`, as an
+    ///   S3-compatible server, or a proxy that re-cases names, can send them, and an `X-Amz-Request-Id`
+    /// - When:
+    ///    - `getProperties` is called
+    /// - Then:
+    ///    - the metadata has the three, their names in lowercase, and nothing else
+    ///
+    func testMetadataHeadersAreReadInAnyCase() async throws {
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 200, headers: [
+            "Content-Length": "0",
+            "X-Amz-Meta-Color": "blue",
+            "x-amz-meta-camera-model": "X100",
+            "X-AMZ-META-Lens": "35mm",
+            "X-Amz-Request-Id": "REQUEST1"
+        ]))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let item = try await client.getProperties(path: .fromString("photos/a.jpg"))
+
+        XCTAssertEqual(item.metadata, ["color": "blue", "camera-model": "X100", "lens": "35mm"])
+    }
+
     /// A response without the optional headers gives `nil` fields and empty metadata.
     ///
     /// - Given: S3 answering the HEAD with only `Content-Length: 0`, and then with no headers at all
