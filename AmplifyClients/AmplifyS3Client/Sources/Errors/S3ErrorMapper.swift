@@ -172,6 +172,13 @@ enum S3ErrorMapper {
                 "Check the credentials provider, and any endpoint set in configureClient.",
                 underlying
             )
+        case 403 where details.isExpiredPresignedURL:
+            return .accessDenied(
+                "The presigned URL had expired when S3 got the request. \(summary)",
+                "Check that the device's date and time are correct: the client signs its URLs by the device's clock. "
+                    + "Then retry the operation.",
+                underlying
+            )
         case 403:
             let noCodeSentence = details.errorCode == nil
                 ? " S3 sent no error code (a HEAD response never has one), so this can also be a wrong device clock or "
