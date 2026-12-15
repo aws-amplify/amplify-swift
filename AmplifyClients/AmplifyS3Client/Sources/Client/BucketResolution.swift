@@ -57,12 +57,16 @@ extension ServiceContext {
         TransferScope(bucket: target.bucketName, region: target.region, cacheIdentifier: settings.cacheIdentifier)
     }
 
-    /// The checks `ClientSettings` makes on each `buckets` entry. Bucket names are not private, so the texts name them.
+    /// The checks `ClientSettings` makes on each `buckets` entry, in its order and with its suggestions and wording,
+    /// which a test keeps the same. Bucket names are not private, so the texts name them.
     private static func validate(_ info: S3BucketInfo) throws {
         let nameSuggestion = "Set its S3BucketInfo.bucketName to the bucket's name."
         let regionSuggestion = "Set its S3BucketInfo.region to the bucket's region, such as \"us-east-1\"."
         guard !info.bucketName.isBlank else {
-            throw S3Error.validation("The bucket in S3Bucket.fromBucketInfo has an empty bucket name.", nameSuggestion)
+            throw S3Error.validation(
+                "The bucket in S3Bucket.fromBucketInfo has an empty or blank bucket name.",
+                nameSuggestion
+            )
         }
         guard !info.bucketName.containsWhitespace else {
             throw S3Error.validation(
@@ -86,7 +90,7 @@ extension ServiceContext {
         }
         guard !info.region.isBlank else {
             throw S3Error.validation(
-                "The bucket \"\(info.bucketName)\" in S3Bucket.fromBucketInfo has an empty region.",
+                "The bucket \"\(info.bucketName)\" in S3Bucket.fromBucketInfo has an empty or blank region.",
                 regionSuggestion
             )
         }

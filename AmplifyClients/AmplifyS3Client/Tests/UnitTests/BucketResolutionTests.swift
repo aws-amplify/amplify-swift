@@ -125,9 +125,9 @@ final class BucketResolutionTests: XCTestCase {
     ///
     func testAnInvalidBucketInfoIsRefused() throws {
         let context = try makeContext()
-        let emptyName = "The bucket in S3Bucket.fromBucketInfo has an empty bucket name."
+        let emptyName = "The bucket in S3Bucket.fromBucketInfo has an empty or blank bucket name."
         let spacedName = "The bucket in S3Bucket.fromBucketInfo has the bucket name \"my photos\", which contains whitespace."
-        let emptyRegion = "The bucket \"my-photos\" in S3Bucket.fromBucketInfo has an empty region."
+        let emptyRegion = "The bucket \"my-photos\" in S3Bucket.fromBucketInfo has an empty or blank region."
         let nameCharacters = { (name: String) in
             "The bucket in S3Bucket.fromBucketInfo has the bucket name \"\(name)\", which contains a character other "
                 + "than a letter, a digit, a period, a hyphen or an underscore."
@@ -178,6 +178,61 @@ final class BucketResolutionTests: XCTestCase {
         ]
         for (info, description, suggestion) in cases {
             assertInvalid(.fromBucketInfo(info), in: context, description, suggestion)
+        }
+    }
+
+    /// A `fromBucketInfo` bucket is refused exactly when a `buckets` entry with its name and region is, so the two
+    /// copies of the rules can't drift apart unnoticed.
+    ///
+    /// - Given: bucket names and regions that are valid, or invalid in each way the rules check; and names and regions
+    ///   with a line break, a tab, an accented letter, an invisible character, a line separator or a quote
+    /// - When:
+    ///    - each pair is resolved as a `fromBucketInfo` bucket, and checked as the `buckets` entry "photos"
+    /// - Then:
+    ///    - both accept it, or both are `.validation` with the same suggestion; for names and regions of printable
+    ///      ASCII, the texts also match from " has " on, after each one's subject
+    ///
+    func testABucketInfoIsCheckedAsABucketsEntryIs() throws {
+        let context = try makeContext()
+        let names = [
+            "my-photos", "My.Legacy_Bucket", "abc", String(repeating: "a", count: 255), "", "   ", "my photos", "a/b",
+            "bucket?x", "arn:aws:s3:::my-photos", "ab", String(repeating: "a", count: 256)
+        ]
+        let regions = ["eu-west-1", "", "   ", "eu west 1", "eu-west-1.example.com", "EU-WEST-1", "eu_west_1"]
+        let unusualNames = [" \n", "my-photos\n", "caf\u{E9}", "\u{FEFF}my-photos", "my\u{2028}photos", "my\"photos"]
+        let unusualRegions = ["\t", "eu-west-1\t", "eu-west-\u{2460}"]
+        var pairs = names.flatMap { name in regions.map { (name, $0, true) } }
+        pairs += unusualNames.map { ($0, "eu-west-1", false) } + unusualRegions.map { ("my-photos", $0, false) }
+        for (name, region, comparesTexts) in pairs {
+            let info = S3BucketInfo(bucketName: name, region: region)
+            let resolved = Result { try context.target(for: .fromBucketInfo(info)) }
+            let configured = Result {
+                try ClientSettings(
+                    configuration: AmplifyS3ClientConfiguration(
+                        region: "us-east-1",
+                        bucket: "my-app-bucket",
+                        buckets: ["photos": info]
+                    ),
+                    options: AmplifyS3ClientOptions()
+                )
+            }
+            switch (resolved, configured) {
+            case (.success, .success):
+                continue
+            case (.failure(let resolvedError as S3Error), .failure(let configuredError as S3Error)):
+                XCTAssertEqual(resolvedError.caseName, "validation", "\(info)")
+                XCTAssertEqual(configuredError.caseName, "validation", "\(info)")
+                XCTAssertEqual(resolvedError.recoverySuggestion, configuredError.recoverySuggestion, "\(info)")
+                if comparesTexts {
+                    XCTAssertEqual(
+                        predicate(of: resolvedError.errorDescription),
+                        predicate(of: configuredError.errorDescription),
+                        "\(info)"
+                    )
+                }
+            default:
+                XCTFail("\(info): fromBucketInfo gives \(resolved), a buckets entry \(configured)")
+            }
         }
     }
 
@@ -366,6 +421,11 @@ final class BucketResolutionTests: XCTestCase {
     /// The context of a test client with `configuration`.
     private func makeContext() throws -> ServiceContext {
         try AmplifyS3Client.test(configuration: configuration).core.context
+    }
+
+    /// A bucket check's text from " has " on, without the subject that says which bucket it is.
+    private func predicate(of description: String) -> Substring {
+        description.range(of: " has ").map { description[$0.lowerBound...] } ?? Substring(description)
     }
 
     /// The description of a `fromOutputs` name that `buckets` does not have.
