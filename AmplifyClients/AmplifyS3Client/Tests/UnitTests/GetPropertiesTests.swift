@@ -387,6 +387,29 @@ final class GetPropertiesTests: XCTestCase {
         ])
     }
 
+    /// A key's trailing "/" reaches S3, though the SDK alone would drop it.
+    ///
+    /// - Given: S3 answering the HEAD with `Content-Length: 0`
+    /// - When:
+    ///    - `getProperties` is called for "photos/", the key of a folder marker
+    /// - Then:
+    ///    - one HEAD is sent, to "https://my-app-bucket.s3.us-east-1.amazonaws.com/photos/"
+    ///    - the item has "photos/" as its path and size 0
+    ///
+    func testAKeyEndingInASlashIsSentWithIt() async throws {
+        let engine = CapturingHTTPClient(respond: CapturingHTTPClient.ok())
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let item = try await client.getProperties(path: .fromString("photos/"))
+
+        let requests = engine.requests
+        XCTAssertEqual(requests.map(\.method), [.head])
+        XCTAssertEqual(requests.map { $0.destination.url?.absoluteString }, [
+            "https://my-app-bucket.s3.us-east-1.amazonaws.com/photos/"
+        ])
+        XCTAssertEqual(item, S3Item(path: "photos/", size: 0))
+    }
+
     /// A cancelled task sends nothing.
     ///
     /// - Given: a task that is cancelled before it calls `getProperties`, on a client whose credentials provider and
