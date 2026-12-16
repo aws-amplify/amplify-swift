@@ -38,8 +38,8 @@ public extension AmplifyS3Client {
     ///   timeout bounds the wait for S3's response instead, and a timeout is retried. A PUT is watched from when its
     ///   task is resumed, but not while paused or waiting to retry, so one that URLSession holds back can stall too:
     ///   past the session's connections per host, 4 on iOS and 6 on macOS by default, or in a background session that
-    ///   starts it later. Uploads beyond that limit to one bucket need a timeout longer than the uploads ahead of them
-    ///   take.
+    ///   starts it later. That limit counts every transfer to the bucket's host, downloads included, so an upload
+    ///   beyond it needs a timeout longer than the transfers ahead of it take.
     /// - `progress` counts the bytes sent out of the file's size. The count never decreases: after a resume, which sends
     ///   the file again from its first byte, it stays until the new PUT passes it. Its state is `.waiting` until the
     ///   PUT's task is resumed, after a resume too, and while a retry waits; then `.inProgress`, even while URLSession
