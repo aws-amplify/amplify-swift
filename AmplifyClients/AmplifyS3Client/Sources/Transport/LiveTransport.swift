@@ -144,7 +144,7 @@ struct LiveSession: TransferSession {
     }
 
     static let closing = S3Error.unknown(
-        "The transfer could not start because this bucket's transfer session was closing.",
+        "The transfer stopped because this bucket's transfer session closed.",
         "Start the transfer again."
     )
 

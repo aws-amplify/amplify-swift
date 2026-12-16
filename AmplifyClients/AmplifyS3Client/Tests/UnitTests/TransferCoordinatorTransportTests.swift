@@ -267,7 +267,7 @@ final class TransferCoordinatorTransportTests: XCTestCase {
         } catch {
             assertS3Error(error, ExpectedS3Error(
                 caseName: "unknown",
-                description: "The transfer could not start because this bucket's transfer session was closing.",
+                description: "The transfer stopped because this bucket's transfer session closed.",
                 suggestion: "Start the transfer again."
             ))
         }
