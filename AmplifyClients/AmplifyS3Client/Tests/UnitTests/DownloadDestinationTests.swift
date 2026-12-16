@@ -374,6 +374,42 @@ final class DownloadDestinationTests: XCTestCase {
         XCTAssertEqual(staged.remaining, [])
     }
 
+    /// A directory whose protection class can't be read leaves the file with its own class, and says so in a warning
+    /// that names no path; the move goes on.
+    ///
+    /// - Given: classes whose read of the local file's directory throws, and that count their sets
+    /// - When:
+    ///    - a staged file is moved to a local URL there
+    /// - Then:
+    ///    - the move returns the size and the local file has the bytes; no class was set, and the warning was logged
+    ///      once
+    ///
+    func testADirectoryClassThatCantBeReadIsSkippedWithAWarning() throws {
+        let sink = RecordingLogSink.shared
+        let warning = "warn AmplifyS3Client: Could not read the protection class of a downloaded file's directory, so the file "
+            + "keeps its own."
+        let warnings = sink.recorded.count(where: { $0 == warning })
+        let staged = try StagedFiles(for: self)
+        let local = try LocalFiles(for: self).url("photo.jpg")
+        let sets = Locked(0)
+        let unreadable = DownloadDestination.ProtectionClasses(
+            classOf: { url in
+                guard !url.hasDirectoryPath else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                return .completeUntilFirstUserAuthentication
+            },
+            set: { _, _ in sets.update { $0 += 1 } }
+        )
+
+        let size = try DownloadDestination.move(staged.stage(objectBytes(8)), to: local, for: download, protection: unreadable)
+
+        XCTAssertEqual(size, 8)
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(8))
+        XCTAssertEqual(sets.value, 0)
+        XCTAssertEqual(sink.recorded.count(where: { $0 == warning }), warnings + 1)
+    }
+
     /// The classes rank from none to `complete`, and a class the client doesn't know ranks above them all, so a move
     /// never treats one it can't compare as weaker than its file's.
     ///

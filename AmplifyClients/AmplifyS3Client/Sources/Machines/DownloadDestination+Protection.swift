@@ -13,8 +13,8 @@ import Foundation
 extension DownloadDestination {
     /// How a move reads and sets protection classes: the file system's, or a test's.
     struct ProtectionClasses: Sendable {
-        /// The class of the file or directory at a URL; `nil` for none, or when it can't be read.
-        let classOf: @Sendable (URL) -> URLFileProtection?
+        /// The class of the file or directory at a URL; `nil` for none. It throws when the class can't be read.
+        let classOf: @Sendable (URL) throws -> URLFileProtection?
         /// Gives the file at a URL a class.
         let set: @Sendable (URLFileProtection, URL) throws -> Void
 
@@ -24,7 +24,7 @@ extension DownloadDestination {
                 #if os(macOS)
                 return nil
                 #else
-                return try? url.resourceValues(forKeys: [.fileProtectionKey]).fileProtection
+                return try url.resourceValues(forKeys: [.fileProtectionKey]).fileProtection
                 #endif
             },
             set: { protection, url in
@@ -34,7 +34,8 @@ extension DownloadDestination {
     }
 
     /// Gives `file` `directory`'s protection class, so it is protected as a file the app writes there would be. A
-    /// directory that reports no class leaves the file as it is.
+    /// directory that reports no class leaves the file as it is, and so does one whose class can't be read, with a
+    /// warning that names no path.
     ///
     /// When the class can't be set, as `complete` can't while the device is locked, the move goes on only if the file's
     /// own class is as strong; otherwise this throws, before anything changes, and the download waits to try again
@@ -43,13 +44,21 @@ extension DownloadDestination {
     ///
     /// - Throws: `Failure.protectionUnavailable`.
     static func protect(_ file: URL, for directory: URL, with classes: ProtectionClasses) throws {
-        guard let wanted = classes.classOf(directory) else {
+        let wanted: URLFileProtection
+        do {
+            guard let directoryClass = try classes.classOf(directory) else {
+                return
+            }
+            wanted = directoryClass
+        } catch {
+            AmplifyLogging.logger(for: "AmplifyS3Client")
+                .warn("Could not read the protection class of a downloaded file's directory, so the file keeps its own.")
             return
         }
         do {
             try classes.set(wanted, file)
         } catch {
-            guard let own = classes.classOf(file), strength(of: own) >= strength(of: wanted) else {
+            guard let own = try? classes.classOf(file), strength(of: own) >= strength(of: wanted) else {
                 throw Failure.protectionUnavailable
             }
             AmplifyLogging.logger(for: "AmplifyS3Client")
