@@ -21,14 +21,17 @@ final class RetryPolicyTests: XCTestCase {
     ///    - S3's 403 `AccessDenied` "Request has expired…" and its 400 `ExpiredToken` are an expired URL, and nothing
     ///      else is: not another 403 message, code or status, nor a message that has the phrase later on
     ///    - a 429, and the codes `SlowDown` and `Throttling`, are throttling
-    ///    - 500, 502, 503, 504, the other transient codes, network and host lookup failures in any domain, unreadable
-    ///      responses, a disconnected background session and a task the system cancelled are transient
+    ///    - a missing or lost network connection, in the URL or CFNetwork domain, is a connectivity failure
+    ///    - 500, 502, 503, 504, the other transient codes, the other network failures and host lookup failures in any
+    ///      domain, unreadable responses, a disconnected background session and a task the system cancelled are
+    ///      transient
     ///    - everything else is permanent: other statuses and codes, -995, -996, file and URL errors, a client error and
     ///      a cancelled caller
     ///
     func testTheClassificationTable() {
         let expired = RetryPolicy.Classification.expiredURL
         let throttled = RetryPolicy.Classification.throttled
+        let connectivity = RetryPolicy.Classification.connectivity
         let transient = RetryPolicy.Classification.transient
         let permanent = RetryPolicy.Classification.permanent
         let rows: [(String, Error, RetryPolicy.Classification)] = [
@@ -64,8 +67,8 @@ final class RetryPolicyTests: XCTestCase {
             ("501 NotImplemented", failure(501, "NotImplemented"), permanent),
             ("timed out", URLError(.timedOut), transient),
             ("cannot connect", URLError(.cannotConnectToHost), transient),
-            ("connection lost", URLError(.networkConnectionLost), transient),
-            ("not connected", URLError(.notConnectedToInternet), transient),
+            ("connection lost", URLError(.networkConnectionLost), connectivity),
+            ("not connected", URLError(.notConnectedToInternet), connectivity),
             ("roaming off", URLError(.internationalRoamingOff), transient),
             ("call active", URLError(.callIsActive), transient),
             ("data not allowed", URLError(.dataNotAllowed), transient),
@@ -92,6 +95,8 @@ final class RetryPolicyTests: XCTestCase {
             ("CFNetwork host not found", NSError(domain: "kCFErrorDomainCFNetwork", code: 1), transient),
             ("CFNetwork host lookup", NSError(domain: "kCFErrorDomainCFNetwork", code: 2), transient),
             ("CFNetwork timed out", NSError(domain: "kCFErrorDomainCFNetwork", code: NSURLErrorTimedOut), transient),
+            ("CFNetwork connection lost", NSError(domain: "kCFErrorDomainCFNetwork", code: NSURLErrorNetworkConnectionLost), connectivity),
+            ("CFNetwork not connected", NSError(domain: "kCFErrorDomainCFNetwork", code: NSURLErrorNotConnectedToInternet), connectivity),
             ("CFNetwork cannot find host", NSError(domain: "kCFErrorDomainCFNetwork", code: NSURLErrorCannotFindHost), transient),
             ("CFNetwork DNS lookup", NSError(domain: "kCFErrorDomainCFNetwork", code: NSURLErrorDNSLookupFailed), transient),
             ("CFNetwork other", NSError(domain: "kCFErrorDomainCFNetwork", code: 310), permanent),
@@ -108,13 +113,13 @@ final class RetryPolicyTests: XCTestCase {
     ///
     /// - Given: a jitter of one half
     /// - When:
-    ///    - four attempts fail, with a timeout, a 503, a lost connection and a 500
+    ///    - four attempts fail, with a timeout, a 503, a 502 and a 500
     /// - Then:
     ///    - the first three are retried after 0.25 s, 0.5 s and 1 s, and the fourth fails with the 500
     ///
     func testARequestHasFourAttemptsAndFailsWithTheLastError() throws {
         var budget = RetryBudget()
-        let errors: [Error] = [URLError(.timedOut), failure(503), URLError(.networkConnectionLost), failure(500)]
+        let errors: [Error] = [URLError(.timedOut), failure(503), failure(502), failure(500)]
         let decisions = errors.map { policy.decide($0, &budget) }
 
         XCTAssertEqual(decisions.prefix(3).map(\.delay), [0.25, 0.5, 1])
@@ -173,6 +178,62 @@ final class RetryPolicyTests: XCTestCase {
             return XCTFail("Expected the fourth timeout to fail the request")
         }
         XCTAssertEqual((last as? URLError)?.code, .timedOut)
+    }
+
+    /// A missing network connection has 1 + 9 attempts, each backoff half to all of its bound, so the retries wait at
+    /// least 45 s in all, whatever the draw.
+    ///
+    /// - Given: fresh budgets, and RNGs that return 0 and 0.999
+    /// - When:
+    ///    - ten attempts in a row fail with `NSURLErrorNotConnectedToInternet`, against each budget
+    /// - Then:
+    ///    - with 0 the first nine wait 0.25, 0.5, 1, 2, 4, 8, 10, 10 and 10 s, 45.75 s in all; with 0.999 each waits
+    ///      just under 0.5, 1, 2, 4, 8, 16, 20, 20 and 20 s
+    ///    - the tenth fails the request with its error, and all ten count as connectivity failures, none as another
+    ///
+    func testAConnectivityFailureHasTenAttemptsThatWaitHalfToAllOfEachBound() {
+        let offline = URLError(.notConnectedToInternet)
+        var budget = RetryBudget()
+        let least = (0 ..< 10).map { _ in RetryPolicy(random: { 0 }).decide(offline, &budget) }
+        XCTAssertEqual(least.prefix(9).map(\.delay), [0.25, 0.5, 1, 2, 4, 8, 10, 10, 10])
+        XCTAssertEqual(least.prefix(9).compactMap(\.delay).reduce(0, +), 45.75)
+        guard case .fail(let last) = least[9] else {
+            return XCTFail("Expected the tenth failure to fail the request: \(least[9])")
+        }
+        XCTAssertEqual((last as? URLError)?.code, .notConnectedToInternet)
+        XCTAssertEqual(budget.connectivityFailures, 10)
+        XCTAssertEqual(budget.failures, 0)
+
+        budget = RetryBudget()
+        let most = (0 ..< 9).compactMap { _ in RetryPolicy(random: { 0.999 }).decide(offline, &budget).delay }
+        XCTAssertEqual(most.count, 9)
+        for (delay, bound) in zip(most, [0.5, 1, 2, 4, 8, 16, 20, 20, 20]) {
+            XCTAssertEqual(delay, bound * 0.9995, accuracy: 1e-9)
+            XCTAssertLessThan(delay, bound)
+        }
+    }
+
+    /// Connectivity failures and other transient failures each count against their own attempts.
+    ///
+    /// - Given: a jitter of one half and a fresh budget
+    /// - When:
+    ///    - three 500s and nine lost or missing connections fail attempts, interleaved, and then a fourth 500 does
+    /// - Then:
+    ///    - the twelve are all retried, and the fourth 500 fails the request
+    ///
+    func testConnectivityAndOtherFailuresCountApart() {
+        var budget = RetryBudget()
+        let dropped: [Error] = [URLError(.networkConnectionLost), URLError(.notConnectedToInternet), URLError(.notConnectedToInternet)]
+        let errors: [Error] = (0 ..< 3).flatMap { _ in [failure(500)] + dropped }
+        let decisions = errors.map { policy.decide($0, &budget) }
+
+        XCTAssertTrue(decisions.allSatisfy { $0.delay != nil }, "\(decisions)")
+        XCTAssertEqual(budget.failures, 3)
+        XCTAssertEqual(budget.connectivityFailures, 9)
+        guard case .fail(let last) = policy.decide(failure(500), &budget) else {
+            return XCTFail("Expected the fourth 500 to fail the request")
+        }
+        XCTAssertEqual(last as? TransferResponseFailure, failure(500))
     }
 
     /// An expired URL is presigned again once without counting; a later expiry counts like a transient failure. Every

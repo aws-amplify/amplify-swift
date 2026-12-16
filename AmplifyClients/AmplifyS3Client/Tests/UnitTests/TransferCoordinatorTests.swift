@@ -478,6 +478,41 @@ final class TransferCoordinatorTests: XCTestCase {
         XCTAssertEqual(harness.transport.madeTags, (1 ... 5).map { transfer.tag($0) })
     }
 
+    /// A transfer outlasts a network drop of a minute: a lost or missing connection has its own budget of 1 + 9
+    /// attempts, whose backoffs wait half to all of each bound.
+    ///
+    /// - Given: a running transfer, with a jitter of one half
+    /// - When:
+    ///    - its first attempt loses its connection, and the next eight find none, each after the backoff before it
+    ///    - then the tenth attempt succeeds
+    /// - Then:
+    ///    - each attempt is retried after 0.375, 0.75, 1.5, 3, 6, 12, 15, 15 and 15 s, and the transfer completes
+    ///
+    func testATransferOutlastsANetworkDrop() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let transfer = client.submit(harness.machine())
+        await transfer.coordinator.quiesce()
+        let backoffs: [TimeInterval] = [0.375, 0.75, 1.5, 3, 6, 12, 15, 15, 15]
+        for (index, backoff) in backoffs.enumerated() {
+            let attempt = index + 1
+            let error = URLError(attempt == 1 ? .networkConnectionLost : .notConnectedToInternet)
+            harness.transport.emit(.completed(transfer.tag(attempt), .failure(error)))
+            await transfer.coordinator.barrier()
+            let wakeDeadline = await transfer.coordinator.wakeDeadline
+            XCTAssertEqual(wakeDeadline, harness.clock.now() + seconds(backoff), "after attempt \(attempt)")
+            harness.clock.advance(by: seconds(backoff))
+            let retried = await waitUntil { harness.log.lines(for: transfer.id).last == "created \(attempt + 1)" }
+            guard retried else {
+                return XCTFail("Attempt \(attempt + 1) didn't start: \(harness.log.lines(for: transfer.id))")
+            }
+            await transfer.coordinator.quiesce()
+        }
+        harness.transport.emit(.completed(transfer.tag(10), response(200)))
+        _ = try await transfer.handle.value
+        XCTAssertEqual(harness.transport.madeTags, (1 ... 10).map { transfer.tag($0) })
+    }
+
     /// The coordinator dates every record it writes: created when the transfer was submitted, updated when written.
     ///
     /// - Given: a persisted transfer submitted at 5 s on the manual clock, whose dates are as many seconds after the

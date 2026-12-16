@@ -14,6 +14,11 @@ import Foundation
 ///   counted failure. A request has 1 + 3 attempts, and the fourth such failure fails it with that attempt's error.
 /// - Throttling, a 429 or S3's `SlowDown` or `Throttling`, is counted apart, with 1 + 7 attempts. Its full-jitter bounds
 ///   double up to `maximumDelay`: 0.5, 1, 2, 4, 8, 16 and 20 s, at most 51.5 s of backoff in all.
+/// - A missing or lost network connection, -1009 or -1005, is counted apart too, with 1 + 9 attempts. The macOS and
+///   visionOS session doesn't wait for connectivity, so while the device is offline every attempt fails at once; these
+///   backoffs are equal jitter, half to all of each bound, so the nine retries wait 45.75 to 91.5 s in all. A timeout
+///   stays transient, since each one has already waited out the session's request timeout, and so does a failed host
+///   lookup, so a wrong region still fails fast.
 /// - An expired presigned URL, S3's 403 `AccessDenied` "Request has expired" or its 400 `ExpiredToken`, is presigned
 ///   again at once. An attempt whose task ended after its URL had expired, by the wall clock, waited longer than the URL
 ///   lives, in URLSession's queue or while the app was suspended, so its expiry never counts. Of the other expiries the
@@ -28,6 +33,9 @@ struct RetryPolicy: Sendable {
         case expiredURL
         /// S3 asked for fewer requests: a 429, or the code `SlowDown` or `Throttling`.
         case throttled
+        /// The device had no network connection, or lost the request's: `NSURLErrorNotConnectedToInternet` or
+        /// `NSURLErrorNetworkConnectionLost`, in the URL or CFNetwork domain.
+        case connectivity
         /// The next attempt may succeed.
         case transient
         /// The next attempt would fail the same way.
@@ -38,6 +46,8 @@ struct RetryPolicy: Sendable {
     static let maximumAttempts = 4
     /// Attempts per request while S3 throttles it: 1 + 7, enough doublings from `baseDelay` to reach `maximumDelay`.
     static let maximumThrottledAttempts = 8
+    /// Attempts per request while the device has no network connection: 1 + 9, at least 45 s of backoff in all.
+    static let maximumConnectivityAttempts = 10
     /// The bound of the first backoff, in seconds; each later bound doubles it.
     static let baseDelay: TimeInterval = 0.5
     /// The largest bound, in seconds.
@@ -72,6 +82,13 @@ struct RetryPolicy: Sendable {
                 return .fail(error)
             }
             return .retry(after: random() * Self.backoffBound(afterFailures: budget.throttles))
+        case .connectivity:
+            budget.connectivityFailures += 1
+            guard budget.connectivityFailures < Self.maximumConnectivityAttempts else {
+                return .fail(error)
+            }
+            let bound = Self.backoffBound(afterFailures: budget.connectivityFailures)
+            return .retry(after: bound / 2 + random() * bound / 2)
         case .transient, .expiredURL:
             budget.failures += 1
             guard budget.failures < Self.maximumAttempts else {
@@ -92,6 +109,9 @@ struct RetryPolicy: Sendable {
         }
         let nsError = error as NSError
         switch nsError.domain {
+        case NSURLErrorDomain where connectivityURLErrorCodes.contains(nsError.code),
+             "kCFErrorDomainCFNetwork" where connectivityURLErrorCodes.contains(nsError.code):
+            return .connectivity
         case NSURLErrorDomain:
             return transientURLErrorCodes.contains(nsError.code) ? .transient : .permanent
         case "kCFErrorDomainCFNetwork":
@@ -111,8 +131,11 @@ struct RetryPolicy: Sendable {
     /// The codes S3 throttles with. A 503 with another code or none is transient, as the SDK's retry strategy has it.
     static let throttlingCodes: Set<String> = ["SlowDown", "Throttling"]
 
+    /// The URL loading failures that mean the device had no network connection, or lost the request's.
+    static let connectivityURLErrorCodes: Set<Int> = [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost]
+
     /// URL loading failures a later attempt may not hit: network and host lookup failures, unreadable responses, a
-    /// background session that disconnected, and a task the system cancelled.
+    /// background session that disconnected, and a task the system cancelled. Connectivity failures are checked first.
     static let transientURLErrorCodes: Set<Int> = S3ErrorMapper.networkURLErrorCodes
         .union(S3ErrorMapper.hostLookupURLErrorCodes)
         .union([
@@ -152,6 +175,8 @@ struct RetryBudget: Sendable, Equatable {
     fileprivate(set) var failures = 0
     /// The throttled attempts, against `RetryPolicy.maximumThrottledAttempts`.
     fileprivate(set) var throttles = 0
+    /// The attempts that found no network connection, against `RetryPolicy.maximumConnectivityAttempts`.
+    fileprivate(set) var connectivityFailures = 0
     /// Whether the one free presign after an expired URL is spent.
     fileprivate(set) var hasRepresigned = false
 }
