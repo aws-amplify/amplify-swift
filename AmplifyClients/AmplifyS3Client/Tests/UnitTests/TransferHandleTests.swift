@@ -533,6 +533,7 @@ final class TransferHandleTests: XCTestCase {
         }
 
         XCTAssertEqual(latest, .inProgress(70))
+        // With `.bufferingNewest(1)` this compares one count; it catches a reorder once the buffer holds two or more.
         let bytes = received.dropLast().map(\.transferredBytes)
         XCTAssertEqual(bytes, bytes.sorted())
         XCTAssertEqual(received.dropLast().last, .inProgress(70))
