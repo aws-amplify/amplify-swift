@@ -282,18 +282,21 @@ func skipIfURLProtocolStubsCantAnswer() throws {
 
 /// A live session on the stub, for `scope`, whose events `recorder` records; it is invalidated when the test ends.
 ///
-/// - Parameter answers: Whether the test needs the stub to answer a request; such a test is skipped on watchOS.
+/// - Parameters:
+///   - answers: Whether the test needs the stub to answer a request; such a test is skipped on watchOS.
+///   - makeConfiguration: The session's configuration; one the stub answers.
 func openStubSession(
     for test: XCTestCase,
     scope: TransferScope = .photos,
     staging: StagingDirectory,
     recorder: SessionEventRecorder,
-    answers: Bool = true
+    answers: Bool = true,
+    makeConfiguration: @escaping @Sendable (TransferScope) -> URLSessionConfiguration = StubURLProtocol.configuration(for:)
 ) async throws -> LiveSession {
     if answers {
         try skipIfURLProtocolStubsCantAnswer()
     }
-    let transport = LiveTransport(makeConfiguration: StubURLProtocol.configuration(for:))
+    let transport = LiveTransport(makeConfiguration: makeConfiguration)
     let opened = try await transport.openSession(for: scope, staging: staging, events: recorder.sink)
     let session = try XCTUnwrap(opened as? LiveSession)
     test.addTeardownBlock { session.invalidateAndCancel() }

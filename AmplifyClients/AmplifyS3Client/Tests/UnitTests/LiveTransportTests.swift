@@ -489,7 +489,9 @@ final class LiveTransportTests: XCTestCase {
 
     /// A paused download resumes from its resume data, as its tagged task, with the user agent it was first sent with.
     ///
-    /// - Given: a stub that sends half of a 100,000-byte object and holds, then answers a range request with the rest
+    /// - Given: a stub that sends half of a 100,000-byte object and holds, then answers a range request with the rest;
+    ///   a session whose configuration sends another user agent, so the resumed request's can only come from the
+    ///   resume data
     /// - When:
     ///    - the download's task is cancelled for its resume data, and a task is made from that data for the next
     ///      attempt and resumed
@@ -502,7 +504,11 @@ final class LiveTransportTests: XCTestCase {
     func testAPausedDownloadResumesFromItsResumeData() async throws {
         let staging = try makeStaging()
         let recorder = SessionEventRecorder()
-        let session = try await openStubSession(for: self, staging: staging, recorder: recorder)
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder) { scope in
+            let configuration = StubURLProtocol.configuration(for: scope)
+            configuration.httpAdditionalHeaders = ["User-Agent": "configuration/1.0"]
+            return configuration
+        }
         let url = StubURLProtocol.uniqueURL("video.mp4")
         let validators = ["ETag": "\"etag-1\"", "Last-Modified": "Wed, 21 Oct 2026 07:28:00 GMT", "Accept-Ranges": "bytes"]
         StubURLProtocol.reply(
