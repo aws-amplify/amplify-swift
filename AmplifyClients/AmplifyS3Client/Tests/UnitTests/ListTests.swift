@@ -304,6 +304,34 @@ final class ListTests: XCTestCase {
         scripted.assertConsumed()
     }
 
+    /// A page S3 marks as truncated but sends without a continuation token is `.unknown`: returned as the last page,
+    /// it would end a paging loop early, as if the listing were complete.
+    ///
+    /// - Given: S3 answering with a page that is marked as truncated, holds an object and has no
+    ///   `NextContinuationToken`
+    /// - When:
+    ///    - `list` is called
+    /// - Then:
+    ///    - it throws `.unknown` saying S3 marked a page as truncated but sent no continuation token, suggesting a
+    ///      retry, with no status, no S3 error code and nothing underneath, after one request
+    ///
+    func testATruncatedPageWithoutATokenIsUnknown() async throws {
+        let engine = CapturingHTTPClient(respond: listResponse(
+            "<IsTruncated>true</IsTruncated><Contents><Key>photos/a.jpg</Key></Contents>"
+        ))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let error = try await failure { try await client.list(path: .fromString("photos/")) }
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "unknown",
+            description: "S3 marked a page as truncated but sent no continuation token.",
+            suggestion: "Retry the operation."
+        ))
+        XCTAssertNil((error as? S3Error)?.underlyingError)
+        XCTAssertEqual(engine.requests.count, 1)
+    }
+
     /// An object without a key is `.unknown`, since no item could name it.
     ///
     /// - Given: a client whose S3 calls are scripted, answering with an object that has a key and one that has only a
