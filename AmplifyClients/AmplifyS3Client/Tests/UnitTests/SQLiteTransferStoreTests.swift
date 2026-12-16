@@ -389,6 +389,42 @@ final class SQLiteTransferStoreTests: XCTestCase {
         )
     }
 
+    /// A write that SQLite rolls back itself fails with SQLite's own error, not that of the rollback that then fails.
+    ///
+    /// - Given: an opened store holding a transfer, and a trigger another connection adds that rolls back every part
+    ///   write's transaction, as SQLite does itself after some failures, such as a full disk
+    /// - When:
+    ///    - a part of the transfer is written, then another transfer
+    /// - Then:
+    ///    - the part's write throws `S3Error.transfer` with the save text and the trigger's `SQLITE_CONSTRAINT_TRIGGER`
+    ///      underneath, which the log gives; the transfer is still at its revision, and the other write is taken
+    ///
+    func testAWriteSQLiteRollsBackKeepsSQLitesError() async throws {
+        _ = RecordingLogSink.shared
+        // SQLITE_CONSTRAINT_TRIGGER, which Swift doesn't import.
+        let constraintTrigger = SQLITE_CONSTRAINT | (7 << 8)
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let id = UUID().uuidString
+        try await store.upsert(.make(id))
+        try rawConnection(store).execute("CREATE TRIGGER refuse_parts BEFORE INSERT ON parts BEGIN SELECT RAISE(ROLLBACK, 'refused'); END;")
+
+        await assertStoreFailure(
+            "The transfer store could not save the transfer.",
+            "The transfer continues, but won't resume after the app restarts.",
+            sqliteCode: constraintTrigger
+        ) {
+            try await store.upsert(.make(id, 1, eTag: "\"etag-1\""), revision: 2)
+        }
+        let other = try await store.upsert(.make("other", created: 1))
+
+        XCTAssertTrue(other)
+        XCTAssertEqual(try rawConnection(store).scalar("SELECT revision FROM transfers WHERE id = ?", id) as? Int64, 1)
+        XCTAssertEqual(
+            loggedLines(containing: id),
+            ["warn AmplifyS3Client: Transfer store 7854079d79d63ca3 could not save a part of transfer \(id): SQLite error \(constraintTrigger)."]
+        )
+    }
+
     /// Each kind of write that fails throws its own text, and writes that don't need the failing table still work.
     ///
     /// - Given: an opened store holding a transfer, whose `tombstones` table another connection drops

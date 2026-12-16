@@ -7,6 +7,7 @@
 
 import Foundation
 @preconcurrency import SQLite
+import SQLite3
 
 /// The transfer store's schema, its migrations and its `meta` row. `PRAGMA user_version` is the store's version.
 enum TransferStoreSchema {
@@ -34,7 +35,7 @@ enum TransferStoreSchema {
         guard version < target else {
             return
         }
-        try connection.transaction(.immediate) {
+        try connection.immediateTransaction {
             for migration in migrations[Int(version)...] {
                 try migration(connection)
             }
@@ -53,7 +54,7 @@ enum TransferStoreSchema {
     /// - Throws: `S3Error.transfer` for a store of another bucket, region or cacheIdentifier, a store with one against
     ///   a scope without one included.
     static func checkMeta(_ connection: Connection, scope: TransferScope, version: Int64) throws {
-        try connection.transaction(.immediate) {
+        try connection.immediateTransaction {
             let row = try connection.prepare("SELECT bucket, region, cache_identifier FROM meta WHERE id = 1").failableNext()
             guard let row else {
                 try connection.run(
@@ -128,6 +129,24 @@ enum TransferStoreSchema {
             revision INTEGER NOT NULL
         );
         """)
+    }
+}
+
+extension Connection {
+    /// Runs `body` in a `BEGIN IMMEDIATE` transaction, and commits it. A failure throws SQLite's own error: unlike
+    /// SQLite.swift's `transaction`, it rolls back only a transaction SQLite hasn't already rolled back itself, as it
+    /// does after some errors, such as a full disk, so a failed `ROLLBACK` can't take the error's place.
+    func immediateTransaction(_ body: () throws -> Void) throws {
+        try run("BEGIN IMMEDIATE TRANSACTION")
+        do {
+            try body()
+            try run("COMMIT TRANSACTION")
+        } catch {
+            if sqlite3_get_autocommit(handle) == 0 {
+                try? run("ROLLBACK TRANSACTION")
+            }
+            throw error
+        }
     }
 }
 

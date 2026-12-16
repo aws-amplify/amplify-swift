@@ -115,7 +115,7 @@ final class SQLiteTransferFile {
         let connection = try openConnection()
         let rows = try readRows(connection, onDrop: onDrop)
         if !rows.droppedParts.isEmpty || !rows.droppedTransfers.isEmpty {
-            try connection.transaction(.immediate) {
+            try connection.immediateTransaction {
                 for rowID in rows.droppedParts {
                     try connection.run("DELETE FROM parts WHERE rowid = ?", rowID)
                 }
@@ -132,7 +132,7 @@ final class SQLiteTransferFile {
         let connection = try openConnection()
         let columns = try TransferRows.columns(of: record, home: home)
         var written = false
-        try connection.transaction(.immediate) {
+        try connection.immediateTransaction {
             if let stored = try storedTransfer(record.id, in: connection) {
                 guard record.revision > stored.revision else {
                     return
@@ -163,7 +163,7 @@ final class SQLiteTransferFile {
         let connection = try openConnection()
         let id = part.transferID.stringValue
         var written = false
-        try connection.transaction(.immediate) {
+        try connection.immediateTransaction {
             guard let stored = try storedTransfer(part.transferID, in: connection), revision > stored.revision else {
                 return
             }
@@ -183,7 +183,7 @@ final class SQLiteTransferFile {
     func delete(_ id: TransferID) throws -> Int64 {
         let connection = try openConnection()
         var revision: Int64 = 0
-        try connection.transaction(.immediate) {
+        try connection.immediateTransaction {
             let newest = try storedTransfer(id, in: connection)?.revision ?? tombstoneRevision(id, in: connection) ?? 0
             revision = newest + 1
             try connection.run("DELETE FROM parts WHERE transfer_id = ?", id.stringValue)
