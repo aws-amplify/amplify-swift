@@ -52,7 +52,8 @@ enum DownloadDestination {
     }
 
     /// Moves `file` to `destination`, replacing a file there in one step, so a failed move leaves that file as it was.
-    /// It never replaces a directory. Run it on the blocking-I/O queue.
+    /// It never replaces a directory; a symbolic link there is replaced, not what it points to. Run it on the
+    /// blocking-I/O queue.
     ///
     /// First the file gets the protection class and the backup of a file the app writes in `destination`'s directory,
     /// so it is at `destination` with them from the start: where the platform protects files, it takes the directory's
@@ -78,7 +79,8 @@ enum DownloadDestination {
         if let problem = problem(with: directory) {
             throw problem
         }
-        guard !isDirectory(destination) else {
+        // A symbolic link there is replaced, as `rename` replaces it, and what it points to is left alone.
+        guard fileType(at: destination) != S_IFDIR else {
             throw Failure.directory
         }
         let size = try (FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
@@ -265,9 +267,14 @@ enum DownloadDestination {
         }
     }
 
-    private static func isDirectory(_ url: URL) -> Bool {
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    /// The type of what is itself at `url`, from `lstat(2)`, as `rename` sees it: a symbolic link is a link, whatever it
+    /// points to; `nil` if nothing is there.
+    private static func fileType(at url: URL) -> mode_t? {
+        var info = stat()
+        let found = url.withUnsafeFileSystemRepresentation { path in
+            lstat(path, &info) == 0
+        }
+        return found ? info.st_mode & S_IFMT : nil
     }
 
     /// `rename(2)`, which replaces a file at `destination` in one step and fails for a directory there.

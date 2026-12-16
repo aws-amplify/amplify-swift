@@ -84,6 +84,43 @@ final class DownloadDestinationTests: XCTestCase {
         XCTAssertEqual(staged.remaining.count, 1)
     }
 
+    /// A symbolic link at the local URL is replaced, as `rename` replaces it, even one to a directory, which is left
+    /// alone, with what it holds; across volumes too.
+    ///
+    /// - Given: a directory with a file in it, and two symbolic links to it where local files would go
+    /// - When:
+    ///    - a staged file is moved to the first, and another to the second with a rename that fails with `EXDEV`, as
+    ///      one to another volume does
+    /// - Then:
+    ///    - each link is now a regular file with its staged bytes; the directory and its file are as they were, and no
+    ///      staged file is left
+    ///
+    func testASymbolicLinkToADirectoryIsReplaced() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let directory = locals.url("photos")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try Data("kept".utf8).write(to: directory.appendingPathComponent("kept.jpg"))
+        let links = [locals.url("latest"), locals.url("previous")]
+        for link in links {
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: directory)
+        }
+
+        _ = try DownloadDestination.move(staged.stage(objectBytes(64)), to: links[0], for: download)
+        _ = try DownloadDestination.move(staged.stage(objectBytes(32)), to: links[1], for: download, rename: { _, _ in
+            throw POSIXError(.EXDEV)
+        })
+
+        for (link, size) in zip(links, [64, 32]) {
+            let type = try FileManager.default.attributesOfItem(atPath: link.path)[.type] as? FileAttributeType
+            XCTAssertEqual(type, .typeRegular, link.lastPathComponent)
+            XCTAssertEqual(try Data(contentsOf: link), objectBytes(size), link.lastPathComponent)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["kept.jpg"])
+        XCTAssertEqual(locals.remaining, ["latest", "photos", "previous"])
+        XCTAssertEqual(staged.remaining, [])
+    }
+
     /// A local URL whose directory doesn't exist can't be written.
     ///
     /// - Given: a local URL in a directory that doesn't exist, and one in a directory inside it

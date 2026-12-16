@@ -41,7 +41,7 @@ public extension AmplifyS3Client {
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
     ///   - local: The file to write: a file URL with an absolute path. When the download ends, its directory must exist
     ///     and the app must be able to write there, so keep a security-scoped URL's access until then. A file there is
-    ///     replaced; a directory there is not.
+    ///     replaced, and so is a symbolic link, not what it points to; a directory there is not.
     ///   - options: The bucket, when it is not `clientConfiguration.bucket`; whether to use S3 Transfer Acceleration
     ///     instead of the client's `useAccelerateEndpoint`; and the bytes to download, such as `.closed(0 ... 1_023)`
     ///     for the first KiB, both ends included, or `.from(1_024)` for the rest of the object after it. S3 sends only
