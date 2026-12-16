@@ -622,6 +622,41 @@ final class ListTests: XCTestCase {
         XCTAssertFalse(sink.recorded.contains { $0.contains(prefix) })
     }
 
+    /// Credentials that may not list the bucket get `.accessDenied`, with the error mapper's texts, none of which holds
+    /// the path, though S3's message does.
+    ///
+    /// - Given: S3 answering with 403 `AccessDenied`, with a message that holds the path
+    /// - When:
+    ///    - `list` is called for a distinctive path
+    /// - Then:
+    ///    - it throws `.accessDenied` saying S3 denied access, with status 403 and the code `AccessDenied`, after one
+    ///      request
+    ///    - its suggestion starts by saying to check that the IAM and bucket policies allow this action on this path,
+    ///      and neither text holds the path
+    ///
+    func testADeniedListIsAccessDenied() async throws {
+        let prefix = "private/secret-\(UUID().uuidString)/"
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(
+            status: 403,
+            body: S3Responses.errorXML(code: "AccessDenied", message: "Access Denied to \(prefix)")
+        ))
+        let client = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: engine))
+
+        let error = try await failure { try await client.list(path: .fromString(prefix)) }
+
+        let s3Error = try XCTUnwrap(error as? S3Error, "\(error)")
+        XCTAssertEqual(s3Error.caseName, "accessDenied")
+        XCTAssertEqual(s3Error.errorDescription, "S3 denied access. S3 returned HTTP 403 AccessDenied.")
+        XCTAssertTrue(s3Error.recoverySuggestion.hasPrefix(
+            "Check that the IAM policy of the credentials, and the bucket policy, allow this action on this path."
+        ), s3Error.recoverySuggestion)
+        XCTAssertEqual(s3Error.statusCode, 403)
+        XCTAssertEqual(s3Error.s3ErrorCode, "AccessDenied")
+        XCTAssertFalse(s3Error.errorDescription.contains(prefix))
+        XCTAssertFalse(s3Error.recoverySuggestion.contains(prefix))
+        XCTAssertEqual(engine.requests.count, 1)
+    }
+
     /// An identity path is listed with the identity ID in its prefix, and each call asks the provider once.
     ///
     /// - Given: a client whose S3 calls are scripted, and whose identity ID provider answers "us-east-1:identity-1"
