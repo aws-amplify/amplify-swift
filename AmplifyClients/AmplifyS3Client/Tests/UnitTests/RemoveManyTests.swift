@@ -270,6 +270,32 @@ final class RemoveManyTests: XCTestCase {
         XCTAssertEqual(result.failures.map { Array($0.path.utf8) }, [nfd, nfdCR].map { Array($0.utf8) })
     }
 
+    /// A CR or a CRLF followed by a combining mark is mapped back too: XML reads the line end as an LF code unit by
+    /// code unit, whatever follows it.
+    ///
+    /// - Given: a client whose HTTP engine answers with a DeleteResult that echoes, with raw line ends, as S3 does,
+    ///   "notes/a\r\u{301}b.txt", "x/a\r\n\u{301}b" and "x/a\n\r\u{301}b" as removed, and "notes/c\r\u{FE0F}d.txt" as
+    ///   `AccessDenied`; the second and third parse to different forms
+    /// - When:
+    ///    - `removeMany` is called for the four keys
+    /// - Then:
+    ///    - the removed items and the failure have the keys exactly as sent, byte for byte, none of them swapped
+    ///
+    func testALineEndBeforeACombiningMarkIsReportedAsSent() async throws {
+        let removed = ["notes/a\r\u{301}b.txt", "x/a\r\n\u{301}b", "x/a\n\r\u{301}b"]
+        let denied = "notes/c\r\u{FE0F}d.txt"
+        let engine = CapturingHTTPClient(respond: deleteResult(
+            removed.map { "<Deleted><Key>\($0)</Key></Deleted>" }.joined()
+                + "<Error><Key>\(denied)</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error>"
+        ))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let result = try await client.removeMany(paths: (removed + [denied]).map { .fromString($0) })
+
+        XCTAssertEqual(result.removedItems.map { Array($0.path.utf8) }, removed.map { Array($0.utf8) })
+        XCTAssertEqual(result.failures.map { Array($0.path.utf8) }, [Array(denied.utf8)])
+    }
+
     /// An entry without a key cannot be reported, so it is `.unknown`, whether S3 sent it as removed or as an error.
     ///
     /// - Given: a client whose S3 calls are scripted to answer DeleteObjects with a removed entry that has a delete

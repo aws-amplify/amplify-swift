@@ -152,7 +152,9 @@ extension ClientCore {
         var byForm: [[UInt8]: String] = [:]
         var shared: Set<[UInt8]> = []
         for key in keys {
-            let parsed = key.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            // Literal, by code unit as libxml2 goes: otherwise a CR followed by a combining mark is not matched.
+            let parsed = key.replacingOccurrences(of: "\r\n", with: "\n", options: .literal)
+                .replacingOccurrences(of: "\r", with: "\n", options: .literal)
             let form = Array(parsed.utf8)
             if let existing = byForm[form], !existing.utf8.elementsEqual(key.utf8) {
                 shared.insert(form)
