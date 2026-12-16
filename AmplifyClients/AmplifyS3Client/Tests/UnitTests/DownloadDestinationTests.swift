@@ -386,8 +386,7 @@ final class DownloadDestinationTests: XCTestCase {
     ///
     func testADirectoryClassThatCantBeReadIsSkippedWithAWarning() throws {
         let sink = RecordingLogSink.shared
-        let warning = "warn AmplifyS3Client: Could not read the protection class of a downloaded file's directory, so the file "
-            + "keeps its own."
+        let warning = "warn AmplifyS3Client: Could not read the protection class of a downloaded file's directory."
         let warnings = sink.recorded.count(where: { $0 == warning })
         let staged = try StagedFiles(for: self)
         let local = try LocalFiles(for: self).url("photo.jpg")
@@ -408,6 +407,47 @@ final class DownloadDestinationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: local), objectBytes(8))
         XCTAssertEqual(sets.value, 0)
         XCTAssertEqual(sink.recorded.count(where: { $0 == warning }), warnings + 1)
+    }
+
+    /// A file the download replaces keeps its stronger protection class: the new file takes the stronger of its
+    /// directory's class and the replaced file's, so a download never leaves the app's file less protected than it was.
+    ///
+    /// - Given: a local file reported as `complete` in a directory reported as `completeUntilFirstUserAuthentication`,
+    ///   another reported as having no protection in a directory reported as `complete`, and classes that record each
+    ///   set
+    /// - When:
+    ///    - a staged file is moved over each
+    /// - Then:
+    ///    - each staged file had one class set, `complete`, before it was moved, and each local file has its bytes
+    ///
+    func testAReplacedFilesStrongerClassIsKept() throws {
+        let staged = try StagedFiles(for: self)
+        let strong = try LocalFiles(for: self).url("strong.jpg")
+        let weak = try LocalFiles(for: self).url("weak.jpg")
+        try Data("old".utf8).write(to: strong)
+        try Data("old".utf8).write(to: weak)
+        let reported: [String: URLFileProtection] = [
+            strong.deletingLastPathComponent().path: .completeUntilFirstUserAuthentication,
+            strong.path: .complete,
+            weak.deletingLastPathComponent().path: .complete,
+            weak.path: URLFileProtection.none
+        ]
+        let sets = Locked<[ProtectionSet]>([])
+        let recording = DownloadDestination.ProtectionClasses(
+            classOf: { reported[$0.path] ?? .completeUntilFirstUserAuthentication },
+            set: { protection, url in
+                sets.update { $0.append(ProtectionSet(protection: protection, path: url.path, localExisted: true)) }
+            }
+        )
+        let files = try [staged.stage(objectBytes(8)), staged.stage(objectBytes(16))]
+
+        for (file, local) in zip(files, [strong, weak]) {
+            _ = try DownloadDestination.move(file, to: local, for: download, protection: recording)
+        }
+
+        XCTAssertEqual(sets.value, files.map { ProtectionSet(protection: .complete, path: $0.path, localExisted: true) })
+        XCTAssertEqual(try Data(contentsOf: strong), objectBytes(8))
+        XCTAssertEqual(try Data(contentsOf: weak), objectBytes(16))
     }
 
     /// The classes rank from none to `complete`, and a class the client doesn't know ranks above them all, so a move

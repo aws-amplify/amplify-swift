@@ -25,11 +25,12 @@ public extension AmplifyS3Client {
     ///   drive, the download is first copied to a hidden file beside `local`, named after the transfer, or, where the
     ///   app may write only `local` itself, as a sandboxed app may with a file the user picked, in the volume's
     ///   temporary-items folder, then renamed over it. If the app is killed, or the volume goes away, during that copy,
-    ///   the partial copy can stay there. A replaced file's own attributes are not kept: the new file is backed up as a
-    ///   file the app writes there would be and, where the platform protects files, has its directory's protection
-    ///   class. While the device is locked a file can't be given the `complete` class, so a download into a directory
-    ///   with that class that ends then stays `.inProgress`, its bytes in the client's staged file, which is readable
-    ///   from the first unlock on, and is moved within 10 seconds of the app running with the device unlocked.
+    ///   the partial copy can stay there. A replaced file's own attributes are not kept, but for a stronger protection
+    ///   class: the new file is backed up as a file the app writes there would be and, where the platform protects
+    ///   files, has its directory's protection class, or the replaced file's if that is stronger. While the device is
+    ///   locked a file can't be given the `complete` class, so a download that must give its file that class and ends
+    ///   then stays `.inProgress`, its bytes in the client's staged file, which is readable from the first unlock on,
+    ///   and is moved within 10 seconds of the app running with the device unlocked.
     /// - A pause keeps what URLSession has downloaded, and a resume continues from there; a download whose object has
     ///   changed starts again, once. A failed attempt is retried up to 3 times, after a backoff. `progress` counts the
     ///   bytes received, which never decrease. All of these work as for `downloadData`. A pause or a cancel that comes

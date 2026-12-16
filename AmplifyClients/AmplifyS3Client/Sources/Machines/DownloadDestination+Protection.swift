@@ -33,9 +33,10 @@ extension DownloadDestination {
         )
     }
 
-    /// Gives `file` `directory`'s protection class, so it is protected as a file the app writes there would be. A
-    /// directory that reports no class leaves the file as it is, and so does one whose class can't be read, with a
-    /// warning that names no path.
+    /// Gives `file` `directory`'s protection class, so it is protected as a file the app writes there would be, or the
+    /// class of the file it replaces, `replaced`, if that is stronger, so a download never leaves the app's file less
+    /// protected than it was. A directory that reports no class counts for nothing, and so does one whose class can't
+    /// be read, with a warning that names no path; with no class from either, the file is left as it is.
     ///
     /// When the class can't be set, as `complete` can't while the device is locked, the move goes on only if the file's
     /// own class is as strong; otherwise this throws, before anything changes, and the download waits to try again
@@ -43,16 +44,17 @@ extension DownloadDestination {
     /// a doubt waits rather than weakens.
     ///
     /// - Throws: `Failure.protectionUnavailable`.
-    static func protect(_ file: URL, for directory: URL, with classes: ProtectionClasses) throws {
-        let wanted: URLFileProtection
+    static func protect(_ file: URL, for directory: URL, replacing replaced: URL?, with classes: ProtectionClasses) throws {
+        let directoryClass: URLFileProtection?
         do {
-            guard let directoryClass = try classes.classOf(directory) else {
-                return
-            }
-            wanted = directoryClass
+            directoryClass = try classes.classOf(directory)
         } catch {
-            AmplifyLogging.logger(for: "AmplifyS3Client")
-                .warn("Could not read the protection class of a downloaded file's directory, so the file keeps its own.")
+            AmplifyLogging.logger(for: "AmplifyS3Client").warn("Could not read the protection class of a downloaded file's directory.")
+            directoryClass = nil
+        }
+        let replacedClass = replaced.flatMap { try? classes.classOf($0) }
+        let found = [directoryClass, replacedClass].compactMap { $0 }
+        guard let wanted = found.max(by: { strength(of: $0) < strength(of: $1) }) else {
             return
         }
         do {

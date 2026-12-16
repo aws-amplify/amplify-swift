@@ -57,9 +57,10 @@ enum DownloadDestination {
     ///
     /// First the file gets the protection class and the backup of a file the app writes in `destination`'s directory,
     /// so it is at `destination` with them from the start: where the platform protects files, it takes the directory's
-    /// class (`protect(_:for:with:)`), and it stops being excluded from backup, as the staging directory's files are.
-    /// Its POSIX permissions stay the ones URLSession gave it, as in V2. A class it can't take yet, and its own is
-    /// weaker, throws `Failure.protectionUnavailable` before anything changes.
+    /// class, or that of the file it replaces if stronger (`protect(_:for:replacing:with:)`), and it stops being
+    /// excluded from backup, as the staging directory's files are. Its POSIX permissions stay the ones URLSession gave
+    /// it, as in V2. A class it can't take yet, and its own is weaker, throws `Failure.protectionUnavailable` before
+    /// anything changes.
     ///
     /// - Parameters:
     ///   - transfer: The download's transfer, whose ID names its copy across volumes.
@@ -80,11 +81,12 @@ enum DownloadDestination {
             throw problem
         }
         // A symbolic link there is replaced, as `rename` replaces it, and what it points to is left alone.
-        guard fileType(at: destination) != S_IFDIR else {
+        let replaced = fileType(at: destination)
+        guard replaced != S_IFDIR else {
             throw Failure.directory
         }
         let size = try (FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
-        try protect(file, for: directory, with: protection)
+        try protect(file, for: directory, replacing: replaced == S_IFREG ? destination : nil, with: protection)
         // A file left out of backup isn't less protected, so a flag that can't be cleared only logs a warning.
         set(.isExcludedFromBackupKey, to: false, on: file)
         do {
