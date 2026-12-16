@@ -251,10 +251,10 @@ final class RemoveTests: XCTestCase {
     /// - Given: a client whose credentials provider counts its calls, and whose identity ID provider counts its calls,
     ///   is missing, or throws
     /// - When:
-    ///    - `remove` is called with an empty path, a path that starts with "/", a `fromOutputs` name that `buckets` does
-    ///      not have, a `fromBucketInfo` bucket with an empty name, an identity path with that unknown name, identity
-    ///      paths with no identity ID provider and with one that throws, and a `fromBucketInfo` region, "eu-west-1-",
-    ///      that is not a valid DNS name
+    ///    - `remove` is called with an empty path, a path that starts with "/", a path of 1,025 bytes, a `fromOutputs`
+    ///      name that `buckets` does not have, a `fromBucketInfo` bucket with an empty name, an identity path with that
+    ///      unknown name, identity paths with no identity ID provider and with one that throws, and a `fromBucketInfo`
+    ///      region, "eu-west-1-", that is not a valid DNS name
     /// - Then:
     ///    - each throws what the resolvers do: `.validation` for the paths and buckets, `.configuration` without a
     ///      provider, `.credentials` when it throws; the region passes the resolvers, and S3's endpoint rules refuse it
@@ -286,6 +286,11 @@ final class RemoveTests: XCTestCase {
                 description: "The path starts with \"/\".",
                 suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the "
                     + "key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
+            )),
+            (.fromString(String(repeating: "a", count: 1_025)), nil, counting, ExpectedS3Error(
+                caseName: "validation",
+                description: "The path is 1025 bytes long in UTF-8; S3 keys are at most 1024 bytes.",
+                suggestion: "Use a shorter path."
             )),
             (.fromString("a.txt"), .fromOutputs(name: "videos"), counting, unknownName),
             (

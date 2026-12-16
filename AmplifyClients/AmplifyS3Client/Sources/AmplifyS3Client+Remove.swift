@@ -27,14 +27,14 @@ public extension AmplifyS3Client {
     ///   delete marker's, not one of the object's, and "null" when versioning is suspended; `nil` without. S3 returns
     ///   nothing else about the object, so the other fields are `nil` and `metadata` is empty.
     /// - Throws: `S3Error.accessDenied` if the credentials may not remove the object; `S3Error.notFound` if the bucket
-    ///   does not exist; `S3Error.validation` for an empty key or one that starts with "/", a `fromOutputs` name that
-    ///   `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is not valid;
-    ///   `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or for a
-    ///   region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region that is
-    ///   not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID provider fails;
-    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before
-    ///   the request is sent, or before it fails. A request that succeeds after a cancel returns the item, since S3
-    ///   removed the object.
+    ///   does not exist; `S3Error.validation` for a key that is empty, starts with "/" or is longer than 1,024 bytes in
+    ///   UTF-8, a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is
+    ///   not valid; `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or
+    ///   for a region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region
+    ///   that is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID provider
+    ///   fails; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled
+    ///   before the request is sent, or before it fails. A request that succeeds after a cancel returns the item, since
+    ///   S3 removed the object.
     @discardableResult
     func remove(path: S3Path, options: S3RemoveOptions = S3RemoveOptions()) async throws -> S3Item {
         let context = core.context
