@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AmplifyFoundation
 import AWSS3
 import Foundation
 
@@ -24,6 +25,10 @@ public extension AmplifyS3Client {
     /// ID is null, if there is one. S3 reads the keys as XML, so a path with a character that XML 1.0 cannot carry,
     /// such as U+0001, is refused; `remove` sends the key in the URL, and can remove that object.
     ///
+    /// Once S3 has answered a batch, the call returns rather than throws, so that no removal S3 reported is lost: a
+    /// cancel before a later batch, or a later batch that fails as a whole, ends it with that batch's keys and every
+    /// later batch's in `unsentPaths`. Removing a key again is safe, so pass them to `removeMany` again to finish.
+    ///
     /// - Parameters:
     ///   - paths: The objects' keys, or resolvers that build them from the identity ID.
     ///   - options: The bucket, when it is not `clientConfiguration.bucket`.
@@ -31,17 +36,18 @@ public extension AmplifyS3Client {
     ///   each key S3 reported as removed, with the key as `path` and, as `versionID`, the version ID of the delete
     ///   marker S3 added, as `remove` returns it; `nil` without versioning. `failures` has each key S3 did not remove,
     ///   with S3's error code, such as "AccessDenied" for a key the credentials may not remove, and S3's message.
-    /// - Throws: `S3Error.validation` for a `fromOutputs` name that `buckets` does not have, a `fromBucketInfo` bucket
-    ///   whose name or region is not valid, or a path that is empty, starts with "/", is longer than 1,024 bytes in
-    ///   UTF-8, or has a character that XML 1.0 cannot carry; `S3Error.configuration` for a `fromIdentityID` path on a
-    ///   client without an identity ID provider, or for a region, bucket or `configureClient` endpoint setting that
-    ///   S3's endpoint rules refuse; `S3Error.credentials` if the credentials provider or the identity ID provider
-    ///   fails. A batch that fails as a whole throws its mapped error: `S3Error.accessDenied` if S3 refuses the
-    ///   request, `S3Error.notFound` if the bucket does not exist, `S3Error.unknown` if S3's response has an entry
-    ///   without a key, and `S3Error.service` or `S3Error.unknown` for other failures. Earlier batches may already be
-    ///   removed, and some of the failing batch's objects too; the batches after it are not sent. `CancellationError`
-    ///   if the task is cancelled before a batch is sent, or before it fails, with the same caveat; a cancel while the
-    ///   last batch is in flight returns the result.
+    ///   `unsentPaths` has the keys S3 reported nothing for when the call stopped early, and is empty otherwise.
+    /// - Throws: Before anything is sent: `S3Error.validation` for a `fromOutputs` name that `buckets` does not have,
+    ///   a `fromBucketInfo` bucket whose name or region is not valid, or a path that is empty, starts with "/", is
+    ///   longer than 1,024 bytes in UTF-8, or has a character that XML 1.0 cannot carry; `S3Error.configuration` for a
+    ///   `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket or
+    ///   `configureClient` endpoint setting that S3's endpoint rules refuse; `S3Error.credentials` if the identity ID
+    ///   provider fails; `CancellationError` if the task is cancelled. For the first batch, while S3 has answered none:
+    ///   its mapped error if it fails as a whole, `S3Error.credentials` if the credentials provider fails,
+    ///   `S3Error.accessDenied` if S3 refuses the request, `S3Error.notFound` if the bucket does not exist,
+    ///   `S3Error.unknown` if S3's response has an entry without a key, and `S3Error.service` or `S3Error.unknown` for
+    ///   other failures, after which some of its objects may already be removed; `CancellationError` if the task is
+    ///   cancelled before it is sent or before it fails. A later batch's failure doesn't throw: see `unsentPaths`.
     func removeMany(paths: [S3Path], options: S3RemoveManyOptions = S3RemoveManyOptions()) async throws -> S3RemoveManyResult {
         let context = core.context
         let target = try context.target(for: options.bucket)
@@ -57,11 +63,17 @@ public extension AmplifyS3Client {
         var removedItems: [S3Item] = []
         var failures: [S3RemoveManyResult.Failure] = []
         for start in stride(from: 0, to: keys.count, by: Self.maxKeysPerRequest) {
-            try Task.checkCancellation()
             let batch = keys[start ..< min(start + Self.maxKeysPerRequest, keys.count)]
-            let result = try await core.removeBatch(batch, in: target)
-            removedItems += result.removedItems
-            failures += result.failures
+            do {
+                try Task.checkCancellation()
+                let result = try await core.removeBatch(batch, in: target)
+                removedItems += result.removedItems
+                failures += result.failures
+            } catch where start > 0 {
+                // S3 answered every batch before this one: report what it said, and the keys it didn't answer for.
+                Self.logStop(unanswered: keys.count - start, of: keys.count, error)
+                return S3RemoveManyResult(removedItems: removedItems, failures: failures, unsentPaths: Array(keys[start...]))
+            }
         }
         return S3RemoveManyResult(removedItems: removedItems, failures: failures)
     }
@@ -70,6 +82,14 @@ public extension AmplifyS3Client {
 private extension AmplifyS3Client {
     /// The most keys one DeleteObjects call takes.
     static let maxKeysPerRequest = 1_000
+
+    /// One debug line for a call that stopped early; it names no key.
+    static func logStop(unanswered: Int, of total: Int, _ error: Error) {
+        let reason = error is CancellationError ? "cancelled" : (error as? S3Error)?.caseName ?? "\(type(of: error))"
+        AmplifyLogging.logger(for: "AmplifyS3Client").debug(
+            "Stopped removing the objects with \(unanswered) of \(total) keys not answered: \(reason)."
+        )
+    }
 
     /// The SDK writes the keys into XML, where it drops U+0001-U+001F other than tab, line feed and carriage return, and
     /// cuts the key at U+0000, so S3 would remove another key; with U+FFFE or U+FFFF, the body holds bytes that are not

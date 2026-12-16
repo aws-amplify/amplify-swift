@@ -108,7 +108,8 @@ public struct S3ListAllResult: Sendable, Equatable {
     }
 }
 
-/// The result of `removeMany`: what S3 reported for each key, batch by batch, each batch's entries in S3's order.
+/// The result of `removeMany`: what S3 reported for each key, batch by batch, each batch's entries in S3's order, and
+/// the keys it reported nothing for if the call stopped early.
 @_spi(AmplifyExperimental)
 public struct S3RemoveManyResult: Sendable, Equatable {
     /// A key S3 did not remove, with S3's reason.
@@ -136,7 +137,12 @@ public struct S3RemoveManyResult: Sendable, Equatable {
     public let removedItems: [S3Item]
     /// The keys S3 did not remove.
     public let failures: [Failure]
-    /// The keys S3 reported nothing for because the call stopped after a batch.
+    /// The keys S3 reported nothing for, as resolved and in the order of `paths`, duplicates included, because the
+    /// call stopped once S3 had answered an earlier batch: the keys of the batch it stopped at and of every later
+    /// batch. It stops at a batch when its task is cancelled before the batch is sent, and when the batch fails as a
+    /// whole, in which case S3 may have removed some of that batch's objects. Empty when S3 answered every batch. Pass
+    /// them to `removeMany` again, as `S3Path.fromString` paths, to finish: S3 answers a key that doesn't exist as
+    /// removed.
     public let unsentPaths: [String]
 
     public init(removedItems: [S3Item], failures: [Failure], unsentPaths: [String] = []) {

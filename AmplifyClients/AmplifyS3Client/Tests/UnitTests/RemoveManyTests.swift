@@ -315,26 +315,59 @@ final class RemoveManyTests: XCTestCase {
         XCTAssertEqual(other.operations, [])
     }
 
-    /// A batch that fails is thrown after the batches before it were sent, and the batches after it are not sent;
-    /// neither the error's texts nor the log hold a key, though S3's message does.
+    /// A first batch that fails as a whole is thrown: S3 has answered no batch, so the call has nothing to return.
     ///
-    /// - Given: S3 answering the first DeleteObjects with a DeleteResult, and the second with 503 `SlowDown`, with a
-    ///   distinctive request ID and a message that holds a key, on a client whose SDK clients never retry, and a sink
-    ///   recording every log line
+    /// - Given: S3 answering every DeleteObjects with 503 `SlowDown`, on a client whose SDK clients never retry
+    /// - When:
+    ///    - `removeMany` is called for 1,001 paths, two batches
+    /// - Then:
+    ///    - it throws `.service` saying S3 could not complete the request, suggesting a later retry, with status 503 and
+    ///      the code `SlowDown`, after one request: the second batch is not sent
+    ///
+    func testAFailingFirstBatchThrows() async throws {
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 503, body: S3Responses.errorXML(
+            code: "SlowDown",
+            message: "Please reduce your request rate."
+        )))
+        let client = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: engine))
+        let paths = (0 ..< 1_001).map { S3Path.fromString("photos/\($0).jpg") }
+
+        let error = try await failure { try await client.removeMany(paths: paths) }
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "service",
+            description: "S3 could not complete the request. S3 returned HTTP 503 SlowDown.",
+            suggestion: "This is usually temporary. Retry the operation later.",
+            statusCode: 503,
+            s3ErrorCode: "SlowDown"
+        ))
+        XCTAssertEqual(engine.requests.count, 1)
+    }
+
+    /// A batch that fails as a whole after S3 answered the first ends the call, which returns what S3 reported for the
+    /// batches before it, with the keys of that batch and every later one as unsent; no log line holds a key, though
+    /// S3's message does.
+    ///
+    /// - Given: S3 answering the first DeleteObjects with a DeleteResult that reports the first key as removed and the
+    ///   second as `AccessDenied`, and the second with 503 `SlowDown`, with a distinctive request ID and a message
+    ///   that holds a key, on a client whose SDK clients never retry, and a sink recording every log line
     /// - When:
     ///    - `removeMany` is called for 2,001 distinctive keys, three batches
     /// - Then:
-    ///    - it throws `.service` saying S3 could not complete the request, suggesting a later retry, with status 503 and
-    ///      the code `SlowDown`, after two requests: the third batch is not sent
-    ///    - one debug line says the objects could not be removed, with the case, status, code and request ID, and
-    ///      neither the description, the suggestion nor any log line holds a key
+    ///    - it returns the first key as removed, the second as a failure with S3's code and message, and the 1,001 keys
+    ///      from the second batch on as `unsentPaths`, in order, after two requests: the third batch is not sent
+    ///    - one debug line says the objects could not be removed, with the case, status, code and request ID, and one
+    ///      that the call stopped with 1,001 of 2,001 keys not answered, for `service`; no log line holds a key
     ///
-    func testAFailingBatchIsThrownAfterTheBatchesBeforeIt() async throws {
+    func testAFailingBatchAfterTheFirstReturnsWhatS3Reported() async throws {
         let sink = RecordingLogSink.shared
         let requestId = "REQ-\(UUID().uuidString)"
         let prefix = "private/secret-\(UUID().uuidString)/"
         let keys = (0 ..< 2_001).map { "\(prefix)\($0).jpg" }
-        let first = deleteResult("<Deleted><Key>\(keys[0])</Key></Deleted>")
+        let first = deleteResult(
+            "<Deleted><Key>\(keys[0])</Key></Deleted>"
+                + "<Error><Key>\(keys[1])</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error>"
+        )
         let slowDown = S3Responses.respond(status: 503, body: S3Responses.errorXML(
             code: "SlowDown",
             message: "Please reduce your request rate for \(keys[1_000])",
@@ -346,23 +379,59 @@ final class RemoveManyTests: XCTestCase {
         })
         let client = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: engine))
 
-        let error = try await failure { try await client.removeMany(paths: keys.map { .fromString($0) }) }
+        let result = try await client.removeMany(paths: keys.map { .fromString($0) })
 
-        assertS3Error(error, ExpectedS3Error(
-            caseName: "service",
-            description: "S3 could not complete the request. S3 returned HTTP 503 SlowDown.",
-            suggestion: "This is usually temporary. Retry the operation later.",
-            statusCode: 503,
-            s3ErrorCode: "SlowDown"
+        XCTAssertEqual(result, S3RemoveManyResult(
+            removedItems: [S3Item(path: keys[0])],
+            failures: [S3RemoveManyResult.Failure(path: keys[1], code: "AccessDenied", message: "Access Denied", versionID: nil)],
+            unsentPaths: Array(keys[1_000...])
         ))
         XCTAssertEqual(engine.requests.count, 2)
         XCTAssertEqual(sink.recorded.filter { $0.contains(requestId) }, [
             "debug AmplifyS3Client: Could not remove the objects: service, HTTP 503 SlowDown, request \(requestId)."
         ])
-        let s3Error = try XCTUnwrap(error as? S3Error)
-        XCTAssertFalse(s3Error.errorDescription.contains(prefix))
-        XCTAssertFalse(s3Error.recoverySuggestion.contains(prefix))
+        XCTAssertTrue(sink.recorded.contains(
+            "debug AmplifyS3Client: Stopped removing the objects with 1001 of 2001 keys not answered: service."
+        ))
         XCTAssertFalse(sink.recorded.contains { $0.contains(prefix) })
+    }
+
+    /// A credentials provider that fails for a later batch, after S3 answered the first, ends the call the same way:
+    /// it returns what S3 reported, with the keys of that batch on as unsent.
+    ///
+    /// - Given: a client whose SDK clients never retry, whose credentials provider answers for the first DeleteObjects
+    ///   and throws for the second, whose HTTP engine answers with a DeleteResult that reports "photos/0.jpg" as
+    ///   removed, and a sink recording every log line
+    /// - When:
+    ///    - `removeMany` is called for 1,001 paths, two batches
+    /// - Then:
+    ///    - it returns "photos/0.jpg" as removed and "photos/1000.jpg" as `unsentPaths`, after one request: the second
+    ///      batch is never sent
+    ///    - a debug line says the call stopped with 1 of 1,001 keys not answered, for `credentials`
+    ///
+    func testACredentialsFailureOnALaterBatchReturnsWhatS3Reported() async throws {
+        let sink = RecordingLogSink.shared
+        let credentials = ScriptedCredentialsProvider([nil, FixtureError()])
+        let engine = CapturingHTTPClient(respond: deleteResult("<Deleted><Key>photos/0.jpg</Key></Deleted>"))
+        let client = try AmplifyS3Client.test(
+            options: .noRetries,
+            dependencies: .test(engine: engine),
+            credentialsProvider: credentials
+        )
+        let paths = (0 ..< 1_001).map { S3Path.fromString("photos/\($0).jpg") }
+
+        let result = try await client.removeMany(paths: paths)
+
+        XCTAssertEqual(result, S3RemoveManyResult(
+            removedItems: [S3Item(path: "photos/0.jpg")],
+            failures: [],
+            unsentPaths: ["photos/1000.jpg"]
+        ))
+        XCTAssertEqual(engine.requests.count, 1)
+        XCTAssertEqual(credentials.calls, 2)
+        XCTAssertTrue(sink.recorded.contains(
+            "debug AmplifyS3Client: Stopped removing the objects with 1 of 1001 keys not answered: credentials."
+        ))
     }
 
     /// An `<Error>` body with HTTP 200 fails the batch, as the SDK reads it: it is not taken for an empty result.
@@ -609,17 +678,21 @@ final class RemoveManyTests: XCTestCase {
         XCTAssertEqual(identityCalls.value, 0)
     }
 
-    /// A cancel while a batch is in flight lets that batch finish, and stops the call before the next one.
+    /// A cancel while a batch is in flight lets that batch finish, and stops the call before the next one: it returns
+    /// what S3 reported, with the next batch's keys as unsent.
     ///
     /// - Given: a client whose S3 calls are scripted to hold the first DeleteObjects, which reports its keys as
-    ///   removed, until the test lets it go
+    ///   removed, until the test lets it go, and a sink recording every log line
     /// - When:
     ///    - `removeMany` is called for 1,001 paths, two batches, and the task is cancelled while the first is in
     ///      flight, and then the batch is let go
     /// - Then:
-    ///    - `removeMany` throws `CancellationError`, after the one DeleteObjects
+    ///    - `removeMany` returns the first 1,000 keys as removed and the last as `unsentPaths`, after the one
+    ///      DeleteObjects
+    ///    - a debug line says the call stopped with 1 of 1,001 keys not answered, for a cancel
     ///
-    func testACancelDuringABatchSendsNoNextBatch() async throws {
+    func testACancelDuringABatchReturnsItAndTheUnsentKeys() async throws {
+        let sink = RecordingLogSink.shared
         let gate = Gate()
         let scripted = ScriptedS3ServiceClient()
         scripted.once("DeleteObjects") { (input: DeleteObjectsInput) in
@@ -627,20 +700,24 @@ final class RemoveManyTests: XCTestCase {
             return DeleteObjectsOutput(deleted: input.delete?.objects?.map { S3ClientTypes.DeletedObject(key: $0.key) })
         }
         let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
-        let paths = (0 ..< 1_001).map { S3Path.fromString("photos/\($0).jpg") }
-        let task = Task { try await client.removeMany(paths: paths) }
+        let keys = (0 ..< 1_001).map { "photos/\($0).jpg" }
+        let task = Task { try await client.removeMany(paths: keys.map { .fromString($0) }) }
         let sent = await waitUntil { scripted.operations.count == 1 }
         XCTAssertTrue(sent)
         task.cancel()
         await gate.open()
 
-        do {
-            let result = try await task.value
-            XCTFail("Expected CancellationError, not \(result)")
-        } catch {
-            XCTAssertTrue(error is CancellationError, "\(error)")
-        }
+        let result = try await task.value
+
+        XCTAssertEqual(result, S3RemoveManyResult(
+            removedItems: keys[..<1_000].map { S3Item(path: $0) },
+            failures: [],
+            unsentPaths: [keys[1_000]]
+        ))
         XCTAssertEqual(scripted.operations, ["DeleteObjects"])
+        XCTAssertTrue(sink.recorded.contains(
+            "debug AmplifyS3Client: Stopped removing the objects with 1 of 1001 keys not answered: cancelled."
+        ))
         scripted.assertConsumed()
     }
 
@@ -652,7 +729,7 @@ final class RemoveManyTests: XCTestCase {
     ///    - `removeMany` is called for 1,001 paths, two batches, and the task is cancelled while the second is in
     ///      flight, and then the batch is let go
     /// - Then:
-    ///    - `removeMany` returns all 1,001 keys as removed, after two DeleteObjects
+    ///    - `removeMany` returns all 1,001 keys as removed, and no unsent keys, after two DeleteObjects
     ///
     func testACancelDuringTheLastBatchReturnsTheResult() async throws {
         let gate = Gate()
@@ -675,6 +752,7 @@ final class RemoveManyTests: XCTestCase {
         let result = try await task.value
 
         XCTAssertEqual(result, S3RemoveManyResult(removedItems: keys.map { S3Item(path: $0) }, failures: []))
+        XCTAssertEqual(result.unsentPaths, [])
         XCTAssertEqual(scripted.operations, ["DeleteObjects", "DeleteObjects"])
         scripted.assertConsumed()
     }

@@ -23,7 +23,7 @@ final class RemoveManyTests: XCTestCase {
     /// - When:
     ///    - `removeMany` is called for them
     /// - Then:
-    ///    - `removedItems` has the 1,001 keys, and `failures` is empty
+    ///    - `removedItems` has the 1,001 keys, and `failures` and `unsentPaths` are empty
     ///    - two first attempts were sent, with 1,000 keys and then 1, each with `x-amz-sdk-checksum-algorithm: crc32`
     ///      and an `x-amz-checksum-crc32`, which S3 accepted
     ///
@@ -38,6 +38,7 @@ final class RemoveManyTests: XCTestCase {
         XCTAssertEqual(result.removedItems.count, keys.count)
         XCTAssertEqual(Set(result.removedItems.map(\.path)), Set(keys))
         XCTAssertEqual(result.failures, [])
+        XCTAssertEqual(result.unsentPaths, [])
         let requests = recorder.firstAttempts
         XCTAssertEqual(requests.map(\.keyCount), [1_000, 1])
         XCTAssertEqual(requests.map(\.checksumAlgorithm), ["crc32", "crc32"])
