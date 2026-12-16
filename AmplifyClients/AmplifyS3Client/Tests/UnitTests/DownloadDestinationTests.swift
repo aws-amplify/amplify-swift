@@ -456,28 +456,49 @@ final class DownloadDestinationTests: XCTestCase {
         XCTAssertEqual(staged.remaining.count, 1)
     }
 
-    /// A copy across volumes that fails leaves the file at the local URL as it was, and no copy beside it.
+    /// A copy across volumes that fails leaves the file at the local URL as it was, and no copy beside it: the part it
+    /// copied is deleted, and the staged file stays, for the blocking-I/O queue to delete.
     ///
-    /// - Given: a local file in a directory whose permissions were then made read-only
+    /// - Given: a local file holding other bytes, and copies that write part of the file beside it and then fail with
+    ///   POSIX's `ENOSPC`, as on a full volume
     /// - When:
     ///    - a staged file is copied there, as a move to another volume does
     /// - Then:
-    ///    - the copy throws; the local file still has its bytes, and its directory holds nothing else
+    ///    - the copy throws `ENOSPC`, and nothing was tried in a scratch directory; the part was copied to the
+    ///      transfer's copy name, and is gone: the local file still has its bytes and nothing is beside it; the staged
+    ///      file is still there
     ///
     func testAFailedCopyAcrossVolumesLeavesTheFileThereAsItWas() throws {
         let staged = try StagedFiles(for: self)
         let locals = try LocalFiles(for: self)
         let local = locals.url("photo.jpg")
         try Data("old photo".utf8).write(to: local)
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locals.directory.path)
-        addTeardownBlock {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locals.directory.path)
+        let file = try staged.stage(objectBytes(64))
+        var partial: URL?
+        var scratchAsked = false
+
+        XCTAssertThrowsError(try DownloadDestination.copy(
+            file,
+            to: local,
+            for: download,
+            copyItem: { source, target in
+                try Data(contentsOf: source).prefix(10).write(to: target)
+                partial = target
+                throw POSIXError(.ENOSPC)
+            },
+            scratchDirectory: { _ in
+                scratchAsked = true
+                return nil
+            }
+        )) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .ENOSPC, "\(error)")
         }
 
-        XCTAssertThrowsError(try DownloadDestination.copy(staged.stage(objectBytes(8)), to: local, for: download))
-
+        XCTAssertFalse(scratchAsked)
+        XCTAssertEqual(partial, DownloadDestination.crossVolumeCopy(of: download, beside: local))
         XCTAssertEqual(try Data(contentsOf: local), Data("old photo".utf8))
         XCTAssertEqual(locals.remaining, ["photo.jpg"])
+        XCTAssertEqual(staged.remaining, [file.lastPathComponent])
     }
 
     // MARK: - A copy refused beside the local file
