@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AmplifyFoundation
 import Foundation
 @preconcurrency import SQLite
 import SQLite3
@@ -54,8 +55,7 @@ final class SQLiteTransferFile {
             try TransferStoreSchema.checkMeta(connection, scope: scope, version: Int64(migrations.count))
             // Foreign keys only now: inside the migrations' transaction, one that rebuilds a table couldn't turn them off.
             try connection.execute("PRAGMA foreign_keys = ON")
-            // NORMAL is WAL's recommended level: a crash loses nothing, and power loss at most the latest commits.
-            try connection.execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+            try configureJournal(connection, store: scope.hash16)
             // The directory's exclusion covers a WAL file SQLite makes later; flagging the files is a backstop.
             for suffix in ["", "-wal", "-shm"] {
                 TransferStoreFiles.protect(URL(fileURLWithPath: location.storeFile.path + suffix, isDirectory: false))
@@ -167,6 +167,22 @@ final class SQLiteTransferFile {
         let connection = try openConnection()
         try connection.run("DELETE FROM tombstones")
         return connection.changes
+    }
+
+    /// Puts the store in WAL mode with `synchronous = NORMAL`. Where the file system can't use WAL, the store keeps the
+    /// journal SQLite gives it, with `synchronous = FULL`, and logs that, with the store's hash and no path.
+    static func configureJournal(_ connection: Connection, store hash16: String) throws {
+        let mode = try connection.scalar("PRAGMA journal_mode = WAL") as? String
+        guard mode?.lowercased() == "wal" else {
+            // A rollback journal needs FULL to survive a power loss.
+            try connection.execute("PRAGMA synchronous = FULL")
+            AmplifyLogging.logger(for: "AmplifyS3Client").warn(
+                "Transfer store \(hash16) can't use WAL, so it keeps its \(mode ?? "unknown") journal with synchronous = FULL."
+            )
+            return
+        }
+        // NORMAL, WAL's recommended level: an app crash loses no commit; a power loss, those since the last checkpoint.
+        try connection.execute("PRAGMA synchronous = NORMAL")
     }
 
     /// `PRAGMA <name>` on the store's own connection, for tests: some settings belong to the connection, not the file.

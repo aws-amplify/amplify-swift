@@ -568,4 +568,28 @@ final class SQLiteTransferStoreTests: XCTestCase {
         XCTAssertEqual(try file.pragma("foreign_keys") as? Int64, 1)
         XCTAssertEqual(try file.pragma("busy_timeout") as? Int64, 2_000)
     }
+
+    /// A store whose file system can't use WAL keeps the journal it has, syncs in full, and says so.
+    ///
+    /// - Given: a connection whose journal can't be WAL, as an in-memory database's can't
+    /// - When:
+    ///    - the store's journal is set up on it
+    /// - Then:
+    ///    - it keeps its `memory` journal with `synchronous = FULL`, and one warning gives the store's hash and the
+    ///      journal it kept
+    ///
+    func testAStoreThatCantUseWALSyncsInFull() throws {
+        _ = RecordingLogSink.shared
+        let scope = TransferScope(bucket: "no-wal-\(UUID().uuidString.lowercased())", region: "us-east-1")
+        let connection = try Connection(.inMemory)
+
+        try SQLiteTransferFile.configureJournal(connection, store: scope.hash16)
+
+        XCTAssertEqual(try connection.scalar("PRAGMA journal_mode") as? String, "memory")
+        XCTAssertEqual(try connection.scalar("PRAGMA synchronous") as? Int64, 2)
+        XCTAssertEqual(
+            loggedLines(containing: scope.hash16),
+            ["warn AmplifyS3Client: Transfer store \(scope.hash16) can't use WAL, so it keeps its memory journal with synchronous = FULL."]
+        )
+    }
 }
