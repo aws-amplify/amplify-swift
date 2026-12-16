@@ -35,7 +35,8 @@ final class TransferSessionConfigurationTests: XCTestCase {
     /// - When:
     ///    - its default configuration is made, as on macOS and visionOS
     /// - Then:
-    ///    - it has no identifier, and every transfer session's settings
+    ///    - it has no identifier, and every transfer session's settings; it is not an ephemeral one, which keeps its
+    ///      cookies apart
     ///
     func testADefaultSessionHasTheSameSettings() {
         let configuration = TransferSessionConfiguration.make(for: .photos, background: false)
@@ -49,14 +50,15 @@ final class TransferSessionConfigurationTests: XCTestCase {
     ///
     /// - Given: the platform the tests run on
     /// - When:
-    ///    - the live transport, as the live dependencies build it, makes its configuration of `my-photos` in
-    ///      `us-east-1`, which opens no session
+    ///    - the live dependencies' transport makes its configuration of `my-photos` in `us-east-1`, which opens no
+    ///      session
     /// - Then:
     ///    - on macOS and visionOS it is a default session's; on iOS, tvOS and watchOS a background session's, on the
     ///      scope's identifier; either way with every transfer session's settings
     ///
-    func testThisPlatformGetsItsKindOfSession() {
-        let configuration = LiveTransport().makeConfiguration(.photos)
+    func testThisPlatformGetsItsKindOfSession() throws {
+        let transport = try XCTUnwrap(ClientDependencies.live.transport as? LiveTransport)
+        let configuration = transport.makeConfiguration(.photos)
 
         #if os(macOS) || os(visionOS)
         XCTAssertFalse(TransferSessionConfiguration.usesBackgroundSession)
@@ -104,7 +106,10 @@ final class TransferSessionConfigurationTests: XCTestCase {
         XCTAssertEqual(part, "\(TransferUserAgent.value) MultiPart/UploadPart")
     }
 
+    /// Checks the settings every transfer session has, and that it is not an ephemeral session, whose cookie storage is
+    /// its own: a default or background one shares the app's.
     private func assertTransferSettings(_ configuration: URLSessionConfiguration, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(configuration.httpCookieStorage === HTTPCookieStorage.shared, "an ephemeral session", file: file, line: line)
         XCTAssertNil(configuration.urlCache, file: file, line: line)
         XCTAssertTrue(configuration.allowsCellularAccess, file: file, line: line)
         XCTAssertNil(configuration.sharedContainerIdentifier, file: file, line: line)
