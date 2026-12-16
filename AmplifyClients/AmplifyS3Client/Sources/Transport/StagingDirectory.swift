@@ -161,11 +161,13 @@ struct StagingDirectory: Sendable, Equatable {
         AmplifyLogging.logger(for: "AmplifyS3Client").debug("Transfer staging \(url.lastPathComponent) \(message).")
     }
 
-    /// A finished download's file could not be moved in.
+    /// A finished download's file could not be moved in. Freeing storage is suggested only if `error` found none left.
     static func stagingFailure(_ error: Error) -> S3Error {
         .localFile(
             "The downloaded file could not be moved into the transfer's staging directory.",
-            "Check that the device has free storage, then start the download again.",
+            S3ErrorMapper.isOutOfStorage(error as NSError)
+                ? "Check that the device has free storage, then start the download again."
+                : "Start the download again.",
             error
         )
     }

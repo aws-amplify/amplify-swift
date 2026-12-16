@@ -70,7 +70,7 @@ final class SessionDelegateTests: XCTestCase {
         assertS3Error(error, ExpectedS3Error(
             caseName: "localFile",
             description: "The downloaded file could not be moved into the transfer's staging directory.",
-            suggestion: "Check that the device has free storage, then start the download again."
+            suggestion: "Start the download again."
         ))
         XCTAssertNotNil((error as? S3Error)?.underlyingError)
         XCTAssertTrue(FileManager.default.fileExists(atPath: location.path))

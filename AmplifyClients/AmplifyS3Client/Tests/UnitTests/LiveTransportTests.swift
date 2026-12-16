@@ -336,7 +336,7 @@ final class LiveTransportTests: XCTestCase {
         assertS3Error(completions.first ?? FixtureError(), ExpectedS3Error(
             caseName: "localFile",
             description: "The downloaded file could not be moved into the transfer's staging directory.",
-            suggestion: "Check that the device has free storage, then start the download again."
+            suggestion: "Start the download again."
         ))
         XCTAssertNotNil((completions.first as? S3Error)?.underlyingError)
         assertS3Error(completions.last ?? FixtureError(), ExpectedS3Error(

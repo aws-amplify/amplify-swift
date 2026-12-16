@@ -201,6 +201,37 @@ final class StagingDirectoryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: second), Data("second".utf8))
     }
 
+    /// A download that can't be staged suggests freeing storage only when the device has none left.
+    ///
+    /// - Given: errors of a full device, in the Cocoa and POSIX domains, and of other causes
+    /// - When:
+    ///    - each is made the staging failure
+    /// - Then:
+    ///    - each is `.localFile`, saying the file could not be moved in, with the error underneath; only those of a
+    ///      full device suggest freeing storage, and the others suggest starting the download again
+    ///
+    func testAStagingFailureSuggestsFreeingStorageOnlyWhenNoneIsLeft() {
+        let cases: [(error: Error, isOutOfStorage: Bool)] = [
+            (CocoaError(.fileWriteOutOfSpace), true),
+            (POSIXError(.ENOSPC), true),
+            (POSIXError(.EDQUOT), true),
+            (CocoaError(.fileWriteNoPermission), false),
+            (CocoaError(.fileWriteFileExists), false),
+            (POSIXError(.ENOTDIR), false)
+        ]
+        for (error, isOutOfStorage) in cases {
+            let failure = StagingDirectory.stagingFailure(error)
+            assertS3Error(failure, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The downloaded file could not be moved into the transfer's staging directory.",
+                suggestion: isOutOfStorage
+                    ? "Check that the device has free storage, then start the download again."
+                    : "Start the download again."
+            ))
+            XCTAssertEqual(failure.underlyingError as NSError?, error as NSError, "\(error)")
+        }
+    }
+
     /// A transfer ID can't name a file outside the directory.
     ///
     /// - Given: tags whose transfer IDs hold `/` and `..`
