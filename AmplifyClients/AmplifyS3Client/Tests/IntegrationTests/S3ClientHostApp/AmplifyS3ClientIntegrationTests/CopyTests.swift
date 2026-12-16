@@ -165,10 +165,11 @@ final class CopyTests: XCTestCase {
 
     /// A copy to a second bucket goes to that bucket's region, and names the source's bucket.
     ///
-    /// It needs a second bucket in `clientConfiguration.buckets`. The Gen1 backend has none, so there it is skipped.
+    /// It needs a second bucket in `clientConfiguration.buckets`, and takes one in another region if there is one, so
+    /// the copy also goes through that region's SDK client. The Gen1 backend has none, so there it is skipped.
     ///
-    /// - Given: a second bucket in `clientConfiguration.buckets`, and an object stored with `s3Client.putObject` in the
-    ///   default bucket under a new prefix, with a content type and metadata
+    /// - Given: a second bucket in `clientConfiguration.buckets`, in another region if one is, and an object stored
+    ///   with `s3Client.putObject` in the default bucket under a new prefix, with a content type and metadata
     /// - When:
     ///    - `copy` copies it to the same key in the second bucket, named with `fromOutputs`
     /// - Then:
@@ -177,7 +178,8 @@ final class CopyTests: XCTestCase {
     ///
     func testCopyToASecondBucket() async throws {
         let configuration = try S3IntegrationEnvironment.shared().clientConfiguration
-        let second = configuration.buckets.sorted { $0.key < $1.key }.first { $0.value.bucketName != configuration.bucket }
+        let others = configuration.buckets.sorted { $0.key < $1.key }.filter { $0.value.bucketName != configuration.bucket }
+        let second = others.first { $0.value.region != configuration.region } ?? others.first
         guard let second else {
             throw XCTSkip("Needs a second bucket in clientConfiguration.buckets, which the Gen1 test backend does not have.")
         }
