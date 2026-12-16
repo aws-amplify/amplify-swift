@@ -12,13 +12,14 @@ public extension AmplifyS3Client {
     /// Lists the objects whose keys start with `path`, or with `.exclude` only those directly under it, reading
     /// ListObjectsV2 pages until one has no continuation token.
     ///
-    /// The path is a key prefix, used as given, as in `list`. The options are checked first, then the bucket and the
-    /// path, once for the whole listing, so an invalid one sends nothing. Each page is one ListObjectsV2 call that asks
-    /// for S3's default page size, up to 1,000 entries, through the SDK client for the bucket's region, with the
-    /// previous page's continuation token; an empty token counts as none. The task is checked for a cancel before each
-    /// page. If a page fails, its error is thrown and nothing is returned, not even the pages before it. A page that S3
-    /// marks as truncated but sends without a token fails too, as does one whose token S3 already sent: the first would
-    /// pass a partial listing off as complete, and the second would repeat pages forever.
+    /// The path is a key prefix, used as given, as in `list`. A directory bucket takes only a prefix that ends in "/",
+    /// and only the "/" delimiter; S3 refuses others with `S3Error.service`. The options are checked first, then the
+    /// bucket and the path, once for the whole listing, so an invalid one sends nothing. Each page is one ListObjectsV2
+    /// call that asks for S3's default page size, up to 1,000 entries, through the SDK client for the bucket's region,
+    /// with the previous page's continuation token; an empty token counts as none. The task is checked for a cancel
+    /// before each page. If a page fails, its error is thrown and nothing is returned, not even the pages before it. A
+    /// page that S3 marks as truncated but sends without a token fails too, as does one whose token S3 already sent:
+    /// the first would pass a partial listing off as complete, and the second would repeat pages forever.
     ///
     /// The whole listing is held in memory; to read a large prefix a page at a time, use `list`. The pages are separate
     /// requests, so an object written or removed while they run may or may not be listed.
