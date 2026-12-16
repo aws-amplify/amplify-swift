@@ -67,7 +67,8 @@ final class GetURLTests: XCTestCase {
     ///
     /// - Given: an object stored under a new prefix, and a GET URL for it that is valid for 1 second
     /// - When:
-    ///    - URLSession fetches the URL about 3 seconds later
+    ///    - URLSession fetches the URL about 10 seconds later, so it has expired by S3's clock even if the device's
+    ///      runs several seconds ahead
     /// - Then:
     ///    - S3 answers 403 with `AccessDenied` and "Request has expired", the response a later transfer retry looks for
     ///
@@ -77,7 +78,7 @@ final class GetURLTests: XCTestCase {
         try await put(Data("This object outlives its URL.".utf8), at: key, with: client)
 
         let result = try await client.getURL(path: .fromString(key), options: S3GetURLOptions(expires: 1))
-        try await Task.sleep(nanoseconds: 3_000_000_000)
+        try await Task.sleep(nanoseconds: 10_000_000_000)
         let (body, response) = try await URLSession.shared.data(from: result.url)
 
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 403)
