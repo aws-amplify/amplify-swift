@@ -77,9 +77,8 @@ enum TransferStoreSchema {
 
     // The key, the content type, the KMS key ID and the cacheIdentifier are BLOBs of their UTF-8: SQLite.swift reads and
     // writes TEXT only up to a NUL, which they may hold. Dates are seconds since 2001, which convert to and from `Date`
-    // exactly.
-    // `range_upper` is NULL for a range from `range_lower` to the object's end. An inode number is stored as the signed
-    // INTEGER of its 64 bits.
+    // exactly. `range_upper` is NULL for a range from `range_lower` to the object's end. An inode number is stored as
+    // the signed INTEGER of its 64 bits.
     private static func createVersion1(_ connection: Connection) throws {
         try connection.execute("""
         CREATE TABLE meta (
@@ -144,7 +143,7 @@ extension Connection {
             try run("COMMIT TRANSACTION")
         } catch {
             if sqlite3_get_autocommit(handle) == 0 {
-                try? run("ROLLBACK TRANSACTION")
+                _ = try? run("ROLLBACK TRANSACTION")
             }
             throw error
         }
