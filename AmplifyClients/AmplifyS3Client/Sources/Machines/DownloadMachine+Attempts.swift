@@ -179,7 +179,7 @@ private extension DownloadMachine {
     }
 
     mutating func failed(_ error: Error, context: TransferMachineContext) -> [TransferAction] {
-        switch context.retryPolicy.decision(after: error, budget: &budget) {
+        switch context.retryDecision(after: error, budget: &budget) {
         case .represign:
             return beginAttempt()
         case .retry(let delay):
