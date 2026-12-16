@@ -200,7 +200,7 @@ struct TestTransferMachine: TransferMachine {
 
     private mutating func failed(_ error: Error, context: TransferMachineContext) -> [TransferAction] {
         watchdog?.disarm()
-        switch context.retryPolicy.decision(after: error, budget: &budget) {
+        switch context.retryDecision(after: error, budget: &budget) {
         case .represign:
             return beginAttempt()
         case .retry(let delay):

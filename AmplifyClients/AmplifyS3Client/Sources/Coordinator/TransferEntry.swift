@@ -35,6 +35,8 @@ struct TransferEntry {
     var outcome: TransferOutcome?
     /// When its machine was last given `.due`, until it is given any other event.
     var lastDue: UInt64?
+    /// When the URL presigned for each attempt expires, by the wall clock, until the attempt's task ends.
+    var urlExpiries: [TaskTag: Date] = [:]
 
     init(_ request: TransferRequest, createdAt: Date) {
         self.id = request.id
@@ -51,6 +53,12 @@ struct TransferEntry {
     /// that its handle can still resume. A paused transfer whose handle is gone waits in the store, if anywhere.
     var keepsCoordinator: Bool {
         outcome != nil || machine.progress.state != .paused || handle != nil
+    }
+
+    /// Records that `tag`'s attempt got its URL at `date`, and forgets the URLs of the part's older attempts.
+    mutating func recordPresign(of tag: TaskTag, at date: Date) {
+        urlExpiries = urlExpiries.filter { $0.key.part != tag.part || $0.key.attempt > tag.attempt }
+        urlExpiries[tag] = date.addingTimeInterval(TransferCoordinator.presignedURLLifetime)
     }
 
     /// The deadline to wake it for: its machine's, unless it has finished or its machine left it at or before the

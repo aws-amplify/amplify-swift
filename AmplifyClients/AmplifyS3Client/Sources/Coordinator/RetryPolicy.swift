@@ -14,8 +14,10 @@ import Foundation
 ///   `min(20 s, 0.5 s × 2^(failures - 1))`. A request has 1 + 3 attempts, and the fourth failure fails it with that
 ///   attempt's error.
 /// - An expired presigned URL, S3's 403 `AccessDenied` "Request has expired" or its 400 `ExpiredToken`, is presigned
-///   again once, at once, and that attempt doesn't count. A later expiry counts as a transient failure, and its retry
-///   presigns again too.
+///   again at once. An attempt whose task ended after its URL had expired, by the wall clock, waited longer than the URL
+///   lives, in URLSession's queue or while the app was suspended, so its expiry never counts. Of the other expiries the
+///   first is free, and a later one counts as a transient failure, whose retry presigns again too, so a device clock far
+///   behind S3's still fails the request.
 /// - A task the system cancelled is transient; the coordinator's own cancellations never reach the policy.
 /// - Any other failure fails the request at once with its error.
 struct RetryPolicy: Sendable {
@@ -39,13 +41,23 @@ struct RetryPolicy: Sendable {
     /// A random value in `0 ..< 1`, for the jitter.
     let random: @Sendable () -> Double
 
-    /// What to do after an attempt failed with `error`, counting it in `budget`.
-    func decision(after error: Error, budget: inout RetryBudget) -> RetryDecision {
+    /// What to do after an attempt failed with `error`, counting it in `budget`. `attemptOutlivedItsURL` is whether the
+    /// attempt's task ended after the URL presigned for it had expired.
+    func decision(after error: Error, budget: inout RetryBudget, attemptOutlivedItsURL: Bool) -> RetryDecision {
         let classification = Self.classify(error)
+        if classification == .expiredURL, attemptOutlivedItsURL {
+            return .represign
+        }
         if classification == .expiredURL, !budget.hasRepresigned {
             budget.hasRepresigned = true
             return .represign
         }
+        return backoff(after: error, as: classification, budget: &budget)
+    }
+
+    /// Counts a failure of `classification` in `budget`, a counted expiry as a transient one, and backs off unless the
+    /// attempts it may have are spent.
+    private func backoff(after error: Error, as classification: Classification, budget: inout RetryBudget) -> RetryDecision {
         guard classification != .permanent else {
             return .fail(error)
         }

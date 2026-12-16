@@ -36,6 +36,17 @@ struct TransferMachineContext: Sendable {
     /// The wall-clock time, to compare with a record's dates.
     let date: Date
     let retryPolicy: RetryPolicy
+    /// For a task's completion, whether the URL the coordinator presigned for its attempt had expired by then, by the
+    /// wall clock. `false` for every other event, and for a task with no presign the coordinator recorded, such as one
+    /// made from resume data or adopted after a relaunch.
+    var attemptOutlivedItsURL = false
+}
+
+extension TransferMachineContext {
+    /// `retryPolicy`'s decision after an attempt failed with `error`, given whether it outlived its URL.
+    func retryDecision(after error: Error, budget: inout RetryBudget) -> RetryDecision {
+        retryPolicy.decision(after: error, budget: &budget, attemptOutlivedItsURL: attemptOutlivedItsURL)
+    }
 }
 
 /// What a machine is told.

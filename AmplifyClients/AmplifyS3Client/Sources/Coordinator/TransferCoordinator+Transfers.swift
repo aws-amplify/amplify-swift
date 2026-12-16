@@ -19,12 +19,23 @@ extension TransferCoordinator {
         } else {
             transfers[id]?.lastDue = nil
         }
-        let context = TransferMachineContext(now: now, date: environment.clock.date(), retryPolicy: environment.retryPolicy)
+        let date = environment.clock.date()
+        var context = TransferMachineContext(now: now, date: date, retryPolicy: environment.retryPolicy)
+        switch event {
+        case .presigned(let tag, _):
+            transfers[id]?.recordPresign(of: tag, at: date)
+        case .completed(let tag, _):
+            if let expiry = transfers[id]?.urlExpiries.removeValue(forKey: tag) {
+                context.attemptOutlivedItsURL = date >= expiry
+            }
+        default:
+            break
+        }
         guard let actions = transfers[id]?.machine.transition(event, context: context) else {
             return
         }
         for action in actions {
-            carryOut(action, for: id, date: context.date)
+            carryOut(action, for: id, date: date)
         }
         // A task just made that the machine didn't resume is unwanted.
         if let unwanted = transfers[id]?.createdTasks.values, !unwanted.isEmpty {

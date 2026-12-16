@@ -113,7 +113,7 @@ final class RetryPolicyTests: XCTestCase {
     func testARequestHasFourAttemptsAndFailsWithTheLastError() throws {
         var budget = RetryBudget()
         let errors: [Error] = [URLError(.timedOut), failure(503), URLError(.networkConnectionLost), failure(500)]
-        let decisions = errors.map { policy.decision(after: $0, budget: &budget) }
+        let decisions = errors.map { policy.decide($0, &budget) }
 
         XCTAssertEqual(decisions.prefix(3).map(\.delay), [0.25, 0.5, 1])
         guard case .fail(let last) = decisions[3] else {
@@ -123,7 +123,8 @@ final class RetryPolicyTests: XCTestCase {
         XCTAssertEqual(budget.failures, 4)
     }
 
-    /// An expired URL is presigned again once without counting; a later expiry counts like a transient failure.
+    /// An expired URL is presigned again once without counting; a later expiry counts like a transient failure. Every
+    /// attempt here ended within its URL's lifetime.
     ///
     /// - Given: a fresh budget
     /// - When:
@@ -135,17 +136,17 @@ final class RetryPolicyTests: XCTestCase {
     ///
     func testAnExpiredURLIsPresignedAgainOnceWithoutCounting() {
         var budget = RetryBudget()
-        let first = policy.decision(after: failure(403, "AccessDenied", "Request has expired"), budget: &budget)
+        let first = policy.decide(failure(403, "AccessDenied", "Request has expired"), &budget)
         guard case .represign = first else {
             return XCTFail("Expected a presign: \(first)")
         }
         XCTAssertEqual(budget.failures, 0)
         XCTAssertTrue(budget.hasRepresigned)
 
-        let retries = (0 ..< 3).map { _ in policy.decision(after: failure(503), budget: &budget) }
+        let retries = (0 ..< 3).map { _ in policy.decide(failure(503), &budget) }
         XCTAssertEqual(retries.map(\.delay), [0.25, 0.5, 1])
         let expiredAgain = failure(400, "ExpiredToken", "The provided token has expired.")
-        guard case .fail(let last) = policy.decision(after: expiredAgain, budget: &budget) else {
+        guard case .fail(let last) = policy.decide(expiredAgain, &budget) else {
             return XCTFail("Expected the request to fail")
         }
         XCTAssertEqual(last as? TransferResponseFailure, expiredAgain)
@@ -161,10 +162,78 @@ final class RetryPolicyTests: XCTestCase {
     ///
     func testALaterExpiryCountsAsATransientFailure() {
         var budget = RetryBudget()
-        _ = policy.decision(after: failure(400, "ExpiredToken"), budget: &budget)
-        let decision = policy.decision(after: failure(400, "ExpiredToken"), budget: &budget)
+        _ = policy.decide(failure(400, "ExpiredToken"), &budget)
+        let decision = policy.decide(failure(400, "ExpiredToken"), &budget)
         XCTAssertEqual(decision.delay, 0.25)
         XCTAssertEqual(budget.failures, 1)
+    }
+
+    /// An expiry whose attempt ended after its URL's lifetime is presigned again at once and never counts, however
+    /// often it comes; one within the lifetime still counts.
+    ///
+    /// - Given: a budget whose free presign is spent and which has three counted failures
+    /// - When:
+    ///    - ten attempts in a row outlive their URLs and fail with S3's 403 "Request has expired" or its 400
+    ///      `ExpiredToken`
+    ///    - then an attempt within its URL's lifetime fails with the 400 `ExpiredToken`
+    /// - Then:
+    ///    - each of the ten is presigned again at once, and the budget doesn't change
+    ///    - the last is the fourth counted failure, and fails the request with its error
+    ///
+    func testAnExpiryAfterItsURLsLifetimeNeverCounts() {
+        var budget = RetryBudget()
+        _ = policy.decide(failure(400, "ExpiredToken"), &budget)
+        for _ in 0 ..< 3 {
+            _ = policy.decide(failure(503), &budget)
+        }
+        let spent = budget
+        XCTAssertEqual(spent.failures, 3)
+        XCTAssertTrue(spent.hasRepresigned)
+
+        for index in 0 ..< 10 {
+            let expired = index.isMultiple(of: 2)
+                ? failure(403, "AccessDenied", "Request has expired")
+                : failure(400, "ExpiredToken", "The provided token has expired.")
+            let decision = policy.decision(after: expired, budget: &budget, attemptOutlivedItsURL: true)
+            guard case .represign = decision else {
+                return XCTFail("Expected outlived expiry \(index + 1) to be presigned again: \(decision)")
+            }
+            XCTAssertEqual(budget, spent, "after outlived expiry \(index + 1)")
+        }
+        let inLifetime = failure(400, "ExpiredToken", "The provided token has expired.")
+        guard case .fail(let last) = policy.decide(inLifetime, &budget) else {
+            return XCTFail("Expected the expiry within its URL's lifetime to fail the request")
+        }
+        XCTAssertEqual(last as? TransferResponseFailure, inLifetime)
+        XCTAssertEqual(budget.failures, 4)
+    }
+
+    /// An expiry whose attempt outlived its URL doesn't spend the free presign.
+    ///
+    /// - Given: a fresh budget
+    /// - When:
+    ///    - an attempt that outlived its URL fails with S3's 403 "Request has expired", and then one within its URL's
+    ///      lifetime fails with the 400 `ExpiredToken`
+    /// - Then:
+    ///    - both are presigned again at once; only the second spends the free presign, and nothing is counted
+    ///
+    func testAnExpiryAfterItsURLsLifetimeLeavesTheFreePresign() {
+        var budget = RetryBudget()
+        let outlived = policy.decision(
+            after: failure(403, "AccessDenied", "Request has expired"),
+            budget: &budget,
+            attemptOutlivedItsURL: true
+        )
+        guard case .represign = outlived else {
+            return XCTFail("Expected a presign: \(outlived)")
+        }
+        XCTAssertEqual(budget, RetryBudget())
+
+        guard case .represign = policy.decide(failure(400, "ExpiredToken"), &budget) else {
+            return XCTFail("Expected the free presign")
+        }
+        XCTAssertTrue(budget.hasRepresigned)
+        XCTAssertEqual(budget.failures, 0)
     }
 
     /// A permanent failure fails the request at once with its error, whatever is left of the budget.
@@ -178,7 +247,7 @@ final class RetryPolicyTests: XCTestCase {
     func testAPermanentFailureFailsAtOnce() {
         for error in [failure(403, "AccessDenied", "Access Denied"), URLError(.fileDoesNotExist)] as [Error] {
             var budget = RetryBudget()
-            guard case .fail(let failed) = policy.decision(after: error, budget: &budget) else {
+            guard case .fail(let failed) = policy.decide(error, &budget) else {
                 return XCTFail("Expected \(error) to fail the request")
             }
             XCTAssertEqual(String(describing: failed), String(describing: error))
@@ -197,7 +266,7 @@ final class RetryPolicyTests: XCTestCase {
     ///
     func testATaskTheSystemCancelledIsRetried() {
         var budget = RetryBudget()
-        XCTAssertEqual(policy.decision(after: URLError(.cancelled), budget: &budget).delay, 0.25)
+        XCTAssertEqual(policy.decide(URLError(.cancelled), &budget).delay, 0.25)
     }
 
     /// Backoffs are full jitter: drawn from the RNG between 0 and a bound that doubles from 0.5 s up to 20 s.
@@ -216,7 +285,7 @@ final class RetryPolicyTests: XCTestCase {
         for _ in 0 ..< 1_000 {
             var budget = RetryBudget()
             for failure in 0 ..< 3 {
-                delays[failure].append(seeded.decision(after: URLError(.timedOut), budget: &budget).delay ?? -1)
+                delays[failure].append(seeded.decide(URLError(.timedOut), &budget).delay ?? -1)
             }
         }
         for (index, bound) in [0.5, 1, 2].enumerated() {
@@ -238,16 +307,23 @@ final class RetryPolicyTests: XCTestCase {
     ///
     func testTheDelayIsTheRandomValueTimesTheBound() {
         var budget = RetryBudget()
-        XCTAssertEqual(RetryPolicy(random: { 0 }).decision(after: failure(500), budget: &budget).delay, 0)
+        XCTAssertEqual(RetryPolicy(random: { 0 }).decide(failure(500), &budget).delay, 0)
         budget = RetryBudget()
         let nearlyOne = 1 - Double.ulpOfOne
-        let delay = RetryPolicy(random: { nearlyOne }).decision(after: failure(500), budget: &budget).delay
+        let delay = RetryPolicy(random: { nearlyOne }).decide(failure(500), &budget).delay
         XCTAssertEqual(delay ?? 0, 0.5 * nearlyOne, accuracy: 1e-12)
         XCTAssertLessThan(delay ?? 1, 0.5)
     }
 
     private func failure(_ status: Int, _ code: String? = nil, _ message: String? = nil) -> TransferResponseFailure {
         TransferResponseFailure(statusCode: status, s3ErrorCode: code, message: message)
+    }
+}
+
+private extension RetryPolicy {
+    /// The decision for an attempt whose task ended within its URL's lifetime, as every test's but the outlived ones.
+    func decide(_ error: Error, _ budget: inout RetryBudget) -> RetryDecision {
+        decision(after: error, budget: &budget, attemptOutlivedItsURL: false)
     }
 }
 

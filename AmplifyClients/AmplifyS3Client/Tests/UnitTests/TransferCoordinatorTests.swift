@@ -397,6 +397,87 @@ final class TransferCoordinatorTests: XCTestCase {
         XCTAssertEqual(transfer.handle.snapshot.state, .failed)
     }
 
+    /// An attempt whose task ends after its URL expired, as one that waited in URLSession's queue does, is presigned again
+    /// at once, however often, and never counts.
+    ///
+    /// - Given: a transfer whose machine presigns each attempt, so the coordinator records when each URL expires
+    /// - When:
+    ///    - five attempts in a row end with S3's 403 "Request has expired", each 3,001 s after its URL was presigned, and
+    ///      then the sixth succeeds
+    /// - Then:
+    ///    - each expiry is presigned again and its task made at once, with no backoff, and the transfer completes
+    ///
+    func testAnAttemptThatOutlivedItsURLIsPresignedAgainUncounted() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let transfer = client.submit(harness.machine(presigns: true))
+        let expired = response(403, body: S3Responses.errorXML(code: "AccessDenied", message: "Request has expired"))
+        await transfer.coordinator.quiesce()
+        for attempt in 1 ... 5 {
+            harness.clock.advance(by: seconds(3_001))
+            harness.transport.emit(.completed(transfer.tag(attempt), expired))
+            await transfer.coordinator.quiesce()
+            guard harness.log.lines(for: transfer.id).last == "created \(attempt + 1)" else {
+                return XCTFail("Expiry \(attempt) wasn't presigned again at once: \(harness.log.lines(for: transfer.id))")
+            }
+        }
+        harness.transport.emit(.completed(transfer.tag(6), response(200)))
+        _ = try await transfer.handle.value
+
+        let attempts = (1 ... 5).flatMap { ["presigned \($0)", "created \($0)", "completed \($0) 403"] }
+        XCTAssertEqual(
+            harness.log.lines(for: transfer.id),
+            ["start"] + attempts + ["presigned 6", "created 6", "completed 6 200"]
+        )
+        let ticks = await transfer.coordinator.tickCount
+        XCTAssertEqual(ticks, 0)
+    }
+
+    /// An expiry within its URL's lifetime keeps the old rule, so a device clock far behind S3's can't loop: the first is
+    /// presigned again at once, and the later ones count.
+    ///
+    /// - Given: a transfer whose machine presigns each attempt, with a jitter of one half
+    /// - When:
+    ///    - each attempt ends with S3's 403 "Request has expired" a second after its URL was presigned
+    /// - Then:
+    ///    - the first expiry is presigned again at once; the next three are retried after 0.25 s, 0.5 s and 1 s; the
+    ///      fifth attempt fails the transfer with `.accessDenied` and S3's 403
+    ///
+    func testAnExpiryWithinItsURLsLifetimeFailsAtTheFifthAttempt() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let transfer = client.submit(harness.machine(presigns: true))
+        let expired = response(403, body: S3Responses.errorXML(code: "AccessDenied", message: "Request has expired"))
+        await transfer.coordinator.quiesce()
+        harness.clock.advance(by: seconds(1))
+        harness.transport.emit(.completed(transfer.tag(1), expired))
+        await transfer.coordinator.quiesce()
+        XCTAssertEqual(harness.log.lines(for: transfer.id).last, "created 2")
+
+        for (attempt, backoff) in zip(2 ... 4, [0.25, 0.5, 1]) {
+            harness.clock.advance(by: seconds(1))
+            harness.transport.emit(.completed(transfer.tag(attempt), expired))
+            await transfer.coordinator.barrier()
+            let wakeDeadline = await transfer.coordinator.wakeDeadline
+            XCTAssertEqual(wakeDeadline, harness.clock.now() + seconds(backoff), "after attempt \(attempt)")
+            XCTAssertEqual(harness.log.lines(for: transfer.id).last, "completed \(attempt) 403")
+            harness.clock.advance(by: seconds(backoff))
+            let retried = await waitUntil { harness.log.lines(for: transfer.id).last == "created \(attempt + 1)" }
+            XCTAssertTrue(retried, "attempt \(attempt + 1)")
+            await transfer.coordinator.quiesce()
+        }
+        harness.clock.advance(by: seconds(1))
+        harness.transport.emit(.completed(transfer.tag(5), expired))
+        do {
+            _ = try await transfer.handle.value
+            XCTFail("Expected the fifth attempt to fail the transfer")
+        } catch {
+            XCTAssertEqual((error as? S3Error)?.caseName, "accessDenied", "\(error)")
+            XCTAssertEqual((error as? S3Error)?.statusCode, 403)
+        }
+        XCTAssertEqual(harness.transport.madeTags, (1 ... 5).map { transfer.tag($0) })
+    }
+
     /// The coordinator dates every record it writes: created when the transfer was submitted, updated when written.
     ///
     /// - Given: a persisted transfer submitted at 5 s on the manual clock, whose dates are as many seconds after the

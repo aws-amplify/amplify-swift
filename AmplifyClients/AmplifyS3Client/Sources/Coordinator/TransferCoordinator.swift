@@ -223,7 +223,7 @@ actor TransferCoordinator {
     static let taskPriority = TaskPriority.medium
 
     /// How long a transfer's presigned URL is valid: 50 minutes. An attempt that starts after it expires is presigned
-    /// again (`RetryPolicy`).
+    /// again (`RetryPolicy`), uncounted when its task waited past it.
     static let presignedURLLifetime: TimeInterval = 3_000
 
     static let stoppedTransfers = S3Error.unknown(
