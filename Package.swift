@@ -810,6 +810,7 @@ let s3ClientTargets: [Target] = [
             .product(name: "SmithyRetries", package: "smithy-swift"),
             .product(name: "SmithyRetriesAPI", package: "smithy-swift"),
             .product(name: "SmithySerialization", package: "smithy-swift"),
+            .product(name: "SQLite", package: "SQLite.swift"),
         ],
         path: "AmplifyClients/AmplifyS3Client/Tests/UnitTests"
     ),
