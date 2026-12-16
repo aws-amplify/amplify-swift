@@ -8,9 +8,9 @@
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import XCTest
 
-/// How a coordinator uses its transport: it opens its session with its scope's staging directory, never in an app
-/// extension, and on the URLSession transport in production; it keeps no session that was invalid as it opened, and
-/// deletes the staged file of a download whose completion is stale.
+/// How a coordinator uses its transport: it opens its session with its scope's staging directory, in the stores' base
+/// directory, never in an app extension, and on the URLSession transport in production; it keeps no session that was
+/// invalid as it opened, and deletes the staged file of a download whose completion is stale.
 final class TransferCoordinatorTransportTests: XCTestCase {
 
     /// The coordinator opens its session with its scope's staging directory, in the client's base directory.
@@ -36,6 +36,34 @@ final class TransferCoordinatorTransportTests: XCTestCase {
         XCTAssertEqual(harness.transport.stagingDirectories, [staging])
         XCTAssertEqual(staging.url, base.appendingPathComponent("2fb793783d5b04bc", isDirectory: true))
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.url.path))
+    }
+
+    /// A client given no base directory stages in the stores' default one, so staging moves with the store: under
+    /// Caches on tvOS, which keeps only purgeable data, and under Application Support elsewhere.
+    ///
+    /// - Given: dependencies with no base directory, as the live ones have
+    /// - When:
+    ///    - a coordinator environment is built from them, and gives a scope's staging directory
+    /// - Then:
+    ///    - it is `<default base directory>/<hash16>/`, in the directory of the scope's store, which on tvOS is
+    ///      `<Caches>/amplify-s3/`; and finding it creates nothing
+    ///
+    func testTheLiveStagingDirectoryIsInTheStoresBaseDirectory() throws {
+        var dependencies = CoordinatorHarness().dependencies
+        dependencies.baseDirectory = nil
+        let base = TransferStoreLocation.defaultBaseDirectory
+        let expected = base.appendingPathComponent(TransferScope.photos.hash16, isDirectory: true)
+        let existed = FileManager.default.fileExists(atPath: expected.path)
+
+        let staging = CoordinatorEnvironment(dependencies).stagingDirectory(.photos)
+
+        XCTAssertEqual(staging.url, expected)
+        XCTAssertEqual(staging.url.deletingLastPathComponent().path, TransferStoreLocation(scope: .photos, baseDirectory: base).directory.path)
+        #if os(tvOS)
+        let caches = try XCTUnwrap(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
+        XCTAssertEqual(staging.url.path, caches.appendingPathComponent("amplify-s3/\(TransferScope.photos.hash16)").path)
+        #endif
+        XCTAssertEqual(FileManager.default.fileExists(atPath: expected.path), existed)
     }
 
     /// In an app extension, a transfer fails with `.configuration` and no session opens.
