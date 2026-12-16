@@ -12,18 +12,19 @@ import Foundation
 ///
 /// - A transient failure is retried after a full-jitter backoff: a random time below `0.5 s × 2^(n - 1)` after its nth
 ///   counted failure. A request has 1 + 3 attempts, and the fourth such failure fails it with that attempt's error.
-/// - Throttling, a 429 or S3's `SlowDown` or `Throttling`, is counted apart, with 1 + 7 attempts. Its full-jitter bounds
-///   double up to `maximumDelay`: 0.5, 1, 2, 4, 8, 16 and 20 s, at most 51.5 s of backoff in all.
+/// - Throttling, a 429 or S3's `SlowDown` or `Throttling`, is counted apart, with 1 + 7 attempts. Its full-jitter
+///   bounds double up to `maximumDelay`: 0.5, 1, 2, 4, 8, 16 and 20 s, at most 51.5 s of backoff in all.
 /// - A missing or lost network connection, -1009 or -1005, is counted apart too, with 1 + 9 attempts. The macOS and
 ///   visionOS session doesn't wait for connectivity, so while the device is offline every attempt fails at once; these
 ///   backoffs are equal jitter, half to all of each bound, so the nine retries wait 45.75 to 91.5 s in all. A timeout
 ///   stays transient, since each one has already waited out the session's request timeout, and so does a failed host
 ///   lookup, so a wrong region still fails fast.
-/// - An expired presigned URL, S3's 403 `AccessDenied` "Request has expired", or a session token signed into it that
-///   S3 refuses with its 400 `ExpiredToken` or `TokenRefreshRequired`, is presigned again at once. An attempt whose task ended after its URL had expired, by the wall clock, waited longer than the URL
-///   lives, in URLSession's queue or while the app was suspended, so its expiry never counts. Of the other expiries the
-///   first is free, and a later one counts as a transient failure, whose retry presigns again too, so a device clock far
-///   behind S3's still fails the request.
+/// - An expired presigned URL, S3's 403 `AccessDenied` "Request has expired", or a session token signed into it that S3
+///   refuses with its 400 `ExpiredToken` or `TokenRefreshRequired`, is presigned again at once. An attempt whose task
+///   ended after its URL had expired, by the wall clock, waited longer than the URL lives, in URLSession's queue or
+///   while the app was suspended, so its expiry never counts. Of the other expiries the first is free, and a later one
+///   counts as a transient failure, whose retry presigns again too, so a device clock far behind S3's still fails the
+///   request.
 /// - A task the system cancelled is transient; the coordinator's own cancellations never reach the policy.
 /// - Any other failure fails the request at once with its error.
 struct RetryPolicy: Sendable {

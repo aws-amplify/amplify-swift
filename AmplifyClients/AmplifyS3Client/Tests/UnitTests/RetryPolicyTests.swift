@@ -19,12 +19,12 @@ final class RetryPolicyTests: XCTestCase {
     ///    - each is classified
     /// - Then:
     ///    - S3's 403 `AccessDenied` "Request has expired…" and its 400 `ExpiredToken` and `TokenRefreshRequired` are an
-    ///      expired URL, and nothing else is: not another 403 message, code or status, nor a message that has the phrase
-    ///      later on
+    ///      expired URL, and nothing else is: not another 403 message, code or status, nor a message that has the
+    ///      phrase later on
     ///    - a 429, and the codes `SlowDown` and `Throttling`, are throttling
     ///    - a missing or lost network connection, in the URL or CFNetwork domain, is a connectivity failure
-    ///    - 408, 500, 502, 503, 504, the other transient codes, the other network failures and host lookup failures in any
-    ///      domain, unreadable responses, a disconnected background session and a task the system cancelled are
+    ///    - 408, 500, 502, 503, 504, the other transient codes, the other network failures and host lookup failures in
+    ///      any domain, unreadable responses, a disconnected background session and a task the system cancelled are
     ///      transient
     ///    - everything else is permanent: other statuses and codes, -995, -996, file and URL errors, a client error and
     ///      a cancelled caller

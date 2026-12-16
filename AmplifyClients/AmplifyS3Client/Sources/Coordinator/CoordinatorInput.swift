@@ -14,7 +14,7 @@ enum CoordinatorInput: Sendable {
     /// A client leased the scope: credentials for transfers no client submitted, such as those found after a relaunch.
     case bind(ServiceContext)
     /// A handle's pause, resume or cancel, in the order the app called them. It holds `sender`, the handle, until it is
-    /// applied, so the handle's weak slot can't empty while a command it sent waits, and no drain is decided ahead of it.
+    /// applied, so the handle's weak slot can't empty while a command it sent waits, and no drain comes before it.
     case command(TransferID, TransferCommand, sender: any AnyObject & Sendable)
     /// What the scope's session reported.
     case session(SessionEvent)

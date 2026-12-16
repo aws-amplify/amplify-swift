@@ -397,13 +397,13 @@ final class TransferCoordinatorTests: XCTestCase {
         XCTAssertEqual(transfer.handle.snapshot.state, .failed)
     }
 
-    /// An attempt whose task ends after its URL expired, as one that waited in URLSession's queue does, is presigned again
-    /// at once, however often, and never counts.
+    /// An attempt whose task ends after its URL expired, as one that waited in URLSession's queue does, is presigned
+    /// again at once, however often, and never counts.
     ///
     /// - Given: a transfer whose machine presigns each attempt, so the coordinator records when each URL expires
     /// - When:
-    ///    - five attempts in a row end with S3's 403 "Request has expired", each 3,001 s after its URL was presigned, and
-    ///      then the sixth succeeds
+    ///    - five attempts in a row end with S3's 403 "Request has expired", each 3,001 s after its URL was presigned,
+    ///      and then the sixth succeeds
     /// - Then:
     ///    - each expiry is presigned again and its task made at once, with no backoff, and the transfer completes
     ///
@@ -433,8 +433,8 @@ final class TransferCoordinatorTests: XCTestCase {
         XCTAssertEqual(ticks, 0)
     }
 
-    /// An expiry within its URL's lifetime keeps the old rule, so a device clock far behind S3's can't loop: the first is
-    /// presigned again at once, and the later ones count.
+    /// An expiry within its URL's lifetime keeps the old rule, so a device clock far behind S3's can't loop: the first
+    /// is presigned again at once, and the later ones count.
     ///
     /// - Given: a transfer whose machine presigns each attempt, with a jitter of one half
     /// - When:

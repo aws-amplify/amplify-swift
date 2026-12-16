@@ -271,7 +271,8 @@ final class TokenLog: @unchecked Sendable {
 }
 
 /// An in-memory store that logs every call and fails the upserts it is told to, as "<id>@<revision>", and the first n
-/// deletes of each transfer in `failingDeletes`. It runs `onClose` when it is closed, so a test can tell from any thread.
+/// deletes of each transfer in `failingDeletes`. It runs `onClose` when it is closed, so a test can tell from any
+/// thread.
 actor ScriptedTransferStore: TransferStore {
     private var table = TransferTable()
     private let failing: Set<String>

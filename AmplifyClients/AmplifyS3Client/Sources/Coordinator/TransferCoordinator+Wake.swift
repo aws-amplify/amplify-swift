@@ -10,10 +10,10 @@ import Foundation
 /// The wake task: one per coordinator, asleep until the earliest deadline of any transfer, whether a stall watchdog's,
 /// a retry backoff's, an abort's bound or a record's age.
 ///
-/// Each step arms it, by cancelling it and starting another, only if the transfer it stepped now has a deadline
-/// earlier than the armed one: a check of one transfer, so an input's cost doesn't grow with the transfers. A tick steps
-/// the transfers that are due, then scans every deadline once for the next; a wake that comes early, for a deadline
-/// that moved later or went, finds nothing due and scans. Its tick carries the generation it was armed as, so the tick of
+/// Each step arms it, by cancelling it and starting another, only if the transfer it stepped now has a deadline earlier
+/// than the armed one: a check of one transfer, so an input's cost doesn't grow with the transfers. A tick steps the
+/// transfers that are due, then scans every deadline once for the next; a wake that comes early, for a deadline that
+/// moved later or went, finds nothing due and scans. Its tick carries the generation it was armed as, so the tick of
 /// one that was replaced is ignored, and a cancelled one's sleep throws, so it yields none.
 extension TransferCoordinator {
     struct Wake {
@@ -53,8 +53,8 @@ extension TransferCoordinator {
         }
     }
 
-    /// Gives `.due` to every transfer whose deadline has passed, earliest first, at the time the wake task woke, and then
-    /// arms it for the next deadline. A stale tick does nothing.
+    /// Gives `.due` to every transfer whose deadline has passed, earliest first, at the time the wake task woke, and
+    /// then arms it for the next deadline. A stale tick does nothing.
     func applyTick(generation: UInt64, now: UInt64) {
         tickCount += 1
         guard wake?.generation == generation else {

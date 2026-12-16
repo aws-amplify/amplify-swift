@@ -300,8 +300,8 @@ final class TransferCoordinatorDrainTests: XCTestCase {
     ///
     /// - Given: a client's persisted transfer, paused, whose handle only a box holds
     /// - When:
-    ///    - in one step on the coordinator the client is released, the handle sends a cancel, and the box lets go of the
-    ///      handle, so the drain, the cancel and the handle's release reach the inbox in that order
+    ///    - in one step on the coordinator the client is released, the handle sends a cancel, and the box lets go of
+    ///      the handle, so the drain, the cancel and the handle's release reach the inbox in that order
     /// - Then:
     ///    - the machine heard the cancel, its record was saved before the store closed, and the coordinator drained
     ///
@@ -327,8 +327,8 @@ final class TransferCoordinatorDrainTests: XCTestCase {
     ///
     /// - Given: a client's persisted transfer, paused, whose handle only a box holds
     /// - When:
-    ///    - in one step on the coordinator the client is released, the handle sends a resume, and the box lets go of the
-    ///      handle
+    ///    - in one step on the coordinator the client is released, the handle sends a resume, and the box lets go of
+    ///      the handle
     ///    - later the resumed attempt's task completes
     /// - Then:
     ///    - the resume started a new attempt, which kept the coordinator live until it completed; the coordinator then
