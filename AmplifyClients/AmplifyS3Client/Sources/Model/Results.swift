@@ -89,12 +89,17 @@ public struct S3ListResult: Sendable, Equatable {
     }
 }
 
-/// Every `listAll` result.
+/// The result of `listAll`: every page's entries together, so there is no next token.
 @_spi(AmplifyExperimental)
 public struct S3ListAllResult: Sendable, Equatable {
-    /// Every object under the path.
+    /// The objects whose keys start with the path, in key order; a directory bucket sends them unordered. With
+    /// `.exclude`, only those directly under the path. A list gives each its key, size, last-modified date and ETag,
+    /// but no content type, metadata or version ID.
     public let items: [S3Item]
-    /// The common prefixes skipped by `S3SubpathStrategy.exclude`.
+    /// The prefixes `S3SubpathStrategy.exclude` grouped nested objects under, in full and in S3's order, such as
+    /// "photos/2024/"; empty for `.include`. In a directory bucket they also include the prefixes of multipart uploads
+    /// in progress, which may hold no object yet. They are appended page by page, not deduplicated, so a prefix S3
+    /// sends on two pages appears twice.
     public let excludedSubpaths: [String]
 
     public init(items: [S3Item], excludedSubpaths: [String]) {

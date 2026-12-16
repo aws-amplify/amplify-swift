@@ -304,32 +304,59 @@ final class ListTests: XCTestCase {
         scripted.assertConsumed()
     }
 
-    /// A page S3 marks as truncated but sends without a continuation token is `.unknown`: returned as the last page,
-    /// it would end a paging loop early, as if the listing were complete.
+    /// A page S3 marks as truncated but sends without a continuation token, or with an empty one, which counts as none,
+    /// is `.unknown`: returned as the last page, it would end a paging loop early, as if the listing were complete.
     ///
     /// - Given: S3 answering with a page that is marked as truncated, holds an object and has no
-    ///   `NextContinuationToken`
+    ///   `NextContinuationToken`, and then with one whose token is empty, written as `<NextContinuationToken/>` and as
+    ///   an element with no content
     /// - When:
-    ///    - `list` is called
+    ///    - `list` is called once for each
     /// - Then:
-    ///    - it throws `.unknown` saying S3 marked a page as truncated but sent no continuation token, suggesting a
+    ///    - each throws `.unknown` saying S3 marked a page as truncated but sent no continuation token, suggesting a
     ///      retry, with no status, no S3 error code and nothing underneath, after one request
     ///
     func testATruncatedPageWithoutATokenIsUnknown() async throws {
-        let engine = CapturingHTTPClient(respond: listResponse(
-            "<IsTruncated>true</IsTruncated><Contents><Key>photos/a.jpg</Key></Contents>"
-        ))
-        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+        for element in ["", "<NextContinuationToken/>", "<NextContinuationToken></NextContinuationToken>"] {
+            let engine = CapturingHTTPClient(respond: listResponse(
+                "<IsTruncated>true</IsTruncated>\(element)<Contents><Key>photos/a.jpg</Key></Contents>"
+            ))
+            let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
 
-        let error = try await failure { try await client.list(path: .fromString("photos/")) }
+            let error = try await failure { try await client.list(path: .fromString("photos/")) }
 
-        assertS3Error(error, ExpectedS3Error(
-            caseName: "unknown",
-            description: "S3 marked a page as truncated but sent no continuation token.",
-            suggestion: "Retry the operation."
-        ))
-        XCTAssertNil((error as? S3Error)?.underlyingError)
-        XCTAssertEqual(engine.requests.count, 1)
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "unknown",
+                description: "S3 marked a page as truncated but sent no continuation token.",
+                suggestion: "Retry the operation."
+            ))
+            XCTAssertNil((error as? S3Error)?.underlyingError, element)
+            XCTAssertEqual(engine.requests.count, 1, element)
+        }
+    }
+
+    /// An empty next token is no next token, as Smithy's paginated trait says, so the page is the last: passed back, it
+    /// would send a `continuation-token` with no value.
+    ///
+    /// - Given: S3 answering with a page that has an object and an empty `NextContinuationToken`, written as
+    ///   `<NextContinuationToken/>` and as an element with no content
+    /// - When:
+    ///    - `list` is called once for each
+    /// - Then:
+    ///    - each page has its object, no next token and `hasNextPage` false
+    ///
+    func testAnEmptyNextTokenIsNoNextToken() async throws {
+        for element in ["<NextContinuationToken/>", "<NextContinuationToken></NextContinuationToken>"] {
+            let engine = CapturingHTTPClient(respond: listResponse(
+                "<IsTruncated>false</IsTruncated>\(element)<Contents><Key>photos/a.jpg</Key></Contents>"
+            ))
+            let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+            let page = try await client.list(path: .fromString("photos/"))
+
+            XCTAssertEqual(page, S3ListResult(items: [S3Item(path: "photos/a.jpg")], excludedSubpaths: [], nextToken: nil), element)
+            XCTAssertFalse(page.hasNextPage, element)
+        }
     }
 
     /// An object without a key is `.unknown`, since no item could name it.
