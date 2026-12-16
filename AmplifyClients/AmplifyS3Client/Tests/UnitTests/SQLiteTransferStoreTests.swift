@@ -60,6 +60,38 @@ final class SQLiteTransferStoreTests: XCTestCase {
         }
     }
 
+    #if !os(macOS)
+    /// The store's directory, file and lock file can be read from the device's first unlock on, whatever the app's
+    /// default protection class.
+    ///
+    /// - Given: a base directory whose protection class is `complete`, as an app's default can be, where the file
+    ///   system keeps classes
+    /// - When:
+    ///    - a store opens in it
+    /// - Then:
+    ///    - the directory, the store file and the lock file are `completeUntilFirstUserAuthentication`
+    ///
+    func testTheStoreIsReadableFromTheFirstUnlockOn() async throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("amplify-s3", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try? (base as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)
+        guard try fileProtection(of: base) == .complete else {
+            throw XCTSkip("The file system doesn't keep protection classes.")
+        }
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: testHome)
+
+        try await store.open()
+
+        for url in [base, store.location.storeFile, store.location.lockFile] {
+            XCTAssertEqual(try fileProtection(of: url), .completeUntilFirstUserAuthentication, url.lastPathComponent)
+        }
+    }
+
+    private func fileProtection(of url: URL) throws -> URLFileProtection? {
+        try url.resourceValues(forKeys: [.fileProtectionKey]).fileProtection
+    }
+    #endif
+
     /// A new store has the schema, the settings and the scope's `meta` row.
     ///
     /// - Given: an opened store, and an opened store of the same bucket and region for the cacheIdentifier "user-a"
