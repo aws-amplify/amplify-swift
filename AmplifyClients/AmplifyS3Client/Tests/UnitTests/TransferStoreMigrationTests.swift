@@ -13,7 +13,7 @@ import XCTest
 
 final class TransferStoreMigrationTests: XCTestCase {
 
-    private let notSaved = "Transfers for this bucket still run, but are not saved, so they won't resume after the app restarts."
+    private let notSaved = "Transfers for this bucket still run, but are not saved until the store can be opened, so they may not resume after the app restarts."
 
     /// An empty file is a new store, which the store migrates to the current version.
     ///

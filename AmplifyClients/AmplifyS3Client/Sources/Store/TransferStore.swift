@@ -70,7 +70,8 @@ protocol TransferStore: Actor {
 
 /// The `S3Error`s a transfer store throws.
 enum TransferStoreFailure {
-    static let notSaved = "Transfers for this bucket still run, but are not saved, so they won't resume after the app restarts."
+    static let notSaved = "Transfers for this bucket still run, but are not saved until the store can be opened, so they may "
+        + "not resume after the app restarts."
 
     static func directory(_ error: Error) -> S3Error {
         .transfer("The transfer store's directory could not be created.", notSaved, error)
@@ -111,7 +112,7 @@ enum TransferStoreFailure {
     static func save(_ error: Error) -> S3Error {
         .transfer(
             "The transfer store could not save the transfer.",
-            "The transfer continues, but won't resume after the app restarts.",
+            "The transfer continues, but may not resume after the app restarts.",
             error
         )
     }

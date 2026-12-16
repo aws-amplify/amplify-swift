@@ -13,7 +13,7 @@ import XCTest
 
 final class SQLiteTransferStoreTests: XCTestCase {
 
-    private let notSaved = "Transfers for this bucket still run, but are not saved, so they won't resume after the app restarts."
+    private let notSaved = "Transfers for this bucket still run, but are not saved until the store can be opened, so they may not resume after the app restarts."
 
     /// A store creates nothing until its first call, which creates its directory, file and lock file.
     ///
@@ -341,7 +341,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
         for record in [relativeFile, relative, remote] {
             await assertStoreFailure(
                 "The transfer store could not save the transfer.",
-                "The transfer continues, but won't resume after the app restarts.",
+                "The transfer continues, but may not resume after the app restarts.",
                 hiding: ["out.bin", "photo.jpg"]
             ) {
                 try await store.upsert(record)
@@ -380,7 +380,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
         for write in [{ try await store.upsert(.make(id, 1, eTag: "\"etag-1\""), revision: 2) }, { try await store.upsert(withUpload) }] {
             await assertStoreFailure(
                 "The transfer store could not save the transfer.",
-                "The transfer continues, but won't resume after the app restarts.",
+                "The transfer continues, but may not resume after the app restarts.",
                 sqliteCode: SQLITE_ERROR
             ) {
                 _ = try await write()
@@ -423,7 +423,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
 
         await assertStoreFailure(
             "The transfer store could not save the transfer.",
-            "The transfer continues, but won't resume after the app restarts.",
+            "The transfer continues, but may not resume after the app restarts.",
             sqliteCode: constraintTrigger
         ) {
             try await store.upsert(.make(id, 1, eTag: "\"etag-1\""), revision: 2)
@@ -455,7 +455,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
 
         await assertStoreFailure(
             "The transfer store could not save the transfer.",
-            "The transfer continues, but won't resume after the app restarts.",
+            "The transfer continues, but may not resume after the app restarts.",
             sqliteCode: SQLITE_ERROR
         ) {
             try await store.upsert(.make("new", created: 1))
@@ -610,7 +610,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
             } else {
                 await assertStoreFailure(
                     "The transfer store could not save the transfer.",
-                    "The transfer continues, but won't resume after the app restarts.",
+                    "The transfer continues, but may not resume after the app restarts.",
                     sqliteCode: SQLITE_CORRUPT
                 ) {
                     try await store.upsert(.make("new", created: 1))
