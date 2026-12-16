@@ -123,6 +123,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
         XCTAssertEqual(values["destination"] as? String, "/Volumes/External/photo one.jpg")
         XCTAssertEqual(values["size"] as? Int64, Int64.max)
         XCTAssertEqual(values["source_modified_at"] as? Double, 785_999_000.5)
+        XCTAssertEqual(values["source_inode"] as? Int64, -1)
         XCTAssertEqual(values["range_lower"] as? Int64, 100)
         XCTAssertEqual(values["range_upper"] as? Int64, 199)
         XCTAssertEqual(values["upload_id"] as? String, "upload-1")
@@ -136,7 +137,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
             "{\"case\":\"service\",\"code\":\"SlowDown\",\"description\":\"S3 is busy. S3 returned HTTP 503 SlowDown.\","
                 + "\"status\":503,\"suggestion\":\"Retry later.\"}"
         )
-        XCTAssertEqual(values.count, 26)
+        XCTAssertEqual(values.count, 27)
 
         let part = try XCTUnwrap(connection.prepare("SELECT transfer_id, number, size, etag FROM parts").failableNext())
         XCTAssertEqual(part[0] as? String, "every-field")

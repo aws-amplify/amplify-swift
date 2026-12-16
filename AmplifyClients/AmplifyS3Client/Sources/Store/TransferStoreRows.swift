@@ -33,6 +33,7 @@ enum TransferRows {
         columns.append(("destination", try record.destination.map { try StoredPath.text(for: $0, home: home) }))
         columns.append(("size", record.size))
         columns.append(("source_modified_at", record.sourceModificationDate?.timeIntervalSinceReferenceDate))
+        columns.append(("source_inode", record.sourceInode.map { Int64(bitPattern: $0) }))
         let range: (lower: Int64?, upper: Int64?) = switch record.bytesRange {
         case .closed(let closed)?: (closed.lowerBound, closed.upperBound)
         case .from(let offset)?: (offset, nil)
@@ -77,6 +78,7 @@ enum TransferRows {
         record.destination = try row.value("destination", as: String.self).map { try StoredPath.url(from: $0, home: home) }
         record.size = try row.value("size", as: Int64.self)
         record.sourceModificationDate = try row.optionalDate("source_modified_at")
+        record.sourceInode = try row.value("source_inode", as: Int64.self).map { UInt64(bitPattern: $0) }
         record.bytesRange = try range(row)
         record.uploadId = try row.value("upload_id", as: String.self)
         record.partSize = try row.value("part_size", as: Int64.self)

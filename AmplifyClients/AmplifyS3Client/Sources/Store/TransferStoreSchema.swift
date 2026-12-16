@@ -73,7 +73,7 @@ enum TransferStoreSchema {
 
     // The key and content type are BLOBs of their UTF-8: SQLite.swift reads and writes TEXT only up to a NUL, which a
     // key may hold. Dates are seconds since 2001, which convert to and from `Date` exactly. `range_upper` is NULL for a
-    // range from `range_lower` to the object's end.
+    // range from `range_lower` to the object's end. An inode number is stored as the signed INTEGER of its 64 bits.
     private static func createVersion1(_ connection: Connection) throws {
         try connection.execute("""
         CREATE TABLE meta (
@@ -100,6 +100,7 @@ enum TransferStoreSchema {
             destination TEXT,
             size INTEGER,
             source_modified_at REAL,
+            source_inode INTEGER,
             range_lower INTEGER,
             range_upper INTEGER,
             upload_id TEXT,
