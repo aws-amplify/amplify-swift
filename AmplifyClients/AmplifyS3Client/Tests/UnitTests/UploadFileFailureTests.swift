@@ -329,6 +329,64 @@ final class UploadFileFailureTests: XCTestCase {
         XCTAssertEqual(harness.transport.madeTags, [resumed.tag(), retried.tag(), represigned.tag(), replaced.tag()])
     }
 
+    /// A file that is a directory before a resume, or that the app can no longer open before a retry, fails the upload
+    /// with `.localFile` and the inspection's texts, before any task is made for it.
+    ///
+    /// - Given: two uploads of files of 1,000 bytes, on a manual clock with a jitter of one half
+    /// - When:
+    ///    - the first is paused, its file replaced by a directory, and resumed; the second's PUT gets a 503, and its
+    ///      file is set to mode 000 before the backoff ends
+    /// - Then:
+    ///    - the first throws `.localFile` with the directory's texts, and the second with "The file to upload could
+    ///      not be read." and POSIX's `EACCES` underneath; each ends failed, and no task was made after each one's
+    ///      first. The second is skipped where the mode doesn't keep the file closed, as for the superuser
+    ///
+    func testAFileThatCantBeReadBeforeARetryOrAResumeFailsWithLocalFile() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let locals = try LocalFiles(for: self)
+
+        let replaced = try locals.file("replaced.jpg", holding: objectBytes(1_000))
+        let resumed = client.uploadFile(path: .fromString("public/replaced.jpg"), local: replaced)
+        await coordinator.quiesce()
+        resumed.pause()
+        await coordinator.quiesce()
+        try FileManager.default.removeItem(at: replaced)
+        try FileManager.default.createDirectory(at: replaced, withIntermediateDirectories: false)
+        resumed.resume()
+        await assertFails(resumed, with: ExpectedS3Error(
+            caseName: "localFile",
+            description: "The local URL is a directory, which can't be uploaded.",
+            suggestion: "Pass the URL of a file, then start the upload again."
+        ))
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeTags, [resumed.tag()])
+
+        let locked = try locals.file("locked.jpg", holding: objectBytes(1_000))
+        let retried = client.uploadFile(path: .fromString("public/locked.jpg"), local: locked)
+        await coordinator.quiesce()
+        harness.transport.emit(.completed(retried.tag(), uploaded(503)))
+        let armed = await waitUntil { harness.clock.deadlines == [seconds(0.25)] }
+        XCTAssertTrue(armed, "The backoff should end at 0.25 s: \(harness.clock.deadlines)")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: locked.path)
+        }
+        defer { retried.cancel() }
+        try XCTSkipIf(access(locked.path, R_OK) == 0, "The file can still be read, as by the superuser.")
+        harness.clock.advance(to: seconds(0.25))
+        let error = await assertFails(retried, with: ExpectedS3Error(
+            caseName: "localFile",
+            description: "The file to upload could not be read.",
+            suggestion: "Check that the app can read the file, and that its protection lets it be read when the upload "
+                + "runs, then start the upload again."
+        ))
+        XCTAssertEqual((error?.underlyingError as? POSIXError)?.code, .EACCES, "\(String(describing: error))")
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeTags, [resumed.tag(), retried.tag()])
+    }
+
     // MARK: - The stall watchdog
 
     /// An upload whose PUT sends no bytes for its stall timeout fails with `.transfer`, reason `.stall`; its task is
@@ -558,22 +616,26 @@ final class UploadFileFailureTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// Fails unless `operation` fails with `expected`; it is cancelled before its value is awaited, which a failed
-    /// operation ignores, so a regression that keeps it running fails the test instead of hanging it.
+    /// Fails unless `operation` fails with `expected`, and returns its error; it is cancelled before its value is
+    /// awaited, which a failed operation ignores, so a regression that keeps it running fails the test instead of
+    /// hanging it.
+    @discardableResult
     private func assertFails(
         _ operation: S3Operation<S3UploadResult>,
         with expected: ExpectedS3Error,
         file: StaticString = #filePath,
         line: UInt = #line
-    ) async {
+    ) async -> S3Error? {
         let failed = await waitUntil { operation.state == .failed }
         XCTAssertTrue(failed, "The upload should have failed: \(operation.state)", file: file, line: line)
         operation.cancel()
         do {
             let result = try await operation.value
             XCTFail("Expected the upload to fail, not to upload \(result.item.path)", file: file, line: line)
+            return nil
         } catch {
             assertS3Error(error, expected, file: file, line: line)
+            return error as? S3Error
         }
     }
 

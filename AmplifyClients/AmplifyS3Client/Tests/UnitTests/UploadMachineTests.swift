@@ -765,6 +765,52 @@ final class UploadMachineTests: XCTestCase {
         }
     }
 
+    /// A file that can't be opened before an attempt after the first, or is a directory by then, fails the upload with
+    /// `.localFile` and the inspection's texts, as before the first attempt; nothing more is presigned.
+    ///
+    /// - Given: machines whose first task got a 503, and whose backoff ended, so each checks its file
+    /// - When:
+    ///    - the check fails with POSIX's `EPERM`, as for a file its protection keeps closed while the device is
+    ///      locked, or with `.directory`
+    /// - Then:
+    ///    - each asks to persist a failed record and finishes with `.localFile`: "The file to upload could not be
+    ///      read.", with the protection suggestion and `EPERM` underneath, or the directory's texts; it is still on
+    ///      attempt 1
+    ///
+    func testAFileThatCantBeOpenedBeforeAnAttemptAfterTheFirstFailsTheUpload() throws {
+        let cases: [(String, Error, ExpectedS3Error, POSIXErrorCode?)] = [
+            ("locked", POSIXError(.EPERM), ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload could not be read.",
+                suggestion: "Check that the app can read the file, and that its protection lets it be read when the upload "
+                    + "runs, then start the upload again."
+            ), .EPERM),
+            ("directory", UploadSource.Failure.directory, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The local URL is a directory, which can't be uploaded.",
+                suggestion: "Pass the URL of a file, then start the upload again."
+            ), nil)
+        ]
+
+        for (name, failure, expected, code) in cases {
+            var machine = runningMachine()
+            _ = machine.transition(.completed(tag(1), uploaded(503)), context: context)
+            let due = at(TimeInterval(try XCTUnwrap(machine.deadline)) / 1_000_000_000)
+            XCTAssertEqual(describe(machine.transition(.due, context: due)), ["inspect file"], name)
+
+            let actions = machine.transition(.inspectFailed(failure), context: due)
+
+            XCTAssertEqual(describe(actions), ["persist failed", "finish localFile"], name)
+            guard case .finish(.failure(let error))? = actions.last else {
+                XCTFail("\(name): expected a failure: \(describe(actions))")
+                continue
+            }
+            assertS3Error(error, expected)
+            XCTAssertEqual((error.underlyingError as? POSIXError)?.code, code, name)
+            XCTAssertEqual(machine.attempt, 1, name)
+        }
+    }
+
     /// A pause while the file is checked again saves the upload paused, and the check's late result changes nothing;
     /// the resume checks the file again, and a cancel then ends the upload.
     ///
