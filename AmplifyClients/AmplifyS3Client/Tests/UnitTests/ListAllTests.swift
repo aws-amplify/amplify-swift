@@ -611,6 +611,41 @@ final class ListAllTests: XCTestCase {
         scripted.assertConsumed()
     }
 
+    /// A cancel while a page is in flight is the cancel, even when that page then sends a token S3 already sent: as in
+    /// `perform`, a failure after a cancel is reported as the cancel.
+    ///
+    /// - Given: a client whose S3 calls are scripted to answer with a page that has an object and the token "token-2",
+    ///   and then to hold a page that has an object and "token-2" again until the test lets it go
+    /// - When:
+    ///    - the task is cancelled while the second page is in flight, and then the page is let go
+    /// - Then:
+    ///    - `listAll` throws `CancellationError`, not `.unknown`, after the two requests
+    ///
+    func testACancelBeforeARepeatedTokenIsCancellationError() async throws {
+        let gate = Gate()
+        let repeated = page(["photos/b.jpg"], next: "token-2")
+        let scripted = scriptedClient(answering: [page(["photos/a.jpg"], next: "token-2")])
+        scripted.once("ListObjectsV2") { (_: ListObjectsV2Input) in
+            await gate.wait()
+            return repeated
+        }
+        let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
+        let task = Task { try await client.listAll(path: .fromString("photos/")) }
+        let sent = await waitUntil { scripted.operations.count == 2 }
+        XCTAssertTrue(sent)
+        task.cancel()
+        await gate.open()
+
+        do {
+            let result = try await task.value
+            XCTFail("Expected CancellationError, not \(result)")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertEqual(scripted.operations, ["ListObjectsV2", "ListObjectsV2"])
+        scripted.assertConsumed()
+    }
+
     /// A cancel while the last page is in flight returns the listing, since a success is never reported as cancelled.
     ///
     /// - Given: a client whose S3 calls are scripted to answer with a page that has an object and a token, and then to

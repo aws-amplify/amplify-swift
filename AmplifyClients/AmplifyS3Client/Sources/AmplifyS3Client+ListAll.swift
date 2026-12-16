@@ -56,6 +56,8 @@ public extension AmplifyS3Client {
             try Task.checkCancellation()
             let page = try await core.listPage(prefix: prefix, in: target, delimiter: delimiter, pageSize: nil, token: token)
             if let next = page.nextToken, !seenTokens.insert(next).inserted {
+                // As in `perform`, a failure after a cancel is the cancel.
+                try Task.checkCancellation()
                 throw S3Error.unknown("S3 returned a continuation token it had already sent.", S3ErrorMapper.Text.retry)
             }
             items += page.items
