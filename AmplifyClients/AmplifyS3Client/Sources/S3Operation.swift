@@ -20,7 +20,9 @@ public final class S3Operation<Value: Sendable>: Sendable {
     ///
     /// Throws the transfer's `S3Error`, `S3Error.cancelled` if `cancel()` stops it before it finishes, or
     /// `CancellationError` if the awaiting task is cancelled before the result arrives; the transfer itself then
-    /// continues.
+    /// continues, unless nothing else holds this operation or one of its progress streams: a `downloadData`, as in
+    /// `try await client.downloadData(path:).value`, is then cancelled with its awaiting task, since nothing could get
+    /// its result.
     public var value: Value {
         get async throws {
             try await handle.value
