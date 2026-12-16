@@ -55,4 +55,50 @@ final class BlockingIOTests: XCTestCase {
         XCTAssertEqual(data, objectBytes(100))
         XCTAssertEqual(files.remaining, [])
     }
+
+    /// A read maps the file rather than copying it, so a large download's bytes stay file-backed, and the mapping keeps
+    /// them once the file is deleted.
+    ///
+    /// - Given: a staged file of 8 MiB
+    /// - When:
+    ///    - it is read and removed
+    /// - Then:
+    ///    - the file is gone and the bytes are intact, and the memory region that holds them is backed by a file
+    ///
+    func testAReadMapsTheFileRatherThanCopyingIt() async throws {
+        let io = BlockingIO(label: "com.amazonaws.amplify.storage.test.io")
+        let files = try StagedFiles(for: self)
+        let bytes = objectBytes(8 * 1_024 * 1_024)
+        let file = try files.stage(bytes)
+
+        let data = try await io.readAndRemove(file)
+
+        XCTAssertEqual(files.remaining, [])
+        XCTAssertEqual(data, bytes)
+        let fileBacked = data.withUnsafeBytes { buffer in buffer.baseAddress.flatMap(Self.isFileBacked) }
+        XCTAssertEqual(fileBacked, true)
+    }
+
+    // MARK: - Helpers
+
+    /// Whether the memory region at `address` is backed by a file, as `vm_region_64` reports it; `nil` if it can't
+    /// tell.
+    private static func isFileBacked(_ address: UnsafeRawPointer) -> Bool? {
+        let start = vm_address_t(UInt(bitPattern: address))
+        var region = start
+        var size: vm_size_t = 0
+        var info = vm_region_extended_info_data_t()
+        // VM_REGION_EXTENDED_INFO_COUNT, which doesn't import: the info's size in natural_t words.
+        var count = mach_msg_type_number_t(MemoryLayout<vm_region_extended_info_data_t>.size / MemoryLayout<natural_t>.size)
+        var objectName = mach_port_t()
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: Int32.self, capacity: Int(count)) { words in
+                vm_region_64(mach_task_self_, &region, &size, VM_REGION_EXTENDED_INFO, words, &count, &objectName)
+            }
+        }
+        guard result == KERN_SUCCESS, region <= start else {
+            return nil
+        }
+        return info.external_pager == 1
+    }
 }
