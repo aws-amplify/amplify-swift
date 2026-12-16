@@ -127,6 +127,35 @@ final class DownloadDataTests: XCTestCase {
         XCTAssertEqual(harness.registry.coordinatorCount, 2)
     }
 
+    /// A download runs on the coordinator of its client's `cacheIdentifier`, apart from a client of the same bucket
+    /// with none.
+    ///
+    /// - Given: two clients of `my-app-bucket` on one registry, one with the `cacheIdentifier` "user-a" and one with
+    ///   none
+    /// - When:
+    ///    - each downloads an object
+    /// - Then:
+    ///    - the registry has a coordinator for the bucket's shared scope and one for its "user-a" scope, and each
+    ///      holds only its own client's download
+    ///
+    func testEachCacheIdentifierRunsOnItsOwnCoordinator() async throws {
+        let harness = CoordinatorHarness()
+        let shared = try harness.makeClient()
+        let user = try AmplifyS3Client.test(options: AmplifyS3ClientOptions(cacheIdentifier: "user-a"), dependencies: harness.dependencies)
+        let userScope = TransferScope(bucket: "my-app-bucket", region: "us-east-1", cacheIdentifier: "user-a")
+
+        let sharedDownload = shared.downloadData(path: .fromString("public/photo.jpg"))
+        let userDownload = user.downloadData(path: .fromString("private/user-a/photo.jpg"))
+
+        XCTAssertEqual(harness.registry.coordinatorCount, 2)
+        for (scope, operation) in [(TransferScope.test, sharedDownload), (userScope, userDownload)] {
+            let coordinator = try XCTUnwrap(harness.registry.state(of: scope)?.coordinator, "\(scope)")
+            await coordinator.quiesce()
+            let held = await Set(coordinator.transfers.keys)
+            XCTAssertEqual(held, [TransferID(operation.transferID)], "\(scope)")
+        }
+    }
+
     // MARK: - The value
 
     /// A download's value is the staged bytes and the object its response headers describe, and its staged file is

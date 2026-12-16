@@ -68,7 +68,7 @@ public extension AmplifyS3Client {
             accelerate: options.useAccelerateEndpoint ?? context.settings.useAccelerateEndpoint,
             range: options.bytesRange
         )
-        return core.withCoordinator(for: TransferScope(bucket: target.bucketName, region: target.region)) { coordinator in
+        return core.withCoordinator(for: context.scope(of: target)) { coordinator in
             let handle = TransferHandle<S3DownloadDataResult>(id: machine.id, initial: machine.progress, control: coordinator.control)
             let operation = S3Operation(handle: handle)
             let request = TransferRequest(
