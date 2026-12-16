@@ -247,7 +247,16 @@ class DefaultStorageMultipartUploadClient: StorageMultipartUploadClient, @unchec
             done()
             return
         }
+        // A default URLSession (macOS, visionOS) leaves an upload task that was not resumed yet out of
+        // `getAllTasks`. The transfer task of a part holds its upload task: cancel through it, so a part
+        // that is about to call `resume()` sends nothing. Unregister first, so the delegate doesn't report
+        // the cancellation as a part failure.
+        let transferTasks = taskIdentifiers.compactMap { service.findTask(taskIdentifier: $0) }
         service.unregister(taskIdentifiers: taskIdentifiers)
+        for transferTask in transferTasks {
+            transferTask.cancel()
+        }
+        // Kept for an upload task whose transfer task is no longer registered, as after `reset()`.
         service.urlSession.getActiveTasks { tasks in
             for task in tasks {
                 if taskIdentifiers.contains(task.taskIdentifier) {
