@@ -104,9 +104,9 @@ final class SQLiteTransferStoreTests: XCTestCase {
     /// - When:
     ///    - the rows are read through another connection
     /// - Then:
-    ///    - each column holds the value the schema documents: texts, flags as 0 and 1, the key and content type as
-    ///      UTF-8 BLOBs, dates as seconds since 2001, JSON with sorted keys, and paths in the home directory relative;
-    ///      a range from an offset to the object's end has no `range_upper`
+    ///    - each column holds the value the schema documents: texts, flags as 0 and 1, the key, content type and KMS
+    ///      key ID as UTF-8 BLOBs, dates as seconds since 2001, JSON with sorted keys, and paths in the home directory
+    ///      relative; a range from an offset to the object's end has no `range_upper`
     ///
     func testTheRowFormatIsPinned() async throws {
         let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self), homeDirectory: testHome)
@@ -129,7 +129,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
         XCTAssertEqual((values["content_type"] as? Blob)?.bytes, Array("image/jpeg; name=\"caf\u{E9}\"".utf8))
         XCTAssertEqual(values["metadata"] as? String, "{\"Author\":\"Zo\u{EB}\",\"empty\":\"\",\"note\":\"a \\\"quoted\\\"\\u0000 value\"}")
         XCTAssertEqual(values["sse_algorithm"] as? String, "aws:kms")
-        XCTAssertEqual(values["sse_kms_key_id"] as? String, "alias/transfers-key")
+        XCTAssertEqual((values["sse_kms_key_id"] as? Blob)?.bytes, Array("alias/transfers\u{0}key".utf8))
         XCTAssertEqual(values["accelerate"] as? Int64, 1)
         XCTAssertEqual(values["source"] as? String, "~/Documents/photo one.jpg")
         XCTAssertEqual(values["destination"] as? String, "/Volumes/External/photo one.jpg")

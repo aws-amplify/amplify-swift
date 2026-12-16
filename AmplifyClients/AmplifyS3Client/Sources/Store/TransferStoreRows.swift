@@ -27,7 +27,7 @@ enum TransferRows {
         columns.append(("content_type", record.contentType.map(blob)))
         columns.append(("metadata", try json(record.metadata)))
         columns.append(("sse_algorithm", record.serverSideEncryption?.algorithm))
-        columns.append(("sse_kms_key_id", record.serverSideEncryption?.keyID))
+        columns.append(("sse_kms_key_id", record.serverSideEncryption?.keyID.map(blob)))
         columns.append(("accelerate", record.useAccelerateEndpoint))
         columns.append(("source", try record.source.map { try StoredPath.text(for: $0, home: home) }))
         columns.append(("destination", try record.destination.map { try StoredPath.text(for: $0, home: home) }))
@@ -76,7 +76,7 @@ enum TransferRows {
         record.contentType = try row.optionalUTF8("content_type")
         record.metadata = try decode([String: String].self, row.required("metadata", as: String.self), column: "metadata")
         record.serverSideEncryption = try row.value("sse_algorithm", as: String.self).map { algorithm in
-            try S3ServerSideEncryption(algorithm: algorithm, keyID: row.value("sse_kms_key_id", as: String.self))
+            try S3ServerSideEncryption(algorithm: algorithm, keyID: row.optionalUTF8("sse_kms_key_id"))
         }
         record.useAccelerateEndpoint = try row.flag("accelerate")
         record.source = try row.value("source", as: String.self).map { try StoredPath.url(from: $0, home: home, column: "source") }

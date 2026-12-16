@@ -75,8 +75,9 @@ enum TransferStoreSchema {
         }
     }
 
-    // The key, the content type and the cacheIdentifier are BLOBs of their UTF-8: SQLite.swift reads and writes TEXT
-    // only up to a NUL, which they may hold. Dates are seconds since 2001, which convert to and from `Date` exactly.
+    // The key, the content type, the KMS key ID and the cacheIdentifier are BLOBs of their UTF-8: SQLite.swift reads and
+    // writes TEXT only up to a NUL, which they may hold. Dates are seconds since 2001, which convert to and from `Date`
+    // exactly.
     // `range_upper` is NULL for a range from `range_lower` to the object's end. An inode number is stored as the signed
     // INTEGER of its 64 bits.
     private static func createVersion1(_ connection: Connection) throws {
@@ -100,7 +101,7 @@ enum TransferStoreSchema {
             content_type BLOB,
             metadata TEXT NOT NULL,
             sse_algorithm TEXT,
-            sse_kms_key_id TEXT,
+            sse_kms_key_id BLOB,
             accelerate INTEGER NOT NULL,
             source TEXT,
             destination TEXT,

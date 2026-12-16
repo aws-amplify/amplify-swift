@@ -61,7 +61,8 @@ extension TransferRecord {
     }
 
     /// A record with every field set to a value that is easy to get wrong: a key with a NUL and characters outside
-    /// ASCII, fractional dates, a file in `home` and one outside it, and a failure with S3's status and code.
+    /// ASCII, a KMS key ID with a NUL, fractional dates, a file in `home` and one outside it, and a failure with S3's
+    /// status and code.
     static func everyField(_ id: String = "every-field", revision: Int64 = 7, home: URL = testHome) -> TransferRecord {
         let failure = S3Error.service(
             "S3 is busy. S3 returned HTTP 503 SlowDown.",
@@ -79,7 +80,7 @@ extension TransferRecord {
             delivered: true,
             contentType: "image/jpeg; name=\"caf\u{E9}\"",
             metadata: ["Author": "Zo\u{EB}", "empty": "", "note": "a \"quoted\"\u{0} value"],
-            serverSideEncryption: .awsKMS(keyID: "alias/transfers-key"),
+            serverSideEncryption: .awsKMS(keyID: "alias/transfers\u{0}key"),
             useAccelerateEndpoint: true,
             source: home.appendingPathComponent("Documents/photo one.jpg", isDirectory: false),
             destination: URL(fileURLWithPath: "/Volumes/External/photo one.jpg", isDirectory: false),
