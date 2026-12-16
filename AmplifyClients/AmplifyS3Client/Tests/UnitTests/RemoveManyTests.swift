@@ -636,6 +636,68 @@ final class RemoveManyTests: XCTestCase {
         XCTAssertEqual(identityCalls.value, 0)
     }
 
+    /// In a directory bucket, or through its access point, a path that its DeleteObjects refuses, one that is all
+    /// whitespace or has a control character other than a tab, line feed or carriage return, fails before anything is
+    /// sent; a general purpose bucket gets such paths, and a directory bucket gets keys with the characters it allows.
+    ///
+    /// - Given: a client whose HTTP engine records requests and answers with an empty DeleteResult
+    /// - When:
+    ///    - `removeMany` is called in the directory bucket "media--use1-az4--x-s3" for "photos/a.jpg" then "   ", and
+    ///      then "\n", for keys with U+007F, U+0085 and U+009F, and through its access point "media--use1-az4--xa-s3"
+    ///      for "   "; then for "   " and the keys with U+007F and U+0085 in the default bucket, and for keys with a
+    ///      tab, a line feed, a carriage return and spaces around a letter in the directory bucket
+    /// - Then:
+    ///    - each call in the directory bucket or through its access point throws `.validation` with the path's index
+    ///      and what is wrong with it, suggesting `remove(path:)`, and sends nothing
+    ///    - the default bucket's call sends its keys in one DeleteObjects, and the directory bucket's last call too
+    ///
+    func testADirectoryBucketRefusesThePathsItsDeleteObjectsRefuses() async throws {
+        let engine = CapturingHTTPClient(respond: deleteResult(""))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+        let directory = S3RemoveManyOptions(
+            bucket: .fromBucketInfo(S3BucketInfo(bucketName: "media--use1-az4--x-s3", region: "us-east-1"))
+        )
+        let accessPoint = S3RemoveManyOptions(
+            bucket: .fromBucketInfo(S3BucketInfo(bucketName: "media--use1-az4--xa-s3", region: "us-east-1"))
+        )
+        let refused = { (index: Int, problem: String) in
+            ExpectedS3Error(
+                caseName: "validation",
+                description: "paths[\(index)]: The path \(problem), and in a directory bucket S3 refuses a DeleteObjects "
+                    + "request with such a key, removing none of its keys.",
+                suggestion: "Remove that object with remove(path:)."
+            )
+        }
+        let cases: [([String], S3RemoveManyOptions, ExpectedS3Error)] = [
+            (["photos/a.jpg", "   "], directory, refused(1, "is all whitespace")),
+            (["photos/a.jpg", "\n"], directory, refused(1, "is all whitespace")),
+            (["a\u{7F}b"], directory, refused(0, "has the control character U+007F")),
+            (["photos/a.jpg", "a\u{85}b"], directory, refused(1, "has the control character U+0085")),
+            (["a\u{9F}b"], directory, refused(0, "has the control character U+009F")),
+            (["   "], accessPoint, refused(0, "is all whitespace"))
+        ]
+        for (keys, options, expected) in cases {
+            let error = try await failure {
+                try await client.removeMany(paths: keys.map { .fromString($0) }, options: options)
+            }
+
+            assertS3Error(error, expected)
+        }
+        XCTAssertTrue(engine.requests.isEmpty)
+
+        let general = ["   ", "a\u{7F}b", "a\u{85}b"]
+        _ = try await client.removeMany(paths: general.map { .fromString($0) })
+        let allowed = ["a\tb", "a\nb", "c\rd", " a "]
+        _ = try await client.removeMany(paths: allowed.map { .fromString($0) }, options: directory)
+
+        var sent: [[String]] = []
+        for request in engine.requests {
+            let body = try await request.body.readData()
+            try sent.append(XCTUnwrap(body.flatMap { DeleteBody(parsing: $0)?.keys }))
+        }
+        XCTAssertEqual(sent, [general, allowed])
+    }
+
     /// An identity path that cannot be resolved fails before anything is sent.
     ///
     /// - Given: a client whose HTTP engine records requests and whose credentials provider counts its calls, with no

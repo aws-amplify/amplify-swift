@@ -26,7 +26,11 @@ public extension AmplifyS3Client {
     /// ID is null, if there is one. S3 reads the keys as XML, so a path with a character that XML 1.0 cannot carry,
     /// such as U+0001, is refused; `remove` sends the key in the URL, and can remove that object. S3's answer echoes
     /// the keys in XML too, where a CR or a CRLF reads as an LF, so a key that would read the same as a different key
-    /// in its batch, such as "a\r\nb" after "a\nb", starts the next batch, and each key comes back as it was sent.
+    /// in its batch, such as "a\r\nb" after "a\nb", starts the next batch, and each key comes back as it was sent. In a
+    /// directory bucket, whose name ends in "--x-s3", or its access point, whose name ends in "--xa-s3", S3 refuses a
+    /// DeleteObjects request with a key that is all whitespace, or has a control character other than a tab, line feed
+    /// or carriage return, and removes none of its keys, so such a path is refused too; `remove` can remove that
+    /// object.
     ///
     /// Once S3 has answered a batch, the call returns rather than throws, so that no removal S3 reported is lost: a
     /// cancel before a later batch, or a later batch that fails as a whole, ends it with that batch's keys and every
@@ -40,14 +44,15 @@ public extension AmplifyS3Client {
     ///   marker S3 added, as `remove` returns it; `nil` without versioning. `failures` has each key S3 did not remove,
     ///   with S3's error code, such as "AccessDenied" for a key the credentials may not remove, and S3's message.
     ///   `unsentPaths` has the keys S3 reported nothing for when the call stopped early, and is empty otherwise.
-    /// - Throws: Before anything is sent: `S3Error.validation` for a `fromOutputs` name that `buckets` does not have,
-    ///   a `fromBucketInfo` bucket whose name or region is not valid, or a path that is empty, starts with "/", is
-    ///   longer than 1,024 bytes in UTF-8, or has a character that XML 1.0 cannot carry; `S3Error.configuration` for a
-    ///   `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket or
-    ///   `configureClient` endpoint setting that S3's endpoint rules refuse; `S3Error.credentials` if the identity ID
-    ///   provider fails; `CancellationError` if the task is cancelled. For the first batch, while S3 has answered none:
-    ///   its mapped error if it fails as a whole, `S3Error.credentials` if the credentials provider fails,
-    ///   `S3Error.accessDenied` if S3 refuses the request, `S3Error.notFound` if the bucket does not exist,
+    /// - Throws: Before anything is sent: `S3Error.validation` for a `fromOutputs` name that `buckets` does not have, a
+    ///   `fromBucketInfo` bucket whose name or region is not valid, or a path that is empty, starts with "/", is longer
+    ///   than 1,024 bytes in UTF-8, or has a character that XML 1.0 cannot carry, and in a directory bucket one that is
+    ///   all whitespace or has a control character other than a tab, line feed or carriage return;
+    ///   `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or for a
+    ///   region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse; `S3Error.credentials` if
+    ///   the identity ID provider fails; `CancellationError` if the task is cancelled. For the first batch, while S3
+    ///   has answered none: its mapped error if it fails as a whole, `S3Error.credentials` if the credentials provider
+    ///   fails, `S3Error.accessDenied` if S3 refuses the request, `S3Error.notFound` if the bucket does not exist,
     ///   `S3Error.unknown` if S3's response has an entry without a key, and `S3Error.service` or `S3Error.unknown` for
     ///   other failures, after which some of its objects may already be removed; `CancellationError` if the task is
     ///   cancelled before it is sent or before it fails. A later batch's failure doesn't throw: see `unsentPaths`.
@@ -56,12 +61,16 @@ public extension AmplifyS3Client {
         let target = try context.target(for: options.bucket)
         // One resolver for every path, so the identity ID provider is asked once.
         var resolver = context.pathResolver()
+        let isDirectoryBucket = Self.isDirectoryBucket(target.bucketName)
         var keys: [String] = []
         keys.reserveCapacity(paths.count)
         for (index, path) in paths.enumerated() {
             do {
                 let key = try await resolver.key(for: path)
                 try Self.validateForXML(key)
+                if isDirectoryBucket {
+                    try Self.validateForDirectoryBucket(key)
+                }
                 keys.append(key)
             } catch S3Error.validation(let description, let suggestion, let underlying) {
                 // Which path it is, by its index: the texts never hold a key.
@@ -134,6 +143,31 @@ private extension AmplifyS3Client {
             "Remove that object with remove(path:), which sends its key in the URL."
         )
     }
+
+    /// Whether `name` is a directory bucket's, or a directory bucket access point's, by the suffixes S3 keeps for them.
+    static func isDirectoryBucket(_ name: String) -> Bool {
+        name.hasSuffix("--x-s3") || name.hasSuffix("--xa-s3")
+    }
+
+    /// DeleteObjects in a directory bucket refuses a key that is all whitespace, or that has a control character other
+    /// than a tab, line feed or carriage return, and with it every key of the request.
+    ///
+    /// - Throws: `S3Error.validation` for such a key.
+    static func validateForDirectoryBucket(_ key: String) throws {
+        let problem: String
+        if key.allSatisfy(\.isWhitespace) {
+            problem = "is all whitespace"
+        } else if let scalar = key.unicodeScalars.first(where: \.isRefusedInDirectoryBuckets) {
+            problem = "has the control character \(String(format: "U+%04X", scalar.value))"
+        } else {
+            return
+        }
+        throw S3Error.validation(
+            "The path \(problem), and in a directory bucket S3 refuses a DeleteObjects request with such a key, "
+                + "removing none of its keys.",
+            "Remove that object with remove(path:)."
+        )
+    }
 }
 
 extension ClientCore {
@@ -200,5 +234,11 @@ private extension Unicode.Scalar {
         default:
             false
         }
+    }
+
+    /// Whether DeleteObjects in a directory bucket refuses a key with the character: a control character other than a
+    /// tab, line feed or carriage return.
+    var isRefusedInDirectoryBuckets: Bool {
+        properties.generalCategory == .control && ![0x9, 0xa, 0xd].contains(value)
     }
 }
