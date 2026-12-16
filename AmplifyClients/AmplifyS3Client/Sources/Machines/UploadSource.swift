@@ -25,6 +25,8 @@ enum UploadSource {
         case directory
         /// Something else that is not a regular file is there, such as a named pipe or a socket.
         case notAFile
+        /// The file's size or modification date isn't what it was when the upload inspected it.
+        case changed
     }
 
     /// `S3Error.validation` for a local URL that can't name a file to read: one that isn't a file URL, or has a
@@ -98,6 +100,11 @@ enum UploadSource {
             return .localFile(
                 "The local URL is not a regular file.",
                 "Pass the URL of a regular file, such as one the app wrote, then start the upload again."
+            )
+        case .changed:
+            return .localFile(
+                "The file to upload changed after the upload started.",
+                "Start the upload again once nothing is writing to the file."
             )
         case nil:
             return unreadable(error)

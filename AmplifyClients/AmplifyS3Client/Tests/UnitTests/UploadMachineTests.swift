@@ -130,7 +130,8 @@ final class UploadMachineTests: XCTestCase {
     ///    - each is paused; the first's file is inspected; each one's key resolves, and then each is resumed
     /// - Then:
     ///    - each shows paused throughout; the inspection asks to resolve the key; each key asks only to persist a
-    ///      paused record; each resume asks to persist a waiting one and presign attempt 1
+    ///      paused record; each resume asks to persist a waiting one and check the file again, which may have changed
+    ///      while paused, and the unchanged file then asks to presign attempt 1
     ///
     func testAPauseBeforeTheKeyIsKnownIsSavedWithIt() {
         var inspecting = makeMachine()
@@ -149,7 +150,8 @@ final class UploadMachineTests: XCTestCase {
             XCTAssertEqual(machine.progress.state, .paused, name)
             XCTAssertEqual(describe(machine.transition(.resolved(key: "public/photo.jpg"), context: context)), ["persist paused"], name)
             XCTAssertEqual(machine.progress.state, .paused, name)
-            XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "presign 1"], name)
+            XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "inspect file"], name)
+            XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: context)), ["presign 1"], name)
         }
     }
 
@@ -203,14 +205,17 @@ final class UploadMachineTests: XCTestCase {
     // MARK: - Pause and resume
 
     /// A pause of a running upload saves its paused record at once and cancels the task; a resume, once the cancel is
-    /// through, saves a waiting record and presigns the next attempt, which sends the file again.
+    /// through, saves a waiting record, checks the file again, and presigns the next attempt, which sends the file
+    /// again.
     ///
     /// - Given: a machine whose first task runs and has sent 40 bytes
     /// - When:
-    ///    - it is paused, its task's pause is through, and it is resumed, and the new URL arrives
+    ///    - it is paused, its task's pause is through, and it is resumed; the file is unchanged, and the new URL
+    ///      arrives
     /// - Then:
     ///    - the pause asks to persist a paused record and pause task 1; the resume asks to persist a waiting record and
-    ///      presign attempt 2, whose task sends the same file; the 40 bytes stay counted
+    ///      inspect the file; the file asks to presign attempt 2, whose task sends the same file; the 40 bytes stay
+    ///      counted
     ///
     func testAPauseCancelsTheTaskAndTheResumeStartsOver() throws {
         var machine = runningMachine()
@@ -219,7 +224,8 @@ final class UploadMachineTests: XCTestCase {
         XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), ["persist paused", "pause task 1"])
         XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 40, totalBytes: 100, state: .paused))
         XCTAssertEqual(describe(machine.transition(.taskPaused(tag(1), resumeData: nil, eTag: nil), context: context)), [])
-        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "presign 2"])
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "inspect file"])
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: context)), ["presign 2"])
         let actions = machine.transition(.presigned(tag(2), url), context: context)
 
         guard case .startTask(_, .upload(_, let file))? = actions.first else {
@@ -236,7 +242,7 @@ final class UploadMachineTests: XCTestCase {
     ///    - it is paused, resumed, and then told its task's pause is through
     /// - Then:
     ///    - the resume asks for nothing and shows waiting; the pause's end asks to persist a waiting record and
-    ///      presign attempt 2
+    ///      inspect the file, before attempt 2
     ///
     func testAResumeBeforeThePauseIsThroughStartsOnceItIs() {
         var machine = runningMachine()
@@ -246,7 +252,8 @@ final class UploadMachineTests: XCTestCase {
         XCTAssertEqual(machine.progress.state, .waiting)
 
         let actions = machine.transition(.taskPaused(tag(1), resumeData: nil, eTag: nil), context: context)
-        XCTAssertEqual(describe(actions), ["persist waiting", "presign 2"])
+        XCTAssertEqual(describe(actions), ["persist waiting", "inspect file"])
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: context)), ["presign 2"])
     }
 
     /// A paused task's own 2xx completion, which comes when it finished before the pause could cancel it, completes
@@ -276,17 +283,20 @@ final class UploadMachineTests: XCTestCase {
     /// object, so the file isn't sent again, and the coordinator cancels the newer attempt's task.
     ///
     /// - Given: machines whose first task ran when they were paused, each resumed before that pause was through, with
-    ///   attempt 2 presigning, being made, running, waiting to retry after a 503, pausing, and paused
+    ///   attempt 2 checking the file, presigning, being made, running, waiting to retry after a 503, pausing, and
+    ///   paused
     /// - When:
     ///    - attempt 1's 503, then its 200, arrive
     /// - Then:
     ///    - the 503 changes nothing; the 200 finishes each completed, after its record, with every byte counted
     ///
     func testAPausedTasksLate2xxCompletesALaterAttempt() {
-        let running: [TransferEvent] = [.presigned(tag(2), url), .taskCreated(tag(2))]
+        let checked = TransferEvent.fileInspected(attributes(size: 100))
+        let running: [TransferEvent] = [checked, .presigned(tag(2), url), .taskCreated(tag(2))]
         let phases: [(String, [TransferEvent])] = [
-            ("presigning", []),
-            ("starting", [.presigned(tag(2), url)]),
+            ("checking the file", []),
+            ("presigning", [checked]),
+            ("starting", [checked, .presigned(tag(2), url)]),
             ("running", running),
             ("backing off", running + [.completed(tag(2), uploaded(503))]),
             ("pausing", running + [.command(.pause)]),
@@ -298,7 +308,7 @@ final class UploadMachineTests: XCTestCase {
             _ = machine.transition(.command(.pause), context: context)
             _ = machine.transition(.command(.resume), context: context)
             let resumed = machine.transition(.taskPaused(tag(1), resumeData: nil, eTag: nil), context: context)
-            XCTAssertEqual(describe(resumed), ["persist waiting", "presign 2"], phase)
+            XCTAssertEqual(describe(resumed), ["persist waiting", "inspect file"], phase)
             for event in events {
                 _ = machine.transition(event, context: context)
             }
@@ -320,7 +330,7 @@ final class UploadMachineTests: XCTestCase {
     ///    - it is paused, its task is made, and it is resumed
     /// - Then:
     ///    - the pause asks to persist a paused record; the made task asks for nothing, and the upload stays paused; the
-    ///      resume asks to persist a waiting record and presign attempt 2
+    ///      resume asks to persist a waiting record and inspect the file, and the file then asks to presign attempt 2
     ///
     func testAPauseWhileTheTaskIsMadeLeavesItUnresumed() {
         var machine = makeMachine()
@@ -334,7 +344,8 @@ final class UploadMachineTests: XCTestCase {
         XCTAssertEqual(machine.progress.state, .paused)
         XCTAssertNil(machine.deadline)
 
-        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "presign 2"])
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "inspect file"])
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: context)), ["presign 2"])
     }
 
     /// A pause after a resume that came before the first pause was through keeps the upload paused once it is.
@@ -344,7 +355,7 @@ final class UploadMachineTests: XCTestCase {
     ///    - it is paused, resumed and paused again, and then its task's pause is through; then it is resumed
     /// - Then:
     ///    - the resume and the second pause ask for nothing, and it shows paused; the pause's end asks for nothing and
-    ///      leaves it paused; the last resume asks to persist a waiting record and presign attempt 2
+    ///      leaves it paused; the last resume asks to persist a waiting record and inspect the file, before attempt 2
     ///
     func testAPauseAfterAnEarlyResumeKeepsTheUploadPaused() {
         var machine = runningMachine()
@@ -356,24 +367,26 @@ final class UploadMachineTests: XCTestCase {
         XCTAssertEqual(describe(machine.transition(.taskPaused(tag(1), resumeData: nil, eTag: nil), context: context)), [])
         XCTAssertEqual(machine.progress.state, .paused)
 
-        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "presign 2"])
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "inspect file"])
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: context)), ["presign 2"])
     }
 
     // MARK: - The watchdog
 
     /// The deadline is the stall watchdog's only while a task runs: armed when the task starts, moved by progress, gone
-    /// while paused, presigning or starting; a backoff's deadline is its end; and the window's end is a stall.
+    /// while paused, checking the file, presigning or starting; a backoff's deadline is its end; and the window's end
+    /// is a stall.
     ///
     /// - Given: a machine with a 60 s stall timeout
     /// - When:
-    ///    - it starts its first task at 0 s, which reports progress at 10 s; it is paused and resumed; its second task
-    ///      starts at 100 s and gets a 503 at 120 s; the retry is due; its third task starts at 200 s, and the
-    ///      watchdog's ends come at 250 s and 260 s
+    ///    - it starts its first task at 0 s, which reports progress at 10 s; it is paused and resumed, and its file
+    ///      checked; its second task starts at 100 s and gets a 503 at 120 s; the retry is due, and its file checked;
+    ///      its third task starts at 200 s, and the watchdog's ends come at 250 s and 260 s
     /// - Then:
     ///    - there is no deadline until the first task runs; then 50 s, the interval less its 10 s window, then 60 s;
-    ///      none while paused, or until the second task runs; then 150 s; 120.25 s for the backoff; 250 s for the third
-    ///      task; at 250 s the window opens until 260 s, and at 260 s the upload fails with `.transfer`, reason
-    ///      `.stall`, and has no deadline left
+    ///      none while paused, checking the file, or until the second task runs; then 150 s; 120.25 s for the backoff;
+    ///      none while the retry checks the file; 250 s for the third task; at 250 s the window opens until 260 s, and
+    ///      at 260 s the upload fails with `.transfer`, reason `.stall`, and has no deadline left
     ///
     func testTheWatchdogIsArmedOnlyWhileATaskRuns() throws {
         var machine = makeMachine(watchdog: StallWatchdog(timeout: 60))
@@ -392,13 +405,17 @@ final class UploadMachineTests: XCTestCase {
         _ = machine.transition(.taskPaused(tag(1), resumeData: nil, eTag: nil), context: at(20))
         XCTAssertNil(machine.deadline)
         _ = machine.transition(.command(.resume), context: at(30))
+        XCTAssertNil(machine.deadline)
+        _ = machine.transition(.fileInspected(attributes(size: 100)), context: at(30))
         _ = machine.transition(.presigned(tag(2), url), context: at(30))
         XCTAssertNil(machine.deadline)
         _ = machine.transition(.taskCreated(tag(2)), context: at(100))
         XCTAssertEqual(machine.deadline, seconds(150))
         _ = machine.transition(.completed(tag(2), uploaded(503)), context: at(120))
         XCTAssertEqual(machine.deadline, seconds(120.25))
-        XCTAssertEqual(describe(machine.transition(.due, context: at(120.25))), ["presign 3"])
+        XCTAssertEqual(describe(machine.transition(.due, context: at(120.25))), ["inspect file"])
+        XCTAssertNil(machine.deadline)
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: at(150))), ["presign 3"])
         XCTAssertNil(machine.deadline)
         _ = machine.transition(.presigned(tag(3), url), context: at(200))
         _ = machine.transition(.taskCreated(tag(3)), context: at(200))
@@ -424,12 +441,12 @@ final class UploadMachineTests: XCTestCase {
     /// upload.
     ///
     /// - Given: a machine walked through attempts 2 and 3, by pausing and resuming while attempt 1 presigned, and again
-    ///   while attempt 2 ran
+    ///   while attempt 2 ran, each resume checking the file
     /// - When:
-    ///    - attempt 1's URL and presign failure arrive while attempt 2 presigns, its task and task failure while
-    ///      attempt 2's task is made, its progress and completion while attempt 2 runs, its pause's end and its
-    ///      completion while attempt 2 pauses, and its completion again while attempt 2 is paused and while attempt 3
-    ///      presigns
+    ///    - attempt 1's URL and presign failure arrive while attempt 2's file is checked and while it presigns, its
+    ///      task and task failure while attempt 2's task is made, its progress and completion while attempt 2 runs, its
+    ///      pause's end and its completion while attempt 2 pauses, and its completion again while attempt 2 is paused
+    ///      and while attempt 3 presigns
     /// - Then:
     ///    - none asks for anything or changes the snapshot, and each current attempt then goes on as if they hadn't come
     ///
@@ -439,7 +456,9 @@ final class UploadMachineTests: XCTestCase {
         _ = machine.transition(.fileInspected(attributes(size: 100)), context: context)
         XCTAssertEqual(describe(machine.transition(.resolved(key: "public/photo.jpg"), context: context)), ["persist waiting", "presign 1"])
         _ = machine.transition(.command(.pause), context: context)
-        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "presign 2"])
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "inspect file"])
+        assertIgnored([.presigned(tag(1), url), .presignFailed(tag(1), FixtureError())], by: &machine)
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: context)), ["presign 2"])
         assertIgnored([.presigned(tag(1), url), .presignFailed(tag(1), FixtureError())], by: &machine)
 
         XCTAssertEqual(describe(machine.transition(.presigned(tag(2), url), context: context)), ["start task 2"])
@@ -453,7 +472,8 @@ final class UploadMachineTests: XCTestCase {
 
         _ = machine.transition(.taskPaused(tag(2), resumeData: nil, eTag: nil), context: context)
         assertIgnored([.completed(tag(1), uploaded())], by: &machine)
-        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "presign 3"])
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "inspect file"])
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: context)), ["presign 3"])
         assertIgnored([.completed(tag(1), uploaded())], by: &machine)
         _ = machine.transition(.presigned(tag(3), url), context: context)
         _ = machine.transition(.taskCreated(tag(3)), context: context)
@@ -466,15 +486,16 @@ final class UploadMachineTests: XCTestCase {
     /// - When:
     ///    - it is paused and resumed, and its fourth attempt also gets a 503
     /// - Then:
-    ///    - the resume asks to persist a waiting record and presign attempt 4; its 503 is retried after a backoff, as a
-    ///      first failure is, instead of failing the upload
+    ///    - the resume asks to persist a waiting record and inspect the file, which asks to presign attempt 4; its 503
+    ///      is retried after a backoff, as a first failure is, instead of failing the upload
     ///
     func testAResumeStartsTheRetryCountAgain() throws {
         var machine = try machineRetryingAfterThree503s()
         XCTAssertEqual(machine.progress.state, .waiting)
 
         XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), ["persist paused"])
-        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "presign 4"])
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "inspect file"])
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: context)), ["presign 4"])
         _ = machine.transition(.presigned(tag(4), url), context: context)
         _ = machine.transition(.taskCreated(tag(4)), context: context)
         let actions = machine.transition(.completed(tag(4), uploaded(503)), context: context)
@@ -491,20 +512,22 @@ final class UploadMachineTests: XCTestCase {
     ///    - it is paused and resumed before its task's pause is through, the pause is through, and the fifth attempt
     ///      gets a 503
     /// - Then:
-    ///    - the pause's end asks to persist a waiting record and presign attempt 5; its 503 is retried after a backoff,
-    ///      as a first failure is, instead of failing the upload
+    ///    - the pause's end asks to persist a waiting record and inspect the file, which asks to presign attempt 5; its
+    ///      503 is retried after a backoff, as a first failure is, instead of failing the upload
     ///
     func testAResumeBeforeThePauseIsThroughStartsTheRetryCountAgain() throws {
         var machine = try machineRetryingAfterThree503s()
         let due = at(TimeInterval(try XCTUnwrap(machine.deadline)) / 1_000_000_000)
-        XCTAssertEqual(describe(machine.transition(.due, context: due)), ["presign 4"])
+        XCTAssertEqual(describe(machine.transition(.due, context: due)), ["inspect file"])
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: due)), ["presign 4"])
         _ = machine.transition(.presigned(tag(4), url), context: context)
         _ = machine.transition(.taskCreated(tag(4)), context: context)
 
         XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), ["persist paused", "pause task 4"])
         XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), [])
         let resumed = machine.transition(.taskPaused(tag(4), resumeData: nil, eTag: nil), context: context)
-        XCTAssertEqual(describe(resumed), ["persist waiting", "presign 5"])
+        XCTAssertEqual(describe(resumed), ["persist waiting", "inspect file"])
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: context)), ["presign 5"])
         _ = machine.transition(.presigned(tag(5), url), context: context)
         _ = machine.transition(.taskCreated(tag(5)), context: context)
         let actions = machine.transition(.completed(tag(5), uploaded(503)), context: context)
@@ -519,8 +542,8 @@ final class UploadMachineTests: XCTestCase {
     ///
     /// - Given: a machine uploading a file of 100 bytes whose first task has sent 60
     /// - When:
-    ///    - it is paused and resumed, and its second task reports 10, then 80 bytes, and then 120, as for a file that
-    ///      grew
+    ///    - it is paused and resumed, its file is checked, and its second task reports 10, then 80 bytes, and then 120,
+    ///      as for a file that grew while the task sent it
     /// - Then:
     ///    - the snapshots show 60 of 100 after the 10, then 80 of 100, then 120 of 120
     ///
@@ -530,6 +553,7 @@ final class UploadMachineTests: XCTestCase {
         _ = machine.transition(.command(.pause), context: context)
         _ = machine.transition(.taskPaused(tag(1), resumeData: nil, eTag: nil), context: context)
         _ = machine.transition(.command(.resume), context: context)
+        _ = machine.transition(.fileInspected(attributes(size: 100)), context: context)
         _ = machine.transition(.presigned(tag(2), url), context: context)
         _ = machine.transition(.taskCreated(tag(2)), context: context)
 
@@ -542,12 +566,12 @@ final class UploadMachineTests: XCTestCase {
     }
 
     /// The state is waiting until a task runs: while the file is inspected, the key resolves, the URL is presigned, the
-    /// task is made, and a retry waits.
+    /// task is made, a retry waits, and its file is checked again.
     ///
     /// - Given: a machine
     /// - When:
-    ///    - it starts, is inspected, resolves, presigns and makes its task; the task gets a 503; the retry is due, and
-    ///      its task runs
+    ///    - it starts, is inspected, resolves, presigns and makes its task; the task gets a 503; the retry is due, its
+    ///      file is checked, and its task runs
     /// - Then:
     ///    - it is waiting until its task runs, in progress while it runs, waiting until the retry's task runs, then in
     ///      progress
@@ -569,7 +593,9 @@ final class UploadMachineTests: XCTestCase {
         _ = machine.transition(.completed(tag(1), uploaded(503)), context: context)
         XCTAssertEqual(machine.progress.state, .waiting)
         let due = at(TimeInterval(try XCTUnwrap(machine.deadline)) / 1_000_000_000)
-        XCTAssertEqual(describe(machine.transition(.due, context: due)), ["presign 2"])
+        XCTAssertEqual(describe(machine.transition(.due, context: due)), ["inspect file"])
+        XCTAssertEqual(machine.progress.state, .waiting)
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: due)), ["presign 2"])
         XCTAssertEqual(machine.progress.state, .waiting)
         _ = machine.transition(.presigned(tag(2), url), context: due)
         _ = machine.transition(.taskCreated(tag(2)), context: due)
@@ -641,6 +667,129 @@ final class UploadMachineTests: XCTestCase {
         XCTAssertEqual(final.state, .cancelled)
         XCTAssertEqual(machine.progress, final)
         XCTAssertNil(machine.deadline)
+    }
+
+    // MARK: - The file, before each later attempt
+
+    /// Every attempt after the first checks the local file before it presigns: after a resume, after a retry's backoff
+    /// and before a presign again for an expired URL. While it checks it is waiting, with no deadline, and an unchanged
+    /// file lets the attempt go on.
+    ///
+    /// - Given: three machines with a 60 s stall timeout, whose first task runs
+    /// - When:
+    ///    - the first is paused and resumed; the second's task gets a 503, and its backoff ends; the third's task gets
+    ///      S3's 403 "Request has expired"
+    /// - Then:
+    ///    - each asks to inspect the local file, the resume after persisting a waiting record, and none presigns; each
+    ///      is waiting with no deadline; the file's attributes, unchanged, then ask to presign attempt 2
+    ///
+    func testAnAttemptAfterTheFirstChecksTheFileFirst() throws {
+        var resumed = runningMachine(watchdog: StallWatchdog(timeout: 60))
+        _ = resumed.transition(.command(.pause), context: context)
+        _ = resumed.transition(.taskPaused(tag(1), resumeData: nil, eTag: nil), context: context)
+        let resume = resumed.transition(.command(.resume), context: context)
+        var retried = runningMachine(watchdog: StallWatchdog(timeout: 60))
+        _ = retried.transition(.completed(tag(1), uploaded(503)), context: context)
+        let due = at(TimeInterval(try XCTUnwrap(retried.deadline)) / 1_000_000_000)
+        let retry = retried.transition(.due, context: due)
+        var represigned = runningMachine(watchdog: StallWatchdog(timeout: 60))
+        let expired = uploadFailed(403, code: "AccessDenied", message: "Request has expired")
+        let represign = represigned.transition(.completed(tag(1), expired), context: context)
+
+        XCTAssertEqual(describe(resume), ["persist waiting", "inspect file"])
+        XCTAssertEqual(describe(retry), ["inspect file"])
+        XCTAssertEqual(describe(represign), ["inspect file"])
+        for (name, actions, machine) in [("resume", resume, resumed), ("retry", retry, retried), ("re-presign", represign, represigned)] {
+            var machine = machine
+            guard case .inspectFile(let file)? = actions.last else {
+                XCTFail("\(name): expected an inspection: \(describe(actions))")
+                continue
+            }
+            XCTAssertEqual(file, local, name)
+            XCTAssertEqual(machine.progress.state, .waiting, name)
+            XCTAssertNil(machine.deadline, name)
+            XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: due)), ["presign 2"], name)
+        }
+    }
+
+    /// A file that changed since the upload inspected it fails the upload before an attempt after the first, with
+    /// `.localFile`, and so does one that is gone; nothing is presigned, and a paused task's late 2xx changes nothing.
+    ///
+    /// - Given: machines uploading a file of 100 bytes modified at 0 s, each paused while its first task ran and
+    ///   resumed before that pause was through, so it checks the file once it is
+    /// - When:
+    ///    - the check finds 400 bytes, 50 bytes, or 100 bytes modified 1 s later; or the file is missing; then the
+    ///      paused task's 200 arrives
+    /// - Then:
+    ///    - each asks to persist a failed record and finishes with `.localFile`: "The file to upload changed after the
+    ///      upload started." for the changes, and "The file to upload is missing." for the missing one; the 200 asks
+    ///      for nothing, and the upload stays failed
+    ///
+    func testAFileChangedBeforeAnAttemptAfterTheFirstFailsTheUpload() {
+        let changed = ExpectedS3Error(
+            caseName: "localFile",
+            description: "The file to upload changed after the upload started.",
+            suggestion: "Start the upload again once nothing is writing to the file."
+        )
+        let missing = ExpectedS3Error(
+            caseName: "localFile",
+            description: "The file to upload is missing.",
+            suggestion: "Check that the file exists, then start the upload again."
+        )
+        let cases: [(String, TransferEvent, ExpectedS3Error)] = [
+            ("grown", .fileInspected(attributes(size: 400)), changed),
+            ("truncated", .fileInspected(attributes(size: 50)), changed),
+            ("modified", .fileInspected(attributes(size: 100, modified: 1)), changed),
+            ("missing", .inspectFailed(UploadSource.Failure.missing), missing)
+        ]
+
+        for (name, check, expected) in cases {
+            var machine = runningMachine()
+            _ = machine.transition(.command(.pause), context: context)
+            _ = machine.transition(.command(.resume), context: context)
+            let resumed = machine.transition(.taskPaused(tag(1), resumeData: nil, eTag: nil), context: context)
+            XCTAssertEqual(describe(resumed), ["persist waiting", "inspect file"], name)
+
+            let actions = machine.transition(check, context: context)
+
+            XCTAssertEqual(describe(actions), ["persist failed", "finish localFile"], name)
+            guard case .finish(.failure(let error))? = actions.last else {
+                XCTFail("\(name): expected a failure: \(describe(actions))")
+                continue
+            }
+            assertS3Error(error, expected)
+            XCTAssertEqual(records(actions).first?.lastError?.caseName, "localFile", name)
+            XCTAssertEqual(describe(machine.transition(.completed(tag(1), uploaded()), context: context)), [], name)
+            XCTAssertEqual(machine.progress.state, .failed, name)
+        }
+    }
+
+    /// A pause while the file is checked again saves the upload paused, and the check's late result changes nothing;
+    /// the resume checks the file again, and a cancel then ends the upload.
+    ///
+    /// - Given: a machine whose first task got a 503, and whose backoff ended, so it checks its file
+    /// - When:
+    ///    - it is paused; the check's result, and then a failed one, arrive; it is resumed; it is cancelled while it
+    ///      checks
+    /// - Then:
+    ///    - the pause asks to persist a paused record; the late results ask for nothing, and it stays paused; the
+    ///      resume asks to persist a waiting record and inspect the file; the cancel asks to persist a cancelled
+    ///      record and finishes with `.cancelled`
+    ///
+    func testAPauseOrCancelWhileTheFileIsCheckedAgain() throws {
+        var machine = runningMachine()
+        _ = machine.transition(.completed(tag(1), uploaded(503)), context: context)
+        let due = at(TimeInterval(try XCTUnwrap(machine.deadline)) / 1_000_000_000)
+        XCTAssertEqual(describe(machine.transition(.due, context: due)), ["inspect file"])
+
+        XCTAssertEqual(describe(machine.transition(.command(.pause), context: due)), ["persist paused"])
+        XCTAssertEqual(machine.progress.state, .paused)
+        assertIgnored([.fileInspected(attributes(size: 100)), .inspectFailed(UploadSource.Failure.missing)], by: &machine)
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: due)), ["persist waiting", "inspect file"])
+        let cancelled = machine.transition(.command(.cancel), context: due)
+
+        XCTAssertEqual(describe(cancelled), ["persist cancelled", "finish cancelled"])
+        XCTAssertEqual(machine.progress.state, .cancelled)
     }
 
     // MARK: - The records
@@ -744,7 +893,8 @@ final class UploadMachineTests: XCTestCase {
                 break
             }
             let due = at(TimeInterval(try XCTUnwrap(machine.deadline)) / 1_000_000_000)
-            XCTAssertEqual(describe(machine.transition(.due, context: due)), ["presign \(attempt + 1)"])
+            XCTAssertEqual(describe(machine.transition(.due, context: due)), ["inspect file"])
+            XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: due)), ["presign \(attempt + 1)"])
             _ = machine.transition(.presigned(tag(attempt + 1), url), context: due)
             _ = machine.transition(.taskCreated(tag(attempt + 1)), context: due)
         }

@@ -18,6 +18,8 @@ import Foundation
 ///   first byte, with a new URL. A pause that comes after the task finished can't stop it (T7): the upload shows
 ///   paused until the task's 2xx comes, then takes it, even once a resume has started another attempt.
 /// - A failed attempt is retried as `RetryPolicy` says, and a resume starts the count again.
+/// - Every attempt after the first checks the file again, and the upload fails with `S3Error.localFile` unless the file
+///   still has the inspection's attributes.
 /// - The stall watchdog, if the upload has one, is armed only while a task runs, from its start and on each progress
 ///   report. A stall fails the upload with reason `.stall`.
 /// - It is persisted (D15): its record is written once its key is known, then when it pauses, when it resumes, and when
@@ -42,6 +44,9 @@ struct UploadMachine: TransferMachine {
         case inspecting(paused: Bool)
         /// Waiting for the key; `paused` once paused meanwhile.
         case resolving(paused: Bool)
+        /// Checking, before an attempt after the first, that the local file still has the attributes the upload
+        /// inspected.
+        case verifying
         case presigning(TaskTag)
         case starting(TaskTag)
         case running(TaskTag)
@@ -123,7 +128,7 @@ struct UploadMachine: TransferMachine {
             .paused
         case .running:
             .inProgress
-        case .idle, .inspecting, .resolving, .presigning, .starting, .backingOff, .pausing:
+        case .idle, .inspecting, .resolving, .verifying, .presigning, .starting, .backingOff, .pausing:
             // No bytes move: it waits for its file's checks, the identity ID, credentials, a task or its next attempt.
             .waiting
         case .finished(let state):
@@ -197,8 +202,9 @@ private extension UploadMachine {
         case .resolving:
             phase = .resolving(paused: true)
             return []
-        case .presigning, .starting, .backingOff:
-            // No task is made for the attempt; one already being made isn't resumed, so the coordinator cancels it.
+        case .verifying, .presigning, .starting, .backingOff:
+            // No task is made for the attempt; one already being made isn't resumed, so the coordinator cancels it. A
+            // check of the local file in flight is ignored, and made again by the next attempt.
             phase = .paused
             return persist()
         case .running(let tag):
@@ -230,14 +236,18 @@ private extension UploadMachine {
         case .paused:
             budget = RetryBudget()
             return beginAttemptAndPersist()
-        case .idle, .inspecting, .resolving, .presigning, .starting, .running, .backingOff, .finished:
+        case .idle, .inspecting, .resolving, .verifying, .presigning, .starting, .running, .backingOff, .finished:
             return []
         }
     }
 
-    /// The steps before the first attempt: the local file's checks, then the path.
+    /// The steps before the first attempt: the local file's checks, then the path; or, before a later attempt, the
+    /// check of the local file against the first inspection.
     mutating func prepare(_ event: TransferEvent) -> [TransferAction] {
-        switch event {
+        if phase == .verifying {
+            return verify(event)
+        }
+        return switch event {
         case .fileInspected(let attributes):
             inspected(attributes)
         case .inspectFailed(let error):
@@ -283,7 +293,9 @@ private extension UploadMachine {
             phase = .paused
             return persist()
         }
-        return beginAttemptAndPersist()
+        // The file was just inspected, so the first attempt doesn't check it again.
+        let first = presignAttempt()
+        return persist() + first
     }
 
     mutating func resolveFailed(_ error: Error) -> [TransferAction] {
@@ -312,27 +324,15 @@ private extension UploadMachine {
 // MARK: - Shared with the attempt handlers
 
 extension UploadMachine {
-    /// Starts the next attempt with a presign of the PUT; a resume or a retry sends the whole file again.
+    /// Starts an attempt after the first, a resume's, a retry's or a re-presign's, which sends the whole file again: it
+    /// checks the local file first (`verify(_:)`).
     mutating func beginAttempt() -> [TransferAction] {
         watchdog?.disarm()
-        guard let key else {
-            phase = .resolving(paused: false)
-            return [.resolveKey(path)]
-        }
-        attempt += 1
-        let tag = currentTag
-        phase = .presigning(tag)
-        let presign = PresignRequest(
-            method: .put,
-            key: key,
-            target: request.target,
-            accelerate: request.accelerate,
-            metadata: request.metadata
-        )
-        return [.presign(tag, presign)]
+        phase = .verifying
+        return [.inspectFile(local)]
     }
 
-    /// Starts the next attempt, the first or one after a pause, and saves the record with the state it starts in.
+    /// Starts an attempt after a pause, and saves the record with the state it starts in.
     mutating func beginAttemptAndPersist() -> [TransferAction] {
         let attempt = beginAttempt()
         return persist() + attempt

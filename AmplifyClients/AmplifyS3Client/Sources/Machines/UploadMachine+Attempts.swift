@@ -32,6 +32,41 @@ extension UploadMachine {
             []
         }
     }
+
+    /// Presigns the PUT of the next attempt, once the file's checks for it are through.
+    mutating func presignAttempt() -> [TransferAction] {
+        guard let key else {
+            phase = .resolving(paused: false)
+            return [.resolveKey(path)]
+        }
+        attempt += 1
+        let tag = currentTag
+        phase = .presigning(tag)
+        let presign = PresignRequest(
+            method: .put,
+            key: key,
+            target: request.target,
+            accelerate: request.accelerate,
+            metadata: request.metadata
+        )
+        return [.presign(tag, presign)]
+    }
+
+    /// The check of the local file before an attempt after the first: the attempt goes on if the file still has the
+    /// attributes the upload inspected; the upload fails with `S3Error.localFile` if it changed, or failed its checks.
+    mutating func verify(_ event: TransferEvent) -> [TransferAction] {
+        switch event {
+        case .fileInspected(let found) where found == attributes:
+            presignAttempt()
+        case .fileInspected:
+            finish(.failure(UploadSource.failure(UploadSource.Failure.changed)))
+        case .inspectFailed(let error):
+            finish(.failure(UploadSource.failure(error)))
+        default:
+            // No path is resolved while it checks.
+            []
+        }
+    }
 }
 
 private extension UploadMachine {

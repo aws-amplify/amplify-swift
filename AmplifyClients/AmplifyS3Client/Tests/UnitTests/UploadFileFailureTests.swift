@@ -258,6 +258,64 @@ final class UploadFileFailureTests: XCTestCase {
         XCTAssertEqual(operation.state, .failed)
     }
 
+    // MARK: - The file, before each later attempt
+
+    /// A file that changed after its upload started fails the upload before an attempt after the first sends it, with
+    /// `.localFile`, whether that attempt follows a resume, a retry's backoff or an expired URL.
+    ///
+    /// - Given: three uploads of files of 1,000 bytes, on a manual clock with a jitter of one half
+    /// - When:
+    ///    - the first is paused, its file rewritten with 4,000 bytes, and resumed; the second's PUT gets a 503, and its
+    ///      file is cut to 500 bytes before the backoff ends; the third's file gets a modification date a second later,
+    ///      and then its PUT gets S3's 403 "Request has expired"
+    /// - Then:
+    ///    - each value throws `.localFile` saying the file changed after the upload started, and each ends failed; no
+    ///      task was made after each upload's first
+    ///
+    func testAFileChangedBeforeAResumeOrARetryFailsWithLocalFile() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let locals = try LocalFiles(for: self)
+        let changed = ExpectedS3Error(
+            caseName: "localFile",
+            description: "The file to upload changed after the upload started.",
+            suggestion: "Start the upload again once nothing is writing to the file."
+        )
+
+        let rewritten = try locals.file("rewritten.jpg", holding: objectBytes(1_000))
+        let resumed = client.uploadFile(path: .fromString("public/rewritten.jpg"), local: rewritten)
+        await coordinator.quiesce()
+        resumed.pause()
+        await coordinator.quiesce()
+        try objectBytes(4_000).write(to: rewritten)
+        resumed.resume()
+        await assertFails(resumed, with: changed)
+
+        let truncated = try locals.file("truncated.jpg", holding: objectBytes(1_000))
+        let retried = client.uploadFile(path: .fromString("public/truncated.jpg"), local: truncated)
+        await coordinator.quiesce()
+        harness.transport.emit(.completed(retried.tag(), uploaded(503)))
+        let armed = await waitUntil { harness.clock.deadlines == [seconds(0.25)] }
+        XCTAssertTrue(armed, "The backoff should end at 0.25 s: \(harness.clock.deadlines)")
+        let handle = try FileHandle(forWritingTo: truncated)
+        try handle.truncate(atOffset: 500)
+        try handle.close()
+        harness.clock.advance(to: seconds(0.25))
+        await assertFails(retried, with: changed)
+
+        let touched = try locals.file("touched.jpg", holding: objectBytes(1_000))
+        let represigned = client.uploadFile(path: .fromString("public/touched.jpg"), local: touched)
+        await coordinator.quiesce()
+        let modified = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: touched.path)[.modificationDate] as? Date)
+        try FileManager.default.setAttributes([.modificationDate: modified.addingTimeInterval(1)], ofItemAtPath: touched.path)
+        harness.transport.emit(.completed(represigned.tag(), uploadFailed(403, code: "AccessDenied", message: "Request has expired")))
+        await assertFails(represigned, with: changed)
+
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeTags, [resumed.tag(), retried.tag(), represigned.tag()])
+    }
+
     // MARK: - The stall watchdog
 
     /// An upload whose PUT sends no bytes for its stall timeout fails with `.transfer`, reason `.stall`; its task is
@@ -486,6 +544,25 @@ final class UploadFileFailureTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Fails unless `operation` fails with `expected`; it is cancelled before its value is awaited, which a failed
+    /// operation ignores, so a regression that keeps it running fails the test instead of hanging it.
+    private func assertFails(
+        _ operation: S3Operation<S3UploadResult>,
+        with expected: ExpectedS3Error,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        let failed = await waitUntil { operation.state == .failed }
+        XCTAssertTrue(failed, "The upload should have failed: \(operation.state)", file: file, line: line)
+        operation.cancel()
+        do {
+            let result = try await operation.value
+            XCTFail("Expected the upload to fail, not to upload \(result.item.path)", file: file, line: line)
+        } catch {
+            assertS3Error(error, expected, file: file, line: line)
+        }
+    }
 
     /// Moves the clock to `deadline` once the wake task sleeps until it, then waits for `tag`'s task to be resumed.
     private func advance(

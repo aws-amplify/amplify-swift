@@ -235,12 +235,12 @@ final class UploadSourceTests: XCTestCase {
     /// Each failure is `.localFile` with its own texts, which name no path; the file system's error stays underneath,
     /// and an `S3Error` passes through.
     ///
-    /// - Given: the three failures, POSIX's `EACCES`, and an `S3Error`
+    /// - Given: the four failures, POSIX's `EACCES`, and an `S3Error`
     /// - When:
     ///    - each is mapped
     /// - Then:
-    ///    - a missing file has the texts of one the session refuses; a directory, a file that isn't a regular file and
-    ///      the `EACCES`, which is underneath, have theirs; the `S3Error` is unchanged
+    ///    - a missing file has the texts of one the session refuses; a directory, a file that isn't a regular file, a
+    ///      file that changed and the `EACCES`, which is underneath, have theirs; the `S3Error` is unchanged
     ///
     func testEachFailuresTexts() {
         let cases: [(Error, ExpectedS3Error)] = [
@@ -258,6 +258,11 @@ final class UploadSourceTests: XCTestCase {
                 caseName: "localFile",
                 description: "The local URL is not a regular file.",
                 suggestion: "Pass the URL of a regular file, such as one the app wrote, then start the upload again."
+            )),
+            (UploadSource.Failure.changed, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload changed after the upload started.",
+                suggestion: "Start the upload again once nothing is writing to the file."
             )),
             (POSIXError(.EACCES), ExpectedS3Error(
                 caseName: "localFile",
