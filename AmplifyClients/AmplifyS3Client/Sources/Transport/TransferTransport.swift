@@ -30,7 +30,8 @@ protocol TransferSession: Sendable {
     /// - Throws: where URLSession would raise or make a task that can't run: `LiveSession.closing` once
     ///   `invalidateAndCancel()` was called or `.invalidated` was reported; `LiveSession.unreadableResumeData` for
     ///   resume data that is no property-list dictionary; and `LiveSession.missingUploadFile` for an upload whose file
-    ///   doesn't exist.
+    ///   doesn't exist, `LiveSession.directoryUploadFile` for one that is a directory. `LiveSession` sends an upload
+    ///   from a hard link to its file that it makes in the staging directory, or from the file itself where it can't.
     func makeTask(for request: TransportRequest, tag: TaskTag) async throws -> any TransferTask
 
     /// Cancels every task and invalidates the session; `.invalidated` follows once it is invalid.

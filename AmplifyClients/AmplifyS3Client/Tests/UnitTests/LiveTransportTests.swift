@@ -618,6 +618,98 @@ final class LiveTransportTests: XCTestCase {
         XCTAssertEqual(recorder.descriptions, [])
     }
 
+    /// An upload is sent from a link to its file that only the client deletes, so a file deleted once its task is made
+    /// is still sent whole, where a background session would have raised had it been gone at the call.
+    ///
+    /// - Given: a live session, and a 100,000-byte file
+    /// - When:
+    ///    - an upload task of the file is made, the file is deleted, and the task is resumed
+    /// - Then:
+    ///    - once the task is made, the staging directory holds only the task's link, which is the file; the stub gets
+    ///      every byte, the completion is 200, and the link is gone
+    ///
+    func testAnUploadIsSentFromALinkOnlyTheClientDeletes() async throws {
+        let staging = try makeStaging()
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        StubURLProtocol.reply(to: url, with: .init(headers: ["ETag": "\"etag-1\""]))
+        let file = try makeFile(Data(repeating: 7, count: 100_000))
+        let fileNumber = try systemFileNumber(of: file)
+        let tag = tag(part: 0)
+
+        let task = try await session.makeTask(for: .upload(put(url), file: file), tag: tag)
+        XCTAssertEqual(try contents(of: staging), [staging.uploadLink(for: tag).lastPathComponent])
+        XCTAssertEqual(try systemFileNumber(of: staging.uploadLink(for: tag)), fileNumber)
+        try FileManager.default.removeItem(at: file)
+        task.resume()
+        await recorder.wait(for: "completed 0.1 200")
+
+        XCTAssertEqual(StubURLProtocol.received(at: url).first?.bodyBytes, 100_000)
+        XCTAssertEqual(recorder.descriptions.last, "completed 0.1 200")
+        XCTAssertEqual(try contents(of: staging), [])
+    }
+
+    /// An upload of a directory is refused without a task, as a background session could raise for it.
+    ///
+    /// - Given: a live session, and a directory
+    /// - When:
+    ///    - it is asked for an upload of the directory
+    /// - Then:
+    ///    - it throws `.localFile`, saying the local URL is a directory; the stub gets no request, nothing is reported,
+    ///      and nothing is linked
+    ///
+    func testAnUploadOfADirectoryIsRefused() async throws {
+        let staging = try makeStaging()
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder, answers: false)
+        let url = StubURLProtocol.uniqueURL("photos")
+        StubURLProtocol.reply(to: url, with: .init())
+
+        do {
+            _ = try await session.makeTask(for: .upload(put(url), file: makeTemporaryDirectory(for: self)), tag: tag(part: 0))
+            XCTFail("Expected the upload to be refused")
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The local URL is a directory, which can't be uploaded.",
+                suggestion: "Pass the URL of a file, then start the upload again."
+            ))
+        }
+
+        XCTAssertEqual(StubURLProtocol.received(at: url).count, 0)
+        XCTAssertEqual(recorder.descriptions, [])
+        XCTAssertEqual(try contents(of: staging), [])
+    }
+
+    /// An upload whose file can't be linked is sent from the file itself.
+    ///
+    /// - Given: a live session whose base directory is a file, so its staging directory can't be made, and a
+    ///   100,000-byte file
+    /// - When:
+    ///    - it uploads the file
+    /// - Then:
+    ///    - the stub gets every byte, and the completion is 200
+    ///
+    func testAnUploadThatCantBeLinkedIsSentFromItsFile() async throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("base", isDirectory: false)
+        try Data().write(to: base)
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(
+            for: self,
+            staging: StagingDirectory(scope: .photos, baseDirectory: base),
+            recorder: recorder
+        )
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        StubURLProtocol.reply(to: url, with: .init(headers: ["ETag": "\"etag-1\""]))
+
+        try await session.makeTask(for: .upload(put(url), file: makeFile(Data(repeating: 7, count: 100_000))), tag: tag(part: 0)).resume()
+        await recorder.wait(for: "completed 0.1 200")
+
+        XCTAssertEqual(StubURLProtocol.received(at: url).first?.bodyBytes, 100_000)
+        XCTAssertEqual(recorder.descriptions.last, "completed 0.1 200")
+    }
+
     /// Two scopes' sessions stage their downloads in their own directories.
     ///
     /// - Given: live sessions of two scopes on one base directory
@@ -675,6 +767,11 @@ final class LiveTransportTests: XCTestCase {
     /// The size of `file`; `nil` if there is none.
     private func size(of file: URL) -> Int? {
         (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int
+    }
+
+    /// The inode of `file`, which every hard link to it shares.
+    private func systemFileNumber(of file: URL) throws -> Int? {
+        try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int
     }
 
     /// The names in the staging directory; none if it doesn't exist.

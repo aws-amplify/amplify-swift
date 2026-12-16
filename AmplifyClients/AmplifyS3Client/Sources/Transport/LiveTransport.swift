@@ -40,15 +40,17 @@ struct LiveTransport: TransferTransport {
         queue.name = scope.sessionIdentifier
         queue.maxConcurrentOperationCount = 1
         let session = URLSession(configuration: makeConfiguration(scope), delegate: delegate, delegateQueue: queue)
-        return LiveSession(session: session, validity: validity)
+        return LiveSession(session: session, validity: validity, staging: staging)
     }
 }
 
 /// A scope's open URLSession. Its tasks start suspended, carry their tag as their `taskDescription`, and send the
-/// transfer user agent. It refuses a task where URLSession would raise: see `refusal(of:)` and `SessionValidity`.
+/// transfer user agent; an upload's sends its file from a link in the staging directory (`linked(_:for:in:)`). It
+/// refuses a task where URLSession would raise: see `refusal(of:)` and `SessionValidity`.
 struct LiveSession: TransferSession {
     let session: URLSession
     let validity: SessionValidity
+    let staging: StagingDirectory
 
     func makeTask(for request: TransportRequest, tag: TaskTag) async throws -> any TransferTask {
         if let refusal = Self.refusal(of: request) {
@@ -58,7 +60,9 @@ struct LiveSession: TransferSession {
         guard validity.isValid else {
             throw Self.closing
         }
-        let task: URLSessionTask = switch request {
+        // A link only the client deletes: a background session raises for a file missing at this call.
+        let sent = try Self.linked(request, for: tag, in: staging)
+        let task: URLSessionTask = switch sent {
         case .upload(let request, let file):
             session.uploadTask(with: Self.prepared(request, for: tag), fromFile: file)
         case .download(let request):
@@ -87,13 +91,38 @@ struct LiveSession: TransferSession {
     static func refusal(of request: TransportRequest) -> S3Error? {
         switch request {
         case .upload(_, let file):
-            // A background session raises for a missing file, and a local one sends no body.
-            FileManager.default.fileExists(atPath: file.path) ? nil : missingUploadFile
+            uploadRefusal(of: file)
         case .download:
             nil
         case .resumeDownload(let data):
             isReadable(resumeData: data) ? nil : unreadableResumeData
         }
+    }
+
+    /// Why an upload of `file` is refused: a background session raises for a missing file, and a local one sends no
+    /// body; URLSession can't send a directory.
+    static func uploadRefusal(of file: URL) -> S3Error? {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) else {
+            return missingUploadFile
+        }
+        return isDirectory.boolValue ? directoryUploadFile : nil
+    }
+
+    /// `request` with an upload's file replaced by a hard link to it in `staging`, which only the client deletes, at
+    /// the task's completion. A file already in `staging`, such as a part's copy, is sent as it is, and so is one that
+    /// can't be linked, as on another volume, once `uploadRefusal(of:)` passes it again.
+    static func linked(_ request: TransportRequest, for tag: TaskTag, in staging: StagingDirectory) throws -> TransportRequest {
+        guard case .upload(let urlRequest, let file) = request, !staging.contains(file) else {
+            return request
+        }
+        if let link = staging.makeUploadLink(to: file, for: tag) {
+            return .upload(urlRequest, file: link)
+        }
+        if let refusal = uploadRefusal(of: file) {
+            throw refusal
+        }
+        return request
     }
 
     /// Whether `resumeData` is a property-list dictionary: URLSession raises for a property list that isn't one, such
@@ -116,6 +145,11 @@ struct LiveSession: TransferSession {
     static let missingUploadFile = S3Error.localFile(
         "The file to upload is missing.",
         "Check that the file exists, then start the upload again."
+    )
+
+    static let directoryUploadFile = S3Error.localFile(
+        "The local URL is a directory, which can't be uploaded.",
+        "Pass the URL of a file, then start the upload again."
     )
 }
 

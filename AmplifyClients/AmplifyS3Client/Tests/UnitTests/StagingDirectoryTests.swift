@@ -157,6 +157,50 @@ final class StagingDirectoryTests: XCTestCase {
         #endif
     }
 
+    /// An upload's link is its file: a hard link in the staging directory, to the file a symbolic link names, which
+    /// replaces an earlier link of its attempt and leaves the file as it was.
+    ///
+    /// - Given: two files, a symbolic link to the second, and a path with no file
+    /// - When:
+    ///    - an attempt's link is made to the first file, then again to the symbolic link; another attempt's link is
+    ///      made to the missing path; and the first attempt's link is removed
+    /// - Then:
+    ///    - the first link is `<transferID>.0.1.upload`, the first file's inode; the second replaces it with the second
+    ///      file's, not the symbolic link's; the missing path gives no link; the directory never holds more than the
+    ///      one link; the files are left, not excluded from backup as the directory is, and the removal leaves the
+    ///      directory empty
+    ///
+    func testAnUploadsLinkIsItsFile() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let first = try makeFile(Data("first".utf8))
+        let second = first.deletingLastPathComponent().appendingPathComponent("second.jpg", isDirectory: false)
+        try Data("second".utf8).write(to: second)
+        let alias = first.deletingLastPathComponent().appendingPathComponent("alias.jpg", isDirectory: false)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: second)
+        let missing = first.deletingLastPathComponent().appendingPathComponent("missing.jpg", isDirectory: false)
+        let other = TaskTag(transfer: tag.transfer, part: 0, attempt: 2)
+
+        let link = try XCTUnwrap(staging.makeUploadLink(to: first, for: tag))
+        XCTAssertEqual(link, staging.uploadLink(for: tag))
+        XCTAssertEqual(link.lastPathComponent, "6F9619FF-8B86-D011-B42D-00C04FC964FF.0.1.upload")
+        XCTAssertEqual(try systemFileNumber(of: link), try systemFileNumber(of: first))
+
+        let relinked = try XCTUnwrap(staging.makeUploadLink(to: alias, for: tag))
+        XCTAssertEqual(try systemFileNumber(of: relinked), try systemFileNumber(of: second))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: relinked.path)[.type] as? FileAttributeType, .typeRegular)
+        XCTAssertNil(staging.makeUploadLink(to: missing, for: other))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.url.path), [link.lastPathComponent])
+        for file in [first, second] {
+            XCTAssertNotEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true, file.path)
+        }
+        XCTAssertEqual(try staging.url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        staging.removeUploadLink(for: tag)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.url.path), [])
+        XCTAssertEqual(try Data(contentsOf: first), Data("first".utf8))
+        XCTAssertEqual(try Data(contentsOf: second), Data("second".utf8))
+    }
+
     /// A transfer ID can't name a file outside the directory.
     ///
     /// - Given: tags whose transfer IDs hold `/` and `..`
@@ -184,5 +228,10 @@ final class StagingDirectoryTests: XCTestCase {
         let file = try makeTemporaryDirectory(for: self).appendingPathComponent("download.tmp", isDirectory: false)
         try data.write(to: file)
         return file
+    }
+
+    /// The inode of `file`, which every hard link to it shares.
+    private func systemFileNumber(of file: URL) throws -> Int? {
+        try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int
     }
 }

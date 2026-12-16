@@ -175,7 +175,8 @@ final class TransferCoordinatorTransportTests: XCTestCase {
     ///    - the client submits a transfer, and once it completes is released
     /// - Then:
     ///    - the transfer succeeds after its machine saw the task made and completed with 200; the stub got one request,
-    ///      with the transfer user agent; nothing was staged; and the coordinator drains, which invalidates the session
+    ///      with the transfer user agent; nothing is left in the staging directory; and the coordinator drains, which
+    ///      invalidates the session
     ///
     func testACoordinatorRunsATransferOnTheLiveTransport() async throws {
         try skipIfURLProtocolStubsCantAnswer()
@@ -197,7 +198,8 @@ final class TransferCoordinatorTransportTests: XCTestCase {
         let received = StubURLProtocol.received(at: url)
         XCTAssertEqual(received.count, 1)
         XCTAssertEqual(received.first?.request.value(forHTTPHeaderField: "User-Agent"), TransferUserAgent.value)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: StagingDirectory(scope: .test, baseDirectory: base).url.path))
+        let staging = StagingDirectory(scope: .test, baseDirectory: base).url.path
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: staging)) ?? [], [])
 
         client = nil
         let drained = await waitUntil { harness.registry.coordinatorCount == 0 }

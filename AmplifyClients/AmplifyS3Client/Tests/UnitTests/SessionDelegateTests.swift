@@ -148,6 +148,35 @@ final class SessionDelegateTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.responseFile(for: tag).path))
     }
 
+    /// An upload's link to its file is deleted when its task completes, whatever it ends with; the file stays.
+    ///
+    /// - Given: a file, and two tagged upload tasks, each sent from a link to it in the staging directory
+    /// - When:
+    ///    - one completes without an error, and the other with one
+    /// - Then:
+    ///    - each completion is reported, and each link is gone; the file is left
+    ///
+    func testAnUploadsLinkIsDeletedWhenItsTaskCompletes() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let recorder = SessionEventRecorder()
+        let delegate = SessionDelegate(staging: staging, events: recorder.sink)
+        let session = makeSession()
+        let file = try makeDownloadedFile(Data("bytes".utf8))
+        let transfer = TransferID.new()
+
+        for (attempt, error) in [(1, nil), (2, URLError(.networkConnectionLost))] as [(Int, URLError?)] {
+            let tag = TaskTag(transfer: transfer, part: 0, attempt: attempt)
+            let link = try XCTUnwrap(staging.makeUploadLink(to: file, for: tag))
+            let upload = session.uploadTask(with: URLRequest(url: URL(string: "https://example.com/object")!), fromFile: link)
+            upload.taskDescription = tag.taskDescription
+            delegate.urlSession(session, task: upload, didCompleteWithError: error)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: link.path), "\(attempt)")
+        }
+
+        XCTAssertEqual(recorder.descriptions, ["completed 0.1 error NSURLErrorDomain -1011", "completed 0.2 error NSURLErrorDomain -1005"])
+        XCTAssertEqual(try Data(contentsOf: file), Data("bytes".utf8))
+    }
+
     /// The delegate ignores tasks that carry no transfer's tag.
     ///
     /// - Given: a task with no description and one with another's

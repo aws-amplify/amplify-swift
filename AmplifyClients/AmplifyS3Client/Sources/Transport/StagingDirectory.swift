@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+import AmplifyFoundation
 import Foundation
 
 /// A scope's staging directory, `<base>/<hash16>/`, beside its store. Its coordinator owns it, so two scopes never
-/// share one. The scope's session keeps each download's file there until the transfer takes it, and each upload's
-/// response body until the upload's completion is reported.
+/// share one. The scope's session keeps each download's file there until the transfer takes it, each upload's
+/// response body until the upload's completion is reported, and each upload task's link to its file until the task's
+/// completion.
 ///
 /// Nothing creates it until a file is first staged. It is then excluded from backup and protected as the store is.
 /// Its file names come from task tags, so each attempt has its own.
@@ -28,6 +30,16 @@ struct StagingDirectory: Sendable, Equatable {
     /// Where an upload task's response body is collected: `<transferID>.<part>.<attempt>.response`.
     func responseFile(for tag: TaskTag) -> URL {
         file(for: tag, kind: "response")
+    }
+
+    /// Where an upload task's link to its file is: `<transferID>.<part>.<attempt>.upload`.
+    func uploadLink(for tag: TaskTag) -> URL {
+        file(for: tag, kind: "upload")
+    }
+
+    /// Whether `file` is directly in the directory, as the files the client stages are.
+    func contains(_ file: URL) -> Bool {
+        file.standardizedFileURL.deletingLastPathComponent().path == url.standardizedFileURL.path
     }
 
     /// Moves a finished download's file in, replacing any earlier file of the attempt.
@@ -73,6 +85,43 @@ struct StagingDirectory: Sendable, Equatable {
         return Self.start(of: file)
     }
 
+    /// A hard link to `file`, or to the file a symbolic link there names, as URLSession would read it, for `tag`'s
+    /// upload task to send from, in place of any earlier link of the attempt. Only the client deletes it, so the file
+    /// can't go missing under the task.
+    ///
+    /// - Returns: The link, or `nil` if none can be made, as for a file that is gone or on another volume.
+    func makeUploadLink(to file: URL, for tag: TaskTag) -> URL? {
+        let link = uploadLink(for: tag)
+        do {
+            try create()
+        } catch {
+            let error = error as NSError
+            log("could not create the directory for an upload's link: \(error.domain) \(error.code)")
+            return nil
+        }
+        removeUploadLink(for: tag)
+        let code = file.withUnsafeFileSystemRepresentation { source in
+            link.withUnsafeFileSystemRepresentation { target -> Int32 in
+                guard let source, let target else {
+                    return EINVAL
+                }
+                return linkat(AT_FDCWD, source, AT_FDCWD, target, AT_SYMLINK_FOLLOW) == 0 ? 0 : errno
+            }
+        }
+        guard code == 0 else {
+            log("could not link an upload's file: errno \(code)")
+            return nil
+        }
+        return link
+    }
+
+    /// Deletes `tag`'s upload link, if there is one.
+    func removeUploadLink(for tag: TaskTag) {
+        _ = uploadLink(for: tag).withUnsafeFileSystemRepresentation { path in
+            path.map { unlink($0) }
+        }
+    }
+
     /// At most `S3ErrorBody.maximumSize` bytes from the start of `file`; `nil` if it is empty or can't be read.
     static func start(of file: URL) -> Data? {
         guard let handle = try? FileHandle(forReadingFrom: file) else {
@@ -106,6 +155,11 @@ struct StagingDirectory: Sendable, Equatable {
     private static let fileNameCharacters = CharacterSet(
         charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
     )
+
+    /// Logs at debug, after "Transfer staging <hash16>"; `message` names no path.
+    private func log(_ message: String) {
+        AmplifyLogging.logger(for: "AmplifyS3Client").debug("Transfer staging \(url.lastPathComponent) \(message).")
+    }
 
     /// A finished download's file could not be moved in.
     static func stagingFailure(_ error: Error) -> S3Error {
