@@ -99,10 +99,10 @@ final class CoordinatorRegistryTests: XCTestCase {
             _ = try AmplifyS3Client.test(configuration: photos, dependencies: .test(registry: registry))
         }
         try makeAndRelease()
-        XCTAssertEqual(registry.entryCount, 1)
+        XCTAssertEqual(registry.contextEntryCount, 1)
 
         let client = try AmplifyS3Client.test(dependencies: .test(registry: registry))
-        XCTAssertEqual(registry.entryCount, 1)
+        XCTAssertEqual(registry.contextEntryCount, 1)
         XCTAssertEqual(registry.contexts(for: defaultScope).map(ObjectIdentifier.init), [ObjectIdentifier(client.core.context)])
     }
 
