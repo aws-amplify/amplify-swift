@@ -73,6 +73,29 @@ final class RemoveTests: XCTestCase {
         XCTAssertEqual(item, S3Item(path: "photos/a b.jpg"))
     }
 
+    /// A key's trailing "/" reaches S3, though the SDK alone would drop it, so the object removed is the one named.
+    ///
+    /// - Given: S3 answering the DELETE with 204
+    /// - When:
+    ///    - `remove` is called for "photos/", the key of a folder marker
+    /// - Then:
+    ///    - one DELETE is sent, to "https://my-app-bucket.s3.us-east-1.amazonaws.com/photos/?x-id=DeleteObject"
+    ///    - the item has "photos/" as its path
+    ///
+    func testAKeyEndingInASlashIsRemovedWithIt() async throws {
+        let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 204))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let item = try await client.remove(path: .fromString("photos/"))
+
+        let requests = engine.requests
+        XCTAssertEqual(requests.map(\.method), [.delete])
+        XCTAssertEqual(requests.map { $0.destination.url?.absoluteString }, [
+            "https://my-app-bucket.s3.us-east-1.amazonaws.com/photos/?x-id=DeleteObject"
+        ])
+        XCTAssertEqual(item, S3Item(path: "photos/"))
+    }
+
     /// The item's version ID is the one S3's response has, "null" included, and `nil` when it has none.
     ///
     /// - Given: S3 answering the DELETE with 204, first with `x-amz-version-id`, as a versioned bucket sends its delete
