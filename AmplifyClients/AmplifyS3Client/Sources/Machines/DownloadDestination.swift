@@ -58,10 +58,17 @@ enum DownloadDestination {
     /// Its POSIX permissions stay the ones URLSession gave it, as in V2. A class it can't take yet, and its own is
     /// weaker, throws `Failure.protectionUnavailable` before anything changes.
     ///
-    /// - Parameter protection: How classes are read and set: the file system's, unless a test gives its own.
+    /// - Parameters:
+    ///   - transfer: The download's transfer, whose ID names its copy across volumes.
+    ///   - protection: How classes are read and set: the file system's, unless a test gives its own.
     /// - Returns: The moved file's size, in bytes.
     /// - Throws: `Failure`, or the file system's error.
-    static func move(_ file: URL, to destination: URL, protection: ProtectionClasses = .system) throws -> Int64 {
+    static func move(
+        _ file: URL,
+        to destination: URL,
+        for transfer: TransferID,
+        protection: ProtectionClasses = .system
+    ) throws -> Int64 {
         let directory = destination.deletingLastPathComponent()
         guard !lacks(directory) else {
             throw Failure.missingDirectory
@@ -76,7 +83,7 @@ enum DownloadDestination {
         do {
             try renameFile(file, to: destination)
         } catch let error as POSIXError where error.code == .EXDEV {
-            try copy(file, to: destination)
+            try copy(file, to: destination, for: transfer)
         }
         return size
     }
@@ -113,24 +120,40 @@ enum DownloadDestination {
         }
     }
 
-    /// Moves `file` to `destination` on another volume, where `rename` can't: copies it to a new file beside
-    /// `destination`, on that volume, then renames the copy over `destination`. So a file there is still replaced in
-    /// one step, and a directory there is refused, even one that appears during the copy. A failure deletes only the
-    /// copy.
+    /// Moves `file` to `destination` on another volume, where `rename` can't: copies it to
+    /// `crossVolumeCopy(of:beside:)`, on that volume, then renames the copy over `destination`. So a file there is still
+    /// replaced in one step, and a directory there is refused, even one that appears during the copy. A file a killed
+    /// copy of the transfer left at the copy's name is deleted first, and a failure deletes only the copy; neither
+    /// deletes a directory.
     ///
     /// It is one step on the blocking-I/O queue, so a large copy holds up the bucket's other file work until it ends,
     /// and a cancel can't stop it; a move across volumes is rare enough for that.
-    static func copy(_ file: URL, to destination: URL) throws {
-        let duplicate = destination.deletingLastPathComponent()
-            .appendingPathComponent(".\(UUID().uuidString).download", isDirectory: false)
+    static func copy(_ file: URL, to destination: URL, for transfer: TransferID) throws {
+        let duplicate = crossVolumeCopy(of: transfer, beside: destination)
+        removeFile(at: duplicate)
         do {
             try FileManager.default.copyItem(at: file, to: duplicate)
             try renameFile(duplicate, to: destination)
         } catch {
-            try? FileManager.default.removeItem(at: duplicate)
+            removeFile(at: duplicate)
             throw error
         }
         try? FileManager.default.removeItem(at: file)
+    }
+
+    /// Where a copy across volumes is made, then renamed over `destination`: `.<transfer ID>.download` beside it, with
+    /// the ID as `StagingDirectory.fileName(of:)` gives it, so every attempt of the transfer uses the one name, and no
+    /// ID can name a file outside `destination`'s directory.
+    static func crossVolumeCopy(of transfer: TransferID, beside destination: URL) -> URL {
+        destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(StagingDirectory.fileName(of: transfer)).download", isDirectory: false)
+    }
+
+    /// Deletes the file at `url` with `unlink(2)`, which never deletes a directory; a failure is left to what comes next.
+    private static func removeFile(at url: URL) {
+        _ = url.withUnsafeFileSystemRepresentation { path in
+            unlink(path)
+        }
     }
 
     /// Whether `directory` can't hold the local file: nothing is there, or something that isn't a directory. A

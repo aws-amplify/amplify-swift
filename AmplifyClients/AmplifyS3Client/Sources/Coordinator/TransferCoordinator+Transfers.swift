@@ -395,7 +395,7 @@ extension TransferCoordinator {
         on blockingIO: BlockingIO
     ) async -> EffectOutcome {
         do {
-            return try await .fileMoved(tag, size: blockingIO.moveOrRemove(file, to: destination))
+            return try await .fileMoved(tag, size: blockingIO.moveOrRemove(file, to: destination, for: tag.transfer))
         } catch {
             return .moveFailed(tag, error)
         }

@@ -11,6 +11,8 @@ import XCTest
 /// The local file `downloadFile` writes, on the file system: the checks on its URL, the move of a staged download
 /// there, on one volume and across volumes, and the errors a move fails with.
 final class DownloadDestinationTests: XCTestCase {
+    /// The transfer the moves and copies are for, whose ID names a copy across volumes.
+    private let download = TransferID("download-1")
 
     // MARK: - The move
 
@@ -27,7 +29,7 @@ final class DownloadDestinationTests: XCTestCase {
         let local = try LocalFiles(for: self).url("photo.jpg")
         let file = try staged.stage(objectBytes(300))
 
-        let size = try DownloadDestination.move(file, to: local)
+        let size = try DownloadDestination.move(file, to: local, for: download)
 
         XCTAssertEqual(size, 300)
         XCTAssertEqual(try Data(contentsOf: local), objectBytes(300))
@@ -48,7 +50,7 @@ final class DownloadDestinationTests: XCTestCase {
         let local = locals.url("photo.jpg")
         try Data("old photo".utf8).write(to: local)
 
-        _ = try DownloadDestination.move(staged.stage(objectBytes(64)), to: local)
+        _ = try DownloadDestination.move(staged.stage(objectBytes(64)), to: local, for: download)
 
         XCTAssertEqual(try Data(contentsOf: local), objectBytes(64))
         XCTAssertEqual(locals.remaining, ["photo.jpg"])
@@ -73,7 +75,7 @@ final class DownloadDestinationTests: XCTestCase {
         try Data("kept".utf8).write(to: directory.appendingPathComponent("kept.jpg"))
         let file = try staged.stage(objectBytes(64))
 
-        XCTAssertThrowsError(try DownloadDestination.move(file, to: URL(fileURLWithPath: directory.path, isDirectory: false))) { error in
+        XCTAssertThrowsError(try DownloadDestination.move(file, to: URL(fileURLWithPath: directory.path, isDirectory: false), for: download)) { error in
             XCTAssertEqual(error as? DownloadDestination.Failure, .directory)
         }
 
@@ -101,7 +103,7 @@ final class DownloadDestinationTests: XCTestCase {
         ]
 
         for destination in destinations {
-            XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: destination)) { error in
+            XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: destination, for: download)) { error in
                 XCTAssertEqual(error as? DownloadDestination.Failure, .missingDirectory, "\(destination.path)")
             }
         }
@@ -131,7 +133,7 @@ final class DownloadDestinationTests: XCTestCase {
         }
         let local = inner.appendingPathComponent("photo.jpg", isDirectory: false)
 
-        XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: local)) { error in
+        XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: local, for: download)) { error in
             XCTAssertEqual((error as? POSIXError)?.code, .EACCES, "\(error)")
             let mapped = DownloadDestination.failure(error)
             XCTAssertEqual(mapped.caseName, "localFile")
@@ -159,7 +161,7 @@ final class DownloadDestinationTests: XCTestCase {
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locals.directory.path)
         }
 
-        XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: local)) { error in
+        XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: local, for: download)) { error in
             XCTAssertEqual((error as? POSIXError)?.code, .EACCES, "\(error)")
         }
 
@@ -189,7 +191,7 @@ final class DownloadDestinationTests: XCTestCase {
         let local = try LocalFiles(for: self).url("photo.jpg")
         let file = try staged.stage(objectBytes(8))
 
-        _ = try DownloadDestination.move(file, to: local)
+        _ = try DownloadDestination.move(file, to: local, for: download)
 
         XCTAssertFalse(try isExcludedFromBackup(local))
     }
@@ -215,7 +217,7 @@ final class DownloadDestinationTests: XCTestCase {
         }
         let local = locals.url("photo.jpg")
 
-        _ = try DownloadDestination.move(file, to: local)
+        _ = try DownloadDestination.move(file, to: local, for: download)
 
         XCTAssertEqual(try protectionClass(of: local), expected)
     }
@@ -245,7 +247,7 @@ final class DownloadDestinationTests: XCTestCase {
             otherClass: .completeUntilFirstUserAuthentication
         )
 
-        let size = try DownloadDestination.move(file, to: local, protection: recording)
+        let size = try DownloadDestination.move(file, to: local, for: download, protection: recording)
 
         XCTAssertEqual(sets.value, [ProtectionSet(protection: .complete, path: file.path, localExisted: false)])
         XCTAssertEqual(size, 8)
@@ -274,7 +276,7 @@ final class DownloadDestinationTests: XCTestCase {
 
         for fileClass in [URLFileProtection.completeUntilFirstUserAuthentication, nil] {
             let locked = DownloadDestination.ProtectionClasses.refusing(directoryClass: .complete, fileClass: fileClass)
-            XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: local, protection: locked)) { error in
+            XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: local, for: download, protection: locked)) { error in
                 XCTAssertEqual(error as? DownloadDestination.Failure, .protectionUnavailable, "\(String(describing: fileClass))")
             }
         }
@@ -302,7 +304,7 @@ final class DownloadDestinationTests: XCTestCase {
             fileClass: .completeUntilFirstUserAuthentication
         )
 
-        let size = try DownloadDestination.move(staged.stage(objectBytes(8)), to: local, protection: refusing)
+        let size = try DownloadDestination.move(staged.stage(objectBytes(8)), to: local, for: download, protection: refusing)
 
         XCTAssertEqual(size, 8)
         XCTAssertEqual(try Data(contentsOf: local), objectBytes(8))
@@ -332,6 +334,78 @@ final class DownloadDestinationTests: XCTestCase {
 
     // MARK: - Across volumes
 
+    /// A copy across volumes replaces a leftover copy of its transfer, as a killed copy leaves, at the same name.
+    ///
+    /// - Given: a local file holding other bytes and, beside it, the transfer's copy name holding 5 stale bytes
+    /// - When:
+    ///    - a staged file is copied there, as a move to another volume does
+    /// - Then:
+    ///    - the local file has the staged bytes, its directory holds only the local file, and the staged file is gone
+    ///
+    func testACopyAcrossVolumesReplacesALeftoverCopyOfItsTransfer() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let local = locals.url("photo.jpg")
+        try Data("old photo".utf8).write(to: local)
+        try Data("stale".utf8).write(to: DownloadDestination.crossVolumeCopy(of: download, beside: local))
+
+        try DownloadDestination.copy(staged.stage(objectBytes(64)), to: local, for: download)
+
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(64))
+        XCTAssertEqual(locals.remaining, ["photo.jpg"])
+        XCTAssertEqual(staged.remaining, [])
+    }
+
+    /// A copy across volumes is named after its transfer, hidden, in the local file's directory, whatever the transfer's
+    /// ID holds.
+    ///
+    /// - Given: the transfer IDs "download-1", "a/../b" and "../../etc"
+    /// - When:
+    ///    - each one's copy beside a local file is named
+    /// - Then:
+    ///    - each is in the local file's directory, starts with "." and ends with ".download"; "download-1"'s is
+    ///      `.download-1.download`
+    ///
+    func testACrossVolumeCopysNameStaysInTheLocalFilesDirectory() throws {
+        let local = try LocalFiles(for: self).url("photo.jpg")
+        let directory = local.deletingLastPathComponent().standardizedFileURL.path
+
+        for id in ["download-1", "a/../b", "../../etc"] {
+            let copy = DownloadDestination.crossVolumeCopy(of: TransferID(id), beside: local)
+
+            XCTAssertEqual(copy.deletingLastPathComponent().standardizedFileURL.path, directory, id)
+            XCTAssertTrue(copy.lastPathComponent.hasPrefix("."), "\(id): \(copy.lastPathComponent)")
+            XCTAssertTrue(copy.lastPathComponent.hasSuffix(".download"), "\(id): \(copy.lastPathComponent)")
+        }
+        XCTAssertEqual(DownloadDestination.crossVolumeCopy(of: download, beside: local).lastPathComponent, ".download-1.download")
+    }
+
+    /// A copy across volumes never deletes a directory at its name, or what it holds: the copy fails, and both stay.
+    ///
+    /// - Given: a local file holding other bytes and, at the transfer's copy name beside it, a directory with a file in it
+    /// - When:
+    ///    - a staged file is copied there, as a move to another volume does
+    /// - Then:
+    ///    - the copy throws; the directory and its file are as they were, the local file has its bytes, and the staged
+    ///      file is still there, for the blocking-I/O queue to delete
+    ///
+    func testACopyLeavesADirectoryAtItsNameAlone() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let local = locals.url("photo.jpg")
+        try Data("old photo".utf8).write(to: local)
+        let leftover = DownloadDestination.crossVolumeCopy(of: download, beside: local)
+        try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: false)
+        try Data("kept".utf8).write(to: leftover.appendingPathComponent("kept.jpg"))
+        let file = try staged.stage(objectBytes(8))
+
+        XCTAssertThrowsError(try DownloadDestination.copy(file, to: local, for: download))
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: leftover.path), ["kept.jpg"])
+        XCTAssertEqual(try Data(contentsOf: local), Data("old photo".utf8))
+        XCTAssertEqual(staged.remaining.count, 1)
+    }
+
     /// Across volumes, where `rename` can't move the file, a copy beside the local file replaces a file there, and the
     /// staged file is deleted.
     ///
@@ -347,7 +421,7 @@ final class DownloadDestinationTests: XCTestCase {
         let local = locals.url("photo.jpg")
         try Data("old photo".utf8).write(to: local)
 
-        try DownloadDestination.copy(staged.stage(objectBytes(64)), to: local)
+        try DownloadDestination.copy(staged.stage(objectBytes(64)), to: local, for: download)
 
         XCTAssertEqual(try Data(contentsOf: local), objectBytes(64))
         XCTAssertEqual(locals.remaining, ["photo.jpg"])
@@ -373,7 +447,7 @@ final class DownloadDestinationTests: XCTestCase {
         try Data("kept".utf8).write(to: directory.appendingPathComponent("kept.jpg"))
         let file = try staged.stage(objectBytes(64))
 
-        XCTAssertThrowsError(try DownloadDestination.copy(file, to: URL(fileURLWithPath: directory.path, isDirectory: false))) { error in
+        XCTAssertThrowsError(try DownloadDestination.copy(file, to: URL(fileURLWithPath: directory.path, isDirectory: false), for: download)) { error in
             XCTAssertEqual(error as? DownloadDestination.Failure, .directory)
         }
 
@@ -400,7 +474,7 @@ final class DownloadDestinationTests: XCTestCase {
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locals.directory.path)
         }
 
-        XCTAssertThrowsError(try DownloadDestination.copy(staged.stage(objectBytes(8)), to: local))
+        XCTAssertThrowsError(try DownloadDestination.copy(staged.stage(objectBytes(8)), to: local, for: download))
 
         XCTAssertEqual(try Data(contentsOf: local), Data("old photo".utf8))
         XCTAssertEqual(locals.remaining, ["photo.jpg"])

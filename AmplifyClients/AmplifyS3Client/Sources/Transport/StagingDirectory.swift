@@ -146,12 +146,15 @@ struct StagingDirectory: Sendable, Equatable {
         TransferStoreFiles.protect(url)
     }
 
-    /// `<transferID>.<part>.<attempt>.<kind>`, with every character of the ID but ASCII letters, digits and `-`
-    /// percent-encoded, so that no ID can name a file outside the directory.
+    /// `<transferID>.<part>.<attempt>.<kind>`.
     private func file(for tag: TaskTag, kind: String) -> URL {
-        let id = tag.transfer.stringValue.addingPercentEncoding(withAllowedCharacters: Self.fileNameCharacters)
-            ?? tag.transfer.stringValue
-        return url.appendingPathComponent("\(id).\(tag.part).\(tag.attempt).\(kind)", isDirectory: false)
+        url.appendingPathComponent("\(Self.fileName(of: tag.transfer)).\(tag.part).\(tag.attempt).\(kind)", isDirectory: false)
+    }
+
+    /// The transfer's ID, with every character but ASCII letters, digits and `-` percent-encoded, so that no ID can name
+    /// a file outside the directory. A download's copy across volumes is named with it too.
+    static func fileName(of transfer: TransferID) -> String {
+        transfer.stringValue.addingPercentEncoding(withAllowedCharacters: fileNameCharacters) ?? transfer.stringValue
     }
 
     private static let fileNameCharacters = CharacterSet(

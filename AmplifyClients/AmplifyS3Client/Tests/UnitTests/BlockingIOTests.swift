@@ -96,9 +96,9 @@ final class BlockingIOTests: XCTestCase {
         let moved = try files.stage(objectBytes(100))
         let unmovable = try files.stage(objectBytes(10))
 
-        let size = try await io.moveOrRemove(moved, to: locals.url("photo.jpg"))
+        let size = try await io.moveOrRemove(moved, to: locals.url("photo.jpg"), for: TransferID("download-1"))
         do {
-            _ = try await io.moveOrRemove(unmovable, to: locals.directory.appendingPathComponent("missing/photo.jpg"))
+            _ = try await io.moveOrRemove(unmovable, to: locals.directory.appendingPathComponent("missing/photo.jpg"), for: TransferID("download-2"))
             XCTFail("Expected the move to fail")
         } catch {
             XCTAssertEqual(error as? DownloadDestination.Failure, .missingDirectory)
@@ -129,7 +129,7 @@ final class BlockingIOTests: XCTestCase {
         let staged = try files.stage(objectBytes(10))
 
         do {
-            _ = try await io.moveOrRemove(staged, to: locals.url("photo.jpg"))
+            _ = try await io.moveOrRemove(staged, to: locals.url("photo.jpg"), for: TransferID("download-1"))
             XCTFail("Expected the move to wait")
         } catch {
             XCTAssertEqual(error as? DownloadDestination.Failure, .protectionUnavailable)
