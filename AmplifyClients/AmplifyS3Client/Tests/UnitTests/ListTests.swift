@@ -658,8 +658,8 @@ final class ListTests: XCTestCase {
     /// - Then:
     ///    - it throws `.accessDenied` saying S3 denied access, with status 403 and the code `AccessDenied`, after one
     ///      request
-    ///    - its suggestion starts by saying to check that the IAM and bucket policies allow this action on this path,
-    ///      and neither text holds the path
+    ///    - its suggestion says to check that the IAM and bucket policies allow this action on this path, and limits its
+    ///      sentence about a missing object to reads, which a list is not; neither text holds the path
     ///
     func testADeniedListIsAccessDenied() async throws {
         let prefix = "private/secret-\(UUID().uuidString)/"
@@ -674,9 +674,12 @@ final class ListTests: XCTestCase {
         let s3Error = try XCTUnwrap(error as? S3Error, "\(error)")
         XCTAssertEqual(s3Error.caseName, "accessDenied")
         XCTAssertEqual(s3Error.errorDescription, "S3 denied access. S3 returned HTTP 403 AccessDenied.")
-        XCTAssertTrue(s3Error.recoverySuggestion.hasPrefix(
-            "Check that the IAM policy of the credentials, and the bucket policy, allow this action on this path."
-        ), s3Error.recoverySuggestion)
+        XCTAssertEqual(
+            s3Error.recoverySuggestion,
+            "Check that the IAM policy of the credentials, and the bucket policy, allow this action on this path. S3 "
+                + "also answers 403 to a read of an object that does not exist when the credentials cannot list the "
+                + "bucket."
+        )
         XCTAssertEqual(s3Error.statusCode, 403)
         XCTAssertEqual(s3Error.s3ErrorCode, "AccessDenied")
         XCTAssertFalse(s3Error.errorDescription.contains(prefix))
