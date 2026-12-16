@@ -29,11 +29,16 @@ public extension AmplifyS3Client {
     /// name it by its alias.
     ///
     /// The copy keeps the source's content type and metadata, but not its storage class or encryption: S3 encrypts it
-    /// as the destination bucket's default encryption says. In a general purpose bucket, S3 stores the copy in S3
-    /// Standard with a private access control list, and copies the source's tags too. Copying tags needs
-    /// s3:GetObjectTagging on the source and s3:PutObjectTagging on the copy, which Amplify's storage access rules do
-    /// not grant. A directory bucket stores the copy in the bucket's storage class, and S3 refuses to copy a tagged
-    /// source into one.
+    /// as the destination bucket's default encryption says. `copy` sends no encryption header, so a destination bucket
+    /// whose policy requires one refuses every copy with `S3Error.accessDenied`. In a general purpose bucket, S3 stores
+    /// the copy in S3 Standard with a private access control list, and copies the source's tags and annotations too.
+    /// Copying them needs s3:GetObjectTagging and s3:GetObjectAnnotation on the source, and s3:PutObjectTagging and
+    /// s3:PutObjectAnnotation on the copy, which Amplify's storage access rules do not grant, and S3 bills each
+    /// annotation it copies as a PUT request. A directory bucket stores the copy in the bucket's storage class and
+    /// holds no annotations, and S3 refuses to copy a tagged source into one.
+    ///
+    /// For a copy without the source's tags or annotations, or with an encryption of its own, call CopyObject through
+    /// `s3Client`, with `taggingDirective: .replace`, `annotationDirective: .exclude` or the encryption fields.
     ///
     /// - Parameters:
     ///   - source: The key of the object to copy, or a resolver that builds it from the identity ID.
@@ -45,8 +50,9 @@ public extension AmplifyS3Client {
     ///   versioning on. S3 returns nothing else about the copy, so `size` and `contentType` are `nil` and `metadata` is
     ///   empty; `getProperties` reads them.
     /// - Throws: `S3Error.notFound` if the source object or either bucket does not exist; `S3Error.accessDenied` if the
-    ///   credentials may not read the source or write the destination, or, for a tagged source, read its tags or tag
-    ///   the copy, and also for a missing source when they may not list its bucket; `S3Error.service` for an archived
+    ///   credentials may not read the source or write the destination, or, for a tagged or annotated source, read its
+    ///   tags or annotations or write them on the copy, or when the destination bucket's policy requires an encryption
+    ///   header, and also for a missing source when they may not list its bucket; `S3Error.service` for an archived
     ///   source, one larger than 5 GiB, or a tagged source copied to a directory bucket; `S3Error.validation` for a
     ///   source and destination with the same bucket name and key, a key that is empty, starts with "/" or is longer
     ///   than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket
