@@ -59,12 +59,39 @@ final class DownloadDataTests: XCTestCase {
         let bytes = makeBytes(1_000)
         try await put(bytes, at: key, metadata: [:], with: client)
 
-        let operation = client.downloadData(path: .fromString(key), options: S3DownloadDataOptions(bytesRange: 100 ... 199))
+        let operation = client.downloadData(path: .fromString(key), options: S3DownloadDataOptions(bytesRange: .closed(100 ... 199)))
         let result = try await operation.value
 
         XCTAssertEqual(result.data, bytes.subdata(in: 100 ..< 200))
         XCTAssertEqual(result.item.size, 1_000)
         await assertFinalSnapshot(of: operation, is: S3TransferProgress(transferredBytes: 100, totalBytes: 100, state: .completed))
+    }
+
+    /// A download from an offset gets the rest of the object after it, and counts out of the rest's size.
+    ///
+    /// - Given: an object of 10 MiB stored under a new prefix
+    /// - When:
+    ///    - `downloadData` downloads `.from(9 MiB)`
+    /// - Then:
+    ///    - the value has the object's last MiB, the item's size is 10 MiB, and the final snapshot is 1 MiB of 1 MiB
+    ///
+    func testADownloadFromAnOffsetReturnsTheRestOfTheObject() async throws {
+        let client = try makeClient()
+        let key = S3IntegrationEnvironment.makePrefix() + "from-offset.bin"
+        let mebibyte = 1_024 * 1_024
+        let bytes = makeBytes(10 * mebibyte)
+        try await put(bytes, at: key, metadata: [:], with: client)
+
+        let operation = client.downloadData(path: .fromString(key), options: S3DownloadDataOptions(bytesRange: .from(Int64(9 * mebibyte))))
+        let result = try await operation.value
+
+        XCTAssertEqual(result.data, bytes.subdata(in: 9 * mebibyte ..< 10 * mebibyte))
+        XCTAssertEqual(result.item.size, Int64(bytes.count))
+        await assertFinalSnapshot(of: operation, is: S3TransferProgress(
+            transferredBytes: Int64(mebibyte),
+            totalBytes: Int64(mebibyte),
+            state: .completed
+        ))
     }
 
     /// A download paused once bytes arrive resumes and completes with the whole object.
@@ -106,7 +133,7 @@ final class DownloadDataTests: XCTestCase {
         let mebibyte = 1_024 * 1_024
         let bytes = makeBytes(10 * mebibyte)
         try await put(bytes, at: key, metadata: [:], with: client)
-        let range = Int64(mebibyte) ... Int64(9 * mebibyte - 1)
+        let range = S3ByteRange.closed(Int64(mebibyte) ... Int64(9 * mebibyte - 1))
 
         let operation = client.downloadData(path: .fromString(key), options: S3DownloadDataOptions(bytesRange: range))
         try await pauseAndResume(operation)

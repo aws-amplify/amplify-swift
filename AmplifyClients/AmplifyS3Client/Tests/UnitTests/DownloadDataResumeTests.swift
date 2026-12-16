@@ -77,7 +77,7 @@ final class DownloadDataResumeTests: XCTestCase {
         let client = try harness.makeClient()
         let files = try StagedFiles(for: self)
         let coordinator = client.coordinator()
-        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: 1_000 ... 1_999))
+        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .closed(1_000 ... 1_999)))
         await coordinator.quiesce()
         harness.transport.emit(.progress(operation.tag(), bytes: 400, total: 1_000))
 
@@ -112,8 +112,8 @@ final class DownloadDataResumeTests: XCTestCase {
     ///      no `If-Match`, and the second `If-Match: "etag-1"`
     ///
     func testAResumeWithoutResumeDataDownloadsTheRangeAgainForThePausedVersion() async throws {
-        let ranges: [ClosedRange<Int64>?] = [1_000 ... 1_999, nil]
-        for range in ranges {
+        let ranges: [(S3ByteRange?, String?)] = [(.closed(1_000 ... 1_999), "bytes=1000-1999"), (nil, nil)]
+        for (range, expected) in ranges {
             let harness = CoordinatorHarness(transport: FakeTransport(responseETag: { _ in "\"etag-1\"" }))
             let client = try harness.makeClient()
             let coordinator = client.coordinator()
@@ -128,7 +128,6 @@ final class DownloadDataResumeTests: XCTestCase {
 
             let requests = harness.transport.madeRequests.compactMap(\.download)
             XCTAssertEqual(requests.count, 2, "\(String(describing: range))")
-            let expected = range.map { "bytes=\($0.lowerBound)-\($0.upperBound)" }
             XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "Range") }, [expected, expected])
             XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "If-Match") }, [nil, "\"etag-1\""])
             XCTAssertEqual(harness.transport.resumedTags, [operation.tag(1), operation.tag(2)])
@@ -369,7 +368,7 @@ final class DownloadDataResumeTests: XCTestCase {
         ))
         let client = try harness.makeClient()
         let coordinator = client.coordinator()
-        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: 1_000 ... 1_999))
+        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .closed(1_000 ... 1_999)))
         await coordinator.quiesce()
         harness.transport.emit(.progress(operation.tag(1), bytes: 400, total: 1_000))
         operation.pause()
@@ -388,6 +387,46 @@ final class DownloadDataResumeTests: XCTestCase {
         XCTAssertEqual(harness.transport.resumedTags.last, operation.tag(3))
         XCTAssertEqual(harness.clock.deadlines, [])
         XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 400, totalBytes: 1_000, state: .inProgress))
+    }
+
+    /// A resumed range from an offset that S3 answers with the whole object is cancelled at its first progress too,
+    /// since it reports more than the rest's size its earlier response gave, and the range is downloaded again for the
+    /// pinned version.
+    ///
+    /// - Given: a download of `.from(4_000)` of a 10,000-byte object whose task reported 1,000 bytes of 6,000, paused
+    ///   on `ETag: "etag-1"` with resume data, and resumed from it, on a manual clock
+    /// - When:
+    ///    - the task from the resume data reports 0 bytes of 10,000, the whole object's size
+    /// - Then:
+    ///    - that task is cancelled, and a new download asks for `bytes=4000-` with `If-Match: "etag-1"`, without a
+    ///      backoff; the snapshot still shows 1,000 of 6,000
+    ///
+    func testAResumedRangeFromAnOffsetAnsweredWithTheWholeObjectIsCancelledAtOnce() async throws {
+        let harness = CoordinatorHarness(transport: FakeTransport(
+            resumeData: { resumeData("attempt \($0.attempt)") },
+            responseETag: { _ in "\"etag-1\"" }
+        ))
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .from(4_000)))
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(1), bytes: 1_000, total: 6_000))
+        operation.pause()
+        await coordinator.quiesce()
+        operation.resume()
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 1"))
+
+        harness.transport.emit(.progress(operation.tag(2), bytes: 0, total: 10_000))
+        await coordinator.quiesce()
+
+        XCTAssertEqual(harness.transport.cancelledTags, [operation.tag(1), operation.tag(2)])
+        let request = try XCTUnwrap(harness.transport.madeRequests.last?.download)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=4000-")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
+        XCTAssertEqual(harness.transport.resumedTags.last, operation.tag(3))
+        XCTAssertEqual(harness.clock.deadlines, [])
+        XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 1_000, totalBytes: 6_000, state: .inProgress))
     }
 
     /// Resume data a session refuses, such as data that isn't a property-list dictionary, makes the download start
@@ -410,7 +449,7 @@ final class DownloadDataResumeTests: XCTestCase {
         let client = try harness.makeClient()
         let files = try StagedFiles(for: self)
         let coordinator = client.coordinator()
-        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: 1_000 ... 1_999))
+        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .closed(1_000 ... 1_999)))
         await coordinator.quiesce()
 
         operation.pause()
@@ -451,7 +490,7 @@ final class DownloadDataResumeTests: XCTestCase {
         let client = try harness.makeClient()
         let files = try StagedFiles(for: self)
         let coordinator = client.coordinator()
-        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: 1_000 ... 1_999))
+        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .closed(1_000 ... 1_999)))
         await coordinator.quiesce()
         operation.pause()
         await coordinator.quiesce()

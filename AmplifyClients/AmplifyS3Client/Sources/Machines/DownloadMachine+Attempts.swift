@@ -45,7 +45,7 @@ private extension DownloadMachine {
         }
         var request = URLRequest(url: url)
         if let range {
-            request.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range")
+            request.setValue(range.headerValue, forHTTPHeaderField: "Range")
         }
         if let eTag {
             request.setValue(eTag, forHTTPHeaderField: "If-Match")
@@ -88,12 +88,13 @@ private extension DownloadMachine {
         guard case .running(tag, let fromResumeData) = phase else {
             return []
         }
-        if fromResumeData, let range, let reported, let size = Self.size(of: range), reported > size {
+        if fromResumeData, let reported, let limit = resumedRangeLimit, reported > limit {
             // S3 answered the resumed range with the whole object, as for a changed one: ask for the range again.
             return [.cancelTask(tag)] + beginAttempt()
         }
         transferred = max(transferred, bytes)
-        if range == nil, let reported {
+        if range?.size == nil, let reported {
+            // No range, or one from an offset: out of the size S3 sends.
             total = max(reported, transferred)
         }
         return []
@@ -233,11 +234,11 @@ private extension DownloadMachine {
 extension DownloadMachine {
     static let cancelled = S3Error.cancelled("The download was cancelled.", "Start the download again.")
 
-    static func negativeRange(_ range: ClosedRange<Int64>) -> S3Error {
+    static func negativeRange(_ range: S3ByteRange) -> S3Error {
         .validation(
             "bytesRange starts at byte \(range.lowerBound); it must start at byte 0 or later.",
-            "Pass the offsets of the first and last bytes to download, counting from 0, such as 0...1_023 for the first "
-                + "KiB."
+            "Pass offsets that count from 0, such as .closed(0...1_023) for the first KiB, or .from(1_024) for the rest of "
+                + "the object after it."
         )
     }
 

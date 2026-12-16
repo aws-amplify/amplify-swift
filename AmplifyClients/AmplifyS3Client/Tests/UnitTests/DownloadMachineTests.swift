@@ -284,35 +284,44 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertNil(machine.deadline)
     }
 
-    /// A range's size is its byte count, a single byte included, and one too large to count is `Int64.max`.
+    /// A closed range's size is its byte count, a single byte included, and one too large to count is `Int64.max`; a
+    /// range from an offset has none, and its header leaves the end open.
     ///
-    /// - Given: the ranges 5...5, 0...999, 0...`Int64.max` and -1...10
+    /// - Given: the ranges `.closed(5...5)`, `.closed(0...999)`, `.closed(0...Int64.max)`, `.closed(-1...10)`,
+    ///   `.from(1_024)` and `.from(-1)`
     /// - When:
-    ///    - their sizes are taken, and a machine of the one-byte range presigns
+    ///    - their first bytes, sizes and header values are taken, and machines of the one-byte range and of
+    ///      `.from(1_024)` presign
     /// - Then:
-    ///    - the sizes are 1, 1,000, `Int64.max` and none; the one-byte range's request asks for `bytes=5-5`
+    ///    - the first bytes are 5, 0, 0, -1, 1,024 and -1; the sizes are 1, 1,000, `Int64.max`, none, none and none;
+    ///      the one-byte range's machine starts at 0 of 1 and asks for `bytes=5-5`, and the other at 0 of an unknown
+    ///      total and asks for `bytes=1024-`
     ///
-    func testRangeSizes() {
-        XCTAssertEqual(DownloadMachine.size(of: 5 ... 5), 1)
-        XCTAssertEqual(DownloadMachine.size(of: 0 ... 999), 1_000)
-        XCTAssertEqual(DownloadMachine.size(of: 0 ... .max), .max)
-        XCTAssertNil(DownloadMachine.size(of: -1 ... 10))
+    func testRangeSizesAndHeaders() {
+        let ranges: [S3ByteRange] = [.closed(5 ... 5), .closed(0 ... 999), .closed(0 ... .max), .closed(-1 ... 10), .from(1_024), .from(-1)]
+        XCTAssertEqual(ranges.map(\.lowerBound), [5, 0, 0, -1, 1_024, -1])
+        XCTAssertEqual(ranges.map(\.size), [1, 1_000, .max, nil, nil, nil])
+        XCTAssertEqual(ranges.map(\.headerValue), [
+            "bytes=5-5", "bytes=0-999", "bytes=0-9223372036854775807", "bytes=-1-10", "bytes=1024-", "bytes=-1-"
+        ])
 
-        var machine = makeMachine(range: 5 ... 5)
-        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 1, state: .waiting))
-        _ = machine.transition(.start, context: context)
-        _ = machine.transition(.resolved(key: "public/photo.jpg"), context: context)
-        let actions = machine.transition(.presigned(tag(1), url), context: context)
+        for (range, total, header) in [(S3ByteRange.closed(5 ... 5), 1, "bytes=5-5"), (.from(1_024), nil, "bytes=1024-")] as [(S3ByteRange, Int64?, String)] {
+            var machine = makeMachine(range: range)
+            XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: total, state: .waiting))
+            _ = machine.transition(.start, context: context)
+            _ = machine.transition(.resolved(key: "public/photo.jpg"), context: context)
+            let actions = machine.transition(.presigned(tag(1), url), context: context)
 
-        guard case .startTask(_, .download(let request))? = actions.first else {
-            return XCTFail("Expected a download task: \(describe(actions))")
+            guard case .startTask(_, .download(let request))? = actions.first else {
+                return XCTFail("Expected a download task: \(describe(actions))")
+            }
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), header)
         }
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=5-5")
     }
 
     // MARK: - Helpers
 
-    private func makeMachine(range: ClosedRange<Int64>? = nil) -> DownloadMachine {
+    private func makeMachine(range: S3ByteRange? = nil) -> DownloadMachine {
         DownloadMachine(
             id: TransferID("download-1"),
             path: .fromString("public/photo.jpg"),
@@ -322,9 +331,9 @@ final class DownloadMachineTests: XCTestCase {
         )
     }
 
-    /// A machine whose first attempt's task runs.
-    private func runningMachine() -> DownloadMachine {
-        var machine = makeMachine()
+    /// A machine of `range` whose first attempt's task runs.
+    private func runningMachine(range: S3ByteRange? = nil) -> DownloadMachine {
+        var machine = makeMachine(range: range)
         XCTAssertEqual(describe(machine.transition(.start, context: context)), ["resolve key"])
         XCTAssertEqual(describe(machine.transition(.resolved(key: "public/photo.jpg"), context: context)), ["presign 1"])
         XCTAssertEqual(describe(machine.transition(.presigned(tag(1), url), context: context)), ["start task 1"])

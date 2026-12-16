@@ -25,16 +25,18 @@ public extension AmplifyS3Client {
     /// - A failed attempt is retried up to 3 times, after a backoff, when S3 or the network may let the next one
     ///   succeed, and a resume starts the count again. An expired URL is presigned again at once, which isn't counted
     ///   the first time.
-    /// - `progress` counts the bytes received, which never decrease, out of the range's size when `bytesRange` is
-    ///   set, else out of the object's size once S3 sends it; once it has started over for a smaller version of the
-    ///   object, out of the bytes counted, which can be more than the result's. Its state is `.waiting` until bytes
-    ///   move, after a resume too, and while a retry waits.
+    /// - `progress` counts the bytes received, which never decrease, out of the range's size for a `.closed` range,
+    ///   else out of the size S3 sends once it sends it: the object's, or for a `.from` range, the rest of the object
+    ///   from its offset; once it has started over for a smaller version of the object, out of the bytes counted, which
+    ///   can be more than the result's. Its state is `.waiting` until bytes move, after a resume too, and while a retry
+    ///   waits.
     ///
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
     ///   - options: The bucket, when it is not `clientConfiguration.bucket`; whether to use S3 Transfer Acceleration
-    ///     instead of the client's `useAccelerateEndpoint`; and the bytes to download, both ends included, such as
-    ///     `0...1_023` for the first KiB. S3 sends only the bytes the object has, so a range past its end gives fewer.
+    ///     instead of the client's `useAccelerateEndpoint`; and the bytes to download, such as `.closed(0 ... 1_023)`
+    ///     for the first KiB, both ends included, or `.from(1_024)` for the rest of the object after it. S3 sends only
+    ///     the bytes the object has, so a range past its end gives fewer.
     /// - Returns: The transfer's operation. Its `value` is the bytes, and the object as the response describes it:
     ///   its key as `path`, its whole size even for a range, its last-modified date, its ETag, quotes included, its
     ///   content type, its metadata without the `x-amz-meta-` prefix, and its version ID.

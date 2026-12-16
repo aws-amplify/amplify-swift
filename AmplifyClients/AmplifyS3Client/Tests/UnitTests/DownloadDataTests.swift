@@ -28,7 +28,7 @@ final class DownloadDataTests: XCTestCase {
         let harness = CoordinatorHarness()
         let client = try harness.makeClient()
 
-        let operation = client.downloadData(path: .fromString("public/photo.jpg"), options: S3DownloadDataOptions(bytesRange: 100 ... 199))
+        let operation = client.downloadData(path: .fromString("public/photo.jpg"), options: S3DownloadDataOptions(bytesRange: .closed(100 ... 199)))
         await client.coordinator().quiesce()
 
         XCTAssertEqual(harness.transport.madeTags, [operation.tag()])
@@ -188,7 +188,7 @@ final class DownloadDataTests: XCTestCase {
         let client = try harness.makeClient()
         let files = try StagedFiles(for: self)
         let bytes = objectBytes(200).suffix(100)
-        let operation = client.downloadData(path: .fromString("public/photo.jpg"), options: S3DownloadDataOptions(bytesRange: 100 ... 199))
+        let operation = client.downloadData(path: .fromString("public/photo.jpg"), options: S3DownloadDataOptions(bytesRange: .closed(100 ... 199)))
         await client.coordinator().quiesce()
 
         let headers = ["Content-Length": "100", "Content-Range": "bytes 100-199/5000", "ETag": "\"etag-1\""]
@@ -217,7 +217,7 @@ final class DownloadDataTests: XCTestCase {
         let files = try StagedFiles(for: self)
         let coordinator = client.coordinator()
 
-        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: 1_000 ... 1_999))
+        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .closed(1_000 ... 1_999)))
         await coordinator.quiesce()
         XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 0, totalBytes: 1_000, state: .inProgress))
         harness.transport.emit(.progress(operation.tag(), bytes: 400, total: 9_000))
@@ -228,6 +228,39 @@ final class DownloadDataTests: XCTestCase {
         _ = try await operation.value
 
         XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 1_000, totalBytes: 1_000, state: .completed))
+    }
+
+    /// A download from an offset asks for the rest of the object, and counts out of the size S3 sends for that rest.
+    ///
+    /// - Given: a download of `.from(4_000)`
+    /// - When:
+    ///    - its task starts, reports 1,000 bytes of 6,000, and completes with 206, a `Content-Range` of
+    ///      `bytes 4000-9999/10000` and the rest's 6,000 bytes staged
+    /// - Then:
+    ///    - its request asks for `bytes=4000-`; the snapshots are 0 of an unknown total in progress, 1,000 of 6,000,
+    ///      and 6,000 of 6,000 completed; the value has the 6,000 bytes, and the item the whole object's size
+    ///
+    func testADownloadFromAnOffsetAsksForTheRestAndCountsOutOfItsSize() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .from(4_000)))
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeRequests.first?.download?.value(forHTTPHeaderField: "Range"), "bytes=4000-")
+        XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 0, totalBytes: nil, state: .inProgress))
+
+        harness.transport.emit(.progress(operation.tag(), bytes: 1_000, total: 6_000))
+        await coordinator.quiesce()
+        XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 1_000, totalBytes: 6_000, state: .inProgress))
+        let bytes = Data(objectBytes(10_000).suffix(6_000))
+        let headers = ["Content-Length": "6000", "Content-Range": "bytes 4000-9999/10000", "ETag": "\"etag-1\""]
+        harness.transport.emit(.completed(operation.tag(), downloaded(206, headers: headers, file: try files.stage(bytes))))
+        let result = try await operation.value
+
+        XCTAssertEqual(result.data, bytes)
+        XCTAssertEqual(result.item.size, 10_000)
+        XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 6_000, totalBytes: 6_000, state: .completed))
     }
 
     /// A download without a range counts out of the size URLSession reports from `Content-Length`, unknown until then.
@@ -369,7 +402,7 @@ final class DownloadDataTests: XCTestCase {
         let harness = CoordinatorHarness()
         let client = try harness.makeClient()
         let operations = [
-            client.downloadData(path: .fromString("public/photo.jpg"), options: S3DownloadDataOptions(bytesRange: -1 ... 10)),
+            client.downloadData(path: .fromString("public/photo.jpg"), options: S3DownloadDataOptions(bytesRange: .closed(-1 ... 10))),
             client.downloadData(path: .fromString("")),
             client.downloadData(path: .fromString("/public/photo.jpg")),
             client.downloadData(path: .fromIdentityID { "private/\($0)/photo.jpg" })
@@ -379,8 +412,8 @@ final class DownloadDataTests: XCTestCase {
             ExpectedS3Error(
                 caseName: "validation",
                 description: "bytesRange starts at byte -1; it must start at byte 0 or later.",
-                suggestion: "Pass the offsets of the first and last bytes to download, counting from 0, such as 0...1_023 for "
-                    + "the first KiB."
+                suggestion: "Pass offsets that count from 0, such as .closed(0...1_023) for the first KiB, or .from(1_024) for "
+                    + "the rest of the object after it."
             ),
             ExpectedS3Error(caseName: "validation", description: "The path is empty.", suggestion: "Pass the object's key, such as \"public/photo.jpg\"."),
             ExpectedS3Error(
@@ -412,9 +445,10 @@ final class DownloadDataTests: XCTestCase {
     ///
     /// - Given: a client whose identity ID provider counts its calls
     /// - When:
-    ///    - it downloads bytes -1 to 10 of an identity path
+    ///    - it downloads `.closed(-1...10)` of an identity path, and `.from(-1)`
     /// - Then:
-    ///    - the value throws the range's `.validation`, the provider was never called, and no task was made
+    ///    - each value throws the range's `.validation`, naming its start, the provider was never called, and no task
+    ///      was made
     ///
     func testARangeThatIsNotValidFailsBeforeThePathResolves() async throws {
         let harness = CoordinatorHarness()
@@ -427,16 +461,20 @@ final class DownloadDataTests: XCTestCase {
             dependencies: harness.dependencies
         )
 
-        let operation = client.downloadData(
-            path: .fromIdentityID { "private/\($0)/photo.jpg" },
-            options: S3DownloadDataOptions(bytesRange: -1 ... 10)
-        )
 
-        do {
-            _ = try await operation.value
-            XCTFail("Expected the range to fail the download")
-        } catch {
-            assertValidation(error, "bytesRange starts at byte -1; it must start at byte 0 or later.")
+        for range in [S3ByteRange.closed(-1 ... 10), .from(-1)] {
+            let operation = client.downloadData(path: .fromIdentityID { "private/\($0)/photo.jpg" }, options: S3DownloadDataOptions(bytesRange: range))
+            do {
+                _ = try await operation.value
+                XCTFail("Expected \(range) to fail the download")
+            } catch {
+                assertValidation(
+                    error,
+                    "bytesRange starts at byte -1; it must start at byte 0 or later.",
+                    suggestion: "Pass offsets that count from 0, such as .closed(0...1_023) for the first KiB, or .from(1_024) "
+                        + "for the rest of the object after it."
+                )
+            }
         }
         await client.coordinator().quiesce()
         XCTAssertEqual(calls.value, 0)
