@@ -59,6 +59,7 @@ extension TransferCoordinator {
             step(.progress(tag, bytes: bytes, total: total), for: tag.transfer, now: now)
         case .completed(let tag, let result):
             guard transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) != nil else {
+                deleteStagedFile(of: result)
                 return
             }
             step(.completed(tag, result), for: tag.transfer, now: now)
@@ -67,10 +68,22 @@ extension TransferCoordinator {
         }
     }
 
+    /// Deletes the file a stale download staged, which no transfer takes, off the actor. Each attempt stages a file of
+    /// its own, so this never deletes a live attempt's.
+    private func deleteStagedFile(of result: Result<TaskResponse, any Error>) {
+        guard case .success(let response) = result, let file = response.file else {
+            return
+        }
+        Task.detached(priority: Self.taskPriority) {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     /// Forgets the effect and gives its result to the transfer it was for. A task made for a transfer that is gone is
     /// cancelled.
     func apply(_ result: EffectResult) {
         effects[result.id] = nil
+        let mayBeOnInvalidatedSession = effectsOnInvalidatedSession.remove(result.id) != nil
         let now = environment.clock.now()
         switch result.outcome {
         case .presigned(let tag, let url):
@@ -84,6 +97,10 @@ extension TransferCoordinator {
             }
             transfers[tag.transfer]?.createdTasks[tag] = task
             step(.taskCreated(tag), for: tag.transfer, now: now)
+            if mayBeOnInvalidatedSession {
+                // Asked of the session before its invalidation was applied, so possibly made on it, where it never ends.
+                endTaskLeftRunning(tag)
+            }
         case .taskFailed(let tag, let error):
             step(.taskFailed(tag, error), for: tag.transfer, now: now)
         }

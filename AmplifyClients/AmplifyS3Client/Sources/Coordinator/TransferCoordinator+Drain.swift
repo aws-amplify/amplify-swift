@@ -68,23 +68,50 @@ extension TransferCoordinator {
     }
 
     /// The session reported `.invalidated`, after `invalidateAndCancel()` or, while live, because the system invalidated
-    /// it; the next task then opens a new one.
+    /// it; the next task then opens a new one. A session still opening is dropped once its opening is recorded.
     func sessionDidBecomeInvalid() {
         isSessionInvalid = true
         if phase == .live, case .open = session {
             session = .closed
+            effectsOnInvalidatedSession = Set(effects.keys)
+            failTasksLeftRunning()
         }
         invalidationWaiter?.resume()
         invalidationWaiter = nil
     }
 
+    /// Ends the attempts whose tasks the system's invalidation of the session left running: URLSession reports every
+    /// task's end before the invalidation, so such a task was made as the session invalidated, and never ends.
+    private func failTasksLeftRunning() {
+        let left = transfers.values.flatMap(\.liveTasks.keys).sorted {
+            ($0.transfer.stringValue, $0.part, $0.attempt) < ($1.transfer.stringValue, $1.part, $1.attempt)
+        }
+        left.forEach(endTaskLeftRunning)
+    }
+
+    /// Cancels `tag`'s live task and ends its attempt with `NSURLErrorBackgroundSessionWasDisconnected`, which the
+    /// retry policy retries on the next session.
+    func endTaskLeftRunning(_ tag: TaskTag) {
+        guard let task = transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) else {
+            return
+        }
+        task.cancel()
+        log("ended a task the session's invalidation left running.")
+        step(.completed(tag, .failure(URLError(.backgroundSessionWasDisconnected))), for: tag.transfer, now: environment.clock.now())
+    }
+
     /// The scope's session, opened on first use once the predecessor's is invalid. Concurrent callers share one opening;
-    /// after a failed one, the next call tries again.
+    /// after a failed one, or one whose session reported `.invalidated` as it opened, the next call tries again.
     ///
-    /// - Throws: `stoppedTransfers` once the coordinator is draining, or what opening threw.
+    /// - Throws: `stoppedTransfers` once the coordinator is draining, `appExtensionTransfers` in an app extension,
+    ///   which opens no session, what opening threw, or `LiveSession.closing` if the session it opened is gone by the
+    ///   time this caller resumes: it reported `.invalidated` as it opened or since, or a newer opening replaced it.
     func ensureSession() async throws -> any TransferSession {
         guard phase == .live else {
             throw Self.stoppedTransfers
+        }
+        guard !environment.bundle.isAppExtension else {
+            throw Self.appExtensionTransfers
         }
         if case .open(let open) = session {
             return open
@@ -103,7 +130,7 @@ extension TransferCoordinator {
             record(result)
         }
         guard case .open(let open) = session else {
-            throw result.failure ?? Self.stoppedTransfers
+            throw result.failure ?? (phase == .live ? LiveSession.closing : Self.stoppedTransfers)
         }
         return open
     }
@@ -111,11 +138,12 @@ extension TransferCoordinator {
     private func makeOpening() -> Task<any TransferSession, Error> {
         let transport = environment.transport
         let target = scope
+        let staging = environment.stagingDirectory(scope)
         let previous = predecessor
         let events = inbox
         return Task {
             await previous?.wait()
-            return try await transport.openSession(for: target) { events.yield(.session($0)) }
+            return try await transport.openSession(for: target, staging: staging) { events.yield(.session($0)) }
         }
     }
 
@@ -128,7 +156,8 @@ extension TransferCoordinator {
             session = .closed
             return
         }
-        session = .open(opened)
+        // `isSessionInvalid` was reset as this opening began, so only this session can have set it.
+        session = isSessionInvalid ? .closed : .open(opened)
     }
 }
 
