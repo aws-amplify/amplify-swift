@@ -103,13 +103,16 @@ final class UploadSourceTests: XCTestCase {
         }
     }
 
-    /// A directory, and something else that is not a regular file, such as a named pipe, are not files to upload.
+    /// A directory, and something else that is not a regular file, such as a named pipe or a socket, are not files to
+    /// upload.
     ///
-    /// - Given: a directory, named by a file URL with a trailing slash and by one without, and a named pipe
+    /// - Given: a directory, named by a file URL with a trailing slash and by one without, a named pipe, and a
+    ///   Unix-domain socket, where its path fits in a socket address, as the macOS temporary directory's does
     /// - When:
     ///    - each is inspected
     /// - Then:
-    ///    - the directory throws `.directory` for both URLs, and the pipe `.notAFile`, from its `stat`, before any open
+    ///    - the directory throws `.directory` for both URLs, and the pipe and the socket `.notAFile`, from their
+    ///      `stat`: an open of the socket, which `open(2)` refuses, would make it a file the app can't read
     ///
     func testADirectoryOrANamedPipeIsNotAFile() throws {
         let locals = try LocalFiles(for: self)
@@ -117,6 +120,8 @@ final class UploadSourceTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
         let pipe = locals.url("pipe")
         XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+        let socket = locals.url("socket")
+        let hasSocket = try bindSocket(at: socket)
 
         for directory in [URL(fileURLWithPath: path, isDirectory: true), URL(fileURLWithPath: path, isDirectory: false)] {
             XCTAssertThrowsError(try UploadSource.inspect(directory), directory.absoluteString) { error in
@@ -125,6 +130,11 @@ final class UploadSourceTests: XCTestCase {
         }
         XCTAssertThrowsError(try UploadSource.inspect(pipe)) { error in
             XCTAssertEqual(error as? UploadSource.Failure, .notAFile)
+        }
+        if hasSocket {
+            XCTAssertThrowsError(try UploadSource.inspect(socket)) { error in
+                XCTAssertEqual(error as? UploadSource.Failure, .notAFile, "\(error)")
+            }
         }
     }
 
@@ -366,5 +376,34 @@ final class UploadSourceTests: XCTestCase {
         }
         XCTAssertNil(UploadSource.sendFailure(URLError(.notConnectedToInternet)))
         XCTAssertNil(UploadSource.sendFailure(POSIXError(.EACCES)))
+    }
+
+    // MARK: - Helpers
+
+    /// Binds a Unix-domain socket at `url`, closed when the test ends; `false`, binding nothing, if the path doesn't
+    /// fit in a socket address, as a simulator's temporary directory's doesn't.
+    private func bindSocket(at url: URL) throws -> Bool {
+        var address = sockaddr_un()
+        let path = Array(url.path.utf8)
+        guard path.count < MemoryLayout.size(ofValue: address.sun_path) else {
+            return false
+        }
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
+        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        addTeardownBlock { close(descriptor) }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bound == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return true
     }
 }
