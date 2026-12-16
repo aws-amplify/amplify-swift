@@ -10,9 +10,10 @@ import Foundation
 /// How a presigned transfer request whose attempt failed is retried. A request is one part of a multipart upload, or a
 /// whole single-part upload or download, and each has its own `RetryBudget`.
 ///
-/// - A transient failure is retried after a full-jitter backoff: a random time below
-///   `min(20 s, 0.5 s × 2^(failures - 1))`. A request has 1 + 3 attempts, and the fourth failure fails it with that
-///   attempt's error.
+/// - A transient failure is retried after a full-jitter backoff: a random time below `0.5 s × 2^(n - 1)` after its nth
+///   counted failure. A request has 1 + 3 attempts, and the fourth such failure fails it with that attempt's error.
+/// - Throttling, a 429 or S3's `SlowDown` or `Throttling`, is counted apart, with 1 + 7 attempts. Its full-jitter bounds
+///   double up to `maximumDelay`: 0.5, 1, 2, 4, 8, 16 and 20 s, at most 51.5 s of backoff in all.
 /// - An expired presigned URL, S3's 403 `AccessDenied` "Request has expired" or its 400 `ExpiredToken`, is presigned
 ///   again at once. An attempt whose task ended after its URL had expired, by the wall clock, waited longer than the URL
 ///   lives, in URLSession's queue or while the app was suspended, so its expiry never counts. Of the other expiries the
@@ -25,6 +26,8 @@ struct RetryPolicy: Sendable {
     enum Classification: Sendable, Equatable {
         /// The presigned URL, or the session token signed into it, expired.
         case expiredURL
+        /// S3 asked for fewer requests: a 429, or the code `SlowDown` or `Throttling`.
+        case throttled
         /// The next attempt may succeed.
         case transient
         /// The next attempt would fail the same way.
@@ -33,6 +36,8 @@ struct RetryPolicy: Sendable {
 
     /// Attempts per request, the first included.
     static let maximumAttempts = 4
+    /// Attempts per request while S3 throttles it: 1 + 7, enough doublings from `baseDelay` to reach `maximumDelay`.
+    static let maximumThrottledAttempts = 8
     /// The bound of the first backoff, in seconds; each later bound doubles it.
     static let baseDelay: TimeInterval = 0.5
     /// The largest bound, in seconds.
@@ -58,14 +63,22 @@ struct RetryPolicy: Sendable {
     /// Counts a failure of `classification` in `budget`, a counted expiry as a transient one, and backs off unless the
     /// attempts it may have are spent.
     private func backoff(after error: Error, as classification: Classification, budget: inout RetryBudget) -> RetryDecision {
-        guard classification != .permanent else {
+        switch classification {
+        case .permanent:
             return .fail(error)
+        case .throttled:
+            budget.throttles += 1
+            guard budget.throttles < Self.maximumThrottledAttempts else {
+                return .fail(error)
+            }
+            return .retry(after: random() * Self.backoffBound(afterFailures: budget.throttles))
+        case .transient, .expiredURL:
+            budget.failures += 1
+            guard budget.failures < Self.maximumAttempts else {
+                return .fail(error)
+            }
+            return .retry(after: random() * Self.backoffBound(afterFailures: budget.failures))
         }
-        budget.failures += 1
-        guard budget.failures < Self.maximumAttempts else {
-            return .fail(error)
-        }
-        return .retry(after: random() * Self.backoffBound(afterFailures: budget.failures))
     }
 
     /// The bound a backoff is drawn below after `failures` counted failures.
@@ -92,8 +105,11 @@ struct RetryPolicy: Sendable {
         }
     }
 
-    /// The statuses S3 answers with when it may take the request later.
-    static let transientStatuses: Set<Int> = [429, 500, 502, 503, 504]
+    /// The statuses S3 answers with when it may take the request later; a 429 is throttling.
+    static let transientStatuses: Set<Int> = [500, 502, 503, 504]
+
+    /// The codes S3 throttles with. A 503 with another code or none is transient, as the SDK's retry strategy has it.
+    static let throttlingCodes: Set<String> = ["SlowDown", "Throttling"]
 
     /// URL loading failures a later attempt may not hit: network and host lookup failures, unreadable responses, a
     /// background session that disconnected, and a task the system cancelled.
@@ -120,6 +136,9 @@ struct RetryPolicy: Sendable {
         if isExpiredURL(failure) {
             return .expiredURL
         }
+        if failure.statusCode == 429 || failure.s3ErrorCode.map(throttlingCodes.contains) == true {
+            return .throttled
+        }
         if let code = failure.s3ErrorCode, S3ErrorMapper.transientCodes.contains(code) {
             return .transient
         }
@@ -127,10 +146,12 @@ struct RetryPolicy: Sendable {
     }
 }
 
-/// One request's attempts so far, against `RetryPolicy.maximumAttempts`.
+/// One request's attempts so far, each kind against its own maximum.
 struct RetryBudget: Sendable, Equatable {
-    /// The failed attempts that count.
+    /// The failed attempts that count against `RetryPolicy.maximumAttempts`.
     fileprivate(set) var failures = 0
+    /// The throttled attempts, against `RetryPolicy.maximumThrottledAttempts`.
+    fileprivate(set) var throttles = 0
     /// Whether the one free presign after an expired URL is spent.
     fileprivate(set) var hasRepresigned = false
 }

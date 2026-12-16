@@ -20,13 +20,15 @@ final class RetryPolicyTests: XCTestCase {
     /// - Then:
     ///    - S3's 403 `AccessDenied` "Request has expired…" and its 400 `ExpiredToken` are an expired URL, and nothing
     ///      else is: not another 403 message, code or status, nor a message that has the phrase later on
-    ///    - 429, 500, 502, 503, 504, the transient codes, network and host lookup failures in any domain, unreadable
+    ///    - a 429, and the codes `SlowDown` and `Throttling`, are throttling
+    ///    - 500, 502, 503, 504, the other transient codes, network and host lookup failures in any domain, unreadable
     ///      responses, a disconnected background session and a task the system cancelled are transient
     ///    - everything else is permanent: other statuses and codes, -995, -996, file and URL errors, a client error and
     ///      a cancelled caller
     ///
     func testTheClassificationTable() {
         let expired = RetryPolicy.Classification.expiredURL
+        let throttled = RetryPolicy.Classification.throttled
         let transient = RetryPolicy.Classification.transient
         let permanent = RetryPolicy.Classification.permanent
         let rows: [(String, Error, RetryPolicy.Classification)] = [
@@ -42,16 +44,16 @@ final class RetryPolicyTests: XCTestCase {
             ("403 SignatureDoesNotMatch expired", failure(403, "SignatureDoesNotMatch", "Request has expired"), permanent),
             ("403 expired, lowercase", failure(403, "AccessDenied", "request has expired"), permanent),
             ("403 expiry mid-message", failure(403, "AccessDenied", "Presigned Request has expired"), permanent),
-            ("429", failure(429), transient),
+            ("429", failure(429), throttled),
             ("500", failure(500), transient),
             ("502", failure(502), transient),
             ("503", failure(503), transient),
             ("504", failure(504), transient),
-            ("503 SlowDown", failure(503, "SlowDown"), transient),
+            ("503 SlowDown", failure(503, "SlowDown"), throttled),
             ("400 RequestTimeout", failure(400, "RequestTimeout"), transient),
             ("500 InternalError", failure(500, "InternalError"), transient),
             ("503 ServiceUnavailable", failure(503, "ServiceUnavailable"), transient),
-            ("400 Throttling", failure(400, "Throttling"), transient),
+            ("400 Throttling", failure(400, "Throttling"), throttled),
             ("409 OperationAborted", failure(409, "OperationAborted"), transient),
             ("301 PermanentRedirect", failure(301, "PermanentRedirect"), permanent),
             ("400 InvalidArgument", failure(400, "InvalidArgument"), permanent),
@@ -121,6 +123,56 @@ final class RetryPolicyTests: XCTestCase {
         }
         XCTAssertEqual(last as? TransferResponseFailure, failure(500))
         XCTAssertEqual(budget.failures, 4)
+    }
+
+    /// Throttling has 1 + 7 attempts, whose backoff bounds double until they reach the 20 s cap.
+    ///
+    /// - Given: a jitter of one half and a fresh budget
+    /// - When:
+    ///    - eight attempts in a row fail with S3's 503 `SlowDown`
+    /// - Then:
+    ///    - the first seven are retried after 0.25, 0.5, 1, 2, 4, 8 and 10 s, and the eighth fails the request with its
+    ///      error; all eight are counted as throttling, none as another failure
+    ///
+    func testThrottlingHasEightAttemptsAndBacksOffToTheCap() {
+        var budget = RetryBudget()
+        let decisions = (0 ..< 8).map { _ in policy.decide(failure(503, "SlowDown"), &budget) }
+
+        XCTAssertEqual(decisions.prefix(7).map(\.delay), [0.25, 0.5, 1, 2, 4, 8, 10])
+        guard case .fail(let last) = decisions[7] else {
+            return XCTFail("Expected the eighth throttle to fail the request: \(decisions[7])")
+        }
+        XCTAssertEqual(last as? TransferResponseFailure, failure(503, "SlowDown"))
+        XCTAssertEqual(budget.throttles, 8)
+        XCTAssertEqual(budget.failures, 0)
+    }
+
+    /// Throttling and other transient failures each count against their own attempts, and back off on their own count.
+    ///
+    /// - Given: a jitter of one half and a fresh budget
+    /// - When:
+    ///    - three timeouts and seven throttles fail attempts, interleaved, and then a fourth timeout does
+    /// - Then:
+    ///    - the ten are all retried, the timeouts after 0.25, 0.5 and 1 s and the throttles after 0.25 s up to 10 s,
+    ///      and the fourth timeout fails the request
+    ///
+    func testThrottlingAndOtherFailuresCountApart() {
+        var budget = RetryBudget()
+        let timedOut = URLError(.timedOut)
+        let slowDown = failure(503, "SlowDown")
+        let errors: [Error] = [
+            timedOut, slowDown, failure(429), timedOut, slowDown, failure(400, "Throttling"), timedOut, slowDown,
+            failure(429), slowDown
+        ]
+        let delays = errors.map { policy.decide($0, &budget).delay }
+
+        XCTAssertEqual(delays, [0.25, 0.25, 0.5, 0.5, 1, 2, 1, 4, 8, 10])
+        XCTAssertEqual(budget.failures, 3)
+        XCTAssertEqual(budget.throttles, 7)
+        guard case .fail(let last) = policy.decide(timedOut, &budget) else {
+            return XCTFail("Expected the fourth timeout to fail the request")
+        }
+        XCTAssertEqual((last as? URLError)?.code, .timedOut)
     }
 
     /// An expired URL is presigned again once without counting; a later expiry counts like a transient failure. Every
@@ -273,25 +325,34 @@ final class RetryPolicyTests: XCTestCase {
     ///
     /// - Given: a seeded RNG
     /// - When:
-    ///    - 1,000 requests each fail three times
+    ///    - 1,000 requests each fail three times, and are throttled seven times
     /// - Then:
-    ///    - each delay is at least 0 and below its bound, 0.5 s, 1 s and 2 s; the delays spread over their range; and
-    ///      the bound reaches 20 s and stays there
+    ///    - each delay is at least 0 and below its bound, 0.5 s, 1 s and 2 s for the failures, and up to 20 s for the
+    ///      throttles, the seventh's; the delays spread over their range; and the bound reaches 20 s and stays there
     ///
     func testBackoffsAreFullJitterBelowADoublingBound() {
         let random = SeededRandom(seed: 0x5eed)
         let seeded = RetryPolicy(random: { random.next() })
         var delays: [[TimeInterval]] = [[], [], []]
+        var throttleDelays: [[TimeInterval]] = Array(repeating: [], count: 7)
         for _ in 0 ..< 1_000 {
             var budget = RetryBudget()
             for failure in 0 ..< 3 {
                 delays[failure].append(seeded.decide(URLError(.timedOut), &budget).delay ?? -1)
+            }
+            for throttle in 0 ..< 7 {
+                throttleDelays[throttle].append(seeded.decide(failure(503, "SlowDown"), &budget).delay ?? -1)
             }
         }
         for (index, bound) in [0.5, 1, 2].enumerated() {
             XCTAssertTrue(delays[index].allSatisfy { $0 >= 0 && $0 < bound }, "after \(index + 1) failures")
             XCTAssertLessThan(delays[index].min() ?? bound, bound * 0.05)
             XCTAssertGreaterThan(delays[index].max() ?? 0, bound * 0.95)
+        }
+        for (index, bound) in [0.5, 1, 2, 4, 8, 16, 20].enumerated() {
+            XCTAssertTrue(throttleDelays[index].allSatisfy { $0 >= 0 && $0 < bound }, "after \(index + 1) throttles")
+            XCTAssertLessThan(throttleDelays[index].min() ?? bound, bound * 0.05)
+            XCTAssertGreaterThan(throttleDelays[index].max() ?? 0, bound * 0.95)
         }
         let bounds = (1 ... 8).map(RetryPolicy.backoffBound(afterFailures:))
         XCTAssertEqual(bounds, [0.5, 1, 2, 4, 8, 16, 20, 20])
