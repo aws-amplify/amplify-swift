@@ -13,8 +13,8 @@ import Foundation
 /// response body until the upload's completion is reported, and each upload task's link to its file until the task's
 /// completion.
 ///
-/// Nothing creates it until a file is first staged. It is then excluded from backup and protected as the store is.
-/// Its file names come from task tags, so each attempt has its own.
+/// Nothing creates it until a file is first staged or an upload linked. It is then excluded from backup and protected
+/// as the store is. Its file names come from task tags, so each attempt has its own.
 struct StagingDirectory: Sendable, Equatable {
     let url: URL
 
