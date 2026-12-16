@@ -18,7 +18,9 @@ public extension AmplifyS3Client {
     ///
     /// Without versioning, S3 deletes the object for good. With versioning, it adds a delete marker, which hides the
     /// object from reads and lists, and keeps the object's versions; when versioning is suspended, it also deletes the
-    /// version whose ID is null, if there is one.
+    /// version whose ID is null, if there is one. With versioning enabled, S3 adds a marker for every DELETE it
+    /// receives, so a request that the SDK retries after a lost response can add more than one, and the item's
+    /// `versionID` is the last one's.
     ///
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.

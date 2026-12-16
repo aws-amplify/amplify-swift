@@ -10,6 +10,7 @@ import AWSS3
 import ClientRuntime
 import Foundation
 import SmithyHTTPAPI
+import SmithyRetriesAPI
 import XCTest
 
 final class RemoveTests: XCTestCase {
@@ -132,6 +133,42 @@ final class RemoveTests: XCTestCase {
 
             XCTAssertEqual(item, expected, "\(headers)")
         }
+    }
+
+    /// A DELETE that the SDK retries gives the version ID of its last attempt: in a versioned bucket, of the last of
+    /// the markers S3 added, as the doc says.
+    ///
+    /// - Given: a client that retries once with no delay, whose HTTP engine fails the first DELETE with a lost
+    ///   connection, as when S3 acted on it but its answer never came, and answers the second with 204 and
+    ///   `x-amz-version-id` "marker-2"
+    /// - When:
+    ///    - `remove` is called for "a.txt"
+    /// - Then:
+    ///    - two DELETEs are sent, and the item has "marker-2" as its version ID
+    ///
+    func testARetriedDeleteGivesItsLastMarkersVersionID() async throws {
+        let attempts = Counter()
+        let answer = S3Responses.respond(status: 204, headers: ["x-amz-version-id": "marker-2"])
+        let engine = CapturingHTTPClient(respond: { request in
+            if attempts.increment() == 0 {
+                throw URLError(.networkConnectionLost)
+            }
+            return try await answer(request)
+        })
+        let client = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(configureClient: { configuration in
+                configuration.retryStrategyOptions = RetryStrategyOptions(
+                    backoffStrategy: NoBackoff(),
+                    maxRetriesBase: 1
+                )
+            }),
+            dependencies: .test(engine: engine)
+        )
+
+        let item = try await client.remove(path: .fromString("a.txt"))
+
+        XCTAssertEqual(engine.requests.map(\.method), [.delete, .delete])
+        XCTAssertEqual(item, S3Item(path: "a.txt", versionID: "marker-2"))
     }
 
     /// The bucket option picks the bucket the request names and the SDK client for its region, which is never the
@@ -532,6 +569,13 @@ final class RemoveTests: XCTestCase {
             return error
         }
         throw FixtureError()
+    }
+}
+
+/// A retry backoff with no delay, so retries run at once.
+private struct NoBackoff: RetryBackoffStrategy {
+    func computeNextBackoffDelay(attempt: Int) -> TimeInterval {
+        0
     }
 }
 
