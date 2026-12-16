@@ -39,7 +39,7 @@ final class RemoveManyTests: XCTestCase {
         XCTAssertEqual(Set(result.removedItems.map(\.path)), Set(keys))
         XCTAssertEqual(result.failures, [])
         XCTAssertEqual(result.unsentPaths, [])
-        let requests = recorder.firstAttempts
+        let requests = await recorder.firstAttempts
         XCTAssertEqual(requests.map(\.keyCount), [1_000, 1])
         XCTAssertEqual(requests.map(\.checksumAlgorithm), ["crc32", "crc32"])
         XCTAssertEqual(requests.count(where: { $0.checksum?.isEmpty == false }), 2)
@@ -192,9 +192,7 @@ final class RemoveManyTests: XCTestCase {
 }
 
 /// Records what each DeleteObjects request carries, then sends the request on.
-///
-/// - Note: `@unchecked Sendable`: `recorded` is only touched while holding `lock`.
-private final class DeleteObjectsRecorder: @unchecked Sendable {
+private actor DeleteObjectsRecorder {
     /// One DeleteObjects attempt.
     struct Request: Sendable {
         /// The SDK's `amz-sdk-request` header, such as "attempt=1; max=3".
@@ -205,27 +203,22 @@ private final class DeleteObjectsRecorder: @unchecked Sendable {
         let checksum: String?
     }
 
-    private let lock = NSLock()
     private var recorded: [Request] = []
 
     /// The first attempt of each request, in the order sent; an SDK retry repeats a request with a later attempt.
     var firstAttempts: [Request] {
-        lock.lock()
-        defer { lock.unlock() }
-        return recorded.filter { $0.attempt?.hasPrefix("attempt=1;") == true }
+        recorded.filter { $0.attempt?.hasPrefix("attempt=1;") == true }
     }
 
     /// Wraps the SDK's engine, which sees each request as signed.
-    var configureClient: AmplifyS3ClientSDKConfigurationProvider {
+    nonisolated var configureClient: AmplifyS3ClientSDKConfigurationProvider {
         { configuration in
             configuration.httpClientEngine = Engine(target: configuration.httpClientEngine, recorder: self)
         }
     }
 
     private func record(_ request: Request) {
-        lock.lock()
         recorded.append(request)
-        lock.unlock()
     }
 
     private struct Engine: HTTPClient {
@@ -234,7 +227,7 @@ private final class DeleteObjectsRecorder: @unchecked Sendable {
 
         func send(request: HTTPRequest) async throws -> HTTPResponse {
             if request.method == .post, request.destination.url?.query == "delete" {
-                recorder.record(Request(
+                await recorder.record(Request(
                     attempt: request.headers.value(for: "amz-sdk-request"),
                     keyCount: Self.keyCount(in: request.body),
                     checksumAlgorithm: request.headers.value(for: "x-amz-sdk-checksum-algorithm"),
