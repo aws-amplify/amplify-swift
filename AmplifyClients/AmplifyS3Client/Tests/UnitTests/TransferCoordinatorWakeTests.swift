@@ -259,26 +259,35 @@ final class TransferCoordinatorWakeTests: XCTestCase {
         )
     }
 
-    /// A tick of a wake that was replaced is ignored.
+    /// A tick of a wake that was replaced is ignored, and so is one of a generation never armed.
     ///
-    /// - Given: a running upload with a stall timeout
+    /// - Given: a running upload with a stall timeout, and another upload whose backoff replaced the wake armed for the
+    ///   first one's stall deadline
     /// - When:
-    ///    - a tick with another generation arrives, long after every deadline
+    ///    - the replaced wake's tick, and a tick of the next generation, arrive long after every deadline
     /// - Then:
-    ///    - it counts as stale, and no transfer hears of it
+    ///    - both count as stale, and no transfer hears of them
     ///
     func testAStaleTickIsIgnored() async throws {
         let harness = CoordinatorHarness()
         let client = try harness.makeClient()
         let transfer = client.submit(harness.machine(stallTimeout: 60))
+        let failing = client.submit(harness.machine())
         await transfer.coordinator.quiesce()
+        let replaced = await transfer.coordinator.lastWakeGeneration
+        harness.transport.emit(.completed(failing.tag(), .failure(URLError(.timedOut))))
+        await transfer.coordinator.barrier()
         let generation = await transfer.coordinator.lastWakeGeneration
+        XCTAssertEqual(generation, replaced + 1)
 
-        transfer.coordinator.inbox.yield(.tick(generation: generation + 1, now: seconds(1_000)))
+        for stale in [replaced, generation + 1] {
+            transfer.coordinator.inbox.yield(.tick(generation: stale, now: seconds(1_000)))
+        }
         await transfer.coordinator.barrier()
         let staleTicks = await transfer.coordinator.staleTickCount
-        XCTAssertEqual(staleTicks, 1)
+        XCTAssertEqual(staleTicks, 2)
         XCTAssertEqual(harness.log.lines(for: transfer.id), ["start", "created 1"])
+        XCTAssertEqual(harness.log.lines(for: failing.id), ["start", "created 1", "completed 1 error -1001"])
         XCTAssertEqual(transfer.handle.snapshot.state, .inProgress)
     }
 }
