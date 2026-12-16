@@ -14,11 +14,12 @@ public extension AmplifyS3Client {
     /// It returns at once. The transfer runs on the bucket's transfer URLSession, which on iOS, tvOS and watchOS is a
     /// background one, and its bytes are staged in a file, then read into memory off the cooperative thread pool. A
     /// download is a GET with a URL presigned for 50 minutes. It is not persisted, so it does not survive an app
-    /// restart, and `listTransfers` never returns it. So it is cancelled once nothing holds its operation or one of
-    /// its progress streams. Only the operation gets its result: a stream that outlives it watches a download whose
-    /// bytes are then lost. Before iOS and tvOS 15.4 and macOS 12.3, a progress stream that is dropped or broken out of
-    /// stays attached until the download ends, as if its consumer still read it, as `S3Operation.progress` says, so
-    /// call `cancel()` before releasing the operation of a download you no longer want.
+    /// restart, and `listTransfers` never returns it; a background session may still finish its GET after the app ends,
+    /// and the bytes are then deleted unread. So it is cancelled once nothing holds its operation or one of its
+    /// progress streams. Only the operation gets its result: a stream that outlives it watches a download whose bytes
+    /// are then lost. Before iOS and tvOS 15.4 and macOS 12.3, a progress stream that is dropped or broken out of stays
+    /// attached until the download ends, as if its consumer still read it, as `S3Operation.progress` says, so call
+    /// `cancel()` before releasing the operation of a download you no longer want.
     ///
     /// - A pause keeps what URLSession has downloaded, and a resume continues from there with the same URL; what comes
     ///   back is taken only if it is of the version of the object the download first paused on, and holds exactly the
