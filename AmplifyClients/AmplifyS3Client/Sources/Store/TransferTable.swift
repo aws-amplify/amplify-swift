@@ -7,67 +7,8 @@
 
 import Foundation
 
-/// A transfer store that keeps its records in memory, under the same rules as the SQLite store; coordinator tests use
-/// it in place of one.
-actor InMemoryTransferStore: TransferStore {
-    private let mode: TransferStoreMode
-    private var table = TransferTable()
-    private var isClosed = false
-
-    /// - Parameter mode: What `open` reports. Tests pass `.persistent` for a store that holds its file.
-    init(mode: TransferStoreMode = .memoryOnly) {
-        self.mode = mode
-    }
-
-    @discardableResult
-    func open() throws -> TransferStoreMode {
-        try checkOpen()
-        return mode
-    }
-
-    func load() throws -> [StoredTransfer] {
-        try checkOpen()
-        return table.load()
-    }
-
-    @discardableResult
-    func upsert(_ record: TransferRecord) throws -> Bool {
-        try checkOpen()
-        return table.upsert(record)
-    }
-
-    @discardableResult
-    func upsert(_ part: PartRecord, revision: Int64) throws -> Bool {
-        try checkOpen()
-        return table.upsert(part, revision: revision)
-    }
-
-    @discardableResult
-    func delete(_ id: TransferID) throws -> Int64 {
-        try checkOpen()
-        return table.delete(id)
-    }
-
-    @discardableResult
-    func purgeTombstones() throws -> Int {
-        try checkOpen()
-        return table.purgeTombstones()
-    }
-
-    func close() {
-        isClosed = true
-        table = TransferTable()
-    }
-
-    private func checkOpen() throws {
-        if isClosed {
-            throw TransferStoreFailure.closed
-        }
-    }
-}
-
-/// Records kept in memory, under the rules `TransferStore` describes. An `InMemoryTransferStore`, and an
-/// `SQLiteTransferStore` that runs memory-only, keep theirs in one.
+/// Records kept in memory, under the rules `TransferStore` describes. An `SQLiteTransferStore` that runs memory-only
+/// keeps its records in one, as the tests' `InMemoryTransferStore` does.
 struct TransferTable: Sendable {
     private var records: [TransferID: TransferRecord] = [:]
     private var parts: [TransferID: [Int: PartRecord]] = [:]
