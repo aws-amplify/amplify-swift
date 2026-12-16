@@ -7,7 +7,7 @@
 
 import Foundation
 
-/// Identifies one transfer. `stringValue` is its public `transferId`, stable across launches.
+/// Identifies one transfer. `stringValue` is its public `transferID`, stable across launches.
 struct TransferID: Hashable, Sendable {
     let stringValue: String
 

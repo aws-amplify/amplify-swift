@@ -16,13 +16,13 @@ final class S3OperationTests: XCTestCase {
     /// - When:
     ///    - the handle stores two updates and then a result
     /// - Then:
-    ///    - `transferId` is the handle's ID, `state` follows each snapshot, the stream gets every snapshot and ends, and
+    ///    - `transferID` is the handle's ID, `state` follows each snapshot, the stream gets every snapshot and ends, and
     ///      `value` returns the handle's result
     ///
     func testTheOperationReadsItsHandle() async throws {
         let handle = TransferHandle<S3UploadResult>(id: TransferID("upload-1"), initial: .waiting, control: RecordingTransferControl())
         let operation = S3Operation(handle: handle)
-        XCTAssertEqual(operation.transferId, "upload-1")
+        XCTAssertEqual(operation.transferID, "upload-1")
         XCTAssertEqual(operation.state, .waiting)
 
         let (recorder, consumer) = startRecording(operation.progress)
@@ -146,7 +146,7 @@ final class S3OperationTests: XCTestCase {
     ///      to finish again
     /// - Then:
     ///    - state is `.failed`; each stream yields one `(0, nil, .failed)` snapshot and ends; value throws the error
-    ///      both times; the second finish is refused; and each operation has its own UUID `transferId`
+    ///      both times; the second finish is refused; and each operation has its own UUID `transferID`
     ///
     func testAFailedOperationBehavesAsBefore() async {
         let operation = S3Operation<S3UploadResult>(failedWith: .notYetImplemented("uploadFile"))
@@ -171,7 +171,7 @@ final class S3OperationTests: XCTestCase {
         }
         XCTAssertFalse(operation.handle.finish(.success(S3UploadResult(item: S3Item(path: "public/a.jpg"))), final: .completed))
         XCTAssertEqual(operation.state, .failed)
-        XCTAssertNotNil(UUID(uuidString: operation.transferId))
-        XCTAssertNotEqual(operation.transferId, other.transferId)
+        XCTAssertNotNil(UUID(uuidString: operation.transferID))
+        XCTAssertNotEqual(operation.transferID, other.transferID)
     }
 }
