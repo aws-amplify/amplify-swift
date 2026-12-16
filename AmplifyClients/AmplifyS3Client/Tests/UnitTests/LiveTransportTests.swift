@@ -178,6 +178,39 @@ final class LiveTransportTests: XCTestCase {
         XCTAssertEqual(try contents(of: staging), [])
     }
 
+    /// An upload's error body comes with its completion even when the staging directory can't keep it, so an expired
+    /// URL is still presigned again.
+    ///
+    /// - Given: a live session whose base directory is a file, so its staging directory can't be made, and a stub that
+    ///   answers a PUT with 403 and S3's "Request has expired" error, in two pieces
+    /// - When:
+    ///    - a session uploads a file
+    /// - Then:
+    ///    - the completion has status 403 and the whole body, which the retry policy reads as an expired URL
+    ///
+    func testAnUploadsErrorBodyComesWithItsCompletionWhenItCantBeStaged() async throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("base", isDirectory: false)
+        try Data().write(to: base)
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(
+            for: self,
+            staging: StagingDirectory(scope: .photos, baseDirectory: base),
+            recorder: recorder
+        )
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        let xml = S3Responses.errorXML(code: "AccessDenied", message: "Request has expired", requestId: "REQUEST-403")
+        StubURLProtocol.reply(to: url, with: .init(status: 403, chunks: [xml.prefix(40), xml.dropFirst(40)]))
+        let tag = tag(part: 0)
+
+        try await session.makeTask(for: .upload(put(url), file: makeFile(Data("bytes".utf8))), tag: tag).resume()
+        await recorder.wait(for: "completed 0.1 403")
+
+        let response = try XCTUnwrap(recorder.response(of: tag))
+        XCTAssertEqual(response.body, xml)
+        let failure = TransferResponseFailure(statusCode: response.statusCode, header: response.header, body: response.body)
+        XCTAssertEqual(RetryPolicy.classify(failure), .expiredURL)
+    }
+
     /// An upload that S3 refused before its connection failed completes with S3's error, once the whole error document
     /// arrived; otherwise, and for a download, the connection's error stands.
     ///

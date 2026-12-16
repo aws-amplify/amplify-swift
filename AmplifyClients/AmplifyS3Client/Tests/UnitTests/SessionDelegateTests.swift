@@ -178,6 +178,54 @@ final class SessionDelegateTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.responseFile(for: tag).path))
     }
 
+    /// An upload's response body that the staging directory can't keep is kept in memory, after what was written
+    /// there, up to the size of the largest error body, and taken once.
+    ///
+    /// - Given: a delegate whose staging directory can't be made, and one whose response file stops taking writes
+    ///   after its first piece
+    /// - When:
+    ///    - the first gets an upload's error body in two pieces, and another's of more than the largest error body;
+    ///      the second gets an upload's body in two pieces; and each body is taken twice
+    /// - Then:
+    ///    - the first takes have each body in order: the whole error; the first 65,536 bytes of the large one; and the
+    ///      written piece, then the rest; the second takes have none, and no response file is left
+    ///
+    func testAnUploadsBodyIsKeptInMemoryWhenItCantBeStaged() throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("base", isDirectory: false)
+        try Data().write(to: base)
+        let unstaged = SessionDelegate(staging: StagingDirectory(scope: .photos, baseDirectory: base), events: SessionEventRecorder().sink)
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let readOnly = SessionDelegate(staging: staging, events: SessionEventRecorder().sink)
+        let session = makeSession()
+        let transfer = TransferID.new()
+        let tasks = (1 ... 3).map { attempt in
+            let upload = session.uploadTask(with: URLRequest(url: URL(string: "https://example.com/object")!), from: Data())
+            upload.taskDescription = TaskTag(transfer: transfer, part: 0, attempt: attempt).taskDescription
+            return (upload, TaskTag(transfer: transfer, part: 0, attempt: attempt))
+        }
+        let xml = S3Responses.errorXML(code: "AccessDenied", message: "Request has expired")
+
+        unstaged.urlSession(session, dataTask: tasks[0].0, didReceive: xml.prefix(40))
+        unstaged.urlSession(session, dataTask: tasks[0].0, didReceive: xml.dropFirst(40))
+        for (byte, count) in [(UInt8(1), 40_000), (2, 40_000), (3, 10)] {
+            unstaged.urlSession(session, dataTask: tasks[1].0, didReceive: Data(repeating: byte, count: count))
+        }
+        readOnly.urlSession(session, dataTask: tasks[2].0, didReceive: xml.prefix(40))
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: staging.responseFile(for: tasks[2].1).path)
+        readOnly.urlSession(session, dataTask: tasks[2].0, didReceive: xml.dropFirst(40))
+
+        XCTAssertEqual(unstaged.takeResponseBody(for: tasks[0].1), xml)
+        XCTAssertEqual(
+            unstaged.takeResponseBody(for: tasks[1].1),
+            Data(repeating: 1, count: 40_000) + Data(repeating: 2, count: S3ErrorBody.maximumSize - 40_000)
+        )
+        XCTAssertEqual(readOnly.takeResponseBody(for: tasks[2].1), xml)
+        for (delegate, tag) in [(unstaged, tasks[0].1), (unstaged, tasks[1].1), (readOnly, tasks[2].1)] {
+            XCTAssertNil(delegate.takeResponseBody(for: tag), "\(tag)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.responseFile(for: tasks[2].1).path))
+    }
+
     /// An upload's link to its file is deleted when its task completes, whatever it ends with; the file stays.
     ///
     /// - Given: a file, and two tagged upload tasks, each sent from a link to it in the staging directory

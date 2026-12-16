@@ -8,8 +8,8 @@
 import AmplifyFoundation
 import Foundation
 
-/// The delegate of a scope's URLSession, which calls it on the session's serial queue. It holds only what it was made
-/// with, so the compiler checks that it is `Sendable`. Each callback reports what happened at once, as one
+/// The delegate of a scope's URLSession, which calls it on the session's serial queue. It holds only `let`s of
+/// `Sendable` types, so the compiler checks that it is `Sendable`. Each callback reports what happened at once, as one
 /// `SessionEvent`, and never starts a `Task`, which could reorder the events (V2 starts one per progress update).
 /// Tasks without a transfer's tag are ignored.
 ///
@@ -22,12 +22,14 @@ import Foundation
 ///   reports its error, a download's even after a response, since its body may be cut short.
 /// - An upload task's link to its file in the staging directory, which it sends, is deleted at its completion,
 ///   whatever the task ends with.
-/// - An upload's response body, which S3 sends only with an error, is collected in the staging directory, since the
-///   delegate keeps nothing in memory, and goes with the upload's completion.
+/// - An upload's response body, which S3 sends only with an error, is collected in the staging directory, or in memory
+///   once a write there fails, up to an error body's size, and goes with the upload's completion.
 /// - Invalidation is reported as `.invalidated`. The delegate never makes a session, as V2's does in that callback.
 final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloadDelegate, Sendable {
     let staging: StagingDirectory
     let events: @Sendable (SessionEvent) -> Void
+    /// The upload response bodies the staging directory couldn't keep.
+    private let unstagedBodies = ResponseBodyBuffer()
 
     init(staging: StagingDirectory, events: @escaping @Sendable (SessionEvent) -> Void) {
         self.staging = staging
@@ -80,12 +82,23 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
         guard let tag = TaskTag(taskDescription: dataTask.taskDescription) else {
             return
         }
+        guard !unstagedBodies.holdsBody(of: tag) else {
+            return unstagedBodies.append(data, to: tag)
+        }
         do {
             try staging.appendResponseBody(data, for: tag)
         } catch {
-            // The completion then has less of the body, or none, and its status still counts.
+            // Kept in memory from here on, after what was written, so that an expired URL's 403 can still be read.
             log("could not keep an upload's response body", error)
+            unstagedBodies.append((staging.takeResponseBody(for: tag) ?? Data()) + data, to: tag)
         }
+    }
+
+    /// The response body collected for `tag`'s upload, which this forgets: from the staging directory, or from memory
+    /// once a write there failed.
+    func takeResponseBody(for tag: TaskTag) -> Data? {
+        let staged = staging.takeResponseBody(for: tag)
+        return unstagedBodies.take(for: tag) ?? staged
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
@@ -119,7 +132,7 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
     /// What `task` ended with. A download whose file isn't staged fails, so that its transfer never waits for it.
     private func completion(of task: URLSessionTask, tag: TaskTag, error: Error?) -> Result<TaskResponse, any Error> {
         let isDownload = task is URLSessionDownloadTask
-        let body = isDownload ? nil : staging.takeResponseBody(for: tag)
+        let body = isDownload ? nil : takeResponseBody(for: tag)
         if !isDownload {
             staging.removeUploadLink(for: tag)
         }
@@ -178,5 +191,37 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
         let error = error as NSError
         AmplifyLogging.logger(for: "AmplifyS3Client")
             .debug("Transfer session \(staging.url.lastPathComponent) \(message): \(error.domain) \(error.code).")
+    }
+}
+
+/// Upload response bodies kept in memory, at most `S3ErrorBody.maximumSize` bytes each, for the uploads whose bodies
+/// the staging directory couldn't keep.
+///
+/// - Note: `@unchecked Sendable`: `bodies` is only touched while holding `lock`.
+final class ResponseBodyBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bodies: [TaskTag: Data] = [:]
+
+    /// Whether `tag`'s body is kept here.
+    func holdsBody(of tag: TaskTag) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return bodies[tag] != nil
+    }
+
+    /// Appends `data` to `tag`'s body, keeping at most `S3ErrorBody.maximumSize` bytes, as the staging directory does.
+    func append(_ data: Data, to tag: TaskTag) {
+        lock.lock()
+        defer { lock.unlock() }
+        var body = bodies[tag] ?? Data()
+        body.append(data.prefix(max(S3ErrorBody.maximumSize - body.count, 0)))
+        bodies[tag] = body
+    }
+
+    /// `tag`'s body, which this forgets; `nil` if none is kept, or it is empty.
+    func take(for tag: TaskTag) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        return bodies.removeValue(forKey: tag).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
