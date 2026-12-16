@@ -13,7 +13,7 @@ final class TransferSessionConfigurationTests: XCTestCase {
 
     /// A background session runs on the scope's identifier, with every transfer session's settings.
     ///
-    /// - Given: `my-photos` in `us-east-1`, whose hash is PR 16's golden
+    /// - Given: `my-photos` in `us-east-1`, whose hash is the golden one of `TransferScopeNamesTests`
     /// - When:
     ///    - its background configuration is made, as on iOS, tvOS and watchOS
     /// - Then:
@@ -78,8 +78,8 @@ final class TransferSessionConfigurationTests: XCTestCase {
     ///    - the user agent of a single-request transfer and of a multipart upload's part is read
     /// - Then:
     ///    - the first is `lib/amplify-swift#<version> md/amplify-s3#<version> os/<platform>#<OS version>`, with the
-    ///      client's token as PR 03's SDK requests send it, and Mac Catalyst named `macOS`, since its version is the
-    ///      Mac's; the part's adds ` MultiPart/UploadPart`
+    ///      client's token as the client's SDK requests send it, and Mac Catalyst named `macOS`, since its version is
+    ///      the Mac's; the part's adds ` MultiPart/UploadPart`
     ///
     func testTheUserAgentCarriesAmplifysTokensOnce() {
         let version = ProcessInfo.processInfo.operatingSystemVersion

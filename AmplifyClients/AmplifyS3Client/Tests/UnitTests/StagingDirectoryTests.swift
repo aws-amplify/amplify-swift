@@ -14,8 +14,8 @@ final class StagingDirectoryTests: XCTestCase {
 
     /// Each scope stages in a directory of its own, named for its hash, beside the stores.
     ///
-    /// - Given: two scopes of one base directory: `my-photos` in `us-east-1`, whose hash is PR 16's golden, and another
-    ///   bucket in that region
+    /// - Given: two scopes of one base directory: `my-photos` in `us-east-1`, whose hash is the golden one of
+    ///   `TransferScopeNamesTests`, and another bucket in that region
     /// - When:
     ///    - each stages a download of the same attempt
     /// - Then:
