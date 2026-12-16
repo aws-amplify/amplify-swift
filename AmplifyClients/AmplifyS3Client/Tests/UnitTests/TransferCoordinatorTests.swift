@@ -595,8 +595,8 @@ final class TransferCoordinatorTests: XCTestCase {
     /// - When:
     ///    - a task quiesces the coordinator, and then the session opens
     /// - Then:
-    ///    - the task waits while the effect is in flight, and returns after the session opens, with no effect left and
-    ///      the record saved
+    ///    - the task is seen waiting while the effect is in flight, and returns after the session opens, with no effect
+    ///      left and the record saved
     ///
     func testQuiesceWaitsForAnEffectInFlight() async throws {
         let openGate = Gate()
@@ -609,7 +609,8 @@ final class TransferCoordinatorTests: XCTestCase {
             await transfer.coordinator.quiesce()
             quiesced.increment()
         }
-        await transfer.coordinator.barrier()
+        let parked = await waitFor { await transfer.coordinator.settledWaiterCount == 1 }
+        XCTAssertTrue(parked, "quiesce() should wait for the effect")
         let inFlight = await transfer.coordinator.effectCount
         XCTAssertEqual(inFlight, 1)
         XCTAssertEqual(quiesced.value, 0)
@@ -631,8 +632,8 @@ final class TransferCoordinatorTests: XCTestCase {
     /// - When:
     ///    - a task quiesces the coordinator, and then the predecessor finishes
     /// - Then:
-    ///    - while the write waits no effect is in flight, but the coordinator isn't settled and the task waits; once the
-    ///      predecessor finishes, the task returns with the write acknowledged and the record saved
+    ///    - while the write waits no effect is in flight, but the coordinator isn't settled and the task is seen
+    ///      waiting; once the predecessor finishes, the task returns with the write acknowledged and the record saved
     ///
     func testQuiesceWaitsForAWriteTheWriterHasNotAcknowledged() async throws {
         let store = InMemoryTransferStore(mode: .persistent)
@@ -648,7 +649,8 @@ final class TransferCoordinatorTests: XCTestCase {
             await coordinator.quiesce()
             quiesced.increment()
         }
-        await coordinator.barrier()
+        let parked = await waitFor { await coordinator.settledWaiterCount == 1 }
+        XCTAssertTrue(parked, "quiesce() should wait for the write")
         let inFlight = await coordinator.effectCount
         let unacknowledged = await coordinator.pendingWrites
         let settled = await coordinator.isSettled

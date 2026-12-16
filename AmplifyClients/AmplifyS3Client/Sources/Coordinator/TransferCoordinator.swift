@@ -220,6 +220,11 @@ actor TransferCoordinator {
         wake?.deadline
     }
 
+    /// The `quiesce` calls waiting for the coordinator to settle.
+    var settledWaiterCount: Int {
+        settledWaiters.count
+    }
+
     // MARK: - Constants, errors and logs
 
     /// The priority of the coordinator's pump, and so of every task it starts, and of its store writer: the default,
