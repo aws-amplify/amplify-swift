@@ -144,9 +144,11 @@ struct RowReader {
     }
 
     /// `nil` for NULL.
+    ///
+    /// - Throws: `MissingColumn` if the row has no such column, and `UnreadableValue` for a value of another type.
     func value<Value>(_ column: String, as type: Value.Type) throws -> Value? {
         guard let stored = values[column] else {
-            throw UnreadableValue(column: column)
+            throw MissingColumn(column: column)
         }
         guard let stored else {
             return nil

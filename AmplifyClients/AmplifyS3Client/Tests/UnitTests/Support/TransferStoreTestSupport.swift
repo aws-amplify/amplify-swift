@@ -157,3 +157,19 @@ func allRows(_ connection: Connection, _ sql: String) throws -> [[Binding?]] {
 func loggedLines(containing text: String) -> [String] {
     RecordingLogSink.shared.recorded.filter { $0.contains(text) }
 }
+
+/// The warning a store logs when it replaces its damaged file, `detail` saying what SQLite found.
+func replacementLine(of scope: TransferScope, _ detail: String) -> String {
+    "warn AmplifyS3Client: Transfer store \(scope.hash16) was damaged (\(detail)), so it was replaced with an empty store; "
+        + "its transfers can't be resumed."
+}
+
+/// Overwrites page `page`, counted from 1, of a closed store's file with 0xa5 bytes, after the file's 100-byte header
+/// on page 1.
+func overwriteStorePage(_ page: Int64, of location: TransferStoreLocation, pageSize: Int64) throws {
+    let header: Int64 = page == 1 ? 100 : 0
+    let handle = try FileHandle(forWritingTo: location.storeFile)
+    try handle.seek(toOffset: UInt64((page - 1) * pageSize + header))
+    try handle.write(contentsOf: Data(repeating: 0xa5, count: Int(pageSize - header)))
+    try handle.close()
+}

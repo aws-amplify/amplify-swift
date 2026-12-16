@@ -13,18 +13,33 @@ import SQLite3
 /// An open store file: its connection, and the lock held while it is open. Only its `SQLiteTransferStore` uses it, and
 /// tests.
 ///
+/// A file SQLite reports as damaged, at the open or in a later statement, is replaced with an empty store while the
+/// lock is still held, so no other store can have it open. A store this client refuses, from a newer version, of
+/// another scope or with a clashing table, is left as it was.
+///
 /// Each statement runs on SQLite.swift's serial queue, briefly. The busy timeout bounds a wait for another connection,
 /// which only a process that ignores the lock would open.
 final class SQLiteTransferFile {
-    /// `nil` once closed.
+    /// `nil` once closed, and while a damaged file is being replaced.
     private var connection: Connection?
     private let lock: TransferStoreLock
+    private let location: TransferStoreLocation
+    private let scope: TransferScope
     private let home: URL
+    private let migrations: [TransferStoreSchema.Migration]
 
-    private init(connection: Connection, lock: TransferStoreLock, home: URL) {
-        self.connection = connection
+    private init(
+        lock: TransferStoreLock,
+        location: TransferStoreLocation,
+        scope: TransferScope,
+        home: URL,
+        migrations: [TransferStoreSchema.Migration]
+    ) {
         self.lock = lock
+        self.location = location
+        self.scope = scope
         self.home = home
+        self.migrations = migrations
     }
 
     deinit {
@@ -33,42 +48,57 @@ final class SQLiteTransferFile {
 
     /// Creates the store's directory, takes its lock, then opens and migrates the store and checks its `meta` row.
     ///
-    /// - Parameter migrations: The store's migrations; tests add one.
-    /// - Returns: `nil` if another holder has the lock; the file is not touched then.
-    /// - Throws: `S3Error.transfer`, with the lock released.
+    /// - Parameters:
+    ///   - migrations: The store's migrations; tests add one.
+    ///   - onReplace: Called with the error of a damaged file before it is replaced.
+    /// - Returns: `nil` if another holder has the lock; the file is not touched then. A file SQLite reports as damaged
+    ///   (`SQLITE_CORRUPT` or `SQLITE_NOTADB`), or with a negative version, is replaced with an empty store once.
+    /// - Throws: `S3Error.transfer`, with the lock released: for a store from a newer version, of another scope or that
+    ///   fails to open, which is left as it was, and for a file still damaged after its replacement.
     static func open(
         _ location: TransferStoreLocation,
         scope: TransferScope,
         home: URL,
-        migrations: [TransferStoreSchema.Migration] = TransferStoreSchema.migrations
+        migrations: [TransferStoreSchema.Migration] = TransferStoreSchema.migrations,
+        onReplace: (Error) -> Void = { _ in }
     ) throws -> SQLiteTransferFile? {
         try TransferStoreFiles.createDirectory(location.directory)
         guard let lock = try TransferStoreLock.acquire(at: location.lockFile) else {
             return nil
         }
+        let file = SQLiteTransferFile(lock: lock, location: location, scope: scope, home: home, migrations: migrations)
         do {
-            let connection = try Connection(location.storeFile.path)
-            connection.usesExtendedErrorCodes = true
-            connection.busyTimeout = 2
-            // Before WAL, which changes the file: a store this client refuses is left as it was.
-            try TransferStoreSchema.migrate(connection, migrations: migrations)
-            try TransferStoreSchema.checkMeta(connection, scope: scope, version: Int64(migrations.count))
-            // Foreign keys only now: inside the migrations' transaction, one that rebuilds a table couldn't turn them off.
-            try connection.execute("PRAGMA foreign_keys = ON")
-            try configureJournal(connection, store: scope.hash16)
-            // The directory's exclusion covers a WAL file SQLite makes later; flagging the files is a backstop.
-            for suffix in ["", "-wal", "-shm"] {
-                TransferStoreFiles.protect(URL(fileURLWithPath: location.storeFile.path + suffix, isDirectory: false))
+            do {
+                try file.connect()
+            } catch let error where isDamaged(error) || error is UnreadableValue {
+                onReplace(error)
+                try file.replaceDamagedFile()
             }
-            return SQLiteTransferFile(connection: connection, lock: lock, home: home)
+            return file
         } catch let error as S3Error {
-            lock.release()
+            file.close()
             throw error
         } catch {
-            lock.release()
-            let code = resultCode(of: error).map { $0 & 0xff }
-            throw code == SQLITE_CORRUPT || code == SQLITE_NOTADB ? TransferStoreFailure.damaged(error) : TransferStoreFailure.open(error)
+            file.close()
+            throw isDamaged(error) || error is UnreadableValue ? TransferStoreFailure.damaged(error) : TransferStoreFailure.open(error)
         }
+    }
+
+    /// Whether `error` is SQLite's report of a damaged file, `SQLITE_CORRUPT` or `SQLITE_NOTADB`.
+    static func isDamaged(_ error: Error) -> Bool {
+        let code = resultCode(of: error).map { $0 & 0xff }
+        return code == SQLITE_CORRUPT || code == SQLITE_NOTADB
+    }
+
+    /// Replaces a damaged store with an empty one, under the lock this file holds: closes the connection, removes the
+    /// store's file and SQLite's files beside it, never the lock file, and opens the new store.
+    ///
+    /// - Throws: What opening the new store throws; the file then has no connection.
+    func replaceDamagedFile() throws {
+        // The failing call has returned, so no statement holds the connection, and this closes it.
+        connection = nil
+        TransferStoreFiles.removeStore(location.storeFile)
+        try connect()
     }
 
     /// Closes the connection, then releases the lock. Calling it again does nothing.
@@ -77,25 +107,24 @@ final class SQLiteTransferFile {
         lock.release()
     }
 
-    func load() throws -> [StoredTransfer] {
+    /// The records `TransferStore.load()` returns. A row it can't read is skipped and then deleted, a transfer's with its
+    /// parts, and `onDrop` gets the column it could not read. A column missing from `transfers`, or an SQLite error,
+    /// fails the load instead, so a fault in the schema can't drop every row.
+    func load(onDrop: (UnreadableValue) -> Void = { _ in }) throws -> [StoredTransfer] {
         let connection = try openConnection()
-        var parts: [TransferID: [PartRecord]] = [:]
-        let partRows = try connection.prepare("SELECT transfer_id, number, size, etag FROM parts ORDER BY transfer_id, number")
-        while let row = try partRows.failableNext() {
-            let part = try TransferRows.part(from: row)
-            parts[part.transferID, default: []].append(part)
-        }
-        var transfers: [StoredTransfer] = []
-        // By creation date, then by the ID's bytes, as `TransferTable` sorts.
-        let rows = try connection.prepare("SELECT * FROM transfers ORDER BY created_at, id")
-        let columns = rows.columnNames
-        while let row = try rows.failableNext() {
-            let record = try TransferRows.record(from: RowReader(columns: columns, row: row), home: home)
-            if !record.isSettled {
-                transfers.append(StoredTransfer(record: record, parts: parts[record.id] ?? []))
+        let rows = try readRows(connection, onDrop: onDrop)
+        if !rows.droppedParts.isEmpty || !rows.droppedTransfers.isEmpty {
+            try connection.transaction(.immediate) {
+                for rowID in rows.droppedParts {
+                    try connection.run("DELETE FROM parts WHERE rowid = ?", rowID)
+                }
+                // Each transfer's parts go with it, through `ON DELETE CASCADE`.
+                for rowID in rows.droppedTransfers {
+                    try connection.run("DELETE FROM transfers WHERE rowid = ?", rowID)
+                }
             }
         }
-        return transfers
+        return rows.transfers
     }
 
     func upsert(_ record: TransferRecord) throws -> Bool {
@@ -204,6 +233,70 @@ final class SQLiteTransferFile {
             throw TransferStoreFailure.closed
         }
         return connection
+    }
+
+    /// Opens the file, migrates it, checks its `meta` row and sets the connection up. The connection is kept only once
+    /// every step has succeeded, so a failed attempt's connection is closed when this returns.
+    private func connect() throws {
+        let connection = try Connection(location.storeFile.path)
+        connection.usesExtendedErrorCodes = true
+        connection.busyTimeout = 2
+        // Before WAL, which changes the file: a store this client refuses is left as it was.
+        try TransferStoreSchema.migrate(connection, migrations: migrations)
+        try TransferStoreSchema.checkMeta(connection, scope: scope, version: Int64(migrations.count))
+        // Foreign keys only now: inside the migrations' transaction, one that rebuilds a table couldn't turn them off.
+        try connection.execute("PRAGMA foreign_keys = ON")
+        try Self.configureJournal(connection, store: scope.hash16)
+        // The directory's exclusion covers a WAL file SQLite makes later; flagging the files is a backstop.
+        for suffix in ["", "-wal", "-shm"] {
+            TransferStoreFiles.protect(URL(fileURLWithPath: location.storeFile.path + suffix, isDirectory: false))
+        }
+        self.connection = connection
+    }
+
+    private struct LoadedRows {
+        var transfers: [StoredTransfer] = []
+        var droppedParts: [Int64] = []
+        var droppedTransfers: [Int64] = []
+    }
+
+    /// Reads every row, and returns the rowids of those it could not.
+    private func readRows(_ connection: Connection, onDrop: (UnreadableValue) -> Void) throws -> LoadedRows {
+        var loaded = LoadedRows()
+        var parts: [TransferID: [PartRecord]] = [:]
+        let partRows = try connection.prepare("SELECT rowid, transfer_id, number, size, etag FROM parts ORDER BY transfer_id, number")
+        while let row = try partRows.failableNext() {
+            do {
+                let part = try TransferRows.part(from: Array(row.dropFirst()))
+                parts[part.transferID, default: []].append(part)
+            } catch let unreadable as UnreadableValue {
+                try loaded.droppedParts.append(Self.rowID(of: row))
+                onDrop(unreadable)
+            }
+        }
+        // By creation date, then by the ID's bytes, as `TransferTable` sorts.
+        let rows = try connection.prepare("SELECT rowid, * FROM transfers ORDER BY created_at, id")
+        let columns = rows.columnNames
+        while let row = try rows.failableNext() {
+            do {
+                let record = try TransferRows.record(from: RowReader(columns: columns, row: row), home: home)
+                if !record.isSettled {
+                    loaded.transfers.append(StoredTransfer(record: record, parts: parts[record.id] ?? []))
+                }
+            } catch let unreadable as UnreadableValue {
+                try loaded.droppedTransfers.append(Self.rowID(of: row))
+                onDrop(unreadable)
+            }
+        }
+        return loaded
+    }
+
+    /// The rowid a row's query selected first.
+    private static func rowID(of row: [Binding?]) throws -> Int64 {
+        guard let rowID = (row.first ?? nil) as? Int64 else {
+            throw MissingColumn(column: "rowid")
+        }
+        return rowID
     }
 
     private struct StoredRevision {

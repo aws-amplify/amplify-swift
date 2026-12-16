@@ -12,9 +12,11 @@ import Foundation
 ///
 /// Nothing is created until the first call, which creates the directory, takes the file's lock and opens the file; a
 /// failed open leaves the store unopened, so the next call tries again. If another holder has the lock, the store keeps
-/// its records in memory instead, for its whole life, and says so. It logs each failure to open, read or write, with
-/// no key and no path. Its connection is created and used only inside the actor, and no call waits for another task:
-/// the lock is taken without waiting, and each statement runs briefly on SQLite.swift's queue.
+/// its records in memory instead, for its whole life, and says so. A file SQLite finds damaged, at the open or in a
+/// later call, is replaced with an empty store, whose earlier transfers are lost, and a row the store can't read is
+/// dropped. It logs each of these, and each failure to open, read or write, with no key and no path. Its connection is
+/// created and used only inside the actor, and no call waits for another task: the lock is taken without waiting, and
+/// each statement runs briefly on SQLite.swift's queue.
 actor SQLiteTransferStore: TransferStore {
     nonisolated let scope: TransferScope
     nonisolated let location: TransferStoreLocation
@@ -50,9 +52,10 @@ actor SQLiteTransferStore: TransferStore {
             break
         }
         do {
-            guard let file = try SQLiteTransferFile.open(location, scope: scope, home: homeDirectory) else {
+            let file = try SQLiteTransferFile.open(location, scope: scope, home: homeDirectory, onReplace: logReplacement)
+            guard let file else {
                 state = .memoryOnly
-                log("Another holder has transfer store \(scope.hash16) locked, so this one keeps its transfers in memory.")
+                Self.log("Another holder has transfer store \(scope.hash16) locked, so this one keeps its transfers in memory.")
                 return .memoryOnly
             }
             state = .persistent(file)
@@ -60,7 +63,7 @@ actor SQLiteTransferStore: TransferStore {
         } catch {
             let failure = error as? S3Error ?? TransferStoreFailure.open(error)
             let detail = Self.describe(error).map { ", \($0)" } ?? ""
-            log("\(failure.errorDescription) Store \(scope.hash16)\(detail).")
+            Self.log("\(failure.errorDescription) Store \(scope.hash16)\(detail).")
             throw failure
         }
     }
@@ -69,7 +72,11 @@ actor SQLiteTransferStore: TransferStore {
         guard let file = try openFile() else {
             return memory.load()
         }
-        return try run(TransferStoreFailure.read, "could not read its records") { try file.load() }
+        return try run(TransferStoreFailure.read, "could not read its records") {
+            try file.load { unreadable in
+                Self.log("Transfer store \(scope.hash16) dropped a record it could not read: \(Self.describe(unreadable) ?? "an error").")
+            }
+        }
     }
 
     @discardableResult
@@ -125,7 +132,8 @@ actor SQLiteTransferStore: TransferStore {
         return file
     }
 
-    /// Runs `body`, logging a failure and throwing it as `failure` makes it.
+    /// Runs `body`, logging a failure and throwing it as `failure` makes it. A failure that found the file damaged
+    /// replaces the file first, so the next call writes to an empty store.
     ///
     /// - Parameter action: Reads after "Transfer store <hash16>", such as "could not read its records"; it names no key.
     private func run<Value>(
@@ -136,9 +144,32 @@ actor SQLiteTransferStore: TransferStore {
         do {
             return try body()
         } catch {
-            log("Transfer store \(scope.hash16) \(action): \(Self.describe(error) ?? "an error").")
+            Self.log("Transfer store \(scope.hash16) \(action): \(Self.describe(error) ?? "an error").")
+            if SQLiteTransferFile.isDamaged(error), case .persistent(let file) = state {
+                replace(file, damagedBy: error)
+            }
             throw failure(error)
         }
+    }
+
+    /// Replaces the damaged `file`. If that fails, the store closes the file and is unopened again, so the next call
+    /// opens it, and replaces it once more if it is still damaged.
+    private func replace(_ file: SQLiteTransferFile, damagedBy damage: Error) {
+        do {
+            try file.replaceDamagedFile()
+            logReplacement(damage)
+        } catch {
+            Self.log("Transfer store \(scope.hash16) was damaged, and could not be replaced: \(Self.describe(error) ?? "an error").")
+            file.close()
+            state = .unopened
+        }
+    }
+
+    private nonisolated func logReplacement(_ damage: Error) {
+        Self.log(
+            "Transfer store \(scope.hash16) was damaged (\(Self.describe(damage) ?? "an error")), so it was replaced with an empty "
+                + "store; its transfers can't be resumed."
+        )
     }
 
     /// For logs: SQLite's result code, the unreadable column, a URL the store can't write, or the error's domain and
@@ -150,6 +181,9 @@ actor SQLiteTransferStore: TransferStore {
         if let unreadable = error as? UnreadableValue {
             return "an unreadable \(unreadable.column) value"
         }
+        if let missing = error as? MissingColumn {
+            return "no \(missing.column) column"
+        }
         if error is UnstorablePath {
             return "a URL that is not an absolute file URL"
         }
@@ -160,7 +194,7 @@ actor SQLiteTransferStore: TransferStore {
         return "\(nsError.domain) \(nsError.code)"
     }
 
-    private func log(_ message: String) {
+    private static func log(_ message: String) {
         AmplifyLogging.logger(for: "AmplifyS3Client").warn(message)
     }
 }

@@ -14,11 +14,14 @@ enum TransferStoreSchema {
 
     /// One migration per version, in order: the one at index `n` takes a store from version `n` to `n + 1`. A new
     /// version is one more migration. They run with foreign keys off, so one can rebuild a table as SQLite documents.
+    /// A version that adds a kind or a state must be a new version, so an older one refuses its store rather than
+    /// dropping the rows it can't read.
     static let migrations: [Migration] = [createVersion1]
 
     /// Brings the store to the version `migrations` ends at, in one transaction.
     ///
-    /// - Throws: `S3Error.transfer` for a store from a newer version, which it leaves as it is.
+    /// - Throws: `S3Error.transfer` for a store from a newer version, which it leaves as it is, and `UnreadableValue`
+    ///   for a negative version, which no store has, so that the open can tell damage from a refusal.
     static func migrate(_ connection: Connection, migrations: [Migration] = TransferStoreSchema.migrations) throws {
         let target = Int64(migrations.count)
         let version = try userVersion(of: connection)
@@ -26,7 +29,7 @@ enum TransferStoreSchema {
             throw TransferStoreFailure.newerVersion
         }
         guard version >= 0 else {
-            throw TransferStoreFailure.damaged(UnreadableValue(column: "user_version"))
+            throw UnreadableValue(column: "user_version")
         }
         guard version < target else {
             return
@@ -124,5 +127,10 @@ enum TransferStoreSchema {
 
 /// A stored value of the wrong type, or missing; the store can't read the row it is in.
 struct UnreadableValue: Error, Equatable {
+    let column: String
+}
+
+/// A column a query's rows don't have: a fault in the schema, not in a row.
+struct MissingColumn: Error, Equatable {
     let column: String
 }

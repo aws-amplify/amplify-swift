@@ -419,41 +419,157 @@ final class SQLiteTransferStoreTests: XCTestCase {
         XCTAssertEqual(loaded.map(\.record.state), [.paused])
     }
 
-    /// A record this version can't read fails the load, which logs the column.
+    /// A row the store can't read is dropped, a transfer's with its parts, and the rest load.
     ///
-    /// - Given: a store holding a transfer, whose row another connection changes in one of four ways: a `kind` this
-    ///   version doesn't know, a byte range that ends before it starts, one with an end but no start, or a relative
-    ///   source path
+    /// - Given: a store holding two transfers with two parts each, of which another connection damages one row in one
+    ///   of five ways: a `kind` this version doesn't know, a byte range that ends before it starts, one with an end but
+    ///   no start, a relative source path, or a part whose size is not a number
+    /// - When:
+    ///    - the store is loaded twice
+    /// - Then:
+    ///    - the first load returns the other transfer with its parts, or, for the part, both transfers without it; the
+    ///      damaged row, and a dropped transfer's parts, are gone from the file; one warning names the column, and the
+    ///      second load returns the same and logs nothing more
+    ///
+    func testAnUnreadableRowIsDroppedAndTheRestLoad() async throws {
+        let sink = RecordingLogSink.shared
+        let damages: [(sql: String, column: String, dropsTheTransfer: Bool)] = [
+            ("UPDATE transfers SET kind = 'copy' WHERE id = 'damaged'", "kind", true),
+            ("UPDATE transfers SET range_lower = 10, range_upper = 5 WHERE id = 'damaged'", "range_lower", true),
+            ("UPDATE transfers SET range_lower = NULL, range_upper = 5 WHERE id = 'damaged'", "range_lower", true),
+            ("UPDATE transfers SET source = 'Documents/photo.jpg' WHERE id = 'damaged'", "path", true),
+            ("UPDATE parts SET size = 'big' WHERE transfer_id = 'damaged' AND number = 2", "parts", false)
+        ]
+        for damage in damages {
+            let scope = TransferScope(bucket: "unreadable-\(UUID().uuidString.lowercased())", region: "us-east-1")
+            let store = SQLiteTransferStore(scope: scope, baseDirectory: try makeTemporaryDirectory(for: self), homeDirectory: testHome)
+            for (index, id) in ["damaged", "kept"].enumerated() {
+                try await store.upsert(.make(id, created: Double(index)))
+                try await store.upsert(.make(id, 1, eTag: "\"etag-1\""), revision: 2)
+                try await store.upsert(.make(id, 2, eTag: "\"etag-2\""), revision: 3)
+            }
+            try rawConnection(store).execute(damage.sql)
+
+            let loaded = try await store.load()
+            let loadedAgain = try await store.load()
+
+            let ids = damage.dropsTheTransfer ? ["kept"] : ["damaged", "kept"]
+            XCTAssertEqual(loaded.map(\.record.id.stringValue), ids, damage.sql)
+            XCTAssertEqual(loaded.map { $0.parts.map(\.number) }, damage.dropsTheTransfer ? [[1, 2]] : [[1], [1, 2]], damage.sql)
+            XCTAssertEqual(loadedAgain, loaded, damage.sql)
+            let connection = try rawConnection(store)
+            XCTAssertEqual(try allRows(connection, "SELECT id FROM transfers ORDER BY id").map { $0[0] as? String }, ids, damage.sql)
+            let damagedParts = try allRows(connection, "SELECT number FROM parts WHERE transfer_id = 'damaged' ORDER BY number")
+            XCTAssertEqual(damagedParts.map { $0[0] as? Int64 }, damage.dropsTheTransfer ? [] : [1], damage.sql)
+            XCTAssertEqual(
+                sink.recorded.filter { $0.contains(scope.hash16) },
+                ["warn AmplifyS3Client: Transfer store \(scope.hash16) dropped a record it could not read: an unreadable \(damage.column) value."],
+                damage.sql
+            )
+        }
+    }
+
+    /// A column missing from `transfers` fails the load rather than dropping every row.
+    ///
+    /// - Given: a store holding a transfer, whose `last_error` column another connection drops
     /// - When:
     ///    - the store is loaded
     /// - Then:
-    ///    - the load throws `S3Error.transfer`, and logs the unreadable column
+    ///    - the load throws `S3Error.transfer` with the read text and logs the missing column, and the row is still in
+    ///      the file
     ///
-    func testAnUnreadableRecordFailsTheLoad() async throws {
+    func testAMissingColumnFailsTheLoadAndDropsNothing() async throws {
         let sink = RecordingLogSink.shared
-        let damages = [
-            ("UPDATE transfers SET kind = 'copy'", "kind"),
-            ("UPDATE transfers SET range_lower = 10, range_upper = 5", "range_lower"),
-            ("UPDATE transfers SET range_lower = NULL, range_upper = 5", "range_lower"),
-            ("UPDATE transfers SET source = 'Documents/photo.jpg'", "path")
-        ]
-        for (sql, column) in damages {
-            let scope = TransferScope(bucket: "unreadable-\(UUID().uuidString.lowercased())", region: "us-east-1")
-            let store = SQLiteTransferStore(scope: scope, baseDirectory: try makeTemporaryDirectory(for: self))
-            try await store.upsert(.make("upload"))
-            try rawConnection(store).execute(sql)
+        let scope = TransferScope(bucket: "missing-column-\(UUID().uuidString.lowercased())", region: "us-east-1")
+        let store = SQLiteTransferStore(scope: scope, baseDirectory: try makeTemporaryDirectory(for: self))
+        try await store.upsert(.make("upload"))
+        try rawConnection(store).execute("ALTER TABLE transfers DROP COLUMN last_error")
 
-            await assertStoreFailure(
-                "The transfer store's records could not be read.",
-                "Transfers from earlier launches can't be resumed; new ones still run."
-            ) {
-                _ = try await store.load()
+        await assertStoreFailure(
+            "The transfer store's records could not be read.",
+            "Transfers from earlier launches can't be resumed; new ones still run."
+        ) {
+            _ = try await store.load()
+        }
+
+        XCTAssertEqual(try rawConnection(store).scalar("SELECT count(*) FROM transfers") as? Int64, 1)
+        XCTAssertEqual(
+            sink.recorded.filter { $0.contains(scope.hash16) },
+            ["warn AmplifyS3Client: Transfer store \(scope.hash16) could not read its records: no last_error column."]
+        )
+    }
+
+    /// Damage that a statement finds after the open replaces the file: that call fails, and the next one writes to an
+    /// empty store.
+    ///
+    /// - Given: a closed store's file holding a record, whose `transfers` table's root page is overwritten, so that the
+    ///   store still opens
+    /// - When:
+    ///    - a store opens it and loads, or writes a new record; then it writes another record and loads
+    /// - Then:
+    ///    - the open is persistent; the load or the write throws `S3Error.transfer` with its own text and
+    ///      `SQLITE_CORRUPT` underneath; the next write is taken and loads back, without the old record; the file passes
+    ///      SQLite's integrity check; the warnings are the failure, then the replacement; and another store of the scope
+    ///      still goes memory-only, since the lock file was kept
+    ///
+    func testDamageFoundAfterTheOpenReplacesTheFile() async throws {
+        let sink = RecordingLogSink.shared
+        for findsIt in ["load", "upsert"] {
+            let scope = TransferScope(bucket: "damaged-later-\(UUID().uuidString.lowercased())", region: "us-east-1")
+            let base = try makeTemporaryDirectory(for: self)
+            let written = SQLiteTransferStore(scope: scope, baseDirectory: base, homeDirectory: testHome)
+            try await written.upsert(.make("old"))
+            let (pageSize, rootPage) = try { () throws -> (Int64?, Int64?) in
+                let connection = try rawConnection(written)
+                return (
+                    try connection.scalar("PRAGMA page_size") as? Int64,
+                    try connection.scalar("SELECT rootpage FROM sqlite_master WHERE name = 'transfers'") as? Int64
+                )
+            }()
+            await written.close()
+            for suffix in ["-wal", "-shm"] {
+                try? FileManager.default.removeItem(atPath: written.location.storeFile.path + suffix)
             }
+            try overwriteStorePage(XCTUnwrap(rootPage), of: written.location, pageSize: XCTUnwrap(pageSize))
 
+            let store = SQLiteTransferStore(scope: scope, baseDirectory: base, homeDirectory: testHome)
+            let mode = try await store.open()
+            if findsIt == "load" {
+                await assertStoreFailure(
+                    "The transfer store's records could not be read.",
+                    "Transfers from earlier launches can't be resumed; new ones still run.",
+                    sqliteCode: SQLITE_CORRUPT
+                ) {
+                    _ = try await store.load()
+                }
+            } else {
+                await assertStoreFailure(
+                    "The transfer store could not save the transfer.",
+                    "The transfer continues, but won't resume after the app restarts.",
+                    sqliteCode: SQLITE_CORRUPT
+                ) {
+                    try await store.upsert(.make("new", created: 1))
+                }
+            }
+            let taken = try await store.upsert(.make("after", created: 2))
+            let loaded = try await store.load()
+            let lines = sink.recorded.filter { $0.contains(scope.hash16) }
+            let otherMode = try await SQLiteTransferStore(scope: scope, baseDirectory: base).open()
+
+            XCTAssertEqual(mode, .persistent, findsIt)
+            XCTAssertTrue(taken, findsIt)
+            XCTAssertEqual(loaded.map(\.record.id), [TransferID("after")], findsIt)
+            XCTAssertEqual(try rawConnection(store).scalar("PRAGMA integrity_check") as? String, "ok", findsIt)
+            let failure = findsIt == "load" ? "could not read its records" : "could not save transfer new"
             XCTAssertEqual(
-                sink.recorded.filter { $0.contains(scope.hash16) },
-                ["warn AmplifyS3Client: Transfer store \(scope.hash16) could not read its records: an unreadable \(column) value."]
+                lines,
+                [
+                    "warn AmplifyS3Client: Transfer store \(scope.hash16) \(failure): SQLite error 11.",
+                    replacementLine(of: scope, "SQLite error 11")
+                ],
+                findsIt
             )
+            XCTAssertEqual(otherMode, .memoryOnly, findsIt)
         }
     }
 

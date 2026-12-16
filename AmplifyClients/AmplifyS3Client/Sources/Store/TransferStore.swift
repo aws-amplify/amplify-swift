@@ -32,7 +32,8 @@ protocol TransferStore: Actor {
     func open() throws -> TransferStoreMode
 
     /// The records a launch still has work for or a result to report, oldest first, each with its parts in order:
-    /// those not terminal, terminal ones not yet delivered, and failed or cancelled ones still to be aborted.
+    /// those not terminal, terminal ones not yet delivered, and failed or cancelled ones still to be aborted. The SQLite
+    /// store drops a row it can't read, logs the column, and loads the rest.
     func load() throws -> [StoredTransfer]
 
     /// Writes `record`, unless the store holds it, or a tombstone of it, at the same or a newer revision. A record with

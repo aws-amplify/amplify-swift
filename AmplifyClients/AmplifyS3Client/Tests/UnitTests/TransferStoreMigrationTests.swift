@@ -265,50 +265,52 @@ final class TransferStoreMigrationTests: XCTestCase {
         XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_master WHERE name = 'first'") as? Int64, 0)
     }
 
-    /// A damaged file is refused and left as it was, and the open is logged without the path.
+    /// A file that is not a database is replaced with an empty store, and the replacement is logged without the path.
     ///
     /// - Given: a file of text where the scope's store goes
     /// - When:
-    ///    - a store opens it
+    ///    - a store opens it, writes a record and loads
     /// - Then:
-    ///    - the open throws `S3Error.transfer` saying the file is damaged, with SQLite's error underneath; the file is
-    ///      unchanged, and the log names the store's hash and SQLite's code, but no path
+    ///    - it opens persistent, at version 1 with the scope's `meta` row, and takes the record and loads it; one
+    ///      warning gives the store's hash and SQLite's code 26, `SQLITE_NOTADB`, but no path; the lock file is kept,
+    ///      so another store of the scope still goes memory-only
     ///
-    func testADamagedFileIsRefused() async throws {
+    func testADamagedFileIsReplaced() async throws {
         let sink = RecordingLogSink.shared
         let scope = TransferScope(bucket: "damaged-\(UUID().uuidString.lowercased())", region: "us-east-1")
-        let store = SQLiteTransferStore(scope: scope, baseDirectory: try makeTemporaryDirectory(for: self))
-        let contents = Data(String(repeating: "This is not a database. ", count: 200).utf8)
-        try contents.write(to: store.location.storeFile)
+        let base = try makeTemporaryDirectory(for: self)
+        let store = SQLiteTransferStore(scope: scope, baseDirectory: base)
+        try Data(String(repeating: "This is not a database. ", count: 200).utf8).write(to: store.location.storeFile)
 
-        await assertStoreFailure(
-            "The transfer store's file is damaged, or is not a transfer store.",
-            notSaved,
-            hiding: [store.location.directory.path],
-            sqliteCode: SQLITE_NOTADB
-        ) {
-            try await store.open()
-        }
-
-        XCTAssertEqual(try Data(contentsOf: store.location.storeFile), contents)
+        let mode = try await store.open()
+        let written = try await store.upsert(.make("upload"))
+        let loaded = try await store.load()
         let lines = sink.recorded.filter { $0.contains(scope.hash16) }
-        XCTAssertEqual(
-            lines,
-            ["warn AmplifyS3Client: The transfer store's file is damaged, or is not a transfer store. Store \(scope.hash16), SQLite error 26."]
-        )
+        let otherMode = try await SQLiteTransferStore(scope: scope, baseDirectory: base).open()
+
+        XCTAssertEqual(mode, .persistent)
+        XCTAssertTrue(written)
+        XCTAssertEqual(loaded.map(\.record.id), [TransferID("upload")])
+        let connection = try rawConnection(store)
+        XCTAssertEqual(try TransferStoreSchema.userVersion(of: connection), 1)
+        let meta = try allRows(connection, "SELECT bucket, region FROM meta")
+        XCTAssertEqual(meta.map { $0.map { $0 as? String } }, [[scope.bucket, scope.region]])
+        XCTAssertEqual(lines, [replacementLine(of: scope, "SQLite error 26")])
         XCTAssertFalse(lines.joined().contains(store.location.directory.path))
+        XCTAssertEqual(otherMode, .memoryOnly)
     }
 
-    /// A store whose schema is damaged is refused as damaged.
+    /// A store whose schema is damaged is replaced with an empty one.
     ///
-    /// - Given: a closed store's file whose first page, which holds the schema, is overwritten after the file's header
+    /// - Given: a closed store's file holding a record, whose first page, which holds the schema, is overwritten after
+    ///   the file's header
     /// - When:
-    ///    - a store opens it
+    ///    - a store opens it and loads
     /// - Then:
-    ///    - the open throws `S3Error.transfer` saying the file is damaged, with `SQLITE_CORRUPT` underneath, and logs
-    ///      the store's hash and SQLite's code
+    ///    - it opens persistent, without the record, and one warning gives the store's hash and SQLite's code 11,
+    ///      `SQLITE_CORRUPT`
     ///
-    func testAStoreWithADamagedSchemaIsRefused() async throws {
+    func testAStoreWithADamagedSchemaIsReplaced() async throws {
         let sink = RecordingLogSink.shared
         let scope = TransferScope(bucket: "damaged-schema-\(UUID().uuidString.lowercased())", region: "us-east-1")
         let base = try makeTemporaryDirectory(for: self)
@@ -316,20 +318,71 @@ final class TransferStoreMigrationTests: XCTestCase {
         try await written.upsert(.make("upload"))
         let pageSize = try XCTUnwrap(rawConnection(written).scalar("PRAGMA page_size") as? Int64)
         await written.close()
-        let handle = try FileHandle(forWritingTo: written.location.storeFile)
-        try handle.seek(toOffset: 100)
-        try handle.write(contentsOf: Data(repeating: 0xa5, count: Int(pageSize) - 100))
-        try handle.close()
+        try overwriteStorePage(1, of: written.location, pageSize: pageSize)
 
         let store = SQLiteTransferStore(scope: scope, baseDirectory: base)
-        await assertStoreFailure("The transfer store's file is damaged, or is not a transfer store.", notSaved, sqliteCode: SQLITE_CORRUPT) {
-            try await store.open()
-        }
+        let mode = try await store.open()
+        let loaded = try await store.load()
 
+        XCTAssertEqual(mode, .persistent)
+        XCTAssertTrue(loaded.isEmpty)
+        XCTAssertEqual(sink.recorded.filter { $0.contains(scope.hash16) }, [replacementLine(of: scope, "SQLite error 11")])
+    }
+
+    /// A store with a negative version, which no store has, is replaced as damaged.
+    ///
+    /// - Given: a database at version -1 that holds a table of its own
+    /// - When:
+    ///    - a store opens it
+    /// - Then:
+    ///    - it opens persistent, at version 1 without the other table, and one warning says the version was unreadable
+    ///
+    func testAStoreWithANegativeVersionIsReplaced() async throws {
+        let sink = RecordingLogSink.shared
+        let scope = TransferScope(bucket: "negative-\(UUID().uuidString.lowercased())", region: "us-east-1")
+        let store = SQLiteTransferStore(scope: scope, baseDirectory: try makeTemporaryDirectory(for: self))
+        try makeDatabase(for: store, "CREATE TABLE notes (text TEXT); PRAGMA user_version = -1;")
+
+        let mode = try await store.open()
+
+        XCTAssertEqual(mode, .persistent)
+        let connection = try rawConnection(store)
+        XCTAssertEqual(try TransferStoreSchema.userVersion(of: connection), 1)
+        XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_master WHERE name = 'notes'") as? Int64, 0)
         XCTAssertEqual(
             sink.recorded.filter { $0.contains(scope.hash16) },
-            ["warn AmplifyS3Client: The transfer store's file is damaged, or is not a transfer store. Store \(scope.hash16), SQLite error 11."]
+            [replacementLine(of: scope, "an unreadable user_version value")]
         )
+    }
+
+    /// A file still damaged after one replacement is refused, and the failed open lets go of the lock.
+    ///
+    /// - Given: a store's location, and a migration that always fails as SQLite does on a damaged file
+    /// - When:
+    ///    - the file is opened with that migration, and then with the store's own migrations
+    /// - Then:
+    ///    - the first open throws `S3Error.transfer` saying the file is damaged, with `SQLITE_CORRUPT` underneath, after
+    ///      the migration ran twice, before the replacement and after it; the second open returns the file
+    ///
+    func testAFileStillDamagedAfterOneReplacementIsRefused() async throws {
+        let location = TransferStoreLocation(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let runs = MigrationRuns()
+        let damaged: TransferStoreSchema.Migration = { _ in
+            runs.append("damaged")
+            throw SQLite.Result.error(message: "database disk image is malformed", code: SQLITE_CORRUPT, statement: nil)
+        }
+
+        await assertStoreFailure(
+            "The transfer store's file is damaged, or is not a transfer store.",
+            notSaved,
+            sqliteCode: SQLITE_CORRUPT
+        ) {
+            _ = try SQLiteTransferFile.open(location, scope: .photos, home: testHome, migrations: [damaged])
+        }
+
+        XCTAssertEqual(runs.names, ["damaged", "damaged"])
+        let file = try XCTUnwrap(SQLiteTransferFile.open(location, scope: .photos, home: testHome))
+        file.close()
     }
 
     /// A store that another scope's `meta` row names is refused, whether its bucket or its region differs.
