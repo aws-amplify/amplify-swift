@@ -390,7 +390,7 @@ final class CopyTests: XCTestCase {
     ///      with an empty name, and one whose name has a space, as either bucket; with both buckets invalid, both ways
     ///      round, one of them with an empty region; with an empty source path and an unknown destination bucket; with
     ///      identity paths and an unknown destination bucket; and with a destination bucket whose region,
-    ///      "eu_west_1", is not a valid DNS name
+    ///      "eu-west-1-", is not a valid DNS name
     /// - Then:
     ///    - each throws the error of its first failing check: the source's bucket, the destination's bucket, the
     ///      source's path, the destination's path; the region passes the resolvers, and S3's endpoint rules refuse it
@@ -467,7 +467,7 @@ final class CopyTests: XCTestCase {
             (
                 file,
                 file,
-                S3CopyOptions(destinationBucket: .fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: "eu_west_1"))),
+                S3CopyOptions(destinationBucket: .fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: "eu-west-1-"))),
                 ExpectedS3Error(
                     caseName: "configuration",
                     description: "No S3 endpoint fits this request: Invalid region: region was not a valid DNS name.",
