@@ -39,7 +39,8 @@ struct TransferStoreLocation: Sendable, Equatable {
 
     /// `<applicationSupport>/amplify-s3/`, with two exceptions:
     /// - On a Mac it is `<applicationSupport>/<bundle identifier, else the executable name>/amplify-s3/`, since there a
-    ///   process need not be sandboxed, and unsandboxed ones share Application Support.
+    ///   process need not be sandboxed, and unsandboxed ones share Application Support. So two command-line tools with
+    ///   no bundle identifier and one executable name share their stores, and each other's saved transfers.
     /// - On tvOS it is `<caches>/amplify-s3/`, since tvOS keeps only purgeable local data: the system can purge it
     ///   between launches, and with it the saved transfers and staged files.
     static func defaultBaseDirectory(
