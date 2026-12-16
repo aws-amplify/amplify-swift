@@ -643,34 +643,36 @@ final class DownloadDataTests: XCTestCase {
     }
 
     /// A 503 is retried after a full-jitter backoff, three times, and the fourth fails the download with the last
-    /// attempt's error, with S3's code and, without a body, without one.
+    /// attempt's error, with S3's code and, without a body, without one; S3's `SlowDown` is throttling, retried seven
+    /// times.
     ///
     /// - Given: two downloads, on a manual clock with a jitter of one half
     /// - When:
     ///    - every attempt of the first completes with 503 `SlowDown`, and every attempt of the second with a 503 and no
     ///      body, while the clock moves on to each backoff's end
     /// - Then:
-    ///    - each attempt after the first waits 0.25 s, 0.5 s, then 1 s, and is presigned again; after the fourth the
-    ///      first fails with `.service` naming `SlowDown`, the second with `.service` and no code, each with a failed
-    ///      final snapshot; no staged file is left
+    ///    - each attempt after the first is presigned again; the first's wait 0.25 s, 0.5 s, 1 s, 2 s, 4 s, 8 s and
+    ///      10 s, and after its eighth it fails with `.service` naming `SlowDown`; the second's wait 0.25 s, 0.5 s and
+    ///      1 s, and after its fourth it fails with `.service` and no code; each has a failed final snapshot, and no
+    ///      staged file is left
     ///
     func testAServiceErrorIsRetriedWithBackoffThenFails() async throws {
-        let cases: [(Data?, ExpectedS3Error)] = [
-            (S3Responses.errorXML(code: "SlowDown", message: "Please reduce your request rate."), ExpectedS3Error(
+        let cases: [(Data?, [TimeInterval], ExpectedS3Error)] = [
+            (S3Responses.errorXML(code: "SlowDown", message: "Please reduce your request rate."), [0.25, 0.5, 1, 2, 4, 8, 10], ExpectedS3Error(
                 caseName: "service",
                 description: "S3 could not complete the request. S3 returned HTTP 503 SlowDown.",
                 suggestion: "This is usually temporary. Retry the operation later.",
                 statusCode: 503,
                 s3ErrorCode: "SlowDown"
             )),
-            (nil, ExpectedS3Error(
+            (nil, [0.25, 0.5, 1], ExpectedS3Error(
                 caseName: "service",
                 description: "S3 could not complete the request. S3 returned HTTP 503 with no error code.",
                 suggestion: "This is usually temporary. Retry the operation later.",
                 statusCode: 503
             ))
         ]
-        for (body, expected) in cases {
+        for (body, backoffs, expected) in cases {
             let harness = CoordinatorHarness()
             let client = try harness.makeClient()
             let files = try StagedFiles(for: self)
@@ -679,7 +681,8 @@ final class DownloadDataTests: XCTestCase {
             await coordinator.quiesce()
             var now: UInt64 = 0
 
-            for (attempt, backoff) in zip(1 ... 4, [0.25, 0.5, 1, nil]) {
+            let attempts = backoffs.count + 1
+            for (attempt, backoff) in zip(1 ... attempts, backoffs.map(Optional.some) + [nil]) {
                 let response = TaskResponse(statusCode: 503, body: body, file: try files.stage(body ?? Data()))
                 harness.transport.emit(.completed(operation.tag(attempt), .success(response)))
                 guard let backoff else {
@@ -691,13 +694,13 @@ final class DownloadDataTests: XCTestCase {
 
             do {
                 _ = try await operation.value
-                XCTFail("Expected the fourth 503 to fail the download")
+                XCTFail("Expected the last 503 to fail the download")
             } catch {
                 assertS3Error(error, expected)
             }
-            XCTAssertEqual(harness.transport.madeTags, (1 ... 4).map { operation.tag($0) })
+            XCTAssertEqual(harness.transport.madeTags, (1 ... attempts).map { operation.tag($0) })
             // A download task is made only from a URL presigned for its attempt.
-            XCTAssertEqual(harness.transport.madeRequests.compactMap(\.download).count, 4)
+            XCTAssertEqual(harness.transport.madeRequests.compactMap(\.download).count, attempts)
             XCTAssertEqual(operation.handle.snapshot.state, .failed)
             await coordinator.blockingIO.flush()
             XCTAssertEqual(files.remaining, [])
