@@ -82,8 +82,8 @@ extension TransferCoordinator {
     /// after a failed one, or one whose session reported `.invalidated` as it opened, the next call tries again.
     ///
     /// - Throws: `stoppedTransfers` once the coordinator is draining, `appExtensionTransfers` in an app extension,
-    ///   which opens no session, `LiveSession.closing` if the session reported `.invalidated` as it opened, or what
-    ///   opening threw.
+    ///   which opens no session, what opening threw, or `LiveSession.closing` if the session it opened is gone by the
+    ///   time this caller resumes: it reported `.invalidated` as it opened or since, or a newer opening replaced it.
     func ensureSession() async throws -> any TransferSession {
         guard phase == .live else {
             throw Self.stoppedTransfers
@@ -108,7 +108,7 @@ extension TransferCoordinator {
             record(result)
         }
         guard case .open(let open) = session else {
-            throw result.failure ?? (phase == .live && isSessionInvalid ? LiveSession.closing : Self.stoppedTransfers)
+            throw result.failure ?? (phase == .live ? LiveSession.closing : Self.stoppedTransfers)
         }
         return open
     }

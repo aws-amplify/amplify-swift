@@ -352,6 +352,77 @@ final class TransferCoordinatorTransportTests: XCTestCase {
         XCTAssertEqual(harness.log.lines(for: transfer.id), ["start", "created 1", "completed 1 200"])
     }
 
+    /// A caller of a shared opening that succeeded, but whose session is gone or replaced by the time it resumes,
+    /// throws the closing session's error on a live coordinator, not the error of one that is stopping.
+    ///
+    /// - Given: two callers of one opening, the second resuming on an executor that holds it, and either a session
+    ///   that reports `.invalidated` as it opens or one the system invalidates once the first caller has it
+    /// - When:
+    ///    - the opening ends, the first caller is done, another call begins a newer opening, and only then does the
+    ///      second caller resume
+    /// - Then:
+    ///    - in both orders the second caller throws `.unknown`, saying the transfer session closed
+    ///
+    func testALateCallerOfAnOpeningWhoseSessionWentThrowsTheClosingError() async throws {
+        guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *) else {
+            throw XCTSkip("Holding a task's resumption needs a task executor.")
+        }
+        for invalidatesAsItOpens in [true, false] {
+            let fake = FakeTransport.completingEveryTask()
+            let transport = HeldOpeningsTransport(fake: fake, invalidatesAsItOpens: invalidatesAsItOpens)
+            var dependencies = CoordinatorHarness(transport: fake).dependencies
+            dependencies.transport = transport
+            let coordinator = TransferCoordinator(
+                scope: .test,
+                environment: CoordinatorEnvironment(dependencies),
+                predecessor: nil,
+                registry: CoordinatorRegistry()
+            )
+            addTeardownBlock { coordinator.inbox.finish() }
+            let resumption = HeldTaskExecutor()
+
+            let first = Task { try await coordinator.ensureSession() }
+            _ = await waitFor { await coordinator.isOpeningSession }
+            let late = Task(executorPreference: resumption) { try await coordinator.ensureSession() }
+            // Its start, then the opening's result, which it now awaits; the next job is its resumption.
+            _ = await waitUntil { resumption.ranCount == 2 }
+            resumption.hold()
+            if invalidatesAsItOpens {
+                _ = await waitUntil { fake.openCount == 1 && fake.liveSessionCount == 0 }
+                await coordinator.barrier()
+            }
+            await transport.first.open()
+            let firstResult = await first.result
+            if invalidatesAsItOpens {
+                XCTAssertNil(try? firstResult.get())
+            } else {
+                XCTAssertNotNil(try? firstResult.get())
+                fake.emit(.invalidated)
+                await coordinator.barrier()
+            }
+            let isHeld = await waitUntil { resumption.heldCount == 1 }
+            guard isHeld else {
+                throw XCTSkip("This runtime resumes an awaited task's caller on its actor, so the order can't be held.")
+            }
+            let newer = Task { try await coordinator.ensureSession() }
+            _ = await waitFor { await coordinator.isOpeningSession }
+            resumption.release()
+
+            do {
+                _ = try await late.value
+                XCTFail("Expected the late caller to throw")
+            } catch {
+                assertS3Error(error, ExpectedS3Error(
+                    caseName: "unknown",
+                    description: "The transfer stopped because this bucket's transfer session closed.",
+                    suggestion: "Start the transfer again."
+                ))
+            }
+            await transport.second.open()
+            _ = try await newer.value
+        }
+    }
+
     private func assertAppExtensionRefusal(_ error: Error, file: StaticString = #filePath, line: UInt = #line) {
         assertS3Error(error, ExpectedS3Error(
             caseName: "configuration",
@@ -379,5 +450,94 @@ private struct InvalidatedAtOpenTransport: TransferTransport {
             await returned.wait()
         }
         return session
+    }
+}
+
+/// A transport whose first session waits for `first` before it is returned, reporting `.invalidated` before that if
+/// `invalidatesAsItOpens`, and whose later sessions wait for `second`.
+private struct HeldOpeningsTransport: TransferTransport {
+    let fake: FakeTransport
+    let invalidatesAsItOpens: Bool
+    let first = Gate()
+    let second = Gate()
+
+    func openSession(
+        for scope: TransferScope,
+        staging: StagingDirectory,
+        events: @escaping @Sendable (SessionEvent) -> Void
+    ) async throws -> any TransferSession {
+        let session = try await fake.openSession(for: scope, staging: staging, events: events)
+        guard fake.openCount == 1 else {
+            await second.wait()
+            return session
+        }
+        if invalidatesAsItOpens {
+            fake.emit(.invalidated)
+        }
+        await first.wait()
+        return session
+    }
+}
+
+/// A task executor that runs each job on a serial queue of its own, and holds the jobs it is given between `hold()`
+/// and `release()`, so a test can resume a task that awaits something only once others have run.
+///
+/// - Note: `@unchecked Sendable`: `isHolding`, `held` and `ran` are only touched while holding `lock`.
+@available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+private final class HeldTaskExecutor: TaskExecutor, @unchecked Sendable {
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "HeldTaskExecutor")
+    private var isHolding = false
+    private var held: [UnownedJob] = []
+    private var ran = 0
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        lock.lock()
+        guard !isHolding else {
+            held.append(job)
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        run(job)
+    }
+
+    func hold() {
+        lock.lock()
+        isHolding = true
+        lock.unlock()
+    }
+
+    /// Runs the held jobs, and every later one.
+    func release() {
+        lock.lock()
+        isHolding = false
+        let jobs = held
+        held = []
+        lock.unlock()
+        jobs.forEach(run)
+    }
+
+    /// The jobs that ran to their end.
+    var ranCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return ran
+    }
+
+    var heldCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return held.count
+    }
+
+    private func run(_ job: UnownedJob) {
+        queue.async {
+            job.runSynchronously(on: self.asUnownedTaskExecutor())
+            self.lock.lock()
+            self.ran += 1
+            self.lock.unlock()
+        }
     }
 }
