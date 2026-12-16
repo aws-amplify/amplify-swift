@@ -798,14 +798,21 @@ final class DownloadDataTests: XCTestCase {
             let file = try files.stage(body ?? Data())
             let response = TaskResponse(statusCode: status, headers: ["x-amz-request-id": "REQUEST1"], body: body, file: file)
             harness.transport.emit(.completed(operation.tag(), .success(response)))
+            await coordinator.quiesce()
+            // Checked before awaiting the value, which a retry would hold back for good on the manual clock.
+            XCTAssertEqual(harness.transport.madeTags.last, operation.tag(), "HTTP \(status) should not be retried")
+            let deadline = await coordinator.wakeDeadline
+            XCTAssertNil(deadline, "HTTP \(status) should not wait to retry")
+            guard operation.state == .failed else {
+                XCTFail("Expected HTTP \(status) to fail the download at once, not \(operation.state)")
+                continue
+            }
             do {
                 _ = try await operation.value
                 XCTFail("Expected HTTP \(status) to fail the download")
             } catch {
                 assertS3Error(error, expected)
             }
-            await coordinator.quiesce()
-            XCTAssertEqual(harness.transport.madeTags.last, operation.tag(), "HTTP \(status) should not be retried")
         }
         await coordinator.blockingIO.flush()
         XCTAssertEqual(files.remaining, [])
