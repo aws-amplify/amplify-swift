@@ -508,6 +508,67 @@ final class CopyTests: XCTestCase {
         XCTAssertEqual(items.map { Array($0.path.utf8) }, cases.map { Array($0.1.utf8) })
     }
 
+    /// An access point ARN is refused as either bucket before anything is sent, so the copy source never holds one,
+    /// and an access point alias, which looks like a bucket name, goes into `x-amz-copy-source` as given.
+    ///
+    /// - Given: a client whose HTTP engine records requests and answers each with S3's CopyObjectResult, and whose
+    ///   credentials provider counts its calls
+    /// - When:
+    ///    - `copy` copies "reports/january.pdf" to "copies/january.pdf" with an access point ARN in us-west-2 as the
+    ///      source bucket, and then as the destination bucket, each given with `fromBucketInfo`
+    ///    - it copies the same keys from the access point's alias to the bucket "my-photos" in us-west-2
+    /// - Then:
+    ///    - each ARN throws `.validation`: the bucket name, passed as that option, has a character other than a letter,
+    ///      a digit, a period, a hyphen or an underscore; nothing is sent and no credentials are resolved
+    ///    - the alias copy sends one PUT to "https://my-photos.s3.us-west-2.amazonaws.com/copies/january.pdf", with the
+    ///      copy source "my-access-point-hrzrlukc5m36ft7okagglf3gmwluquse1b-s3alias/reports/january.pdf"
+    ///
+    func testAnAccessPointARNIsRefusedAndItsAliasIsCopied() async throws {
+        let credentials = ScriptedCredentialsProvider()
+        let engine = CapturingHTTPClient(respond: copyResult())
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine), credentialsProvider: credentials)
+        let source = S3Path.fromString("reports/january.pdf")
+        let destination = S3Path.fromString("copies/january.pdf")
+        let arn = "arn:aws:s3:us-west-2:123456789012:accesspoint/my-access-point"
+        let accessPoint = S3Bucket.fromBucketInfo(S3BucketInfo(bucketName: arn, region: "us-west-2"))
+        let photos = S3Bucket.fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: "us-west-2"))
+        let cases: [(S3CopyOptions, String)] = [
+            (S3CopyOptions(sourceBucket: accessPoint), "S3CopyOptions.sourceBucket"),
+            (S3CopyOptions(destinationBucket: accessPoint), "S3CopyOptions.destinationBucket")
+        ]
+        for (options, option) in cases {
+            let error = try await failure { try await client.copy(source: source, destination: destination, options: options) }
+
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "validation",
+                description: "The bucket in S3Bucket.fromBucketInfo, passed as \(option), has the bucket name \"\(arn)\", "
+                    + "which contains a character other than a letter, a digit, a period, a hyphen or an underscore.",
+                suggestion: "Set its S3BucketInfo.bucketName to the bucket's name or an access point alias."
+            ))
+        }
+        XCTAssertTrue(engine.requests.isEmpty)
+        XCTAssertEqual(credentials.calls, 0)
+        let alias = S3Bucket.fromBucketInfo(S3BucketInfo(
+            bucketName: "my-access-point-hrzrlukc5m36ft7okagglf3gmwluquse1b-s3alias",
+            region: "us-west-2"
+        ))
+
+        let item = try await client.copy(
+            source: source,
+            destination: destination,
+            options: S3CopyOptions(sourceBucket: alias, destinationBucket: photos)
+        )
+
+        let requests = engine.requests
+        XCTAssertEqual(requests.map { $0.destination.url?.absoluteString }, [
+            "https://my-photos.s3.us-west-2.amazonaws.com/copies/january.pdf?x-id=CopyObject"
+        ])
+        XCTAssertEqual(requests.map { $0.headers.value(for: "x-amz-copy-source") }, [
+            "my-access-point-hrzrlukc5m36ft7okagglf3gmwluquse1b-s3alias/reports/january.pdf"
+        ])
+        XCTAssertEqual(item.path, "copies/january.pdf")
+    }
+
     /// A bucket or path that fails before S3 is asked sends nothing: both buckets are checked, the source's first,
     /// before either path, and then both paths, the source first.
     ///

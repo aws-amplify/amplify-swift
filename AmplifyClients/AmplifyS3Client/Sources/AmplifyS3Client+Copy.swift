@@ -23,7 +23,9 @@ public extension AmplifyS3Client {
     /// `copy` makes one CopyObject request and does not copy in parts, so a larger source needs UploadPartCopy through
     /// `s3Client`. Like an upload, the copy replaces an object at the destination key, but `copy` refuses a copy onto
     /// the source itself, the same bucket name and key byte for byte, without sending it, since S3 copies an object
-    /// onto itself only to change its metadata, storage class or encryption, which `copy` does not do.
+    /// onto itself only to change its metadata, storage class or encryption, which `copy` does not do. A bucket given
+    /// as an access point ARN is refused with `S3Error.validation`, as in every API; to copy through an access point,
+    /// name it by its alias.
     ///
     /// The copy keeps the source's content type and metadata, but not its storage class or encryption: S3 encrypts it
     /// as the destination bucket's default encryption says. In a general purpose bucket, S3 stores the copy in S3
@@ -99,7 +101,8 @@ private extension AmplifyS3Client {
     /// The `x-amz-copy-source` value: the bucket, "/", and the key's UTF-8 with every byte escaped but RFC 3986's
     /// unreserved characters and "/". S3 URL-decodes the header and the SDK sends it as given, so unescaped, a "%" in
     /// the key would start an escape and a "?" the version ID; "+" is escaped too, so no decoder reads it as a space.
-    /// Bucket names hold only unreserved characters, so the bucket goes as given.
+    /// The bucket checks allow only letters, digits, '.', '-' and '_' in a bucket's name, so the bucket goes as given;
+    /// an access point ARN is refused before this.
     static func copySource(bucket: String, key: String) -> String {
         var encoded = Array(bucket.utf8)
         encoded.append(UInt8(ascii: "/"))
