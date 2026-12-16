@@ -44,6 +44,6 @@ public extension AmplifyS3Client {
         let output = try await core.perform("remove the object") {
             try await context.client(for: target).deleteObject(input: DeleteObjectInput(bucket: target.bucketName, key: key))
         }
-        return S3Item(path: key, versionId: output.versionId)
+        return S3Item(path: key, versionID: output.versionId)
     }
 }

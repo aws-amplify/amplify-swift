@@ -84,16 +84,16 @@ final class RemoveTests: XCTestCase {
     ///    - the first item has the key and the version ID; the second has only the key
     ///
     func testTheVersionIdComesFromTheResponse() async throws {
-        let versionId = "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo"
+        let versionID = "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo"
         let cases: [([String: String], S3Item)] = [
             (
                 [
-                    "x-amz-version-id": versionId,
+                    "x-amz-version-id": versionID,
                     "x-amz-delete-marker": "true",
                     "x-amz-request-charged": "requester",
                     "x-amz-request-id": "REQUEST1"
                 ],
-                S3Item(path: "a.txt", versionId: versionId)
+                S3Item(path: "a.txt", versionID: versionID)
             ),
             ([:], S3Item(path: "a.txt"))
         ]
@@ -261,18 +261,18 @@ final class RemoveTests: XCTestCase {
     ///
     func testLocalFailuresSendNothing() async throws {
         let identityCalls = Counter()
-        let counting: AmplifyS3ClientIdentityIdProvider = {
+        let counting: AmplifyS3ClientIdentityIDProvider = {
             identityCalls.increment()
             return "us-east-1:identity-1"
         }
-        let throwing: AmplifyS3ClientIdentityIdProvider = { throw FixtureError() }
+        let throwing: AmplifyS3ClientIdentityIDProvider = { throw FixtureError() }
         let identityPath = S3Path.fromIdentityID { "private/\($0)/a.txt" }
         let unknownName = ExpectedS3Error(
             caseName: "validation",
             description: "No bucket named \"videos\" is in AmplifyS3ClientConfiguration.buckets.",
             suggestion: "Pass a name from buckets, or S3Bucket.fromBucketInfo with the bucket's name and region."
         )
-        let cases: [(S3Path, S3Bucket?, AmplifyS3ClientIdentityIdProvider?, ExpectedS3Error)] = [
+        let cases: [(S3Path, S3Bucket?, AmplifyS3ClientIdentityIDProvider?, ExpectedS3Error)] = [
             (.fromString(""), nil, counting, ExpectedS3Error(
                 caseName: "validation",
                 description: "The path is empty.",
@@ -318,12 +318,12 @@ final class RemoveTests: XCTestCase {
                 )
             )
         ]
-        for (index, (path, bucket, identityIdProvider, expected)) in cases.enumerated() {
+        for (index, (path, bucket, identityIDProvider, expected)) in cases.enumerated() {
             let credentials = ScriptedCredentialsProvider()
             let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 204))
             let client = try AmplifyS3Client.test(
                 configuration: configuration,
-                options: AmplifyS3ClientOptions(identityIdProvider: identityIdProvider),
+                options: AmplifyS3ClientOptions(identityIDProvider: identityIDProvider),
                 dependencies: .test(engine: engine),
                 credentialsProvider: credentials
             )
@@ -353,7 +353,7 @@ final class RemoveTests: XCTestCase {
         let scripted = ScriptedS3ServiceClient()
         scripted.always("DeleteObject") { (_: DeleteObjectInput) in DeleteObjectOutput() }
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -386,7 +386,7 @@ final class RemoveTests: XCTestCase {
         let credentials = ScriptedCredentialsProvider()
         let engine = CapturingHTTPClient(respond: S3Responses.respond(status: 204))
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -436,7 +436,7 @@ final class RemoveTests: XCTestCase {
 
         let item = try await task.value
 
-        XCTAssertEqual(item, S3Item(path: "a.txt", versionId: "version-2"))
+        XCTAssertEqual(item, S3Item(path: "a.txt", versionID: "version-2"))
         XCTAssertEqual(engine.requests.count, 1)
     }
 
