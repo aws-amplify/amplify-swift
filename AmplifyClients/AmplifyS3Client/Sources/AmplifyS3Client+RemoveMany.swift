@@ -32,16 +32,16 @@ public extension AmplifyS3Client {
     ///   marker S3 added, as `remove` returns it; `nil` without versioning. `failures` has each key S3 did not remove,
     ///   with S3's error code, such as "AccessDenied" for a key the credentials may not remove, and S3's message.
     /// - Throws: `S3Error.validation` for a `fromOutputs` name that `buckets` does not have, a `fromBucketInfo` bucket
-    ///   whose name or region is empty or contains whitespace, or a path that is empty, starts with "/", or has a
-    ///   character that XML 1.0 cannot carry; `S3Error.configuration` for a `fromIdentityID` path on a client without
-    ///   an identity ID provider, or for a region, bucket or `configureClient` endpoint setting that S3's endpoint
-    ///   rules refuse; `S3Error.credentials` if the credentials provider or the identity ID provider fails. A batch
-    ///   that fails as a whole throws its mapped error: `S3Error.accessDenied` if S3 refuses the request,
-    ///   `S3Error.notFound` if the bucket does not exist, `S3Error.unknown` if S3's response has an entry without a
-    ///   key, and `S3Error.service` or `S3Error.unknown` for other failures. Earlier batches may already be removed,
-    ///   and some of the failing batch's objects too; the batches after it are not sent. `CancellationError` if the
-    ///   task is cancelled before a batch is sent, or before it fails, with the same caveat; a cancel while the last
-    ///   batch is in flight returns the result.
+    ///   whose name or region is not valid, or a path that is empty, starts with "/", is longer than 1,024 bytes in
+    ///   UTF-8, or has a character that XML 1.0 cannot carry; `S3Error.configuration` for a `fromIdentityID` path on a
+    ///   client without an identity ID provider, or for a region, bucket or `configureClient` endpoint setting that
+    ///   S3's endpoint rules refuse; `S3Error.credentials` if the credentials provider or the identity ID provider
+    ///   fails. A batch that fails as a whole throws its mapped error: `S3Error.accessDenied` if S3 refuses the
+    ///   request, `S3Error.notFound` if the bucket does not exist, `S3Error.unknown` if S3's response has an entry
+    ///   without a key, and `S3Error.service` or `S3Error.unknown` for other failures. Earlier batches may already be
+    ///   removed, and some of the failing batch's objects too; the batches after it are not sent. `CancellationError`
+    ///   if the task is cancelled before a batch is sent, or before it fails, with the same caveat; a cancel while the
+    ///   last batch is in flight returns the result.
     func removeMany(paths: [S3Path], options: S3RemoveManyOptions = S3RemoveManyOptions()) async throws -> S3RemoveManyResult {
         let context = core.context
         let target = try context.target(for: options.bucket)

@@ -400,11 +400,11 @@ final class RemoveManyTests: XCTestCase {
     /// - Given: a client whose HTTP engine records requests, and whose credentials provider and identity ID provider
     ///   count their calls
     /// - When:
-    ///    - `removeMany` is called with an empty path after 1,500 valid ones; a path that starts with "/" after three
-    ///      valid ones; paths with U+0000, U+0001, U+0008, U+000B, U+000C, U+000E, U+001F, U+FFFE and U+FFFF, which
-    ///      XML 1.0 cannot carry, each after a valid one; a path with U+0001 after 1,500 valid ones, and one before an
-    ///      identity path; identity paths with a `fromOutputs` name that `buckets` does not have; and no paths with
-    ///      that name
+    ///    - `removeMany` is called with an empty path after 1,500 valid ones; a path that starts with "/", and one of
+    ///      1,025 bytes, each after three valid ones; paths with U+0000, U+0001, U+0008, U+000B, U+000C, U+000E,
+    ///      U+001F, U+FFFE and U+FFFF, which XML 1.0 cannot carry, each after a valid one; a path with U+0001 after
+    ///      1,500 valid ones, and one before an identity path; identity paths with a `fromOutputs` name that `buckets`
+    ///      does not have; and no paths with that name
     /// - Then:
     ///    - each throws `.validation` with the texts of its first failing check, the bucket's before any path's, and a
     ///      path's before the next path resolves
@@ -450,6 +450,11 @@ final class RemoveManyTests: XCTestCase {
                 description: "The path starts with \"/\".",
                 suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the "
                     + "key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
+            )),
+            (Array(valid.prefix(3)) + [.fromString(String(repeating: "a", count: 1_025))], nil, ExpectedS3Error(
+                caseName: "validation",
+                description: "The path is 1025 bytes long in UTF-8; S3 keys are at most 1024 bytes.",
+                suggestion: "Use a shorter path."
             )),
             ([photo, .fromString("photos/a\u{0}b.jpg")], nil, notXML("U+0000")),
             ([photo, .fromString("photos/a\u{1}b.jpg")], nil, notXML("U+0001")),
