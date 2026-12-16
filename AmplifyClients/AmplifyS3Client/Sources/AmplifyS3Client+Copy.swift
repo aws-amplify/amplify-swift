@@ -17,7 +17,8 @@ public extension AmplifyS3Client {
     /// through the device, and the source bucket's region is not used: a copy between regions is one request too. The
     /// buckets are checked first, the source's and then the destination's, then the paths in the same order, and then
     /// whether they name the same object, so an invalid one sends nothing, and the identity ID provider is asked once
-    /// for both `fromIdentityID` paths.
+    /// for both `fromIdentityID` paths. An invalid path's error starts with the argument it was passed as, "source: "
+    /// or "destination: ", never its key.
     ///
     /// S3 copies the source's current version, if it is 5 GiB (5,368,709,120 bytes) or less, and refuses a larger one:
     /// `copy` makes one CopyObject request and does not copy in parts, so a larger source needs UploadPartCopy through
@@ -66,8 +67,8 @@ public extension AmplifyS3Client {
         )
         // One resolver for both paths, so the identity ID provider is asked once.
         var paths = context.pathResolver()
-        let sourceKey = try await paths.key(for: source)
-        let destinationKey = try await paths.key(for: destination)
+        let sourceKey = try await Self.key(for: source, passedAs: "source", with: &paths)
+        let destinationKey = try await Self.key(for: destination, passedAs: "destination", with: &paths)
         // Bytes, not String ==, which equates NFC and NFD keys that S3 keeps apart.
         if sourceTarget.bucketName.utf8.elementsEqual(destinationTarget.bucketName.utf8),
            sourceKey.utf8.elementsEqual(destinationKey.utf8) {
@@ -104,6 +105,16 @@ public extension AmplifyS3Client {
 }
 
 private extension AmplifyS3Client {
+    /// `path`'s key; a `.validation` description starts with the argument `path` was passed as and ": ", such as
+    /// "source: ", since the resolver's texts don't say which path they are about.
+    static func key(for path: S3Path, passedAs argument: String, with paths: inout PathResolver) async throws -> String {
+        do {
+            return try await paths.key(for: path)
+        } catch S3Error.validation(let description, let suggestion, let underlying) {
+            throw S3Error.validation("\(argument): \(description)", suggestion, underlying)
+        }
+    }
+
     /// The uppercase hexadecimal digits of a percent escape.
     static let hexDigits = Array("0123456789ABCDEF".utf8)
 

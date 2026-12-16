@@ -683,17 +683,18 @@ final class CopyTests: XCTestCase {
     ///   identity ID provider counts its calls
     /// - When:
     ///    - `copy` is called with an empty path and one that starts with "/", as the source, as the destination, and as
-    ///      both, both ways round; with a path of 1,025 bytes as the source and as the destination; with a `fromOutputs`
-    ///      name that `buckets` does not have, a `fromBucketInfo` bucket
-    ///      with an empty name, and one whose name has a space, as either bucket; with a destination bucket with an
-    ///      empty region; with both buckets invalid, both ways round, one of them with an empty region; with an empty
-    ///      source path and an unknown destination bucket; with identity paths and an unknown destination bucket; and
-    ///      with a destination bucket whose region, "eu-west-1-", is not a valid DNS name
+    ///      both, both ways round; with a path of 1,025 bytes as the source and as the destination; with a
+    ///      `fromOutputs` name that `buckets` does not have, a `fromBucketInfo` bucket with an empty name, and one
+    ///      whose name has a space, as either bucket; with a destination bucket with an empty region; with both buckets
+    ///      invalid, both ways round, one of them with an empty region; with an empty source path and an unknown
+    ///      destination bucket; with identity paths and an unknown destination bucket; and with a destination bucket
+    ///      whose region, "eu-west-1-", is not a valid DNS name
     /// - Then:
     ///    - each throws the error of its first failing check: the source's bucket, the destination's bucket, the
-    ///      source's path, the destination's path; a `fromBucketInfo` bucket's description names the option it was
-    ///      passed as, `S3CopyOptions.sourceBucket` or `S3CopyOptions.destinationBucket`; the region passes the
-    ///      resolvers, and S3's endpoint rules refuse it with `.configuration`
+    ///      source's path, the destination's path; a path's description starts with "source: " or "destination: ", and
+    ///      a `fromBucketInfo` bucket's names the option it was passed as, `S3CopyOptions.sourceBucket` or
+    ///      `S3CopyOptions.destinationBucket`; the region passes the resolvers, and S3's endpoint rules refuse it with
+    ///      `.configuration`
     ///    - nothing is sent, no credentials are resolved, and the identity ID provider is never called
     ///
     func testInvalidBucketsAndPathsSendNothing() async throws {
@@ -712,23 +713,30 @@ final class CopyTests: XCTestCase {
         let file = S3Path.fromString("a.txt")
         let identityPath = S3Path.fromIdentityID { "private/\($0)/a.txt" }
         let unknownName = S3Bucket.fromOutputs(name: "videos")
-        let emptyPath = ExpectedS3Error(
-            caseName: "validation",
-            description: "The path is empty.",
-            suggestion: "Pass the object's key, such as \"public/photo.jpg\"."
-        )
-        let leadingSlash = ExpectedS3Error(
-            caseName: "validation",
-            description: "The path starts with \"/\".",
-            suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the "
-                + "key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
-        )
+        // A path's description starts with the argument it was passed as.
+        func emptyPath(_ argument: String) -> ExpectedS3Error {
+            ExpectedS3Error(
+                caseName: "validation",
+                description: "\(argument): The path is empty.",
+                suggestion: "Pass the object's key, such as \"public/photo.jpg\"."
+            )
+        }
+        func leadingSlash(_ argument: String) -> ExpectedS3Error {
+            ExpectedS3Error(
+                caseName: "validation",
+                description: "\(argument): The path starts with \"/\".",
+                suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the "
+                    + "key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
+            )
+        }
         let tooLong = S3Path.fromString(String(repeating: "a", count: 1_025))
-        let longPath = ExpectedS3Error(
-            caseName: "validation",
-            description: "The path is 1025 bytes long in UTF-8; S3 keys are at most 1024 bytes.",
-            suggestion: "Use a shorter path."
-        )
+        func longPath(_ argument: String) -> ExpectedS3Error {
+            ExpectedS3Error(
+                caseName: "validation",
+                description: "\(argument): The path is 1025 bytes long in UTF-8; S3 keys are at most 1024 bytes.",
+                suggestion: "Use a shorter path."
+            )
+        }
         let unknownBucket = ExpectedS3Error(
             caseName: "validation",
             description: "No bucket named \"videos\" is in AmplifyS3ClientConfiguration.buckets.",
@@ -763,14 +771,14 @@ final class CopyTests: XCTestCase {
         let spaced = S3Bucket.fromBucketInfo(S3BucketInfo(bucketName: "my photos", region: "eu-west-1"))
         let regionless = S3Bucket.fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: ""))
         let cases: [(S3Path, S3Path, S3CopyOptions, ExpectedS3Error)] = [
-            (.fromString(""), file, S3CopyOptions(), emptyPath),
-            (.fromString("/a.txt"), file, S3CopyOptions(), leadingSlash),
-            (file, .fromString(""), S3CopyOptions(), emptyPath),
-            (file, .fromString("/b.txt"), S3CopyOptions(), leadingSlash),
-            (.fromString(""), .fromString("/b.txt"), S3CopyOptions(), emptyPath),
-            (.fromString("/a.txt"), .fromString(""), S3CopyOptions(), leadingSlash),
-            (tooLong, file, S3CopyOptions(), longPath),
-            (file, tooLong, S3CopyOptions(), longPath),
+            (.fromString(""), file, S3CopyOptions(), emptyPath("source")),
+            (.fromString("/a.txt"), file, S3CopyOptions(), leadingSlash("source")),
+            (file, .fromString(""), S3CopyOptions(), emptyPath("destination")),
+            (file, .fromString("/b.txt"), S3CopyOptions(), leadingSlash("destination")),
+            (.fromString(""), .fromString("/b.txt"), S3CopyOptions(), emptyPath("source")),
+            (.fromString("/a.txt"), .fromString(""), S3CopyOptions(), leadingSlash("source")),
+            (tooLong, file, S3CopyOptions(), longPath("source")),
+            (file, tooLong, S3CopyOptions(), longPath("destination")),
             (file, file, S3CopyOptions(sourceBucket: unknownName), unknownBucket),
             (file, file, S3CopyOptions(destinationBucket: unknownName), unknownBucket),
             (file, file, S3CopyOptions(sourceBucket: unnamed), emptyName(asSource)),
@@ -811,10 +819,12 @@ final class CopyTests: XCTestCase {
     ///   identity ID provider, with one that throws, and with one that answers
     /// - When:
     ///    - `copy` is called from an identity path without a provider, to an identity path with the one that throws,
-    ///      and from an identity path to a path that starts with "/" with the one that answers
+    ///      from an identity path to a path that starts with "/" with the one that answers, and from an identity path
+    ///      whose closure returns an empty key with that one
     /// - Then:
     ///    - each throws what the resolver does: `.configuration` without a provider, `.credentials` with the one that
-    ///      throws, and `.validation` for the destination
+    ///      throws, and `.validation` for the destination and for the empty key, its description starting with the
+    ///      path's argument, "destination: " or "source: ", with the resolver's suggestion
     ///    - nothing is sent, and no credentials are resolved
     ///
     func testAnIdentityPathThatCannotBeResolvedSendsNothing() async throws {
@@ -834,9 +844,15 @@ final class CopyTests: XCTestCase {
             )),
             (identityPath, .fromString("/b.txt"), answering, ExpectedS3Error(
                 caseName: "validation",
-                description: "The path starts with \"/\".",
+                description: "destination: The path starts with \"/\".",
                 suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the "
                     + "key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
+            )),
+            (.fromIdentityID { _ in "" }, .fromString("b.txt"), answering, ExpectedS3Error(
+                caseName: "validation",
+                description: "source: The path is empty.",
+                suggestion: "Make the S3Path.fromIdentityID closure return the object's key, such as "
+                    + "\"private/<identity ID>/photo.jpg\"."
             ))
         ]
         for (index, (source, destination, identityIDProvider, expected)) in cases.enumerated() {
