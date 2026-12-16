@@ -119,8 +119,9 @@ final class PathResolverTests: XCTestCase {
     ///      identity path whose resolver returns "", and "/photos/"
     /// - Then:
     ///    - the first two are the strings as given, and the third has the identity ID
-    ///    - both empty ones are `.validation` saying the path is empty, suggesting a key prefix such as "public/" or
-    ///      `s3Client`, and "/photos/" is `.validation` saying it starts with "/"
+    ///    - both empty ones are `.validation` saying the path is empty: the string's suggests a key prefix such as
+    ///      "public/", and the identity path's making its closure return one; both name `s3Client` for the whole bucket
+    ///    - "/photos/" is `.validation` saying it starts with "/"
     ///
     func testAPrefixIsCheckedAsAKeyIs() async throws {
         var resolver = try makeContext(ScriptedIdentityIDProvider().closure).pathResolver()
@@ -134,9 +135,15 @@ final class PathResolverTests: XCTestCase {
             description: "The path is empty.",
             suggestion: "Pass a key prefix, such as \"public/\". To list the whole bucket, use s3Client."
         )
+        let emptyIdentityPrefix = ExpectedS3Error(
+            caseName: "validation",
+            description: "The path is empty.",
+            suggestion: "Make the S3Path.fromIdentityID closure return a key prefix, such as "
+                + "\"private/<identity ID>/\". To list the whole bucket, use s3Client."
+        )
         let cases: [(S3Path, ExpectedS3Error)] = [
             (.fromString(""), emptyPrefix),
-            (.fromIdentityID { _ in "" }, emptyPrefix),
+            (.fromIdentityID { _ in "" }, emptyIdentityPrefix),
             (.fromString("/photos/"), leadingSlash)
         ]
         for (path, expected) in cases {
