@@ -10,6 +10,10 @@ import Foundation
 /// A client's leases of the coordinators of the scopes it transfers in. It leases a scope on the client's first use of
 /// it, and holds the lease until the client is released.
 ///
+/// It is lock-guarded rather than an actor because its callers can't await: the transfer APIs lease and submit under
+/// its lock and return their `S3Operation` synchronously, and a released client lets go of its leases in `deinit`. The
+/// registry is lock-guarded for the same reason.
+///
 /// - Note: `@unchecked Sendable`: `leases` is only touched while holding `lock`.
 final class ClientLifecycle: @unchecked Sendable {
     private let lock = NSLock()
