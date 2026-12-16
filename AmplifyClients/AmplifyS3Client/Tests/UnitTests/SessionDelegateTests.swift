@@ -76,6 +76,36 @@ final class SessionDelegateTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: location.path))
     }
 
+    /// A download that fails after its file was staged has the file deleted, since no transfer takes it.
+    ///
+    /// - Given: two tagged download tasks whose files were staged, as when an attempt is cancelled or replaced after
+    ///   URLSession finished writing its file; the tasks were never resumed, so they have no response
+    /// - When:
+    ///    - the first completes with `NSURLErrorCancelled`, and the second without an error
+    /// - Then:
+    ///    - their completions are the cancellation and `NSURLErrorBadServerResponse`, and neither file is left
+    ///
+    func testAFailedDownloadsStagedFileIsDeleted() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let recorder = SessionEventRecorder()
+        let delegate = SessionDelegate(staging: staging, events: recorder.sink)
+        let session = makeSession()
+        let transfer = TransferID.new()
+
+        for (attempt, error) in [(1, URLError(.cancelled)), (2, nil)] as [(Int, URLError?)] {
+            let tag = TaskTag(transfer: transfer, part: 0, attempt: attempt)
+            let task = session.downloadTask(with: URL(string: "https://my-photos.s3.us-east-1.amazonaws.com/photo.jpg")!)
+            task.taskDescription = tag.taskDescription
+            delegate.urlSession(session, downloadTask: task, didFinishDownloadingTo: try makeDownloadedFile(Data("bytes".utf8)))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: staging.downloadFile(for: tag).path), "\(attempt)")
+
+            delegate.urlSession(session, task: task, didCompleteWithError: error)
+
+            XCTAssertFalse(FileManager.default.fileExists(atPath: staging.downloadFile(for: tag).path), "\(attempt)")
+        }
+        XCTAssertEqual(recorder.descriptions, ["completed 0.1 error NSURLErrorDomain -999", "completed 0.2 error NSURLErrorDomain -1011"])
+    }
+
     /// Progress is reported in the cumulative bytes URLSession counts, never in a callback's increment, with the total
     /// when URLSession knows it.
     ///

@@ -15,7 +15,8 @@ import Foundation
 ///
 /// - A download's file is moved into the staging directory before `didFinishDownloadingTo` returns, since URLSession
 ///   deletes it then, and the task's completion carries the staged file. A move that fails is reported at once, as
-///   the task's completion.
+///   the task's completion. A download that fails after its file was staged has the file deleted, since no transfer
+///   takes it.
 /// - An upload that URLSession ends with an error after S3's whole error response, as when S3 refuses it mid-body and
 ///   closes the connection, completes with that response, which V2 also reads first. Any other task that fails
 ///   reports its error, a download's even after a response, since its body may be cut short.
@@ -123,6 +124,10 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
             staging.removeUploadLink(for: tag)
         }
         let response = task.response as? HTTPURLResponse
+        if isDownload, error != nil || response == nil {
+            // A failed download's file, if it was staged, would be left until the next launch's sweep.
+            try? FileManager.default.removeItem(at: staging.downloadFile(for: tag))
+        }
         if let error {
             // S3 answered before the connection failed, so its error is the upload's; a cut-short body keeps the error.
             if !isDownload, let response, !Self.isObject(response), body.flatMap(S3ErrorBody.init(xml:)) != nil {
