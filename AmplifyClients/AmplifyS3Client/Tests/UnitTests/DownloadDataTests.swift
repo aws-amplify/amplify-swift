@@ -981,7 +981,8 @@ final class DownloadDataTests: XCTestCase {
 
     /// A download whose operation is released is cancelled, running or paused, since nothing could get its result.
     ///
-    /// - Given: a running download, and a paused one, on a transport whose tasks keep resume data
+    /// - Given: a running download, and a paused one, on a transport whose tasks keep resume data and whose responses
+    ///   have `ETag: "etag-1"`
     /// - When:
     ///    - both operations are released
     /// - Then:
@@ -990,7 +991,7 @@ final class DownloadDataTests: XCTestCase {
     ///      neither
     ///
     func testADownloadWhoseOperationIsReleasedIsCancelled() async throws {
-        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }))
+        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }, responseETag: { _ in "\"etag-1\"" }))
         let client = try harness.makeClient()
         let coordinator = client.coordinator()
         var running: S3Operation<S3DownloadDataResult>? = client.downloadData(path: .fromString("public/photo.jpg"))

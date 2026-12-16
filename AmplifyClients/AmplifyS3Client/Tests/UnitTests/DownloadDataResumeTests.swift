@@ -891,7 +891,8 @@ final class DownloadDataResumeTests: XCTestCase {
 
     /// A task made from resume data whose presigned URL has expired gets a new presign at once.
     ///
-    /// - Given: a paused and resumed download, whose second task was made from resume data
+    /// - Given: a paused and resumed download, whose second task was made from resume data, on a transport whose
+    ///   responses have `ETag: "etag-1"`
     /// - When:
     ///    - that task completes with S3's 403 `AccessDenied` "Request has expired", and the third attempt with the
     ///      object
@@ -899,7 +900,7 @@ final class DownloadDataResumeTests: XCTestCase {
     ///    - the third attempt was a new download, started without a backoff, and the download succeeds with its bytes
     ///
     func testAResumedTasksExpiredURLIsPresignedAgain() async throws {
-        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }))
+        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }, responseETag: { _ in "\"etag-1\"" }))
         let client = try harness.makeClient()
         let files = try StagedFiles(for: self)
         let coordinator = client.coordinator()
@@ -925,14 +926,15 @@ final class DownloadDataResumeTests: XCTestCase {
 
     /// A resume that comes before the paused task's resume data does resumes from that data once it comes.
     ///
-    /// - Given: a running download, on a transport whose tasks keep resume data
+    /// - Given: a running download, on a transport whose tasks keep resume data and whose responses have `ETag:
+    ///   "etag-1"`
     /// - When:
     ///    - it is paused and at once resumed
     /// - Then:
     ///    - its second task was made from the first's resume data, and it is in progress
     ///
     func testAResumeBeforeTheResumeDataArrivesUsesIt() async throws {
-        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }))
+        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }, responseETag: { _ in "\"etag-1\"" }))
         let client = try harness.makeClient()
         let coordinator = client.coordinator()
         let operation = client.downloadData(path: .fromString("public/video.mp4"))
@@ -951,6 +953,7 @@ final class DownloadDataResumeTests: XCTestCase {
     /// resume continues from what it gave.
     ///
     /// - Given: a download paused with resume data, on a transport whose tasks give resume data of their own attempt
+    ///   and whose responses have `ETag: "etag-1"`
     /// - When:
     ///    - it is resumed and paused back to back, so its second task is made from the resume data while it is paused;
     ///      later it is resumed
@@ -959,7 +962,7 @@ final class DownloadDataResumeTests: XCTestCase {
     ///      download is paused; the resume makes the third task from the second's resume data
     ///
     func testAPauseWhileATaskIsMadeFromResumeDataKeepsItsBytes() async throws {
-        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }))
+        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }, responseETag: { _ in "\"etag-1\"" }))
         let client = try harness.makeClient()
         let coordinator = client.coordinator()
         let operation = client.downloadData(path: .fromString("public/video.mp4"))
@@ -984,6 +987,7 @@ final class DownloadDataResumeTests: XCTestCase {
     /// A pause and a resume while a task is made from resume data run that task once made, with no other.
     ///
     /// - Given: a download paused with resume data, on a transport whose tasks give resume data of their own attempt
+    ///   and whose responses have `ETag: "etag-1"`
     /// - When:
     ///    - it is resumed, paused and resumed back to back
     /// - Then:
@@ -991,7 +995,7 @@ final class DownloadDataResumeTests: XCTestCase {
     ///      progress
     ///
     func testAPauseAndResumeWhileATaskIsMadeFromResumeDataRunsIt() async throws {
-        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }))
+        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }, responseETag: { _ in "\"etag-1\"" }))
         let client = try harness.makeClient()
         let coordinator = client.coordinator()
         let operation = client.downloadData(path: .fromString("public/video.mp4"))
@@ -1013,7 +1017,8 @@ final class DownloadDataResumeTests: XCTestCase {
     /// A cancel while a pause waits for its resume data cancels the download, and nothing more starts; the resume
     /// data that comes late is discarded.
     ///
-    /// - Given: a running download, on a transport whose tasks keep resume data
+    /// - Given: a running download, on a transport whose tasks keep resume data and whose responses have `ETag:
+    ///   "etag-1"`
     /// - When:
     ///    - it is paused and at once cancelled
     /// - Then:
@@ -1021,7 +1026,7 @@ final class DownloadDataResumeTests: XCTestCase {
     ///      from the late resume data, tagged attempt 0, which was cancelled and never resumed
     ///
     func testACancelWhilePausingCancels() async throws {
-        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }))
+        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }, responseETag: { _ in "\"etag-1\"" }))
         let client = try harness.makeClient()
         let coordinator = client.coordinator()
         let operation = client.downloadData(path: .fromString("public/video.mp4"))

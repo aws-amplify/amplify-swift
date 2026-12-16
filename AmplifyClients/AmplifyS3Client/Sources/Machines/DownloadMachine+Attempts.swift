@@ -196,13 +196,14 @@ private extension DownloadMachine {
 
     /// Keeps the resume data URLSession left in a failed task's error for the retry, pinned as a pause's is: a
     /// failure's data of another version than the pinned one is discarded, since URLSession may have joined two
-    /// versions' bytes.
+    /// versions' bytes, and so is one with no version to pin.
     mutating func keepResumeData(of failure: ResumableDownloadFailure) -> [TransferAction] {
-        if let eTag, let failed = failure.eTag, failed != eTag {
+        guard let version = eTag ?? failure.eTag, failure.eTag ?? version == version else {
+            // Of another version, or of none that a resumed response could be checked against.
             return [discarding(failure.resumeData)]
         }
         resumeData = failure.resumeData
-        eTag = eTag ?? failure.eTag
+        eTag = version
         return []
     }
 
@@ -273,6 +274,10 @@ private extension DownloadMachine {
             eTag = paused
         } else if let paused, paused != eTag {
             // A resumed response of another version, whose bytes URLSession joined to the kept ones.
+            discards = discardResumeData()
+        }
+        if eTag == nil {
+            // No version to check a resumed response against, as when the task had no response yet: start again.
             discards = discardResumeData()
         }
         // Without resume data the task may have finished: its completion is still taken, even after a resume.

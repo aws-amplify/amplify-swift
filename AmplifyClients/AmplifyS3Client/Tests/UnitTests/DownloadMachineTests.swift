@@ -275,6 +275,35 @@ final class DownloadMachineTests: XCTestCase {
         }
     }
 
+    /// Resume data with no version to pin, from a pause of a task that had no response yet or a failure without one,
+    /// is discarded, since a resumed response couldn't be checked against the paused bytes' version: the download
+    /// downloads the range again.
+    ///
+    /// - Given: running machines with nothing pinned, on a context whose retry jitter is one half
+    /// - When:
+    ///    - one is paused, its task giving resume data with no `ETag`, and resumed; the other's task fails as a lost
+    ///      connection does, with resume data and no `ETag`, and its retry is due
+    /// - Then:
+    ///    - each discards its data with a task of attempt 0; the resume and the retry presign attempt 2, with nothing
+    ///      pinned
+    ///
+    func testResumeDataWithoutAVersionToPinIsDiscarded() throws {
+        var paused = runningMachine()
+        _ = paused.transition(.command(.pause), context: context)
+        let pausedActions = paused.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: nil), context: context)
+        XCTAssertEqual(describe(pausedActions), ["start task 0 from resume data"])
+        XCTAssertEqual(discarded(by: pausedActions), [resumeData("attempt 1")])
+        XCTAssertEqual(describe(paused.transition(.command(.resume), context: context)), ["presign 2"])
+
+        var failing = runningMachine()
+        let failed = failing.transition(.completed(tag(1), interrupted(.networkConnectionLost, resumeData: resumeData("failure 1"))), context: context)
+        XCTAssertEqual(describe(failed), ["start task 0 from resume data"])
+        XCTAssertEqual(discarded(by: failed), [resumeData("failure 1")])
+        let due = TransferMachineContext(now: try XCTUnwrap(failing.deadline), date: context.date, retryPolicy: context.retryPolicy)
+        XCTAssertEqual(describe(failing.transition(.due, context: due)), ["presign 2"])
+        XCTAssertNil(failing.eTag)
+    }
+
     /// A resumed 200 of another version without a range is the download's one restart for a changed object, which it
     /// then pins; a resumed 206 of another version, which joined two versions' bytes, and a 200 for a range are not.
     ///
