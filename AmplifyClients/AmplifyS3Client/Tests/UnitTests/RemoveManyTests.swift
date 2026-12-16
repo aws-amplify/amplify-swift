@@ -211,13 +211,11 @@ final class RemoveManyTests: XCTestCase {
     /// S3 echoes each key in XML, whose parser turns a CR or a CRLF into an LF, so the result reports the key as sent.
     ///
     /// - Given: a client whose HTTP engine answers with a DeleteResult that echoes "dir/a\r\nb.txt" and "dir/c\rd.txt"
-    ///   with raw line ends, as S3 does, and reports "dir/e\rf.txt" as `AccessDenied`; and one that echoes
-    ///   "x\r\ny" and "x\ny", which the parser makes the same
+    ///   with raw line ends, as S3 does, and reports "dir/e\rf.txt" as `AccessDenied`
     /// - When:
     ///    - `removeMany` is called for those keys
     /// - Then:
     ///    - the removed items and the failure have the keys exactly as sent, CRs included
-    ///    - two keys that parse the same keep S3's form, since the answer can't tell them apart
     ///
     func testKeysWithCarriageReturnsAreReportedAsSent() async throws {
         let engine = CapturingHTTPClient(respond: deleteResult(
@@ -230,13 +228,42 @@ final class RemoveManyTests: XCTestCase {
 
         XCTAssertEqual(result.removedItems.map(\.path), ["dir/a\r\nb.txt", "dir/c\rd.txt"])
         XCTAssertEqual(result.failures.map(\.path), ["dir/e\rf.txt"])
+    }
 
-        let ambiguous = CapturingHTTPClient(respond: deleteResult(
-            "<Deleted><Key>x\r\ny</Key></Deleted><Deleted><Key>x\ny</Key></Deleted>"
-        ))
-        let shared = try await AmplifyS3Client.test(dependencies: .test(engine: ambiguous))
-            .removeMany(paths: [.fromString("x\r\ny"), .fromString("x\ny")])
-        XCTAssertEqual(shared.removedItems.map(\.path), ["x\ny", "x\ny"])
+    /// Keys whose echoes XML would read the same, since it reads a CR or a CRLF as an LF, go in different batches, in
+    /// either order, so that each comes back as it was sent; the same key twice stays in one batch.
+    ///
+    /// - Given: a client whose HTTP engine records requests and answers each DeleteObjects as S3 does when it removes
+    ///   every key: it echoes the request's keys, with raw line ends
+    /// - When:
+    ///    - `removeMany` is called for "x\r\ny" and "x\ny"; for "x\ny", "x\r\ny" and "x\ry"; and for "x\r\ny" twice
+    /// - Then:
+    ///    - the first sends a DeleteObjects for each key and the second too, and both get every key back as removed,
+    ///      exactly as sent, in order
+    ///    - the third sends one DeleteObjects with both keys, and gets the key back twice
+    ///
+    func testKeysWhoseEchoesWouldReadTheSameGoInDifferentBatches() async throws {
+        let cases: [(keys: [String], batches: [Int])] = [
+            (["x\r\ny", "x\ny"], [1, 1]),
+            (["x\ny", "x\r\ny", "x\ry"], [1, 1, 1]),
+            (["x\r\ny", "x\r\ny"], [2])
+        ]
+        for (keys, batches) in cases {
+            let engine = CapturingHTTPClient(respond: Self.echoingResult())
+            let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+            let result = try await client.removeMany(paths: keys.map { .fromString($0) })
+
+            var sent: [[String]] = []
+            for request in engine.requests {
+                let body = try await request.body.readData()
+                try sent.append(XCTUnwrap(body.flatMap { DeleteBody(parsing: $0)?.keys }))
+            }
+            XCTAssertEqual(sent.map(\.count), batches, "\(keys)")
+            XCTAssertEqual(sent.flatMap { $0 }, keys, "\(keys)")
+            XCTAssertEqual(result.removedItems.map { Array($0.path.utf8) }, keys.map { Array($0.utf8) }, "\(keys)")
+            XCTAssertEqual(result.failures, [], "\(keys)")
+        }
     }
 
     /// Keys that differ only in Unicode normalization are different keys to S3, and each is reported with the bytes it
@@ -839,6 +866,23 @@ final class RemoveManyTests: XCTestCase {
         <?xml version="1.0" encoding="UTF-8"?>
         <DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">\(elements)</DeleteResult>
         """.utf8))
+    }
+
+    /// Answers every DeleteObjects as S3 does when it removes every key: a `<Deleted>` entry for each key of the
+    /// request's body, in order, with its line ends raw.
+    private static func echoingResult() -> @Sendable (HTTPRequest) async throws -> HTTPResponse {
+        { request in
+            let sent = try await request.body.readData()
+            let keys = sent.flatMap { DeleteBody(parsing: $0)?.keys } ?? []
+            let elements = keys.map { key in
+                let escaped = key.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+                return "<Deleted><Key>\(escaped)</Key></Deleted>"
+            }
+            return HTTPResponse(headers: Headers(), body: .data(Data("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">\(elements.joined())</DeleteResult>
+            """.utf8)), statusCode: .ok)
+        }
     }
 
     /// The CRC-32 (IEEE) of `data` as `x-amz-checksum-crc32` carries it: its four bytes, big-endian, in base64.

@@ -16,14 +16,16 @@ public extension AmplifyS3Client {
     ///
     /// The bucket is checked first, then every path, in order, so an invalid one sends nothing, and the identity ID
     /// provider is asked once however many `fromIdentityID` paths there are. An empty `paths` sends nothing. The keys
-    /// then go in order, the first 1,000 in one batch and the next 1,000 in the next, each batch through the SDK client
-    /// for the bucket's region, never with Transfer Acceleration, and with the CRC32 checksum S3 requires, which the
-    /// SDK computes. Duplicate paths are sent as given. The task is checked for a cancel before each batch.
+    /// then go in order, at most 1,000 to a batch, each batch through the SDK client for the bucket's region, never
+    /// with Transfer Acceleration, and with the CRC32 checksum S3 requires, which the SDK computes. Duplicate paths are
+    /// sent as given. The task is checked for a cancel before each batch.
     ///
     /// S3 answers a key that does not exist as it answers one it removed. With versioning, as for `remove`, S3 adds a
     /// delete marker and keeps the object's versions; when versioning is suspended, it also deletes the version whose
     /// ID is null, if there is one. S3 reads the keys as XML, so a path with a character that XML 1.0 cannot carry,
-    /// such as U+0001, is refused; `remove` sends the key in the URL, and can remove that object.
+    /// such as U+0001, is refused; `remove` sends the key in the URL, and can remove that object. S3's answer echoes
+    /// the keys in XML too, where a CR or a CRLF reads as an LF, so a key that would read the same as a different key
+    /// in its batch, such as "a\r\nb" after "a\nb", starts the next batch, and each key comes back as it was sent.
     ///
     /// Once S3 has answered a batch, the call returns rather than throws, so that no removal S3 reported is lost: a
     /// cancel before a later batch, or a later batch that fails as a whole, ends it with that batch's keys and every
@@ -62,8 +64,9 @@ public extension AmplifyS3Client {
         }
         var removedItems: [S3Item] = []
         var failures: [S3RemoveManyResult.Failure] = []
-        for start in stride(from: 0, to: keys.count, by: Self.maxKeysPerRequest) {
-            let batch = keys[start ..< min(start + Self.maxKeysPerRequest, keys.count)]
+        var start = 0
+        while start < keys.count {
+            let batch = keys[start ..< Self.batchEnd(of: keys, from: start)]
             do {
                 try Task.checkCancellation()
                 let result = try await core.removeBatch(batch, in: target)
@@ -74,6 +77,7 @@ public extension AmplifyS3Client {
                 Self.logStop(unanswered: keys.count - start, of: keys.count, error)
                 return S3RemoveManyResult(removedItems: removedItems, failures: failures, unsentPaths: Array(keys[start...]))
             }
+            start = batch.endIndex
         }
         return S3RemoveManyResult(removedItems: removedItems, failures: failures)
     }
@@ -82,6 +86,24 @@ public extension AmplifyS3Client {
 private extension AmplifyS3Client {
     /// The most keys one DeleteObjects call takes.
     static let maxKeysPerRequest = 1_000
+
+    /// Where the batch that starts at `start` ends: after 1,000 keys, or before a key whose echo would parse the same
+    /// as a different key's in the batch, so that each echo maps back to the one key that was sent.
+    static func batchEnd(of keys: [String], from start: Int) -> Int {
+        let limit = min(start + maxKeysPerRequest, keys.count)
+        var byForm: [[UInt8]: String] = [:]
+        var end = start
+        while end < limit {
+            let key = keys[end]
+            let form = key.echoForm
+            if let other = byForm[form], !other.utf8.elementsEqual(key.utf8) {
+                break
+            }
+            byForm[form] = key
+            end += 1
+        }
+        return end
+    }
 
     /// One debug line for a call that stopped early; it names no key.
     static func logStop(unanswered: Int, of total: Int, _ error: Error) {
@@ -146,26 +168,19 @@ extension ClientCore {
         return sent[Array(key.utf8)] ?? key
     }
 
-    /// Each sent key by the UTF-8 of the form XML parsing gives it, as S3 keys are bytes and String's == ignores
-    /// Unicode normalization; a form two different keys share is left out, since S3's answer can't tell them apart.
+    /// Each sent key by its echo's form, as S3 keys are bytes and String's == ignores Unicode normalization; a batch
+    /// never holds two different keys with one form.
     private static func sentKeys(_ keys: ArraySlice<String>) -> [[UInt8]: String] {
-        var byForm: [[UInt8]: String] = [:]
-        var shared: Set<[UInt8]> = []
-        for key in keys {
-            // Literal, by code unit as libxml2 goes: otherwise a CR followed by a combining mark is not matched.
-            let parsed = key.replacingOccurrences(of: "\r\n", with: "\n", options: .literal)
-                .replacingOccurrences(of: "\r", with: "\n", options: .literal)
-            let form = Array(parsed.utf8)
-            if let existing = byForm[form], !existing.utf8.elementsEqual(key.utf8) {
-                shared.insert(form)
-            } else {
-                byForm[form] = key
-            }
-        }
-        for form in shared {
-            byForm[form] = nil
-        }
-        return byForm
+        Dictionary(keys.map { ($0.echoForm, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+}
+
+private extension String {
+    /// The UTF-8 of the key as XML parsing gives S3's echo of it: a CR or a CRLF becomes an LF.
+    var echoForm: [UInt8] {
+        // Literal, by code unit as libxml2 goes: otherwise a CR followed by a combining mark is not matched.
+        Array(replacingOccurrences(of: "\r\n", with: "\n", options: .literal)
+            .replacingOccurrences(of: "\r", with: "\n", options: .literal).utf8)
     }
 }
 
