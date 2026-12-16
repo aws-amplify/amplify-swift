@@ -593,7 +593,7 @@ final class LiveTransportTests: XCTestCase {
     ///    - it is asked for tasks from resume data that is empty, a string, an array, and an empty dictionary, the last
     ///      three as property lists
     /// - Then:
-    ///    - the first three throw `.transfer`, and no task exists; the fourth makes a task, which fails with
+    ///    - the first three throw `.transfer`, and no task is made; the fourth makes a task, which fails with
     ///      `NSURLErrorUnsupportedURL` once resumed on this local session
     ///
     func testResumeDataURLSessionWouldRaiseForIsRefused() async throws {
@@ -602,6 +602,7 @@ final class LiveTransportTests: XCTestCase {
         let string = Data("garbage".utf8)
         let array = try PropertyListSerialization.data(fromPropertyList: [1, 2], format: .binary, options: 0)
         let dictionary = try PropertyListSerialization.data(fromPropertyList: [String: String](), format: .binary, options: 0)
+        let before = probeTaskIdentifier(of: session)
 
         for data in [Data(), string, array] {
             do {
@@ -615,8 +616,7 @@ final class LiveTransportTests: XCTestCase {
                 ))
             }
         }
-        let tasks = await session.session.allTasks
-        XCTAssertEqual(tasks.count, 0)
+        XCTAssertEqual(probeTaskIdentifier(of: session), before + 1, "a task was made")
 
         try await session.makeTask(for: .resumeDownload(dictionary), tag: tag(part: 0, attempt: 3)).resume()
         await recorder.wait(for: "completed 0.3 error NSURLErrorDomain -1002")
@@ -630,7 +630,7 @@ final class LiveTransportTests: XCTestCase {
     /// - When:
     ///    - it is asked for an upload of that file
     /// - Then:
-    ///    - it throws `.localFile`, with texts that name no path; no task exists, and the stub gets no request
+    ///    - it throws `.localFile`, with texts that name no path; no task is made, and the stub gets no request
     ///
     func testAnUploadWhoseFileIsMissingIsRefused() async throws {
         let recorder = SessionEventRecorder()
@@ -639,6 +639,7 @@ final class LiveTransportTests: XCTestCase {
         StubURLProtocol.reply(to: url, with: .init())
         let file = try makeFile(Data("bytes".utf8))
         try FileManager.default.removeItem(at: file)
+        let before = probeTaskIdentifier(of: session)
 
         do {
             _ = try await session.makeTask(for: .upload(put(url), file: file), tag: tag(part: 0))
@@ -651,8 +652,7 @@ final class LiveTransportTests: XCTestCase {
             ))
         }
 
-        let tasks = await session.session.allTasks
-        XCTAssertEqual(tasks.count, 0)
+        XCTAssertEqual(probeTaskIdentifier(of: session), before + 1, "a task was made")
         XCTAssertEqual(StubURLProtocol.received(at: url).count, 0)
         XCTAssertEqual(recorder.descriptions, [])
     }
@@ -695,8 +695,8 @@ final class LiveTransportTests: XCTestCase {
     /// - When:
     ///    - it is asked for an upload of the directory
     /// - Then:
-    ///    - it throws `.localFile`, saying the local URL is a directory; the stub gets no request, nothing is reported,
-    ///      and nothing is linked
+    ///    - it throws `.localFile`, saying the local URL is a directory; no task is made, the stub gets no request,
+    ///      nothing is reported, and nothing is linked
     ///
     func testAnUploadOfADirectoryIsRefused() async throws {
         let staging = try makeStaging()
@@ -704,9 +704,11 @@ final class LiveTransportTests: XCTestCase {
         let session = try await openStubSession(for: self, staging: staging, recorder: recorder, answers: false)
         let url = StubURLProtocol.uniqueURL("photos")
         StubURLProtocol.reply(to: url, with: .init())
+        let directory = try makeTemporaryDirectory(for: self)
+        let before = probeTaskIdentifier(of: session)
 
         do {
-            _ = try await session.makeTask(for: .upload(put(url), file: makeTemporaryDirectory(for: self)), tag: tag(part: 0))
+            _ = try await session.makeTask(for: .upload(put(url), file: directory), tag: tag(part: 0))
             XCTFail("Expected the upload to be refused")
         } catch {
             assertS3Error(error, ExpectedS3Error(
@@ -716,6 +718,7 @@ final class LiveTransportTests: XCTestCase {
             ))
         }
 
+        XCTAssertEqual(probeTaskIdentifier(of: session), before + 1, "a task was made")
         XCTAssertEqual(StubURLProtocol.received(at: url).count, 0)
         XCTAssertEqual(recorder.descriptions, [])
         XCTAssertEqual(try contents(of: staging), [])
@@ -729,7 +732,8 @@ final class LiveTransportTests: XCTestCase {
     ///    - it is asked for an upload of each
     /// - Then:
     ///    - the first throws `.localFile`, saying the file could not be read, with `EACCES` underneath; the second
-    ///      throws `.localFile`, saying the file is missing; the stub gets no request, and nothing is reported
+    ///      throws `.localFile`, saying the file is missing; no task is made, the stub gets no request, and nothing is
+    ///      reported
     ///
     func testAnUploadsFileOutOfReachIsRefusedAsUnreadable() async throws {
         let recorder = SessionEventRecorder()
@@ -741,6 +745,7 @@ final class LiveTransportTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: closed.path)
         addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: closed.path) }
         let throughAFile = try makeFile(Data("bytes".utf8)).appendingPathComponent("photo.jpg", isDirectory: false)
+        let before = probeTaskIdentifier(of: session)
 
         do {
             _ = try await session.makeTask(for: .upload(put(url), file: file), tag: tag(part: 0))
@@ -765,6 +770,7 @@ final class LiveTransportTests: XCTestCase {
             ))
         }
 
+        XCTAssertEqual(probeTaskIdentifier(of: session), before + 1, "a task was made")
         XCTAssertEqual(StubURLProtocol.received(at: url).count, 0)
         XCTAssertEqual(recorder.descriptions, [])
     }
@@ -849,6 +855,13 @@ final class LiveTransportTests: XCTestCase {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         return request
+    }
+
+    /// The identifier of a task made now on `session`, which is never resumed. URLSession numbers a session's tasks in
+    /// order, so two of these are one apart unless a task was made between them; `allTasks` would miss such a task,
+    /// since a local session lists no suspended one.
+    private func probeTaskIdentifier(of session: LiveSession) -> Int {
+        session.session.dataTask(with: URL(fileURLWithPath: "/dev/null")).taskIdentifier
     }
 
     /// The size of `file`; `nil` if there is none.
