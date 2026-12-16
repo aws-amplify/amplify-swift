@@ -185,6 +185,10 @@ final class SQLiteTransferFile {
         var revision: Int64 = 0
         try connection.immediateTransaction {
             let newest = try storedTransfer(id, in: connection)?.revision ?? tombstoneRevision(id, in: connection) ?? 0
+            // Only damage from outside gives `Int64.max`, and its tombstone would overflow.
+            guard newest < Int64.max else {
+                throw UnreadableValue(column: "revision")
+            }
             revision = newest + 1
             try connection.run("DELETE FROM parts WHERE transfer_id = ?", id.stringValue)
             try connection.run("DELETE FROM transfers WHERE id = ?", id.stringValue)

@@ -58,11 +58,16 @@ enum TransferRows {
         guard let state = S3TransferState(storedName: try row.required("status", as: String.self)) else {
             throw UnreadableValue(column: "status")
         }
+        let revision = try row.required("revision", as: Int64.self)
+        // A write follows every revision the store reads, and none can follow `Int64.max`.
+        guard revision < Int64.max else {
+            throw UnreadableValue(column: "revision")
+        }
         var record = try TransferRecord(
             id: TransferID(row.required("id", as: String.self)),
             kind: kind,
             state: state,
-            revision: row.required("revision", as: Int64.self),
+            revision: revision,
             key: row.utf8("object_key"),
             createdAt: row.date("created_at"),
             updatedAt: row.date("updated_at")

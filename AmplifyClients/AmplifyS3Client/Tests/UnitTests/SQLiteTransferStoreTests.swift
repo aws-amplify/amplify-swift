@@ -635,6 +635,49 @@ final class SQLiteTransferStoreTests: XCTestCase {
         }
     }
 
+    /// A stored revision no write can follow, `Int64.max`, is unreadable: the load drops its row, and a delete fails
+    /// rather than overflow.
+    ///
+    /// - Given: a store holding two transfers and a tombstone, of which another connection sets one transfer's
+    ///   revision and the tombstone's to `Int64.max`
+    /// - When:
+    ///    - the store is loaded, and the tombstone's transfer is deleted again
+    /// - Then:
+    ///    - the load returns the other transfer and logs the unreadable revision; the delete throws `S3Error.transfer`
+    ///      with the delete text, logs the revision, and leaves the tombstone as it was
+    ///
+    func testARevisionNoWriteCanFollowIsUnreadable() async throws {
+        let sink = RecordingLogSink.shared
+        let scope = TransferScope(bucket: "last-revision-\(UUID().uuidString.lowercased())", region: "us-east-1")
+        let store = SQLiteTransferStore(scope: scope, baseDirectory: try makeTemporaryDirectory(for: self))
+        try await store.upsert(.make("last"))
+        try await store.upsert(.make("kept", created: 1))
+        try await store.upsert(.make("deleted", created: 2))
+        try await store.delete(TransferID("deleted"))
+        try rawConnection(store).execute("""
+        UPDATE transfers SET revision = 9223372036854775807 WHERE id = 'last';
+        UPDATE tombstones SET revision = 9223372036854775807 WHERE id = 'deleted';
+        """)
+
+        let loaded = try await store.load()
+        await assertStoreFailure(
+            "The transfer store could not delete the transfer.",
+            "Its record stays in the store; the transfer itself is not affected."
+        ) {
+            try await store.delete(TransferID("deleted"))
+        }
+
+        XCTAssertEqual(loaded.map(\.record.id), [TransferID("kept")])
+        XCTAssertEqual(try rawConnection(store).scalar("SELECT revision FROM tombstones WHERE id = 'deleted'") as? Int64, Int64.max)
+        XCTAssertEqual(
+            sink.recorded.filter { $0.contains(scope.hash16) },
+            [
+                "warn AmplifyS3Client: Transfer store \(scope.hash16) dropped a record it could not read: an unreadable revision value.",
+                "warn AmplifyS3Client: Transfer store \(scope.hash16) could not delete transfer deleted: an unreadable revision value."
+            ]
+        )
+    }
+
     /// Every kind and state is stored as its own text, which never changes, and loads back as it was.
     ///
     /// - Given: a store holding an undelivered record of each kind in each state
