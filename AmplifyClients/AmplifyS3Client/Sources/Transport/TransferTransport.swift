@@ -34,6 +34,7 @@ protocol TransferSession: Sendable {
     func makeTask(for request: TransportRequest, tag: TaskTag) async throws -> any TransferTask
 
     /// Cancels every task and invalidates the session; `.invalidated` follows once it is invalid.
+    /// Not while a `makeTask` call on the session is in flight: one past its check would still reach URLSession.
     func invalidateAndCancel()
 }
 

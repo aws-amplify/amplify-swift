@@ -54,19 +54,21 @@ struct LiveSession: TransferSession {
         if let refusal = Self.refusal(of: request) {
             throw refusal
         }
-        return try validity.whileValid {
-            let task: URLSessionTask = switch request {
-            case .upload(let request, let file):
-                session.uploadTask(with: Self.prepared(request, for: tag), fromFile: file)
-            case .download(let request):
-                session.downloadTask(with: Self.prepared(request, for: tag))
-            case .resumeDownload(let data):
-                // Its request is the one the resume data holds, with the user agent it was first sent with.
-                session.downloadTask(withResumeData: data)
-            }
-            task.taskDescription = tag.taskDescription
-            return LiveTask(task: task)
+        // A locked read, released before URLSession is called; see TransferSession.invalidateAndCancel().
+        guard validity.isValid else {
+            throw Self.closing
         }
+        let task: URLSessionTask = switch request {
+        case .upload(let request, let file):
+            session.uploadTask(with: Self.prepared(request, for: tag), fromFile: file)
+        case .download(let request):
+            session.downloadTask(with: Self.prepared(request, for: tag))
+        case .resumeDownload(let data):
+            // Its request is the one the resume data holds, with the user agent it was first sent with.
+            session.downloadTask(withResumeData: data)
+        }
+        task.taskDescription = tag.taskDescription
+        return LiveTask(task: task)
     }
 
     func invalidateAndCancel() {
@@ -142,26 +144,22 @@ struct LiveTask: TransferTask {
 /// session, and gives a background one a task that never ends; once it is invalid, it raises on both.
 /// `invalidateAndCancel()` ends validity, and so does `.invalidated`, which the system can also send.
 ///
-/// - Note: `@unchecked Sendable`: `isValid` is only touched while holding `lock`.
+/// The lock only orders reads of the flag against `invalidate()`; nothing holds it while URLSession makes a task.
+///
+/// - Note: `@unchecked Sendable`: `valid` is only touched while holding `lock`.
 final class SessionValidity: @unchecked Sendable {
     private let lock = NSLock()
-    private var isValid = true
+    private var valid = true
 
-    /// Runs `body` while holding the lock, so the session can't start invalidating meanwhile, unless it already has.
-    ///
-    /// - Throws: `LiveSession.closing` if it has.
-    func whileValid<Value>(_ body: () throws -> Value) throws -> Value {
+    var isValid: Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard isValid else {
-            throw LiveSession.closing
-        }
-        return try body()
+        return valid
     }
 
     func invalidate() {
         lock.lock()
-        isValid = false
+        valid = false
         lock.unlock()
     }
 }
