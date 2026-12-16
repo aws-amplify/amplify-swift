@@ -98,7 +98,8 @@ public struct S3ListAllResult: Sendable, Equatable {
     public let items: [S3Item]
     /// The prefixes `S3SubpathStrategy.exclude` grouped nested objects under, in full and in S3's order, such as
     /// "photos/2024/"; empty for `.include`. In a directory bucket they also include the prefixes of multipart uploads
-    /// in progress, which may hold no object yet.
+    /// in progress, which may hold no object yet. They are appended page by page, not deduplicated, so a prefix S3
+    /// sends on two pages appears twice.
     public let excludedSubpaths: [String]
 
     public init(items: [S3Item], excludedSubpaths: [String]) {
