@@ -19,8 +19,8 @@ import Foundation
 ///   backoffs are equal jitter, half to all of each bound, so the nine retries wait 45.75 to 91.5 s in all. A timeout
 ///   stays transient, since each one has already waited out the session's request timeout, and so does a failed host
 ///   lookup, so a wrong region still fails fast.
-/// - An expired presigned URL, S3's 403 `AccessDenied` "Request has expired" or its 400 `ExpiredToken`, is presigned
-///   again at once. An attempt whose task ended after its URL had expired, by the wall clock, waited longer than the URL
+/// - An expired presigned URL, S3's 403 `AccessDenied` "Request has expired", or a session token signed into it that
+///   S3 refuses with its 400 `ExpiredToken` or `TokenRefreshRequired`, is presigned again at once. An attempt whose task ended after its URL had expired, by the wall clock, waited longer than the URL
 ///   lives, in URLSession's queue or while the app was suspended, so its expiry never counts. Of the other expiries the
 ///   first is free, and a later one counts as a transient failure, whose retry presigns again too, so a device clock far
 ///   behind S3's still fails the request.
@@ -29,7 +29,7 @@ import Foundation
 struct RetryPolicy: Sendable {
     /// What a failed attempt's error says about the next one.
     enum Classification: Sendable, Equatable {
-        /// The presigned URL, or the session token signed into it, expired.
+        /// The presigned URL, or the session token signed into it, expired, or the token must be refreshed.
         case expiredURL
         /// S3 asked for fewer requests: a 429, or the code `SlowDown` or `Throttling`.
         case throttled
@@ -143,12 +143,13 @@ struct RetryPolicy: Sendable {
             NSURLErrorCannotDecodeContentData, NSURLErrorBackgroundSessionWasDisconnected, NSURLErrorCancelled
         ])
 
-    /// Whether S3 refused a presigned request because its URL expired, or the session token signed into it did.
+    /// Whether S3 refused a presigned request because its URL expired, or the session token signed into it expired or
+    /// must be refreshed, which a presign with the provider's next credentials may cure.
     static func isExpiredURL(_ failure: TransferResponseFailure) -> Bool {
         switch (failure.statusCode, failure.s3ErrorCode) {
         case (403, "AccessDenied"?):
             failure.message?.hasPrefix("Request has expired") == true
-        case (400, "ExpiredToken"?):
+        case (400, "ExpiredToken"?), (400, "TokenRefreshRequired"?):
             true
         default:
             false
