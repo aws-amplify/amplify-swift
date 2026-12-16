@@ -18,8 +18,9 @@ public final class S3Operation<Value: Sendable>: Sendable {
 
     /// The transfer's one result. Once it is known, every read returns it at once.
     ///
-    /// Throws the transfer's `S3Error`, `S3Error.cancelled` after `cancel()`, or `CancellationError` if the awaiting task
-    /// is cancelled before the result arrives; the transfer itself then continues.
+    /// Throws the transfer's `S3Error`, `S3Error.cancelled` if `cancel()` stops it before it finishes, or
+    /// `CancellationError` if the awaiting task is cancelled before the result arrives; the transfer itself then
+    /// continues.
     public var value: Value {
         get async throws {
             try await handle.value
@@ -54,8 +55,10 @@ public final class S3Operation<Value: Sendable>: Sendable {
         handle.snapshot.state
     }
 
-    /// Asks the transfer to pause and returns at once; `state` and `progress` show `.paused` once it has, unless it was
-    /// already completing. Idempotent; calls apply in order. After the transfer finishes it does nothing.
+    /// Asks the transfer to pause and returns at once; `state` and `progress` show `.paused` once it has. One that is
+    /// already completing may not pause at all, and one whose request had already finished can show `.paused` and then
+    /// complete on its own, without `resume()`. Idempotent; calls apply in order. After the transfer finishes it does
+    /// nothing.
     public func pause() {
         handle.send(.pause)
     }
