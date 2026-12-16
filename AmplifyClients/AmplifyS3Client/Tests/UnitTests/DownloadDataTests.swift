@@ -1175,8 +1175,8 @@ final class DownloadDataTests: XCTestCase {
     /// - When:
     ///    - its task completes with a staged file that can't be read, a directory
     /// - Then:
-    ///    - the value throws `.localFile`, with the file system's error underneath, and a failed final snapshot; the
-    ///      staged file is gone
+    ///    - the value throws `.localFile`, suggesting `downloadFile` for a large object, with the file system's error
+    ///      underneath, and a failed final snapshot; the staged file is gone
     ///
     func testAStagedFileThatCantBeReadFailsWithLocalFile() async throws {
         let harness = CoordinatorHarness()
@@ -1196,7 +1196,7 @@ final class DownloadDataTests: XCTestCase {
             assertS3Error(error, ExpectedS3Error(
                 caseName: "localFile",
                 description: "The downloaded object could not be read into memory.",
-                suggestion: "Start the download again."
+                suggestion: "Start the download again; for a large object, use downloadFile instead."
             ))
             XCTAssertNotNil((error as? S3Error)?.underlyingError)
         }

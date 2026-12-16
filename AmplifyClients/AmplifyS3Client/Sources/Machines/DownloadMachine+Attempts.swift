@@ -338,7 +338,13 @@ extension DownloadMachine {
         )
     }
 
+    /// A staged download that couldn't be read, as when the object is too large for memory: starting again could fail
+    /// the same way, so the suggestion names `downloadFile`.
     static func unreadable(_ error: Error) -> S3Error {
-        .localFile("The downloaded object could not be read into memory.", "Start the download again.", error)
+        .localFile(
+            "The downloaded object could not be read into memory.",
+            "Start the download again; for a large object, use downloadFile instead.",
+            error
+        )
     }
 }
