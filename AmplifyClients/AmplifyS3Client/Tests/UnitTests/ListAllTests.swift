@@ -426,6 +426,36 @@ final class ListAllTests: XCTestCase {
         scripted.assertConsumed()
     }
 
+    /// Tokens are compared byte for byte, as they are sent: two that are canonically equivalent but spelled with
+    /// different scalars are different tokens, as they are to an endpoint, so the listing goes on.
+    ///
+    /// - Given: a client whose S3 calls are scripted to answer with three pages, each with an object: the first with the
+    ///   next token "x/cafe\u{301}", an "e" and a combining acute accent, the second with "x/caf\u{E9}", a precomposed
+    ///   "\u{E9}", and the last with no token
+    /// - When:
+    ///    - `listAll` is called
+    /// - Then:
+    ///    - three requests are sent, the second and the third with those tokens byte for byte
+    ///    - the result has the three objects
+    ///
+    func testTokensAreComparedByteForByte() async throws {
+        let decomposed = "x/cafe\u{301}"
+        let precomposed = "x/caf\u{E9}"
+        let scripted = scriptedClient(answering: [
+            page(["photos/a.jpg"], next: decomposed),
+            page(["photos/b.jpg"], next: precomposed),
+            page(["photos/c.jpg"])
+        ])
+        let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
+
+        let result = try await client.listAll(path: .fromString("photos/"))
+
+        let tokens = scripted.inputs("ListObjectsV2", as: ListObjectsV2Input.self).map { $0.continuationToken.map { Array($0.utf8) } }
+        XCTAssertEqual(tokens, [nil, Array(decomposed.utf8), Array(precomposed.utf8)])
+        XCTAssertEqual(result.items.map(\.path), ["photos/a.jpg", "photos/b.jpg", "photos/c.jpg"])
+        scripted.assertConsumed()
+    }
+
     /// Invalid options, paths and buckets fail before anything is sent, checked in this order: the delimiter, the
     /// bucket, the path.
     ///
