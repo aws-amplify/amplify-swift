@@ -38,13 +38,13 @@ struct PathResolver: Sendable {
     }
 
     /// The key prefix for `path`, for `list` and `listAll`: resolved and checked as `key(for:)` does, but an empty one
-    /// suggests a prefix, and `s3Client` to list the whole bucket.
+    /// suggests a key prefix.
     mutating func prefix(for path: S3Path) async throws -> String {
         try await resolve(
             path,
-            ifEmpty: "Pass a key prefix, such as \"public/\". To list the whole bucket, use s3Client.",
+            ifEmpty: "Pass a key prefix, such as \"public/\".",
             ifIdentityPathEmpty: "Make the S3Path.fromIdentityID closure return a key prefix, such as "
-                + "\"private/<identity ID>/\". To list the whole bucket, use s3Client."
+                + "\"private/<identity ID>/\"."
         )
     }
 

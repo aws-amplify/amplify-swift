@@ -14,8 +14,10 @@ public extension AmplifyS3Client {
     ///
     /// It makes one ListObjectsV2 call. The path is a key prefix, used as given: "photos/" lists what is under that
     /// folder, while "photos" also lists "photos2/a.jpg". A directory bucket takes only a prefix that ends in "/", and
-    /// only the "/" delimiter; S3 refuses others with `S3Error.service`. A prefix with no objects gives an empty page.
-    /// The options are checked first, then the bucket and the path, so an invalid one sends nothing.
+    /// only the "/" delimiter; S3 refuses others with `S3Error.service`. A prefix with no objects gives an empty page,
+    /// and an empty path is `S3Error.validation`, so `list` never lists a whole bucket; `s3Client` can, for a bucket in
+    /// `clientConfiguration.region` and with credentials that may list it without a prefix. The options are checked
+    /// first, then the bucket and the path, so an invalid one sends nothing.
     ///
     /// S3 is asked to URL-encode the keys and prefixes in its answer, and they are decoded, so a key with a character
     /// XML 1.0 cannot carry, such as U+0001, is listed, and a carriage return stays one instead of being read as a line

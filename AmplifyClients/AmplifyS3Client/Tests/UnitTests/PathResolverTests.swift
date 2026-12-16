@@ -110,8 +110,7 @@ final class PathResolverTests: XCTestCase {
         }
     }
 
-    /// A prefix is resolved and checked as a key is, but an empty one suggests a key prefix, and `s3Client` for the
-    /// whole bucket.
+    /// A prefix is resolved and checked as a key is, but an empty one suggests a key prefix.
     ///
     /// - Given: a client whose identity ID provider answers "us-east-1:identity-1"
     /// - When:
@@ -121,7 +120,7 @@ final class PathResolverTests: XCTestCase {
     /// - Then:
     ///    - the first two and the 1,024-byte prefix are the strings as given, and the third has the identity ID
     ///    - both empty ones are `.validation` saying the path is empty: the string's suggests a key prefix such as
-    ///      "public/", and the identity path's making its closure return one; both name `s3Client` for the whole bucket
+    ///      "public/", and the identity path's making its closure return one
     ///    - "/photos/" is `.validation` saying it starts with "/", and the 1,025-byte prefix `.validation` giving its
     ///      length, since no key that long can match it
     ///
@@ -138,13 +137,13 @@ final class PathResolverTests: XCTestCase {
         let emptyPrefix = ExpectedS3Error(
             caseName: "validation",
             description: "The path is empty.",
-            suggestion: "Pass a key prefix, such as \"public/\". To list the whole bucket, use s3Client."
+            suggestion: "Pass a key prefix, such as \"public/\"."
         )
         let emptyIdentityPrefix = ExpectedS3Error(
             caseName: "validation",
             description: "The path is empty.",
             suggestion: "Make the S3Path.fromIdentityID closure return a key prefix, such as "
-                + "\"private/<identity ID>/\". To list the whole bucket, use s3Client."
+                + "\"private/<identity ID>/\"."
         )
         let cases: [(S3Path, ExpectedS3Error)] = [
             (.fromString(""), emptyPrefix),

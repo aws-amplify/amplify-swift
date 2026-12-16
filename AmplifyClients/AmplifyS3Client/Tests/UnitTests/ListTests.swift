@@ -536,7 +536,7 @@ final class ListTests: XCTestCase {
             (.fromString(""), S3ListOptions(), ExpectedS3Error(
                 caseName: "validation",
                 description: "The path is empty.",
-                suggestion: "Pass a key prefix, such as \"public/\". To list the whole bucket, use s3Client."
+                suggestion: "Pass a key prefix, such as \"public/\"."
             )),
             (.fromString("/photos/"), S3ListOptions(), ExpectedS3Error(
                 caseName: "validation",
