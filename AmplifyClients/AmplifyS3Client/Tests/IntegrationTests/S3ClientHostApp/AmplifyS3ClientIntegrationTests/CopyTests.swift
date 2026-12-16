@@ -25,7 +25,9 @@ final class CopyTests: XCTestCase {
     /// - Then:
     ///    - the item has the destination key, an ETag, and a last-modified date from the last hour
     ///    - `getProperties` on the copy shows the source's size, content type and metadata, and the item's ETag and
-    ///      version ID, and `s3Client` reads the source's bytes back from it
+    ///      version ID, and `s3Client` reads the source's bytes back from it; in a versioned bucket the version ID is
+    ///      the copy's own, not the source's, while in the Gen1 backend's unversioned bucket both are `nil`, so there
+    ///      only the unit tests check where it comes from
     ///    - the source is still there, with the ETag of its upload
     ///
     func testCopyKeepsAKeyThatNeedsEscaping() async throws {
@@ -50,6 +52,11 @@ final class CopyTests: XCTestCase {
         XCTAssertEqual(copied.metadata, metadata)
         XCTAssertEqual(copied.eTag, item.eTag)
         XCTAssertEqual(copied.versionID, item.versionID)
+        // A versioned bucket gives the copy a version of its own; with versioning suspended both are "null".
+        if let sourceVersion = stored.versionId, sourceVersion != "null" {
+            XCTAssertNotEqual(item.versionID, sourceVersion)
+            XCTAssertNotNil(item.versionID)
+        }
         let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
         let output = try await client.s3Client.getObject(input: GetObjectInput(bucket: bucket, key: destination))
         let body = try await output.body?.readData()
