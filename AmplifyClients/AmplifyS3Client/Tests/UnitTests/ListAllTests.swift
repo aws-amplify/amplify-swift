@@ -361,15 +361,15 @@ final class ListAllTests: XCTestCase {
         XCTAssertFalse(sink.recorded.contains { $0.contains(prefix) })
     }
 
-    /// A page answered with the continuation token it was sent would be read forever, so it is `.unknown`.
+    /// A page that sends back the continuation token its request sent would be read forever, so it is `.unknown`.
     ///
-    /// - Given: a client whose S3 calls are scripted to answer with a page whose next token is "token-2", and then with
-    ///   a page that has another object and the same next token
+    /// - Given: a client whose S3 calls are scripted to answer with a page whose next token is "token-2", and then, to
+    ///   the request that sends "token-2", with a page that has another object and "token-2" again
     /// - When:
     ///    - `listAll` is called
     /// - Then:
-    ///    - it throws `.unknown` saying S3 returned the same continuation token twice, suggesting a retry, with no
-    ///      status, no S3 error code and nothing underneath
+    ///    - it throws `.unknown` saying S3 returned a continuation token it had already sent, suggesting a retry, with
+    ///      no status, no S3 error code and nothing underneath
     ///    - two requests are sent, the second with "token-2"
     ///
     func testARepeatedTokenIsUnknown() async throws {
@@ -383,11 +383,46 @@ final class ListAllTests: XCTestCase {
 
         assertS3Error(error, ExpectedS3Error(
             caseName: "unknown",
-            description: "S3 returned the same continuation token twice.",
+            description: "S3 returned a continuation token it had already sent.",
             suggestion: "Retry the operation."
         ))
         XCTAssertNil((error as? S3Error)?.underlyingError)
         XCTAssertEqual(scripted.inputs("ListObjectsV2", as: ListObjectsV2Input.self).map(\.continuationToken), [nil, "token-2"])
+        scripted.assertConsumed()
+    }
+
+    /// A token that an earlier page sent, not only the one the request sent, would repeat pages forever, so a cycle of
+    /// tokens is `.unknown` too.
+    ///
+    /// - Given: a client whose S3 calls are scripted to answer with three pages, each with an object, whose next tokens
+    ///   are "token-2", "token-3" and then "token-2" again
+    /// - When:
+    ///    - `listAll` is called
+    /// - Then:
+    ///    - it throws `.unknown` saying S3 returned a continuation token it had already sent, suggesting a retry, with
+    ///      no status, no S3 error code and nothing underneath
+    ///    - three requests are sent, with no token, "token-2" and "token-3", and no fourth
+    ///
+    func testATokenCycleIsUnknown() async throws {
+        let scripted = scriptedClient(answering: [
+            page(["photos/a.jpg"], next: "token-2"),
+            page(["photos/b.jpg"], next: "token-3"),
+            page(["photos/c.jpg"], next: "token-2")
+        ])
+        let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
+
+        let error = try await failure { try await client.listAll(path: .fromString("photos/")) }
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "unknown",
+            description: "S3 returned a continuation token it had already sent.",
+            suggestion: "Retry the operation."
+        ))
+        XCTAssertNil((error as? S3Error)?.underlyingError)
+        XCTAssertEqual(
+            scripted.inputs("ListObjectsV2", as: ListObjectsV2Input.self).map(\.continuationToken),
+            [nil, "token-2", "token-3"]
+        )
         scripted.assertConsumed()
     }
 

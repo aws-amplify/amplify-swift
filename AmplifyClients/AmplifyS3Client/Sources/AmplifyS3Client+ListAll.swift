@@ -15,8 +15,10 @@ public extension AmplifyS3Client {
     /// The path is a key prefix, used as given, as in `list`. The options are checked first, then the bucket and the
     /// path, once for the whole listing, so an invalid one sends nothing. Each page is one ListObjectsV2 call that asks
     /// for S3's default page size, up to 1,000 entries, through the SDK client for the bucket's region, with the
-    /// previous page's continuation token; an empty token counts as none. The task is checked for a cancel before
-    /// each page. If a page fails, its error is thrown and nothing is returned, not even the pages before it.
+    /// previous page's continuation token; an empty token counts as none. The task is checked for a cancel before each
+    /// page. If a page fails, its error is thrown and nothing is returned, not even the pages before it. A page that S3
+    /// marks as truncated but sends without a token fails too, as does one whose token S3 already sent: the first would
+    /// pass a partial listing off as complete, and the second would repeat pages forever.
     ///
     /// The whole listing is held in memory; to read a large prefix a page at a time, use `list`. The pages are separate
     /// requests, so an object written or removed while they run may or may not be listed.
@@ -37,10 +39,9 @@ public extension AmplifyS3Client {
     ///   `configureClient` endpoint setting that S3's endpoint rules refuse; `S3Error.credentials` if the credentials
     ///   provider or the identity ID provider fails; `S3Error.unknown` if S3's response has an object without a key, or
     ///   a key or prefix that could not be URL-decoded, if S3 marks a page as truncated but sends no continuation
-    ///   token, or an empty one, or if S3 answers a page with the continuation token it was sent, which would repeat
-    ///   that page forever; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task
-    ///   is cancelled before a page's request is sent, or before it fails. A cancel while the last page is in flight
-    ///   returns the listing.
+    ///   token, or an empty one, or if it sends a continuation token it already sent, which would repeat pages forever;
+    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before
+    ///   a page's request is sent, or before it fails. A cancel while the last page is in flight returns the listing.
     func listAll(path: S3Path, options: S3ListAllOptions = S3ListAllOptions()) async throws -> S3ListAllResult {
         let delimiter = try options.subpathStrategy.delimiter
         let context = core.context
@@ -50,11 +51,12 @@ public extension AmplifyS3Client {
         var items: [S3Item] = []
         var excludedSubpaths: [String] = []
         var token: String?
+        var seenTokens: Set<String> = []
         repeat {
             try Task.checkCancellation()
             let page = try await core.listPage(prefix: prefix, in: target, delimiter: delimiter, pageSize: nil, token: token)
-            if let next = page.nextToken, next == token {
-                throw S3Error.unknown("S3 returned the same continuation token twice.", S3ErrorMapper.Text.retry)
+            if let next = page.nextToken, !seenTokens.insert(next).inserted {
+                throw S3Error.unknown("S3 returned a continuation token it had already sent.", S3ErrorMapper.Text.retry)
             }
             items += page.items
             excludedSubpaths += page.excludedSubpaths
