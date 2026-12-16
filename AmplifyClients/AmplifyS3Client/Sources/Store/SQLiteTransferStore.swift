@@ -14,9 +14,12 @@ import Foundation
 /// failed open leaves the store unopened, so the next call tries again. If another holder has the lock, the store keeps
 /// its records in memory instead, for its whole life, and says so. A file SQLite finds damaged, at the open or in a
 /// later call, is replaced with an empty store, whose earlier transfers are lost, and a row the store can't read is
-/// dropped. It logs each of these, and each failure to open, read or write, with no key and no path. Its connection is
-/// created and used only inside the actor, and no call waits for another task: the lock is taken without waiting, and
-/// each statement runs briefly on SQLite.swift's queue.
+/// dropped. It logs each of these, and each failure to open, read or write, with no key and no path.
+///
+/// Its connection is created and used only inside the actor, and no call waits for another task: the lock is taken
+/// without waiting. Each statement runs synchronously on the caller's thread (SQLite.swift's `queue.sync`), so store
+/// calls do brief, blocking file I/O on the actor's executor, a cooperative-pool thread: WAL checkpoints with their
+/// fsyncs, `load()`'s full read, and the open's directory and attribute calls.
 actor SQLiteTransferStore: TransferStore {
     nonisolated let scope: TransferScope
     nonisolated let location: TransferStoreLocation

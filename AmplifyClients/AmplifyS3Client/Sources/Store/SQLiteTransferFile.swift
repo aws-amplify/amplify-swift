@@ -17,8 +17,9 @@ import SQLite3
 /// lock is still held, so no other store can have it open. A store this client refuses, from a newer version, of
 /// another scope or with a clashing table, is left as it was.
 ///
-/// Each statement runs on SQLite.swift's serial queue, briefly. The busy timeout bounds a wait for another connection,
-/// which only a process that ignores the lock would open.
+/// Each statement runs synchronously on the calling thread: SQLite.swift's `queue.sync` blocks it while SQLite reads,
+/// writes and syncs the file. The busy timeout bounds a wait for another connection, which only a process that ignores
+/// the lock would open; that wait blocks the thread too, for up to 2 s.
 final class SQLiteTransferFile {
     /// `nil` once closed, and while a damaged file is being replaced.
     private var connection: Connection?
