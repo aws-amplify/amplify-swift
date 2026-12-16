@@ -11,8 +11,10 @@ import Foundation
 ///
 /// - Its path resolves once, with the identity ID provider of the client that submitted it.
 /// - A new download presigns a GET of the key, with `Range: bytes=L-U` for a closed range or `Range: bytes=N-` for a
-///   range from an offset, when it has one; an attempt from resume data reuses the paused task's URL. The coordinator
-///   reads the file the download staged into memory on its blocking-I/O queue, then deletes it.
+///   range from an offset, when it has one; an attempt from resume data reuses the paused task's URL. The URL signs
+///   `response-content-encoding=identity`, so S3 answers `Content-Encoding: identity` and URLSession leaves the body
+///   as stored, which a range of an object stored with a `Content-Encoding` such as gzip needs. The coordinator reads
+///   the file the download staged into memory on its blocking-I/O queue, then deletes it.
 /// - A pause cancels the task for its resume data, and the first one pins its response's `ETag`: the version the
 ///   download is for. A task being made from resume data is cancelled for its data once made, as a running one is,
 ///   since a plain cancel spends the data it was made from. A resume continues from that data; URLSession asks for the
@@ -271,7 +273,9 @@ extension DownloadMachine {
             return [.startTask(tag, .resumeDownload(resumeData))]
         }
         phase = .presigning(tag)
-        return [.presign(tag, PresignRequest(method: .get, key: key, target: target, accelerate: accelerate))]
+        // S3 then answers `Content-Encoding: identity`, so URLSession never decodes the body, which a range can't be.
+        let request = PresignRequest(method: .get, key: key, target: target, accelerate: accelerate, responseContentEncoding: "identity")
+        return [.presign(tag, request)]
     }
 
     mutating func fail(with error: Error) -> [TransferAction] {

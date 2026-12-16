@@ -94,6 +94,30 @@ final class DownloadDataTests: XCTestCase {
         ))
     }
 
+    /// An object stored with a `Content-Encoding` downloads as stored, whole or as a range: URLSession never decodes
+    /// it, so its bytes are the object's and match its size.
+    ///
+    /// - Given: 4,096 bytes that aren't gzip, stored under a new prefix labelled `Content-Encoding: gzip`
+    /// - When:
+    ///    - `downloadData` downloads bytes 100 to 199, and then the whole object
+    /// - Then:
+    ///    - the range's value is the stored bytes 100 to 199; the whole one's is all 4,096 stored bytes, and its item's
+    ///      size is 4,096
+    ///
+    func testAnObjectStoredWithAContentEncodingDownloadsAsStored() async throws {
+        let client = try makeClient()
+        let key = S3IntegrationEnvironment.makePrefix() + "encoded.bin"
+        let bytes = makeBytes(4_096)
+        try await put(bytes, at: key, metadata: [:], contentEncoding: "gzip", with: client)
+
+        let range = try await client.downloadData(path: .fromString(key), options: S3DownloadDataOptions(bytesRange: .closed(100 ... 199))).value
+        let whole = try await client.downloadData(path: .fromString(key)).value
+
+        XCTAssertEqual(range.data, bytes.subdata(in: 100 ..< 200))
+        XCTAssertEqual(whole.data, bytes)
+        XCTAssertEqual(whole.item.size, 4_096)
+    }
+
     /// A download paused once bytes arrive resumes and completes with the whole object.
     ///
     /// - Given: an object of 10 MiB stored under a new prefix
@@ -248,13 +272,14 @@ final class DownloadDataTests: XCTestCase {
         )
     }
 
-    /// Stores `bytes` at `key` with `s3Client`, as "application/octet-stream". Its deletion is registered first, so it
-    /// runs when the test ends, whether the test passes or fails.
+    /// Stores `bytes` at `key` with `s3Client`, as "application/octet-stream", labelled with `contentEncoding` when
+    /// given. Its deletion is registered first, so it runs when the test ends, whether the test passes or fails.
     @discardableResult
     private func put(
         _ bytes: Data,
         at key: String,
         metadata: [String: String],
+        contentEncoding: String? = nil,
         with client: AmplifyS3Client
     ) async throws -> PutObjectOutput {
         let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
@@ -264,6 +289,7 @@ final class DownloadDataTests: XCTestCase {
         return try await client.s3Client.putObject(input: PutObjectInput(
             body: .data(bytes),
             bucket: bucket,
+            contentEncoding: contentEncoding,
             contentType: "application/octet-stream",
             key: key,
             metadata: metadata

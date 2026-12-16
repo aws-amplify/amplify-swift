@@ -38,9 +38,10 @@ public extension AmplifyS3Client {
     ///     instead of the client's `useAccelerateEndpoint`; and the bytes to download, such as `.closed(0 ... 1_023)`
     ///     for the first KiB, both ends included, or `.from(1_024)` for the rest of the object after it. S3 sends only
     ///     the bytes the object has, so a range past its end gives fewer.
-    /// - Returns: The transfer's operation. Its `value` is the bytes, and the object as the response describes it:
-    ///   its key as `path`, its whole size even for a range, its last-modified date, its ETag, quotes included, its
-    ///   content type, its metadata without the `x-amz-meta-` prefix, and its version ID.
+    /// - Returns: The transfer's operation. Its `value` is the object's bytes as S3 stores them, not decoded for a
+    ///   `Content-Encoding` such as gzip, and the object as the response describes it: its key as `path`, its whole
+    ///   size even for a range, its last-modified date, its ETag, quotes included, its content type, its metadata
+    ///   without the `x-amz-meta-` prefix, and its version ID.
     ///
     /// Errors, including validation errors, arrive through the returned operation's `value`. The bucket is checked
     /// first, and a bucket that is not valid fails the operation before it returns. The range is checked next, then

@@ -22,7 +22,8 @@ final class DownloadDataTests: XCTestCase {
     /// - Then:
     ///    - one task was made and resumed: a GET of a URL for the key on the bucket's regional host, presigned for
     ///      GetObject, with the `Bucket` and `Key` query items its presign adds, signed with the client's access key and
-    ///      valid for 50 minutes, with `Range: bytes=100-199` and no `If-Match`
+    ///      valid for 50 minutes, with `response-content-encoding=identity`, so the body is never decoded; with
+    ///      `Range: bytes=100-199` and no `If-Match`
     ///
     func testADownloadPresignsAGetOfItsKeyWithItsRange() async throws {
         let harness = CoordinatorHarness()
@@ -45,6 +46,7 @@ final class DownloadDataTests: XCTestCase {
         XCTAssertEqual(query["Bucket"], "my-app-bucket")
         XCTAssertEqual(query["Key"], "public/photo.jpg")
         XCTAssertEqual(query["X-Amz-Expires"], "3000")
+        XCTAssertEqual(query["response-content-encoding"], "identity")
         XCTAssertEqual(query["X-Amz-Credential"]?.hasPrefix("AKIDEXAMPLE/"), true)
         XCTAssertNotNil(query["X-Amz-Signature"])
     }
@@ -57,8 +59,8 @@ final class DownloadDataTests: XCTestCase {
     ///    - the first downloads with the option unset, then set to `true`; the second downloads with it unset, then set
     ///      to `false`, none of them with a range
     /// - Then:
-    ///    - no request has a `Range` header, and their hosts are the regional one, the accelerate one, the accelerate
-    ///      one and the regional one
+    ///    - no request has a `Range` header, each URL signs `response-content-encoding=identity`, and their hosts are
+    ///      the regional one, the accelerate one, the accelerate one and the regional one
     ///
     func testAccelerationComesFromTheOptionsElseTheClient() async throws {
         let harness = CoordinatorHarness()
@@ -78,6 +80,11 @@ final class DownloadDataTests: XCTestCase {
 
         let requests = harness.transport.madeRequests.compactMap(\.download)
         XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "Range") }, [nil, nil, nil, nil])
+        let encodings = requests.map { request in
+            request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?
+                .first { $0.name == "response-content-encoding" }?.value
+        }
+        XCTAssertEqual(encodings, ["identity", "identity", "identity", "identity"])
         XCTAssertEqual(requests.map { $0.url?.host }, [
             "my-app-bucket.s3.us-east-1.amazonaws.com",
             "my-app-bucket.s3-accelerate.amazonaws.com",

@@ -328,7 +328,8 @@ extension TransferCoordinator {
                     key: request.key,
                     in: request.target,
                     seconds: presignedURLLifetime,
-                    accelerate: request.accelerate
+                    accelerate: request.accelerate,
+                    responseContentEncoding: request.responseContentEncoding
                 )
             }
             return .presigned(tag, url)

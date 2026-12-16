@@ -37,7 +37,8 @@ final class GetURLTests: XCTestCase {
     ///    - `getURL` is called for "photos/a b.jpg"
     /// - Then:
     ///    - the URL is an HTTPS URL for the key on the default bucket's host, with no port, signed with the access key
-    ///      for us-east-1 and the `host` header only, with `X-Amz-Expires` 900 and no session token
+    ///      for us-east-1 and the `host` header only, with `X-Amz-Expires` 900, no session token and no
+    ///      `response-content-encoding`, so a browser gets the object as S3 serves it
     ///    - `expiresAt` is 900 seconds after the start of a second within the call
     ///    - no request is sent
     ///
@@ -61,6 +62,7 @@ final class GetURLTests: XCTestCase {
         XCTAssertEqual(query["X-Amz-Expires"], "900")
         XCTAssertNotNil(query["X-Amz-Signature"])
         XCTAssertNil(query["X-Amz-Security-Token"])
+        XCTAssertNil(query["response-content-encoding"])
         assertExpiresAt(result, seconds: 900, from: start, to: end)
         XCTAssertTrue(engine.requests.isEmpty)
     }

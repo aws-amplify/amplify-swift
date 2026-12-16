@@ -128,4 +128,6 @@ struct PresignRequest: Sendable, Equatable {
     let key: String
     let target: BucketTarget
     let accelerate: Bool
+    /// For a GET, the `Content-Encoding` S3 is to answer with, which the URL signs; `nil` for the stored one.
+    var responseContentEncoding: String?
 }
