@@ -15,7 +15,11 @@ import Foundation
 /// - It builds the store, which opens itself, only for the first write, and only once the predecessor's store is
 ///   closed, so two coordinators never hold one store file.
 /// - A store failure never fails a transfer. After a failed write the transfer runs memory-only: the writer deletes its
-///   record, so no stale one is left to resume, and skips its later writes. The store logs the failure.
+///   record and skips its later writes. If that delete fails too on a store that is open, or a `.delete` write fails,
+///   the record may be left, stale: the writer tries the delete again in place of each later write of the transfer, its
+///   terminal upsert and final delete included, and once more before it closes the store. So a record stays only if
+///   every try fails, as on a disk that stays full. A store that never opened holds nothing this coordinator wrote, so
+///   its failures aren't tried again. The store logs each failure.
 final class StoreWriter: Sendable {
     /// One write of one transfer.
     enum Write: Sendable {
@@ -43,7 +47,7 @@ final class StoreWriter: Sendable {
         // Detached, at the coordinator's priority, for the reason the coordinator's pump is.
         self.task = Task.detached(priority: TransferCoordinator.taskPriority) {
             var store: (any TransferStore)?
-            var unsaved: Set<TransferID> = []
+            var ledger = Ledger()
             for await item in stream {
                 switch item {
                 case .write(let write, let token):
@@ -54,19 +58,16 @@ final class StoreWriter: Sendable {
                         target = await Self.open(after: predecessor, makeStore)
                         store = target
                     }
-                    if !unsaved.contains(token.transfer) {
-                        let saved = await Self.apply(write, of: token.transfer, to: target)
-                        if !saved {
-                            unsaved.insert(token.transfer)
-                            Self.log("Transfer \(token.transfer.stringValue) is no longer saved: a store write failed.")
-                        }
-                    }
+                    await ledger.apply(write, of: token.transfer, to: target)
                     acknowledge(token)
                 case .flush(let continuation):
                     continuation.resume()
                 }
             }
-            await store?.close()
+            if let store {
+                await ledger.deleteStaleRecords(from: store)
+                await store.close()
+            }
         }
     }
 
@@ -100,8 +101,58 @@ final class StoreWriter: Sendable {
         return makeStore()
     }
 
-    /// Whether `write` was saved. A failed record or part write deletes the record, so the transfer runs memory-only.
-    private static func apply(_ write: Write, of id: TransferID, to store: any TransferStore) async -> Bool {
+    fileprivate static func log(_ message: String) {
+        AmplifyLogging.logger(for: "AmplifyS3Client").debug(message)
+    }
+}
+
+/// The writer task's account of the transfers it no longer saves.
+private struct Ledger {
+    /// The transfers a write failed for, which run memory-only: their later writes are skipped.
+    private var unsaved: Set<TransferID> = []
+    /// The unsaved transfers whose record a failed delete may have left in the store.
+    private var stale: Set<TransferID> = []
+    /// Whether a store call has succeeded: from then on the store holds what this coordinator wrote, and stays open
+    /// until it is closed.
+    private var storeIsOpen = false
+
+    /// Applies `write` of `id`. An unsaved transfer's write is skipped; a stale one's is replaced by a delete, and the
+    /// record is no longer stale once that succeeds. After a failed write the record is deleted; if it may be left, the
+    /// transfer is stale.
+    mutating func apply(_ write: StoreWriter.Write, of id: TransferID, to store: any TransferStore) async {
+        if unsaved.contains(id) {
+            if stale.contains(id), await delete(id, from: store) {
+                stale.remove(id)
+            }
+            return
+        }
+        if await save(write, of: id, to: store) {
+            return
+        }
+        unsaved.insert(id)
+        StoreWriter.log("Transfer \(id.stringValue) is no longer saved: a store write failed.")
+        let deleted: Bool
+        if case .delete = write {
+            deleted = false
+        } else {
+            deleted = await delete(id, from: store)
+        }
+        if !deleted, storeIsOpen {
+            stale.insert(id)
+        }
+    }
+
+    /// Tries each stale record's delete once more, before the store closes.
+    mutating func deleteStaleRecords(from store: any TransferStore) async {
+        for id in stale.sorted(by: { $0.stringValue < $1.stringValue }) {
+            if await delete(id, from: store) {
+                stale.remove(id)
+            }
+        }
+    }
+
+    /// Whether `write` was saved.
+    private mutating func save(_ write: StoreWriter.Write, of id: TransferID, to store: any TransferStore) async -> Bool {
         do {
             switch write {
             case .upsert(let record):
@@ -111,17 +162,21 @@ final class StoreWriter: Sendable {
             case .delete:
                 try await store.delete(id)
             }
+            storeIsOpen = true
             return true
         } catch {
-            if case .delete = write {
-                return false
-            }
-            _ = try? await store.delete(id)
             return false
         }
     }
 
-    private static func log(_ message: String) {
-        AmplifyLogging.logger(for: "AmplifyS3Client").debug(message)
+    /// Whether `id`'s record was deleted.
+    private mutating func delete(_ id: TransferID, from store: any TransferStore) async -> Bool {
+        do {
+            try await store.delete(id)
+            storeIsOpen = true
+            return true
+        } catch {
+            return false
+        }
     }
 }

@@ -111,6 +111,124 @@ final class StoreWriterTests: XCTestCase {
         XCTAssertEqual(saved.first?.record.revision, 2)
     }
 
+    /// A failed write's cleanup delete that fails too is tried again in place of the transfer's next write.
+    ///
+    /// - Given: a store that fails transfer b's upsert at revision 2, and b's first delete
+    /// - When:
+    ///    - a and b are written at revision 1, b at 2 and 3, and a at 2
+    /// - Then:
+    ///    - b's failed cleanup delete was tried again in place of b at 3, and that delete removed b; a was saved, and
+    ///      every write was acknowledged in order
+    ///
+    func testAFailedCleanupDeleteIsRetriedAtTheTransfersNextWrite() async throws {
+        let store = ScriptedTransferStore(failing: ["b@2"], failingDeletes: ["b": 1])
+        let acknowledged = TokenLog()
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { acknowledged.append($0) })
+        let writes: [(String, Int64)] = [("a", 1), ("b", 1), ("b", 2), ("b", 3), ("a", 2)]
+        for (number, (id, revision)) in writes.enumerated() {
+            let token = StoreToken(transfer: TransferID(id), write: UInt64(number + 1))
+            XCTAssertTrue(writer.enqueue(.upsert(.make(id, revision: revision)), token: token))
+        }
+        await writer.flush()
+
+        let calls = await store.calls
+        XCTAssertEqual(calls, ["upsert a 1", "upsert b 1", "upsert b 2", "delete b", "delete b", "upsert a 2"])
+        XCTAssertEqual(acknowledged.tokens.map(\.write), [1, 2, 3, 4, 5])
+        let saved = try await store.load()
+        XCTAssertEqual(saved.map(\.record.id), [TransferID("a")])
+        XCTAssertEqual(saved.first?.record.revision, 2)
+    }
+
+    /// A record a failed delete left is deleted once more before the store closes.
+    ///
+    /// - Given: a store that fails transfer b's upsert at revision 2, and b's first delete
+    /// - When:
+    ///    - b is written at revision 1 and 2, and the writer is closed
+    /// - Then:
+    ///    - the failed cleanup delete was tried again before the store closed, and nothing is left
+    ///
+    func testAStaleRecordIsDeletedOnceMoreBeforeTheStoreCloses() async throws {
+        let store = ScriptedTransferStore(failing: ["b@2"], failingDeletes: ["b": 1])
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        XCTAssertTrue(writer.enqueue(.upsert(.make("b", revision: 1)), token: StoreToken(transfer: TransferID("b"), write: 1)))
+        XCTAssertTrue(writer.enqueue(.upsert(.make("b", revision: 2)), token: StoreToken(transfer: TransferID("b"), write: 2)))
+        await writer.close()
+
+        let calls = await store.calls
+        XCTAssertEqual(calls, ["upsert b 1", "upsert b 2", "delete b", "delete b", "close"])
+        let left = try await store.load()
+        XCTAssertTrue(left.isEmpty)
+    }
+
+    /// A `.delete` write that fails is tried again before the store closes.
+    ///
+    /// - Given: a store that fails transfer b's first delete
+    /// - When:
+    ///    - b is written at revision 1, then deleted, and the writer is closed
+    /// - Then:
+    ///    - the delete was tried twice, the second time before the store closed, and nothing is left
+    ///
+    func testAFailedDeleteWriteIsRetriedBeforeTheStoreCloses() async throws {
+        let store = ScriptedTransferStore(failingDeletes: ["b": 1])
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        XCTAssertTrue(writer.enqueue(.upsert(.make("b", revision: 1)), token: StoreToken(transfer: TransferID("b"), write: 1)))
+        XCTAssertTrue(writer.enqueue(.delete, token: StoreToken(transfer: TransferID("b"), write: 2)))
+        await writer.close()
+
+        let calls = await store.calls
+        XCTAssertEqual(calls, ["upsert b 1", "delete b", "delete b", "close"])
+        let left = try await store.load()
+        XCTAssertTrue(left.isEmpty)
+    }
+
+    /// While every delete of a stale transfer fails, as on a disk that stays full, none of its later upserts reaches
+    /// the store.
+    ///
+    /// - Given: a store that fails transfer b's upsert at revision 2, and every delete of b
+    /// - When:
+    ///    - b is written at revisions 1 to 4, and the writer is closed
+    /// - Then:
+    ///    - the writes at 3 and 4 were each replaced by a delete, and one more delete was tried before the store
+    ///      closed; b at 1 is left, and every write was acknowledged in order
+    ///
+    func testADeleteThatKeepsFailingLetsNoLaterUpsertThrough() async throws {
+        let store = ScriptedTransferStore(failing: ["b@2"], failingDeletes: ["b": .max])
+        let acknowledged = TokenLog()
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { acknowledged.append($0) })
+        for revision in 1 ... 4 {
+            let token = StoreToken(transfer: TransferID("b"), write: UInt64(revision))
+            XCTAssertTrue(writer.enqueue(.upsert(.make("b", revision: Int64(revision))), token: token))
+        }
+        await writer.close()
+
+        let calls = await store.calls
+        XCTAssertEqual(calls, ["upsert b 1", "upsert b 2", "delete b", "delete b", "delete b", "delete b", "close"])
+        XCTAssertEqual(acknowledged.tokens.map(\.write), [1, 2, 3, 4])
+        let left = try await store.load()
+        XCTAssertEqual(left.map(\.record.revision), [1])
+    }
+
+    /// A store none of whose calls has succeeded holds nothing this writer wrote, so its failures aren't tried again.
+    ///
+    /// - Given: a store that fails transfer a's upsert at revision 1 and a's first delete, before any call succeeded
+    /// - When:
+    ///    - a is written at revisions 1 to 3, and the writer is closed
+    /// - Then:
+    ///    - after the failed upsert and its delete, a's later writes made no store call, and the store was closed
+    ///
+    func testAStoreThatNeverOpenedIsNotRetried() async {
+        let store = ScriptedTransferStore(failing: ["a@1"], failingDeletes: ["a": 1])
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        for revision in 1 ... 3 {
+            let token = StoreToken(transfer: TransferID("a"), write: UInt64(revision))
+            XCTAssertTrue(writer.enqueue(.upsert(.make("a", revision: Int64(revision))), token: token))
+        }
+        await writer.close()
+
+        let calls = await store.calls
+        XCTAssertEqual(calls, ["upsert a 1", "delete a", "close"])
+    }
+
     /// `close` finishes the queued writes, closes the store, and refuses later writes.
     ///
     /// - Given: a writer with a write queued
@@ -152,16 +270,18 @@ final class TokenLog: @unchecked Sendable {
     }
 }
 
-/// An in-memory store that logs every call and fails the upserts it is told to, as "<id>@<revision>". It runs `onClose`
-/// when it is closed, so a test can tell from any thread.
+/// An in-memory store that logs every call and fails the upserts it is told to, as "<id>@<revision>", and the first n
+/// deletes of each transfer in `failingDeletes`. It runs `onClose` when it is closed, so a test can tell from any thread.
 actor ScriptedTransferStore: TransferStore {
     private var table = TransferTable()
     private let failing: Set<String>
+    private var failingDeletes: [String: Int]
     private let onClose: (@Sendable () -> Void)?
     private(set) var calls: [String] = []
 
-    init(failing: Set<String> = [], onClose: (@Sendable () -> Void)? = nil) {
+    init(failing: Set<String> = [], failingDeletes: [String: Int] = [:], onClose: (@Sendable () -> Void)? = nil) {
         self.failing = failing
+        self.failingDeletes = failingDeletes
         self.onClose = onClose
     }
 
@@ -188,6 +308,10 @@ actor ScriptedTransferStore: TransferStore {
 
     func delete(_ id: TransferID) throws -> Int64 {
         calls.append("delete \(id.stringValue)")
+        if let left = failingDeletes[id.stringValue], left > 0 {
+            failingDeletes[id.stringValue] = left - 1
+            throw TransferStoreFailure.delete(FixtureError())
+        }
         return table.delete(id)
     }
 
