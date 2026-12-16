@@ -79,8 +79,10 @@ enum TransferRows {
             try S3ServerSideEncryption(algorithm: algorithm, keyID: row.value("sse_kms_key_id", as: String.self))
         }
         record.useAccelerateEndpoint = try row.flag("accelerate")
-        record.source = try row.value("source", as: String.self).map { try StoredPath.url(from: $0, home: home) }
-        record.destination = try row.value("destination", as: String.self).map { try StoredPath.url(from: $0, home: home) }
+        record.source = try row.value("source", as: String.self).map { try StoredPath.url(from: $0, home: home, column: "source") }
+        record.destination = try row.value("destination", as: String.self).map {
+            try StoredPath.url(from: $0, home: home, column: "destination")
+        }
         record.size = try row.value("size", as: Int64.self)
         record.sourceModificationDate = try row.optionalDate("source_modified_at")
         record.sourceInode = try row.value("source_inode", as: Int64.self).map { UInt64(bitPattern: $0) }
@@ -96,13 +98,21 @@ enum TransferRows {
     }
 
     /// A row of `SELECT transfer_id, number, size, etag FROM parts`.
+    ///
+    /// - Throws: `UnreadableValue` naming the first column it can't read.
     static func part(from row: [Binding?]) throws -> PartRecord {
+        guard row.count == 4 else {
+            throw MissingColumn(column: "etag")
+        }
+        guard let transferID = row[0] as? String else {
+            throw UnreadableValue(column: "transfer_id")
+        }
         // `Int(exactly:)`: on 32-bit watchOS a damaged number would otherwise trap.
-        guard row.count == 4,
-              let transferID = row[0] as? String,
-              let number = (row[1] as? Int64).flatMap(Int.init(exactly:)),
-              let size = row[2] as? Int64 else {
-            throw UnreadableValue(column: "parts")
+        guard let number = (row[1] as? Int64).flatMap(Int.init(exactly:)) else {
+            throw UnreadableValue(column: "number")
+        }
+        guard let size = row[2] as? Int64 else {
+            throw UnreadableValue(column: "size")
         }
         return PartRecord(transferID: TransferID(transferID), number: number, size: size, eTag: row[3] as? String)
     }
@@ -219,12 +229,14 @@ enum StoredPath {
     }
 
     /// The URL `text` names, a `~/` path under `home` as `home` spells it.
-    static func url(from text: String, home: URL) throws -> URL {
+    ///
+    /// - Throws: `UnreadableValue` naming `column` for a relative path.
+    static func url(from text: String, home: URL, column: String) throws -> URL {
         if text.hasPrefix("~/") {
             return home.appendingPathComponent(String(text.dropFirst(2)), isDirectory: false)
         }
         guard text.hasPrefix("/") else {
-            throw UnreadableValue(column: "path")
+            throw UnreadableValue(column: column)
         }
         return URL(fileURLWithPath: text, isDirectory: false)
     }

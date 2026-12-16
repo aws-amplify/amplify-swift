@@ -10,6 +10,14 @@ import Foundation
 @preconcurrency import SQLite
 import SQLite3
 
+/// A row `SQLiteTransferFile.load` dropped: its transfer, if it could read the ID, and the column it could not read.
+struct DroppedRow: Equatable {
+    /// Whether it was a part of the transfer, not the transfer.
+    let isPart: Bool
+    let transferID: String?
+    let column: String
+}
+
 /// An open store file: its connection, and the lock held while it is open. Only its `SQLiteTransferStore` uses it, and
 /// tests.
 ///
@@ -109,9 +117,9 @@ final class SQLiteTransferFile {
     }
 
     /// The records `TransferStore.load()` returns. A row it can't read is skipped and then deleted, a transfer's with its
-    /// parts, and `onDrop` gets the column it could not read. A column missing from `transfers`, or an SQLite error,
-    /// fails the load instead, so a fault in the schema can't drop every row.
-    func load(onDrop: (UnreadableValue) -> Void = { _ in }) throws -> [StoredTransfer] {
+    /// parts, and `onDrop` gets its transfer and the column it could not read. A column missing from `transfers`, or an
+    /// SQLite error, fails the load instead, so a fault in the schema can't drop every row.
+    func load(onDrop: (DroppedRow) -> Void = { _ in }) throws -> [StoredTransfer] {
         let connection = try openConnection()
         let rows = try readRows(connection, onDrop: onDrop)
         if !rows.droppedParts.isEmpty || !rows.droppedTransfers.isEmpty {
@@ -266,7 +274,7 @@ final class SQLiteTransferFile {
     }
 
     /// Reads every row, and returns the rowids of those it could not.
-    private func readRows(_ connection: Connection, onDrop: (UnreadableValue) -> Void) throws -> LoadedRows {
+    private func readRows(_ connection: Connection, onDrop: (DroppedRow) -> Void) throws -> LoadedRows {
         var loaded = LoadedRows()
         var parts: [TransferID: [PartRecord]] = [:]
         let partRows = try connection.prepare("SELECT rowid, transfer_id, number, size, etag FROM parts ORDER BY transfer_id, number")
@@ -276,21 +284,23 @@ final class SQLiteTransferFile {
                 parts[part.transferID, default: []].append(part)
             } catch let unreadable as UnreadableValue {
                 try loaded.droppedParts.append(Self.rowID(of: row))
-                onDrop(unreadable)
+                onDrop(DroppedRow(isPart: true, transferID: (row.dropFirst().first ?? nil) as? String, column: unreadable.column))
             }
         }
         // By creation date, then by the ID's bytes, as `TransferTable` sorts.
         let rows = try connection.prepare("SELECT rowid, * FROM transfers ORDER BY created_at, id")
         let columns = rows.columnNames
         while let row = try rows.failableNext() {
+            let reader = RowReader(columns: columns, row: row)
             do {
-                let record = try TransferRows.record(from: RowReader(columns: columns, row: row), home: home)
+                let record = try TransferRows.record(from: reader, home: home)
                 if !record.isSettled {
                     loaded.transfers.append(StoredTransfer(record: record, parts: parts[record.id] ?? []))
                 }
             } catch let unreadable as UnreadableValue {
                 try loaded.droppedTransfers.append(Self.rowID(of: row))
-                onDrop(unreadable)
+                let id = try? reader.value("id", as: String.self)
+                onDrop(DroppedRow(isPart: false, transferID: id, column: unreadable.column))
             }
         }
         return loaded

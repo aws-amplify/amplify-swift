@@ -484,14 +484,14 @@ final class SQLiteTransferStoreTests: XCTestCase {
     /// A row the store can't read is dropped, a transfer's with its parts, and the rest load.
     ///
     /// - Given: a store holding two transfers with two parts each, of which another connection damages one row in one
-    ///   of five ways: a `kind` this version doesn't know, a byte range that ends before it starts, one with an end but
-    ///   no start, a relative source path, or a part whose size is not a number
+    ///   of seven ways: a `kind` this version doesn't know, a byte range that ends before it starts, one with an end but
+    ///   no start, a relative source or destination path, or a part whose size or number is not a number
     /// - When:
     ///    - the store is loaded twice
     /// - Then:
     ///    - the first load returns the other transfer with its parts, or, for the part, both transfers without it; the
-    ///      damaged row, and a dropped transfer's parts, are gone from the file; one warning names the column, and the
-    ///      second load returns the same and logs nothing more
+    ///      damaged row, and a dropped transfer's parts, are gone from the file; one warning names the transfer and the
+    ///      column, and the second load returns the same and logs nothing more
     ///
     func testAnUnreadableRowIsDroppedAndTheRestLoad() async throws {
         let sink = RecordingLogSink.shared
@@ -499,8 +499,10 @@ final class SQLiteTransferStoreTests: XCTestCase {
             ("UPDATE transfers SET kind = 'copy' WHERE id = 'damaged'", "kind", true),
             ("UPDATE transfers SET range_lower = 10, range_upper = 5 WHERE id = 'damaged'", "range_lower", true),
             ("UPDATE transfers SET range_lower = NULL, range_upper = 5 WHERE id = 'damaged'", "range_lower", true),
-            ("UPDATE transfers SET source = 'Documents/photo.jpg' WHERE id = 'damaged'", "path", true),
-            ("UPDATE parts SET size = 'big' WHERE transfer_id = 'damaged' AND number = 2", "parts", false)
+            ("UPDATE transfers SET source = 'Documents/photo.jpg' WHERE id = 'damaged'", "source", true),
+            ("UPDATE transfers SET destination = 'Downloads/photo.jpg' WHERE id = 'damaged'", "destination", true),
+            ("UPDATE parts SET size = 'big' WHERE transfer_id = 'damaged' AND number = 2", "size", false),
+            ("UPDATE parts SET number = 'two' WHERE transfer_id = 'damaged' AND number = 2", "number", false)
         ]
         for damage in damages {
             let scope = TransferScope(bucket: "unreadable-\(UUID().uuidString.lowercased())", region: "us-east-1")
@@ -523,9 +525,10 @@ final class SQLiteTransferStoreTests: XCTestCase {
             XCTAssertEqual(try allRows(connection, "SELECT id FROM transfers ORDER BY id").map { $0[0] as? String }, ids, damage.sql)
             let damagedParts = try allRows(connection, "SELECT number FROM parts WHERE transfer_id = 'damaged' ORDER BY number")
             XCTAssertEqual(damagedParts.map { $0[0] as? Int64 }, damage.dropsTheTransfer ? [] : [1], damage.sql)
+            let dropped = damage.dropsTheTransfer ? "transfer damaged" : "a part of transfer damaged"
             XCTAssertEqual(
                 sink.recorded.filter { $0.contains(scope.hash16) },
-                ["warn AmplifyS3Client: Transfer store \(scope.hash16) dropped a record it could not read: an unreadable \(damage.column) value."],
+                ["warn AmplifyS3Client: Transfer store \(scope.hash16) dropped \(dropped), which it could not read: an unreadable \(damage.column) value."],
                 damage.sql
             )
         }
@@ -672,7 +675,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
         XCTAssertEqual(
             sink.recorded.filter { $0.contains(scope.hash16) },
             [
-                "warn AmplifyS3Client: Transfer store \(scope.hash16) dropped a record it could not read: an unreadable revision value.",
+                "warn AmplifyS3Client: Transfer store \(scope.hash16) dropped transfer last, which it could not read: an unreadable revision value.",
                 "warn AmplifyS3Client: Transfer store \(scope.hash16) could not delete transfer deleted: an unreadable revision value."
             ]
         )

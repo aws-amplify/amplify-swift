@@ -76,9 +76,7 @@ actor SQLiteTransferStore: TransferStore {
             return memory.load()
         }
         return try run(TransferStoreFailure.read, "could not read its records") {
-            try file.load { unreadable in
-                Self.log("Transfer store \(scope.hash16) dropped a record it could not read: \(Self.describe(unreadable) ?? "an error").")
-            }
+            try file.load(onDrop: logDrop)
         }
     }
 
@@ -166,6 +164,16 @@ actor SQLiteTransferStore: TransferStore {
             file.close()
             state = .unopened
         }
+    }
+
+    private nonisolated func logDrop(_ row: DroppedRow) {
+        let dropped = switch (row.isPart, row.transferID) {
+        case (false, let id?): "transfer \(id), which it"
+        case (true, let id?): "a part of transfer \(id), which it"
+        case (false, nil): "a transfer it"
+        case (true, nil): "a part it"
+        }
+        Self.log("Transfer store \(scope.hash16) dropped \(dropped) could not read: an unreadable \(row.column) value.")
     }
 
     private nonisolated func logReplacement(_ damage: Error) {
