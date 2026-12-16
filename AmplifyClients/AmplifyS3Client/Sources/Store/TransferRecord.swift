@@ -48,7 +48,7 @@ struct TransferRecord: Sendable, Equatable {
     /// Uploads: the source's modification date when the transfer was created, to tell when it changes.
     var sourceModificationDate: Date?
     /// Downloads: the bytes asked for.
-    var bytesRange: ClosedRange<Int64>?
+    var bytesRange: S3ByteRange?
     /// Multipart uploads: S3's upload ID, once created. A failed or cancelled upload keeps it until its abort clears.
     var uploadId: String?
     /// Multipart uploads: the part size; `nil` for a single-part upload.

@@ -14,8 +14,8 @@ final class TransferStoreContractTests: XCTestCase {
 
     /// Every field of a record comes back as it was written.
     ///
-    /// - Given: each store, a record with every field set, one with only the required fields, and one of each other
-    ///   kind, one of them with empty resume data and a one-byte range
+    /// - Given: each store, a record with every field set, one with only the required fields, one of each other kind,
+    ///   one of them with empty resume data and a one-byte range, and a download of the bytes from an offset on
     /// - When:
     ///    - they are written and loaded
     /// - Then:
@@ -25,12 +25,15 @@ final class TransferStoreContractTests: XCTestCase {
         for (name, store) in try await makeStores(for: self) {
             var download = TransferRecord.make("download", kind: .downloadFile, state: .waiting, created: 20, key: "")
             download.resumeData = Data()
-            download.bytesRange = 5 ... 5
+            download.bytesRange = .closed(5 ... 5)
             download.serverSideEncryption = .aes256
+            var fromOffset = TransferRecord.make("from-offset", kind: .downloadFile, state: .paused, created: 25)
+            fromOffset.bytesRange = .from(5)
             // In creation order, the order `load` returns.
             let written = [
                 TransferRecord.make("required-only", created: 10),
                 download,
+                fromOffset,
                 .make("data", kind: .uploadData, state: .inProgress, created: 30),
                 .everyField()
             ]

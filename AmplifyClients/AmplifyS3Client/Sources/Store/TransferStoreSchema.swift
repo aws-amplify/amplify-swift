@@ -69,7 +69,8 @@ enum TransferStoreSchema {
     }
 
     // The key and content type are BLOBs of their UTF-8: SQLite.swift reads and writes TEXT only up to a NUL, which a
-    // key may hold. Dates are seconds since 2001, which convert to and from `Date` exactly.
+    // key may hold. Dates are seconds since 2001, which convert to and from `Date` exactly. `range_upper` is NULL for a
+    // range from `range_lower` to the object's end.
     private static func createVersion1(_ connection: Connection) throws {
         try connection.execute("""
         CREATE TABLE meta (

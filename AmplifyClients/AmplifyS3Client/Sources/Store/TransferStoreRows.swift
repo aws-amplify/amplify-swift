@@ -33,8 +33,13 @@ enum TransferRows {
         columns.append(("destination", try record.destination.map { try StoredPath.text(for: $0, home: home) }))
         columns.append(("size", record.size))
         columns.append(("source_modified_at", record.sourceModificationDate?.timeIntervalSinceReferenceDate))
-        columns.append(("range_lower", record.bytesRange?.lowerBound))
-        columns.append(("range_upper", record.bytesRange?.upperBound))
+        let range: (lower: Int64?, upper: Int64?) = switch record.bytesRange {
+        case .closed(let closed)?: (closed.lowerBound, closed.upperBound)
+        case .from(let offset)?: (offset, nil)
+        case nil: (nil, nil)
+        }
+        columns.append(("range_lower", range.lower))
+        columns.append(("range_upper", range.upper))
         columns.append(("upload_id", record.uploadId))
         columns.append(("part_size", record.partSize))
         columns.append(("etag", record.eTag))
@@ -99,16 +104,20 @@ enum TransferRows {
         Blob(bytes: Array(text.utf8))
     }
 
-    private static func range(_ row: RowReader) throws -> ClosedRange<Int64>? {
+    /// Both NULL without a range; `range_upper` NULL for a range from `range_lower` to the object's end.
+    private static func range(_ row: RowReader) throws -> S3ByteRange? {
         let lower = try row.value("range_lower", as: Int64.self)
         let upper = try row.value("range_upper", as: Int64.self)
-        if lower == nil, upper == nil {
+        switch (lower, upper) {
+        case (nil, nil):
             return nil
-        }
-        guard let lower, let upper, lower <= upper else {
+        case (let lower?, nil):
+            return .from(lower)
+        case (let lower?, let upper?) where lower <= upper:
+            return .closed(lower ... upper)
+        default:
             throw UnreadableValue(column: "range_lower")
         }
-        return lower ... upper
     }
 
     private static func json(_ value: some Encodable) throws -> String {

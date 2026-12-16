@@ -85,7 +85,7 @@ extension TransferRecord {
             destination: URL(fileURLWithPath: "/Volumes/External/photo one.jpg", isDirectory: false),
             size: Int64.max,
             sourceModificationDate: Date(timeIntervalSinceReferenceDate: 785_999_000.5),
-            bytesRange: 100 ... 199,
+            bytesRange: .closed(100 ... 199),
             uploadId: "upload-1",
             partSize: 5_242_880,
             eTag: "\"etag-1\"",

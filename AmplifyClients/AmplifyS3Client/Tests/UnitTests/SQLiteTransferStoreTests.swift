@@ -93,7 +93,8 @@ final class SQLiteTransferStoreTests: XCTestCase {
     ///    - the rows are read through another connection
     /// - Then:
     ///    - each column holds the value the schema documents: texts, flags as 0 and 1, the key and content type as
-    ///      UTF-8 BLOBs, dates as seconds since 2001, JSON with sorted keys, and paths in the home directory relative
+    ///      UTF-8 BLOBs, dates as seconds since 2001, JSON with sorted keys, and paths in the home directory relative;
+    ///      a range from an offset to the object's end has no `range_upper`
     ///
     func testTheRowFormatIsPinned() async throws {
         let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self), homeDirectory: testHome)
@@ -142,6 +143,14 @@ final class SQLiteTransferStoreTests: XCTestCase {
         XCTAssertEqual(part[1] as? Int64, 2)
         XCTAssertEqual(part[2] as? Int64, 20)
         XCTAssertEqual(part[3] as? String, "\"etag-2\"")
+
+        var fromOffset = TransferRecord.make("from-offset", kind: .downloadFile, created: 1)
+        fromOffset.bytesRange = .from(100)
+        try await store.upsert(fromOffset)
+        let range = try allRows(connection, "SELECT range_lower, range_upper FROM transfers WHERE id = 'from-offset'")
+        XCTAssertEqual(range.first?[0] as? Int64, 100)
+        XCTAssertEqual(range.first?.count, 2)
+        XCTAssertNil(range.first?[1] ?? nil)
     }
 
     /// Records, parts and tombstones outlive the store that wrote them.
@@ -412,8 +421,9 @@ final class SQLiteTransferStoreTests: XCTestCase {
 
     /// A record this version can't read fails the load, which logs the column.
     ///
-    /// - Given: a store holding a transfer, whose row another connection changes in one of three ways: a `kind` this
-    ///   version doesn't know, a byte range that ends before it starts, or a relative source path
+    /// - Given: a store holding a transfer, whose row another connection changes in one of four ways: a `kind` this
+    ///   version doesn't know, a byte range that ends before it starts, one with an end but no start, or a relative
+    ///   source path
     /// - When:
     ///    - the store is loaded
     /// - Then:
@@ -424,6 +434,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
         let damages = [
             ("UPDATE transfers SET kind = 'copy'", "kind"),
             ("UPDATE transfers SET range_lower = 10, range_upper = 5", "range_lower"),
+            ("UPDATE transfers SET range_lower = NULL, range_upper = 5", "range_lower"),
             ("UPDATE transfers SET source = 'Documents/photo.jpg'", "path")
         ]
         for (sql, column) in damages {
