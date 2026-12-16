@@ -88,7 +88,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
         let connection = try rawConnection(store)
         XCTAssertEqual(try connection.scalar("PRAGMA journal_mode") as? String, "wal")
         XCTAssertEqual(try connection.scalar("PRAGMA user_version") as? Int64, 1)
-        let tables = try allRows(connection, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        let tables = try allRows(connection, "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
         XCTAssertEqual(tables.map { $0[0] as? String }, ["meta", "parts", "tombstones", "transfers"])
         let meta = try allRows(connection, "SELECT id, schema_version, bucket, region FROM meta")
         XCTAssertEqual(meta.count, 1)
@@ -588,7 +588,7 @@ final class SQLiteTransferStoreTests: XCTestCase {
                 let connection = try rawConnection(written)
                 return (
                     try connection.scalar("PRAGMA page_size") as? Int64,
-                    try connection.scalar("SELECT rootpage FROM sqlite_master WHERE name = 'transfers'") as? Int64
+                    try connection.scalar("SELECT rootpage FROM sqlite_schema WHERE name = 'transfers'") as? Int64
                 )
             }()
             await written.close()

@@ -53,7 +53,7 @@ final class TransferStoreMigrationTests: XCTestCase {
         let connection = try rawConnection(store)
         XCTAssertEqual(try TransferStoreSchema.userVersion(of: connection), 1)
         XCTAssertEqual(try connection.scalar("SELECT text FROM notes") as? String, "kept")
-        XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_master WHERE name = 'transfers'") as? Int64, 1)
+        XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_schema WHERE name = 'transfers'") as? Int64, 1)
     }
 
     /// A version 0 database whose tables clash with the store's is refused and left as it was.
@@ -74,7 +74,7 @@ final class TransferStoreMigrationTests: XCTestCase {
 
         let connection = try rawConnection(store)
         XCTAssertEqual(try TransferStoreSchema.userVersion(of: connection), 0)
-        XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_master WHERE name = 'meta'") as? Int64, 0)
+        XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_schema WHERE name = 'meta'") as? Int64, 0)
     }
 
     /// A store from a newer version is refused and left as it was, and the failed open lets go of the lock.
@@ -99,7 +99,7 @@ final class TransferStoreMigrationTests: XCTestCase {
         let connection = try rawConnection(store)
         XCTAssertEqual(try TransferStoreSchema.userVersion(of: connection), 2)
         XCTAssertEqual(try connection.scalar("PRAGMA journal_mode") as? String, "delete")
-        XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_master WHERE name = 'meta'") as? Int64, 0)
+        XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_schema WHERE name = 'meta'") as? Int64, 0)
     }
 
     /// A failed open leaves the store unopened, so its next call tries again.
@@ -219,7 +219,7 @@ final class TransferStoreMigrationTests: XCTestCase {
         try await store.upsert(.make("upload", 2, eTag: "\"etag-2\""), revision: 3)
         await store.close()
         let rebuild: TransferStoreSchema.Migration = { connection in
-            guard let create = try connection.scalar("SELECT sql FROM sqlite_master WHERE name = 'transfers'") as? String else {
+            guard let create = try connection.scalar("SELECT sql FROM sqlite_schema WHERE name = 'transfers'") as? String else {
                 throw FixtureError()
             }
             try connection.execute(create.replacingOccurrences(of: "CREATE TABLE transfers", with: "CREATE TABLE transfers_new"))
@@ -262,7 +262,7 @@ final class TransferStoreMigrationTests: XCTestCase {
         }
 
         XCTAssertEqual(try TransferStoreSchema.userVersion(of: connection), 0)
-        XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_master WHERE name = 'first'") as? Int64, 0)
+        XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_schema WHERE name = 'first'") as? Int64, 0)
     }
 
     /// A file that is not a database is replaced with an empty store, and the replacement is logged without the path.
@@ -348,7 +348,7 @@ final class TransferStoreMigrationTests: XCTestCase {
         XCTAssertEqual(mode, .persistent)
         let connection = try rawConnection(store)
         XCTAssertEqual(try TransferStoreSchema.userVersion(of: connection), 1)
-        XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_master WHERE name = 'notes'") as? Int64, 0)
+        XCTAssertEqual(try connection.scalar("SELECT count(*) FROM sqlite_schema WHERE name = 'notes'") as? Int64, 0)
         XCTAssertEqual(
             sink.recorded.filter { $0.contains(scope.hash16) },
             [replacementLine(of: scope, "an unreadable user_version value")]
