@@ -460,18 +460,16 @@ final class TransferCoordinatorDrainTests: XCTestCase {
     ///      builds a successor
     ///    - then the first session's invalidation goes through
     /// - Then:
-    ///    - while the first coordinator waits for its session, its store is closed already and the successor has built
-    ///      none; the successor builds one only after, when no other is open, and its transfer completes
+    ///    - while the first coordinator waits for its session, its store is closed already, and the successor's writer
+    ///      and its session's opening both wait for the first coordinator's signal, with no store built
+    ///    - once the signal resolves the successor builds its store, and its transfer completes
     ///
     func testADrainingCoordinatorClosesItsStoreBeforeItsSuccessorBuildsOne() async throws {
         let invalidationGate = Gate()
         let builds = Counter()
         let closes = Counter()
-        let overlaps = Counter()
         let harness = CoordinatorHarness(transport: .completingEveryTask(invalidationGate: invalidationGate)) { _, _ in
-            if builds.increment() > closes.value {
-                overlaps.increment()
-            }
+            builds.increment()
             return ScriptedTransferStore(onClose: { closes.increment() })
         }
         var clientA: AmplifyS3Client? = try harness.makeClient()
@@ -486,13 +484,16 @@ final class TransferCoordinatorDrainTests: XCTestCase {
         let clientB = try harness.makeClient()
         let second = clientB.submit(harness.machine(persists: true), persisted: true)
         XCTAssertFalse(second.coordinator === first.coordinator)
-        await second.coordinator.barrier()
+        let predecessor = await second.coordinator.predecessor
+        let signal = try XCTUnwrap(predecessor)
+        let waiting = await waitUntil { signal.waiterCount == 2 }
+        XCTAssertTrue(waiting, "The successor's writer and its session's opening should wait for the first coordinator")
         XCTAssertEqual(builds.value, 1)
 
         await invalidationGate.open()
         _ = try await second.handle.value
         XCTAssertEqual(builds.value, 2)
-        XCTAssertEqual(overlaps.value, 0)
+        XCTAssertEqual(closes.value, 1)
         withExtendedLifetime(clientB) {}
     }
 
