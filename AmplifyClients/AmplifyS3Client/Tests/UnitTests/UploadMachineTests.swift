@@ -565,6 +565,27 @@ final class UploadMachineTests: XCTestCase {
         XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 120, totalBytes: 120, state: .inProgress))
     }
 
+    /// An attempt counts no more bytes than its body has: a report past the total URLSession expects to send, as for a
+    /// body it sends again within the task, counts as the total, and the final snapshot is the file's size.
+    ///
+    /// - Given: a machine uploading a file of 100 bytes whose first task runs
+    /// - When:
+    ///    - the task reports 150 of an expected 100 bytes, and then completes with 200
+    /// - Then:
+    ///    - the snapshot shows 100 of 100 in progress, the completed one 100 of 100, and the item is the file's 100
+    ///      bytes
+    ///
+    func testAnAttemptCountsNoMoreThanItsBody() {
+        var machine = runningMachine()
+
+        _ = machine.transition(.progress(tag(1), bytes: 150, total: 100), context: context)
+        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 100, totalBytes: 100, state: .inProgress))
+        _ = machine.transition(.completed(tag(1), uploaded()), context: context)
+
+        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 100, totalBytes: 100, state: .completed))
+        XCTAssertEqual(machine.item?.size, 100)
+    }
+
     /// The state is waiting until a task runs: while the file is inspected, the key resolves, the URL is presigned, the
     /// task is made, a retry waits, and its file is checked again.
     ///

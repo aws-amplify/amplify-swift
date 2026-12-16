@@ -21,8 +21,8 @@ extension UploadMachine {
             taskCreated(tag, context: context)
         case .taskFailed(let tag, let error):
             taskFailed(tag, error)
-        case .progress(let tag, let bytes, _):
-            progressed(tag, bytes: bytes, context: context)
+        case .progress(let tag, let bytes, let total):
+            progressed(tag, bytes: bytes, total: total, context: context)
         case .completed(let tag, let result):
             completed(tag, result, context: context)
         case .taskPaused(let tag, _, _):
@@ -107,11 +107,12 @@ private extension UploadMachine {
         return fail(with: error)
     }
 
-    mutating func progressed(_ tag: TaskTag, bytes: Int64, context: TransferMachineContext) -> [TransferAction] {
+    mutating func progressed(_ tag: TaskTag, bytes: Int64, total: Int64?, context: TransferMachineContext) -> [TransferAction] {
         guard phase == .running(tag) else {
             return []
         }
-        transferred = max(transferred, bytes)
+        // An attempt sends one body, though URLSession may count one it sends again, as after a redirect.
+        transferred = max(transferred, min(bytes, total ?? bytes))
         // Bytes moved, even if not yet past those an earlier attempt sent.
         watchdog?.arm(now: context.now)
         return []
