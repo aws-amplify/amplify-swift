@@ -24,7 +24,9 @@ import Foundation
 ///   until the terminal state, and so does the handle, with its `handleReleased`; only cancelling the task that
 ///   iterates it removes it sooner, once its loop is waiting in `next()`.
 ///
-/// - Note: `@unchecked Sendable`: every `var` is only touched while holding `lock`.
+/// - Note: `@unchecked Sendable`: every `var` is only touched while holding `lock`. It is a lock-guarded class rather
+///   than an actor because `S3Operation`'s `state`, `progress`, `pause()`, `resume()` and `cancel()`, and the release
+///   in `deinit`, are synchronous.
 final class TransferHandle<Value: Sendable>: @unchecked Sendable {
     let id: TransferID
     private let control: any TransferControl
