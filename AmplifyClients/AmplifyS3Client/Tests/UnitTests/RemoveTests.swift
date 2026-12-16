@@ -284,8 +284,8 @@ final class RemoveTests: XCTestCase {
             (.fromString("/a.txt"), nil, counting, ExpectedS3Error(
                 caseName: "validation",
                 description: "The path starts with \"/\".",
-                suggestion: "Remove the leading \"/\": paths are used as given, so \"/photo.jpg\" and \"photo.jpg\" are "
-                    + "different keys."
+                suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the "
+                    + "key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
             )),
             (.fromString("a.txt"), .fromOutputs(name: "videos"), counting, unknownName),
             (
@@ -294,7 +294,7 @@ final class RemoveTests: XCTestCase {
                 counting,
                 ExpectedS3Error(
                     caseName: "validation",
-                    description: "The bucket in S3Bucket.fromBucketInfo has an empty bucket name.",
+                    description: "The bucket in S3Bucket.fromBucketInfo has an empty or blank bucket name.",
                     suggestion: "Set its S3BucketInfo.bucketName to the bucket's name."
                 )
             ),
@@ -302,12 +302,12 @@ final class RemoveTests: XCTestCase {
             (identityPath, nil, nil, ExpectedS3Error(
                 caseName: "configuration",
                 description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-                suggestion: "Pass identityIdProvider when you create the AmplifyS3Client."
+                suggestion: "Set AmplifyS3ClientOptions.identityIDProvider when you create the AmplifyS3Client."
             )),
             (identityPath, nil, throwing, ExpectedS3Error(
                 caseName: "credentials",
                 description: "The identity ID provider could not provide an identity ID.",
-                suggestion: "Check the identityIdProvider passed to AmplifyS3Client; the underlying error is the one it threw."
+                suggestion: "Check AmplifyS3ClientOptions.identityIDProvider; the underlying error is the one it threw."
             )),
             (
                 .fromString("a.txt"),
