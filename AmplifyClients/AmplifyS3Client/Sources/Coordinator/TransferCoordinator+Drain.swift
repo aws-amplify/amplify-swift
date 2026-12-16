@@ -73,25 +73,31 @@ extension TransferCoordinator {
         isSessionInvalid = true
         if phase == .live, case .open = session {
             session = .closed
+            effectsOnInvalidatedSession = Set(effects.keys)
             failTasksLeftRunning()
         }
         invalidationWaiter?.resume()
         invalidationWaiter = nil
     }
 
-    /// Ends the attempts whose tasks the system's invalidation of the session left running with
-    /// `NSURLErrorBackgroundSessionWasDisconnected`, which the retry policy retries on the next session: URLSession
-    /// reports every task's end before the invalidation, so such a task was made as the session invalidated, and never
-    /// ends.
+    /// Ends the attempts whose tasks the system's invalidation of the session left running: URLSession reports every
+    /// task's end before the invalidation, so such a task was made as the session invalidated, and never ends.
     private func failTasksLeftRunning() {
         let left = transfers.values.flatMap(\.liveTasks.keys).sorted {
             ($0.transfer.stringValue, $0.part, $0.attempt) < ($1.transfer.stringValue, $1.part, $1.attempt)
         }
-        let now = environment.clock.now()
-        for tag in left where transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) != nil {
-            log("ended a task the session's invalidation left running.")
-            step(.completed(tag, .failure(URLError(.backgroundSessionWasDisconnected))), for: tag.transfer, now: now)
+        left.forEach(endTaskLeftRunning)
+    }
+
+    /// Cancels `tag`'s live task and ends its attempt with `NSURLErrorBackgroundSessionWasDisconnected`, which the
+    /// retry policy retries on the next session.
+    func endTaskLeftRunning(_ tag: TaskTag) {
+        guard let task = transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) else {
+            return
         }
+        task.cancel()
+        log("ended a task the session's invalidation left running.")
+        step(.completed(tag, .failure(URLError(.backgroundSessionWasDisconnected))), for: tag.transfer, now: environment.clock.now())
     }
 
     /// The scope's session, opened on first use once the predecessor's is invalid. Concurrent callers share one opening;

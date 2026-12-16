@@ -83,6 +83,7 @@ extension TransferCoordinator {
     /// cancelled.
     func apply(_ result: EffectResult) {
         effects[result.id] = nil
+        let mayBeOnInvalidatedSession = effectsOnInvalidatedSession.remove(result.id) != nil
         let now = environment.clock.now()
         switch result.outcome {
         case .presigned(let tag, let url):
@@ -96,6 +97,10 @@ extension TransferCoordinator {
             }
             transfers[tag.transfer]?.createdTasks[tag] = task
             step(.taskCreated(tag), for: tag.transfer, now: now)
+            if mayBeOnInvalidatedSession {
+                // Asked of the session before its invalidation was applied, so possibly made on it, where it never ends.
+                endTaskLeftRunning(tag)
+            }
         case .taskFailed(let tag, let error):
             step(.taskFailed(tag, error), for: tag.transfer, now: now)
         }

@@ -68,6 +68,8 @@ actor TransferCoordinator {
     var lastEffectID: UInt64 = 0
     var session = SessionState.closed
     var isSessionInvalid = false
+    /// The effects in flight when the system invalidated the session, which may make their tasks on it.
+    var effectsOnInvalidatedSession: Set<EffectID> = []
     var invalidationWaiter: CheckedContinuation<Void, Never>?
     var boundContexts: [BoundContext] = []
     /// The newest generation a drain has come with, until it is decided.

@@ -358,6 +358,45 @@ final class TransferCoordinatorTransportTests: XCTestCase {
         XCTAssertEqual(harness.transport.twoLiveViolations, 0)
     }
 
+    /// A task asked of the session before the system's invalidation of it was applied, and made after, ends as a
+    /// disconnection too, and is cancelled: it may be on the invalidated session, where it never ends.
+    ///
+    /// - Given: a transfer whose task the session makes, then holds, as the system invalidates the session
+    /// - When:
+    ///    - the invalidation is applied, and only then the task's creation
+    /// - Then:
+    ///    - the attempt fails with `NSURLErrorBackgroundSessionWasDisconnected`, and its task is cancelled; after its
+    ///      backoff the next attempt runs on a second session, and the transfer completes
+    ///
+    func testATaskMadeAsTheSessionInvalidatedIsRetried() async throws {
+        let fake = FakeTransport()
+        let made = Gate()
+        let harness = CoordinatorHarness(transport: fake)
+        var dependencies = harness.dependencies
+        dependencies.transport = HeldFirstTaskTransport(fake: fake, made: made)
+        let client = try AmplifyS3Client.test(dependencies: dependencies)
+        let transfer = client.submit(harness.machine())
+        let isMade = await waitUntil { fake.madeTags == [transfer.tag()] }
+        XCTAssertTrue(isMade)
+
+        fake.emit(.invalidated)
+        await transfer.coordinator.barrier()
+        await made.open()
+        _ = await waitUntil { harness.log.lines(for: transfer.id).count == 3 }
+
+        XCTAssertEqual(harness.log.lines(for: transfer.id), ["start", "created 1", "completed 1 error -997"])
+        XCTAssertEqual(fake.cancelledTags, [transfer.tag()])
+        harness.clock.advance(by: seconds(0.25))
+        let retried = await waitUntil { harness.log.lines(for: transfer.id).last == "created 2" }
+        guard retried else {
+            return XCTFail("The second attempt didn't start: \(harness.log.lines(for: transfer.id))")
+        }
+        fake.emit(.completed(transfer.tag(2), response(200)))
+        _ = try await transfer.handle.value
+        XCTAssertEqual(fake.openCount, 2)
+        XCTAssertEqual(fake.twoLiveViolations, 0)
+    }
+
     /// A download's staged file is deleted when its completion is stale, since no transfer takes it.
     ///
     /// - Given: a transfer whose first attempt's task is live, and two staged files
@@ -487,6 +526,37 @@ private struct InvalidatedAtOpenTransport: TransferTransport {
             await returned.wait()
         }
         return session
+    }
+}
+
+/// A transport whose first session holds each task it makes until `made` opens.
+private struct HeldFirstTaskTransport: TransferTransport {
+    let fake: FakeTransport
+    let made: Gate
+
+    func openSession(
+        for scope: TransferScope,
+        staging: StagingDirectory,
+        events: @escaping @Sendable (SessionEvent) -> Void
+    ) async throws -> any TransferSession {
+        let session = try await fake.openSession(for: scope, staging: staging, events: events)
+        return fake.openCount == 1 ? HeldTaskSession(base: session, made: made) : session
+    }
+}
+
+/// A session that holds each task it makes until `made` opens.
+private struct HeldTaskSession: TransferSession {
+    let base: any TransferSession
+    let made: Gate
+
+    func makeTask(for request: TransportRequest, tag: TaskTag) async throws -> any TransferTask {
+        let task = try await base.makeTask(for: request, tag: tag)
+        await made.wait()
+        return task
+    }
+
+    func invalidateAndCancel() {
+        base.invalidateAndCancel()
     }
 }
 
