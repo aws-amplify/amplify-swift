@@ -887,7 +887,90 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(machine.progress.state, .failed)
     }
 
+    // MARK: - A move that waits for its protection class
+
+    /// A move that must wait for the file's protection class asks for nothing and leaves the download in progress, and
+    /// is tried again 10 s later, as often as it has to; a pause, or a wake that comes early, changes nothing.
+    ///
+    /// - Given: a machine downloading to a local file whose staged file is being moved
+    /// - When:
+    ///    - the move fails with `.protectionUnavailable`; it is paused, and woken 1 ns before the retry is due; it is
+    ///      woken at 10 s, its move fails the same way, and it is woken at 20 s; then the file is moved
+    /// - Then:
+    ///    - each such failure asks for nothing, leaves it in progress with a deadline 10 s on, and makes the staged file
+    ///      its own; the pause and the early wake ask for nothing; each wake at its deadline asks to move the same file
+    ///      to the local file, and clears the deadline and the file it owns; the move then persists the completed
+    ///      record and finishes completed
+    ///
+    func testAMoveThatMustWaitForProtectionTriesAgain() throws {
+        let local = URL(fileURLWithPath: "/tmp/photo.jpg")
+        let staged = URL(fileURLWithPath: "/tmp/done.download")
+        let delay = DownloadMachine.protectionRetryDelay
+        var machine = movingMachine(to: local)
+
+        for retry in [delay, 2 * delay] {
+            let failedAt = retry - delay
+            let wait = machine.transition(.moveFailed(tag(1), DownloadDestination.Failure.protectionUnavailable), context: at(failedAt))
+            XCTAssertEqual(describe(wait), [])
+            XCTAssertEqual(machine.progress.state, .inProgress)
+            XCTAssertEqual(machine.deadline, retry)
+            XCTAssertEqual(machine.ownedFile, staged)
+            XCTAssertEqual(describe(machine.transition(.command(.pause), context: at(failedAt))), [])
+            XCTAssertEqual(describe(machine.transition(.due, context: at(retry - 1))), [])
+            XCTAssertEqual(machine.deadline, retry)
+
+            let actions = machine.transition(.due, context: at(retry))
+
+            XCTAssertEqual(describe(actions), ["move file 1"])
+            guard case .moveFile(_, let file, let destination)? = actions.first else {
+                return XCTFail("Expected a move: \(describe(actions))")
+            }
+            XCTAssertEqual(file, staged)
+            XCTAssertEqual(destination, local)
+            XCTAssertNil(machine.deadline)
+            XCTAssertNil(machine.ownedFile)
+            XCTAssertEqual(machine.progress.state, .inProgress)
+        }
+        XCTAssertEqual(describe(machine.transition(.fileMoved(tag(1), size: 100), context: at(2 * delay))), ["persist completed", "finish completed"])
+        XCTAssertNil(machine.ownedFile)
+    }
+
+    /// A cancel while the move waits for its protection class ends the download, which hasn't changed the local file,
+    /// and leaves its staged file to the coordinator to delete; once the move runs again, a cancel asks for nothing.
+    ///
+    /// - Given: two machines downloading to a local file whose move failed with `.protectionUnavailable`; the second
+    ///   has been woken at its retry, so its move runs again
+    /// - When:
+    ///    - each is cancelled
+    /// - Then:
+    ///    - the first asks to persist its cancelled record and finishes cancelled, and owns its staged file; the second
+    ///      asks for nothing, and stays in progress
+    ///
+    func testACancelWhileTheMoveWaitsEndsTheDownload() {
+        let local = URL(fileURLWithPath: "/tmp/photo.jpg")
+        let wait = TransferEvent.moveFailed(tag(1), DownloadDestination.Failure.protectionUnavailable)
+        var waiting = movingMachine(to: local)
+        _ = waiting.transition(wait, context: context)
+        var retrying = movingMachine(to: local)
+        _ = retrying.transition(wait, context: context)
+        XCTAssertEqual(describe(retrying.transition(.due, context: at(DownloadMachine.protectionRetryDelay))), ["move file 1"])
+
+        let cancelled = waiting.transition(.command(.cancel), context: context)
+        let ignored = retrying.transition(.command(.cancel), context: context)
+
+        XCTAssertEqual(describe(cancelled), ["persist cancelled", "finish cancelled"])
+        XCTAssertEqual(waiting.progress.state, .cancelled)
+        XCTAssertEqual(waiting.ownedFile, URL(fileURLWithPath: "/tmp/done.download"))
+        XCTAssertEqual(describe(ignored), [])
+        XCTAssertEqual(retrying.progress.state, .inProgress)
+    }
+
     // MARK: - Helpers
+
+    /// The test's context at `now`.
+    private func at(_ now: UInt64) -> TransferMachineContext {
+        TransferMachineContext(now: now, date: context.date, retryPolicy: context.retryPolicy)
+    }
 
     private func makeMachine(
         range: S3ByteRange? = nil,

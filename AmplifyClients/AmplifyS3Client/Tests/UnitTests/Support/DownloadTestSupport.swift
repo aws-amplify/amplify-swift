@@ -105,6 +105,35 @@ func protectionClass(of url: URL) throws -> URLFileProtection? {
 }
 #endif
 
+extension DownloadDestination.ProtectionClasses {
+    /// Classes as a locked device gives them, on every platform: `directoryClass` for a directory's URL, `fileClass` for
+    /// a file's, and every set refused.
+    static func refusing(directoryClass: URLFileProtection?, fileClass: URLFileProtection?) -> Self {
+        Self(
+            classOf: { $0.hasDirectoryPath ? directoryClass : fileClass },
+            set: { _, _ in throw CocoaError(.fileWriteNoPermission) }
+        )
+    }
+
+    /// Classes that refuse every set while `isLocked` holds, as a device does for `complete`: `directoryClass` for a
+    /// directory's URL, and for a file's the class last set on it, else the staged files' own,
+    /// `completeUntilFirstUserAuthentication`.
+    static func locked(_ isLocked: Locked<Bool>, directoryClass: URLFileProtection) -> Self {
+        let fileClasses = Locked<[String: URLFileProtection]>([:])
+        return Self(
+            classOf: { url in
+                url.hasDirectoryPath ? directoryClass : fileClasses.value[url.path] ?? .completeUntilFirstUserAuthentication
+            },
+            set: { protection, url in
+                guard !isLocked.value else {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+                fileClasses.update { $0[url.path] = protection }
+            }
+        )
+    }
+}
+
 /// A download's response: `status`, `headers`, and the staged `file` its body is in, with the file's size, as the
 /// transport finds it.
 func downloaded(_ status: Int = 200, headers: [String: String] = [:], file: URL) -> Result<TaskResponse, any Error> {

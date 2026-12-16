@@ -40,7 +40,9 @@ import Foundation
 ///   URLSession deletes the bytes the data kept.
 /// - A pause that comes after the task finished is a no-op (T7): the download takes its result, even once a resume has
 ///   started the next attempt, which is then cancelled. So is a pause while the staged file is read or moved, the last
-///   step; a cancel then wins over a read, but not over a move, which changes the app's file.
+///   step; a cancel then wins over a read, but not over a move, which changes the app's file. A move that can't yet
+///   give the file its directory's protection class changes nothing, and is tried again every 10 s; a cancel wins
+///   while it waits.
 /// - Only a download to a local file is persisted (D15): its record is written once its key is known, then when it
 ///   pauses, with the resume data and the pinned `ETag`, when it resumes, and when it ends, before its handle gets the
 ///   result (T3). A result in memory has no one to go to after a relaunch.
@@ -69,13 +71,16 @@ struct DownloadMachine: TransferMachine {
         case paused
         /// Waiting for the staged file's bytes.
         case reading(TaskTag)
-        /// Waiting for the staged file to be moved to the local file.
+        /// Waiting for the staged file to be moved to the local file, or, while `moveRetryAt` is set, to move it again.
         case moving(TaskTag)
         case finished(S3TransferState)
     }
 
     /// The fixed phrase the error mapper's texts and logs use, after "could not".
     static let action = "download the object"
+
+    /// How long a move that must wait for the device to be unlocked waits before it is tried again: 10 seconds.
+    static let protectionRetryDelay: UInt64 = 10_000_000_000
 
     let id: TransferID
     let path: S3Path
@@ -101,6 +106,10 @@ struct DownloadMachine: TransferMachine {
     var hasRestarted = false
     /// The object, from the response whose file is being read or moved.
     var item: S3Item?
+    /// The staged file being moved to the local file.
+    var movingFile: URL?
+    /// When a move that must wait for the device to be unlocked is tried again; `nil` while none waits.
+    var moveRetryAt: UInt64?
     var transferred: Int64 = 0
     var total: Int64?
 
@@ -136,10 +145,19 @@ struct DownloadMachine: TransferMachine {
     }
 
     var deadline: UInt64? {
-        guard case .backingOff(let until) = phase else {
-            return nil
+        switch phase {
+        case .backingOff(let until):
+            until
+        case .moving:
+            moveRetryAt
+        default:
+            nil
         }
-        return until
+    }
+
+    /// The staged file while its move waits to be tried again, which nothing else then holds.
+    var ownedFile: URL? {
+        moveRetryAt == nil ? nil : movingFile
     }
 
     var currentTag: TaskTag {
@@ -224,11 +242,11 @@ private extension DownloadMachine {
         case .resume:
             return resume()
         case .cancel:
-            if case .moving = phase {
+            if case .moving = phase, moveRetryAt == nil {
                 // A move changes the app's file, which a cancel couldn't undo: the download ends as the move does.
                 return []
             }
-            // The coordinator cancels the transfer's tasks, and a file being read is deleted once read.
+            // The coordinator cancels its tasks; a file being read is deleted once read, a waiting move's at delivery.
             return finish(.failure(Self.cancelled))
         }
     }
@@ -299,10 +317,19 @@ private extension DownloadMachine {
     }
 
     mutating func due(_ context: TransferMachineContext) -> [TransferAction] {
-        guard case .backingOff(let until) = phase, context.now >= until else {
+        switch phase {
+        case .backingOff(let until) where context.now >= until:
+            return beginAttempt()
+        case .moving(let tag):
+            guard let retryAt = moveRetryAt, context.now >= retryAt, let file = movingFile,
+                  case .file(let local) = destination else {
+                return []
+            }
+            moveRetryAt = nil
+            return [.moveFile(tag, file, destination: local)]
+        default:
             return []
         }
-        return beginAttempt()
     }
 }
 

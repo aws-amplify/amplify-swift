@@ -28,7 +28,7 @@ extension DownloadMachine {
         case .taskPaused(let tag, let resumeData, let eTag):
             taskPaused(tag, resumeData, eTag: eTag)
         case .fileRead, .readFailed, .fileMoved, .moveFailed:
-            fileEvent(event)
+            fileEvent(event, context: context)
         default:
             // `transition` handles the rest.
             []
@@ -36,7 +36,7 @@ extension DownloadMachine {
     }
 
     /// The result of reading or moving the staged file.
-    private mutating func fileEvent(_ event: TransferEvent) -> [TransferAction] {
+    private mutating func fileEvent(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction] {
         switch event {
         case .fileRead(let tag, let data):
             fileRead(tag, data)
@@ -45,7 +45,7 @@ extension DownloadMachine {
         case .fileMoved(let tag, let size):
             fileMoved(tag, size: size)
         case .moveFailed(let tag, let error):
-            moveFailed(tag, error)
+            moveFailed(tag, error, context: context)
         default:
             []
         }
@@ -264,6 +264,7 @@ private extension DownloadMachine {
             return [.readFile(tag, file)]
         case .file(let local):
             phase = .moving(tag)
+            movingFile = file
             return [.moveFile(tag, file, destination: local)]
         }
     }
@@ -347,8 +348,14 @@ private extension DownloadMachine {
         return finish(.success(.download(S3DownloadResult(item: item, localURL: local))))
     }
 
-    mutating func moveFailed(_ tag: TaskTag, _ error: Error) -> [TransferAction] {
+    /// A move that must wait for the file's protection class changed nothing, and is tried again in 10 s, the download
+    /// staying in progress; any other failure ends the download.
+    mutating func moveFailed(_ tag: TaskTag, _ error: Error, context: TransferMachineContext) -> [TransferAction] {
         guard phase == .moving(tag) else {
+            return []
+        }
+        if error as? DownloadDestination.Failure == .protectionUnavailable {
+            moveRetryAt = context.now.adding(saturating: Self.protectionRetryDelay)
             return []
         }
         return finish(.failure(DownloadDestination.failure(error)))

@@ -20,15 +20,18 @@ final class CoordinatorHarness: Sendable {
     let transport: FakeTransport
     let clock = ManualTransferClock()
     let log = MachineLog()
+    private let fileProtection: DownloadDestination.ProtectionClasses
     private let makeStore: @Sendable (TransferScope, URL) -> any TransferStore
     /// The coordinators `makeCoordinator` built, whose inboxes it finishes when it goes.
     private let unregistered = Locked<[TransferCoordinator]>([])
 
     init(
         transport: FakeTransport = FakeTransport(),
+        fileProtection: DownloadDestination.ProtectionClasses = .system,
         makeStore: @escaping @Sendable (TransferScope, URL) -> any TransferStore = { _, _ in InMemoryTransferStore() }
     ) {
         self.transport = transport
+        self.fileProtection = fileProtection
         self.makeStore = makeStore
     }
 
@@ -39,7 +42,7 @@ final class CoordinatorHarness: Sendable {
     }
 
     var dependencies: ClientDependencies {
-        .test(registry: registry, transport: transport, clock: clock, makeStore: makeStore)
+        .test(registry: registry, transport: transport, clock: clock, makeStore: makeStore, fileProtection: fileProtection)
     }
 
     var environment: CoordinatorEnvironment {

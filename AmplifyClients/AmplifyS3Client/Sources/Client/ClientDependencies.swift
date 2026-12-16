@@ -37,6 +37,8 @@ struct ClientDependencies: Sendable {
     var makeStore: @Sendable (TransferScope, URL) -> any TransferStore
     /// The process's main bundle: in an app extension, transfers fail without opening a session.
     var bundle: BundleFacts
+    /// How a download's move reads and sets protection classes: the file system's, unless a test gives its own.
+    var fileProtection = DownloadDestination.ProtectionClasses.system
 
     static let live = ClientDependencies(
         registry: .shared,

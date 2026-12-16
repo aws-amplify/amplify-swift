@@ -422,6 +422,102 @@ final class DownloadFileTests: XCTestCase {
         XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 64, totalBytes: 64, state: .completed))
     }
 
+    // MARK: - A move that waits for its protection class
+
+    /// A download whose file can't take its directory's protection class yet, as while the device is locked, stays in
+    /// progress with its staged file, and is moved once the class can be set, at its next try.
+    ///
+    /// - Given: a client whose moves can't set a class while the device is locked, in a local directory reported as
+    ///   `complete`, and a running download there
+    /// - When:
+    ///    - its task completes while the device is locked; then the device is unlocked, and the clock moves to the next
+    ///      try, 10 s on
+    /// - Then:
+    ///    - while locked, the download is in progress and unfinished, nothing is at the local URL, and the staged file
+    ///      is kept; then the value's local URL is the local file, which has the bytes, and no staged file is left
+    ///
+    func testADownloadWhoseFileCantBeProtectedYetMovesOnceItCan() async throws {
+        let isLocked = Locked(true)
+        let harness = CoordinatorHarness(fileProtection: .locked(isLocked, directoryClass: .complete))
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let local = try LocalFiles(for: self).url("photo.jpg")
+        let coordinator = client.coordinator()
+        let operation = client.downloadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+
+        harness.transport.emit(.completed(operation.tag(), downloaded(file: try files.stage(objectBytes(64)))))
+        await coordinator.quiesce()
+        let retry = harness.clock.now() + DownloadMachine.protectionRetryDelay
+        let armed = await waitUntil { harness.clock.deadlines == [retry] }
+        XCTAssertTrue(armed, "\(harness.clock.deadlines)")
+        XCTAssertEqual(operation.state, .inProgress)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: local.path))
+        XCTAssertEqual(files.remaining.count, 1)
+
+        isLocked.update { $0 = false }
+        harness.clock.advance(to: retry)
+        let moved = await waitUntil { operation.state == .completed }
+        guard moved else {
+            // Ends a download that never moved, so `value` can't hang the test.
+            operation.cancel()
+            return XCTFail("The download stayed \(operation.state)")
+        }
+        let result = try await operation.value
+
+        XCTAssertEqual(result.localURL, local)
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(64))
+        XCTAssertEqual(files.remaining, [])
+        XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 64, totalBytes: 64, state: .completed))
+    }
+
+    /// A cancel while the move waits for its protection class ends the download: the file at the local URL is as it
+    /// was, and the staged file is deleted.
+    ///
+    /// - Given: a client whose moves can't set a class, a local file holding other bytes in a directory reported as
+    ///   `complete`, and a download to it whose task completed, so its move waits
+    /// - When:
+    ///    - it is cancelled
+    /// - Then:
+    ///    - the value throws `.cancelled`; the local file has its old bytes and nothing is beside it, and no staged file
+    ///      is left
+    ///
+    func testACancelWhileTheMoveWaitsLeavesTheLocalFileAndNoStagedFile() async throws {
+        let harness = CoordinatorHarness(
+            fileProtection: .refusing(directoryClass: .complete, fileClass: .completeUntilFirstUserAuthentication)
+        )
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let local = locals.url("photo.jpg")
+        try Data("an older photo".utf8).write(to: local)
+        let coordinator = client.coordinator()
+        let operation = client.downloadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+        harness.transport.emit(.completed(operation.tag(), downloaded(file: try files.stage(objectBytes(64)))))
+        await coordinator.quiesce()
+        XCTAssertEqual(operation.state, .inProgress)
+        XCTAssertEqual(files.remaining.count, 1)
+
+        operation.cancel()
+
+        let ended = await waitUntil { operation.state != .inProgress }
+        XCTAssertTrue(ended, "The download stayed in progress")
+        if ended {
+            do {
+                _ = try await operation.value
+                XCTFail("Expected the download to be cancelled")
+            } catch {
+                XCTAssertEqual((error as? S3Error)?.caseName, "cancelled", "\(error)")
+            }
+        }
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+        XCTAssertEqual(try Data(contentsOf: local), Data("an older photo".utf8))
+        XCTAssertEqual(locals.remaining, ["photo.jpg"])
+        XCTAssertEqual(files.remaining, [])
+    }
+
     // MARK: - A refused move
 
     /// A move a draining coordinator refuses deletes the staged file, and the download fails with the coordinator's

@@ -221,6 +221,84 @@ final class DownloadDestinationTests: XCTestCase {
     }
     #endif
 
+    // MARK: - A class the file can't take yet
+
+    /// A move that can't give the staged file its directory's stricter class changes nothing: the staged file stays
+    /// for the next try, and a file at the local URL keeps its bytes. A file whose class can't be read waits too.
+    ///
+    /// - Given: a local file holding other bytes, in a directory reported as `complete`; every class set refused, as
+    ///   while the device is locked; and two staged files, one reported as `completeUntilFirstUserAuthentication` and
+    ///   one whose class can't be read
+    /// - When:
+    ///    - each staged file is moved there
+    /// - Then:
+    ///    - each move throws `.protectionUnavailable`; the local file still has its bytes and nothing is beside it, and
+    ///      both staged files are still there
+    ///
+    func testAFileThatCantTakeItsDirectorysStricterClassIsNotMoved() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let local = locals.url("photo.jpg")
+        try Data("old photo".utf8).write(to: local)
+
+        for fileClass in [URLFileProtection.completeUntilFirstUserAuthentication, nil] {
+            let locked = DownloadDestination.ProtectionClasses.refusing(directoryClass: .complete, fileClass: fileClass)
+            XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: local, protection: locked)) { error in
+                XCTAssertEqual(error as? DownloadDestination.Failure, .protectionUnavailable, "\(String(describing: fileClass))")
+            }
+        }
+
+        XCTAssertEqual(try Data(contentsOf: local), Data("old photo".utf8))
+        XCTAssertEqual(locals.remaining, ["photo.jpg"])
+        XCTAssertEqual(staged.remaining.count, 2)
+    }
+
+    /// A class that can't be set doesn't stop the move when the file's own class is at least as strong as its
+    /// directory's.
+    ///
+    /// - Given: a local directory reported as having no protection, a staged file reported as
+    ///   `completeUntilFirstUserAuthentication`, and every class set refused
+    /// - When:
+    ///    - the staged file is moved to a local URL there
+    /// - Then:
+    ///    - the move returns the file's size, the local file has the bytes, and the staged file is gone
+    ///
+    func testAClassThatCantBeSetButWouldntWeakenTheFileDoesntStopTheMove() throws {
+        let staged = try StagedFiles(for: self)
+        let local = try LocalFiles(for: self).url("photo.jpg")
+        let refusing = DownloadDestination.ProtectionClasses.refusing(
+            directoryClass: URLFileProtection.none,
+            fileClass: .completeUntilFirstUserAuthentication
+        )
+
+        let size = try DownloadDestination.move(staged.stage(objectBytes(8)), to: local, protection: refusing)
+
+        XCTAssertEqual(size, 8)
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(8))
+        XCTAssertEqual(staged.remaining, [])
+    }
+
+    /// The classes rank from none to `complete`, and a class the client doesn't know ranks above them all, so a move
+    /// never treats one it can't compare as weaker than its file's.
+    ///
+    /// - Given: the four classes, from weakest to strongest, and one with an unknown name
+    /// - When:
+    ///    - each is ranked
+    /// - Then:
+    ///    - the ranks rise in that order
+    ///
+    func testProtectionClassesRankFromNoneToComplete() {
+        let classes: [URLFileProtection] = [
+            .none, .completeUntilFirstUserAuthentication, .completeUnlessOpen, .complete,
+            URLFileProtection(rawValue: "NSFileProtectionFromTheFuture")
+        ]
+
+        let ranks = classes.map(DownloadDestination.strength(of:))
+
+        XCTAssertEqual(ranks, ranks.sorted())
+        XCTAssertEqual(Set(ranks).count, classes.count)
+    }
+
     // MARK: - Across volumes
 
     /// Across volumes, where `rename` can't move the file, a copy beside the local file replaces a file there, and the
@@ -345,12 +423,12 @@ final class DownloadDestinationTests: XCTestCase {
     /// A failed move is `.localFile`, with texts that name no path; the file system's own error stays underneath, and
     /// an `S3Error` passes through.
     ///
-    /// - Given: the two failures the move names, a POSIX error, and an `S3Error`
+    /// - Given: the failures the move names, a POSIX error, and an `S3Error`
     /// - When:
     ///    - each is mapped
     /// - Then:
-    ///    - the missing directory and the directory have their own texts, the POSIX error the general one with it
-    ///      underneath, and the `S3Error` is unchanged
+    ///    - the missing directory, the directory and the protection class the file can't take yet have their own
+    ///      texts, the POSIX error the general one with it underneath, and the `S3Error` is unchanged
     ///
     func testFailuresAreLocalFileErrors() {
         assertS3Error(DownloadDestination.failure(DownloadDestination.Failure.missingDirectory), ExpectedS3Error(
@@ -362,6 +440,11 @@ final class DownloadDestinationTests: XCTestCase {
             caseName: "localFile",
             description: "The local URL is a directory, which a download doesn't replace.",
             suggestion: "Pass the URL of a file to write, then start the download again."
+        ))
+        assertS3Error(DownloadDestination.failure(DownloadDestination.Failure.protectionUnavailable), ExpectedS3Error(
+            caseName: "localFile",
+            description: "The downloaded file could not be given its directory's protection class.",
+            suggestion: "Unlock the device, then start the download again."
         ))
         let denied = DownloadDestination.failure(POSIXError(.EACCES))
         assertS3Error(denied, ExpectedS3Error(

@@ -25,12 +25,15 @@ public extension AmplifyS3Client {
     ///   drive, the download is first copied beside `local`. A replaced file's own attributes are not kept: the new
     ///   file is backed up as a file the app writes there would be and, where the platform protects files, has its
     ///   directory's protection class. While the device is locked a file can't be given the `complete` class, so a
-    ///   download that ends then keeps the class of the client's staged files, `completeUntilFirstUserAuthentication`,
-    ///   and a warning is logged.
+    ///   download into a directory with that class that ends then stays `.inProgress`, its bytes in the client's staged
+    ///   file, which is readable from the first unlock on, and is moved within 10 seconds of the app running with the
+    ///   device unlocked.
     /// - A pause keeps what URLSession has downloaded, and a resume continues from there; a download whose object has
     ///   changed starts again, once. A failed attempt is retried up to 3 times, after a backoff. `progress` counts the
     ///   bytes received, which never decrease. All of these work as for `downloadData`. A pause or a cancel that comes
-    ///   once the file is being moved does nothing: the download ends as the move does.
+    ///   once the file is being moved does nothing, even during a long copy to another volume: the download ends as the
+    ///   move does. While the move waits for the device to be unlocked, a pause still does nothing, and a cancel ends
+    ///   the download, leaving `local` as it was.
     ///
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.

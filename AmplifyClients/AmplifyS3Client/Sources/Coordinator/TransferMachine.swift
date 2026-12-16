@@ -26,7 +26,17 @@ protocol TransferMachine: Sendable {
     /// When it next wants `.due`, in the clock's nanoseconds; `nil` for never.
     var deadline: UInt64? { get }
 
+    /// A file the transfer holds that no effect will take, which the coordinator deletes once it has delivered the
+    /// result: a download's staged file while its move waits for the device to be unlocked; `nil` for none.
+    var ownedFile: URL? { get }
+
     mutating func transition(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction]
+}
+
+extension TransferMachine {
+    var ownedFile: URL? {
+        nil
+    }
 }
 
 /// What a machine works with besides its own state.
@@ -82,7 +92,8 @@ enum TransferEvent: Sendable {
     case readFailed(TaskTag, any Error)
     /// The file `tag`'s download staged, of `size` bytes, was moved to the download's local file.
     case fileMoved(TaskTag, size: Int64)
-    /// The file `tag`'s download staged could not be moved; it was deleted.
+    /// The file `tag`'s download staged could not be moved; it was deleted, unless the move must wait for its
+    /// protection class (`DownloadDestination.Failure.protectionUnavailable`), which changed nothing.
     case moveFailed(TaskTag, any Error)
     /// `deadline` has passed.
     case due
@@ -109,7 +120,8 @@ enum TransferAction: Sendable {
     /// it; `.fileRead` or `.readFailed` follows.
     case readFile(TaskTag, URL)
     /// Moves `file`, which `tag`'s download staged, to `destination` on the coordinator's blocking-I/O queue, replacing
-    /// a file there; a file it can't move is deleted. `.fileMoved` or `.moveFailed` follows.
+    /// a file there; a file it can't move is deleted, unless the move must wait for its protection class.
+    /// `.fileMoved` or `.moveFailed` follows.
     case moveFile(TaskTag, URL, destination: URL)
     /// Writes the transfer's record, unless it is not persisted; the coordinator sets its revision and its dates.
     case persist(TransferRecord)

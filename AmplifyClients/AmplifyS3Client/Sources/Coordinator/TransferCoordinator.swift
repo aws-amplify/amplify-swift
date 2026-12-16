@@ -96,7 +96,7 @@ actor TransferCoordinator {
         self.scope = scope
         self.inbox = inbox
         self.control = CoordinatorControl(inbox: inbox)
-        self.blockingIO = BlockingIO(label: "\(scope.sessionIdentifier).io")
+        self.blockingIO = BlockingIO(label: "\(scope.sessionIdentifier).io", protection: environment.fileProtection)
         self.environment = environment
         self.predecessor = predecessor
         self.registry = registry

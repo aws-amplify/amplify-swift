@@ -263,6 +263,9 @@ extension TransferCoordinator {
         let hasOperation = entry.operation != nil
         let took = entry.handle?.deliver(outcome, final: entry.machine.progress) ?? false
         let delivered = took && hasOperation
+        if let file = entry.machine.ownedFile {
+            blockingIO.remove(file)
+        }
         // A revision means a record was written. The writer skips this if the transfer's store failed.
         if delivered, entry.revision > 0 {
             _ = enqueue(.delete, of: id)

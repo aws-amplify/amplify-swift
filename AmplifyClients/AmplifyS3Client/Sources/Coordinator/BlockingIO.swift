@@ -13,9 +13,12 @@ import Foundation
 /// session's delegate queue.
 struct BlockingIO: Sendable {
     let queue: DispatchQueue
+    /// How a move reads and sets protection classes: the file system's, unless a test gives its own.
+    let protection: DownloadDestination.ProtectionClasses
 
-    init(label: String) {
+    init(label: String, protection: DownloadDestination.ProtectionClasses = .system) {
         self.queue = DispatchQueue(label: label)
+        self.protection = protection
     }
 
     /// Runs `work` on the queue; the caller suspends until it returns. A cancelled caller still waits for it.
@@ -37,13 +40,16 @@ struct BlockingIO: Sendable {
         }
     }
 
-    /// Moves `file` to `destination` as `DownloadDestination.move` does; a file it can't move is deleted.
+    /// Moves `file` to `destination` as `DownloadDestination.move` does. A file it can't move is deleted, unless the
+    /// move must wait for its protection class: that one changed nothing, and the file stays for the next try.
     ///
     /// - Returns: The size of the moved file, in bytes.
     func moveOrRemove(_ file: URL, to destination: URL) async throws -> Int64 {
-        try await run {
+        try await run { [protection] in
             do {
-                return try DownloadDestination.move(file, to: destination)
+                return try DownloadDestination.move(file, to: destination, protection: protection)
+            } catch DownloadDestination.Failure.protectionUnavailable {
+                throw DownloadDestination.Failure.protectionUnavailable
             } catch {
                 try? FileManager.default.removeItem(at: file)
                 throw error

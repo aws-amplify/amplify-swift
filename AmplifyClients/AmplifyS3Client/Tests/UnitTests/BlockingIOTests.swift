@@ -110,6 +110,36 @@ final class BlockingIOTests: XCTestCase {
         XCTAssertEqual(locals.remaining, ["photo.jpg"])
     }
 
+    /// A move that must wait for its protection class keeps the staged file, which it didn't change, for the next try.
+    ///
+    /// - Given: a blocking-I/O queue whose moves can't set a class, a local directory reported as `complete`, and a
+    ///   staged file reported as `completeUntilFirstUserAuthentication`
+    /// - When:
+    ///    - the staged file is moved, or removed
+    /// - Then:
+    ///    - it throws `.protectionUnavailable`, the staged file is still there, and nothing is at the local URL
+    ///
+    func testAMoveThatMustWaitForProtectionKeepsTheStagedFile() async throws {
+        let io = BlockingIO(
+            label: "com.amazonaws.amplify.storage.test.io",
+            protection: .refusing(directoryClass: .complete, fileClass: .completeUntilFirstUserAuthentication)
+        )
+        let files = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let staged = try files.stage(objectBytes(10))
+
+        do {
+            _ = try await io.moveOrRemove(staged, to: locals.url("photo.jpg"))
+            XCTFail("Expected the move to wait")
+        } catch {
+            XCTAssertEqual(error as? DownloadDestination.Failure, .protectionUnavailable)
+        }
+
+        XCTAssertEqual(files.remaining, [staged.lastPathComponent])
+        XCTAssertEqual(try Data(contentsOf: staged), objectBytes(10))
+        XCTAssertEqual(locals.remaining, [])
+    }
+
     // MARK: - Helpers
 
     /// Whether the memory region at `address` is backed by a file, as `vm_region_64` reports it; `nil` if it can't

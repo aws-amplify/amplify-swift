@@ -9,14 +9,18 @@ import AmplifyFoundation
 import Foundation
 
 /// The local file `downloadFile` writes: the checks on its URL, the move of a finished download's staged file there, and
-/// the errors a move fails with. No text names the file.
+/// the errors a move fails with. No text names the file. A move never leaves the file less protected than its new
+/// directory asks: one that can't give it that class yet changes nothing, and waits.
 enum DownloadDestination {
-    /// A move the file system refuses for a reason the download's error names.
+    /// A move the file system refuses for a reason the download's error names, or one that must wait.
     enum Failure: Error, Equatable {
         /// The local file's directory doesn't exist, or isn't a directory.
         case missingDirectory
         /// A directory is at the local file's URL.
         case directory
+        /// The file can't take its directory's protection class yet, as `complete` while the device is locked, and its
+        /// own class is weaker: the move changed neither file. The download tries it again; it never ends with this.
+        case protectionUnavailable
     }
 
     /// `S3Error.validation` for a local URL no file can be moved to: one that isn't a file URL, has a relative path, or
@@ -48,13 +52,16 @@ enum DownloadDestination {
     /// Moves `file` to `destination`, replacing a file there in one step, so a failed move leaves that file as it was.
     /// It never replaces a directory. Run it on the blocking-I/O queue.
     ///
-    /// First the file gets what a file the app writes in `destination`'s directory has, so it is at `destination` with
-    /// it from the start: it stops being excluded from backup, as the staging directory's files are, and where the
-    /// platform protects files, it takes the directory's protection class.
+    /// First the file gets the protection class and the backup of a file the app writes in `destination`'s directory,
+    /// so it is at `destination` with them from the start: where the platform protects files, it takes the directory's
+    /// class (`protect(_:for:with:)`), and it stops being excluded from backup, as the staging directory's files are.
+    /// Its POSIX permissions stay the ones URLSession gave it, as in V2. A class it can't take yet, and its own is
+    /// weaker, throws `Failure.protectionUnavailable` before anything changes.
     ///
+    /// - Parameter protection: How classes are read and set: the file system's, unless a test gives its own.
     /// - Returns: The moved file's size, in bytes.
     /// - Throws: `Failure`, or the file system's error.
-    static func move(_ file: URL, to destination: URL) throws -> Int64 {
+    static func move(_ file: URL, to destination: URL, protection: ProtectionClasses = .system) throws -> Int64 {
         let directory = destination.deletingLastPathComponent()
         guard !lacks(directory) else {
             throw Failure.missingDirectory
@@ -63,7 +70,9 @@ enum DownloadDestination {
             throw Failure.directory
         }
         let size = try (FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
-        prepare(file, for: directory)
+        try protect(file, for: directory, with: protection)
+        // A file left out of backup isn't less protected, so a flag that can't be cleared only logs a warning.
+        set(.isExcludedFromBackupKey, to: false, on: file)
         do {
             try renameFile(file, to: destination)
         } catch let error as POSIXError where error.code == .EXDEV {
@@ -87,6 +96,12 @@ enum DownloadDestination {
             return .localFile(
                 "The local URL is a directory, which a download doesn't replace.",
                 "Pass the URL of a file to write, then start the download again."
+            )
+        case .protectionUnavailable:
+            // The machine waits instead, so no download ends with this.
+            return .localFile(
+                "The downloaded file could not be given its directory's protection class.",
+                "Unlock the device, then start the download again."
             )
         case nil:
             return .localFile(
@@ -155,19 +170,6 @@ enum DownloadDestination {
         default:
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
-    }
-
-    /// Gives `file` what a file the app writes in `directory` has: it is backed up, unless the directory isn't, and
-    /// where the platform has file protection, it has `directory`'s protection class. A failure, such as the `complete`
-    /// class, which a file can't take while the device is locked, is logged as a warning, and the move goes on: the
-    /// download has its bytes.
-    private static func prepare(_ file: URL, for directory: URL) {
-        set(.isExcludedFromBackupKey, to: false, on: file)
-        #if !os(macOS)
-        if let protection = try? directory.resourceValues(forKeys: [.fileProtectionKey]).fileProtection {
-            set(.fileProtectionKey, to: protection, on: file)
-        }
-        #endif
     }
 
     private static func set(_ key: URLResourceKey, to value: Any, on url: URL) {
