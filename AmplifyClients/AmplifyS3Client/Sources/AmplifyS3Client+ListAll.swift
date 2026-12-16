@@ -31,7 +31,9 @@ public extension AmplifyS3Client {
     /// - Returns: Every page's entries, in the order S3 sent them. `items` holds the objects, in key order except in a
     ///   directory bucket, each as `list` gives it: its key as `path`, its size, its last-modified date and its ETag,
     ///   but no content type, metadata or version ID. With `.exclude`, `items` holds only the objects directly under
-    ///   the path, and `excludedSubpaths` the nested prefixes S3 grouped, in full, such as "photos/2024/".
+    ///   the path, and `excludedSubpaths` the nested prefixes S3 grouped, in full, such as "photos/2024/"; in a
+    ///   directory bucket `excludedSubpaths` also holds the prefixes of multipart uploads in progress, which may hold
+    ///   no object yet.
     /// - Throws: `S3Error.validation` for an empty `S3SubpathStrategy.exclude` delimiter, a path that is empty, starts
     ///   with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not have, or a
     ///   `fromBucketInfo` bucket whose name or region is not valid; `S3Error.notFound` if the bucket does not exist;
