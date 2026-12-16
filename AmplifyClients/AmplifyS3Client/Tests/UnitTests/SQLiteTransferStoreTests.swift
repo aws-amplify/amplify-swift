@@ -357,14 +357,16 @@ final class SQLiteTransferStoreTests: XCTestCase {
         XCTAssertEqual(loaded.map(\.record.id), [TransferID("stored")])
     }
 
-    /// A write that fails after the store opened is logged and thrown, and the store goes on working.
+    /// A write that fails after the store opened is logged and thrown, rolls back, and the store goes on working.
     ///
     /// - Given: an opened store holding a transfer, whose `parts` table another connection drops
     /// - When:
-    ///    - a part of the transfer is written, then another transfer
+    ///    - a part of the transfer is written, then the transfer with an upload ID, which drops its parts, then another
+    ///      transfer
     /// - Then:
-    ///    - the part's write throws `S3Error.transfer`, with SQLite's error underneath, and logs the transfer's ID and
-    ///      SQLite's code, but not the key; the other write is taken
+    ///    - the first two writes throw `S3Error.transfer`, with SQLite's error underneath, and log the transfer's ID and
+    ///      SQLite's code, but not the key; neither changed the transfer's row, which is still at revision 1 with no
+    ///      upload ID; the other write is taken
     ///
     func testAWriteFailureIsLoggedAndThrown() async throws {
         _ = RecordingLogSink.shared
@@ -372,20 +374,31 @@ final class SQLiteTransferStoreTests: XCTestCase {
         let id = UUID().uuidString
         try await store.upsert(.make(id, key: "public/secret-key.jpg"))
         try rawConnection(store).execute("DROP TABLE parts")
+        var withUpload = TransferRecord.make(id, revision: 3, key: "public/secret-key.jpg")
+        withUpload.uploadId = "upload-1"
 
-        await assertStoreFailure(
-            "The transfer store could not save the transfer.",
-            "The transfer continues, but won't resume after the app restarts.",
-            sqliteCode: SQLITE_ERROR
-        ) {
-            try await store.upsert(.make(id, 1, eTag: "\"etag-1\""), revision: 2)
+        for write in [{ try await store.upsert(.make(id, 1, eTag: "\"etag-1\""), revision: 2) }, { try await store.upsert(withUpload) }] {
+            await assertStoreFailure(
+                "The transfer store could not save the transfer.",
+                "The transfer continues, but won't resume after the app restarts.",
+                sqliteCode: SQLITE_ERROR
+            ) {
+                _ = try await write()
+            }
         }
         let other = try await store.upsert(.make("other", created: 1))
 
         XCTAssertTrue(other)
+        let row = try allRows(rawConnection(store), "SELECT revision, upload_id FROM transfers WHERE id = '\(id)'")
+        XCTAssertEqual(row.first?[0] as? Int64, 1)
+        XCTAssertEqual(row.first?.count, 2)
+        XCTAssertNil(row.first?[1] ?? nil)
         XCTAssertEqual(
             loggedLines(containing: id),
-            ["warn AmplifyS3Client: Transfer store 7854079d79d63ca3 could not save a part of transfer \(id): SQLite error 1."]
+            [
+                "warn AmplifyS3Client: Transfer store 7854079d79d63ca3 could not save a part of transfer \(id): SQLite error 1.",
+                "warn AmplifyS3Client: Transfer store 7854079d79d63ca3 could not save transfer \(id): SQLite error 1."
+            ]
         )
     }
 
