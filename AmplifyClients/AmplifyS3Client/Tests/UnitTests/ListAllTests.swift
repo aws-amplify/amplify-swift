@@ -432,9 +432,9 @@ final class ListAllTests: XCTestCase {
     /// - Given: a client whose credentials provider and identity ID provider count their calls, and whose HTTP engine
     ///   records requests
     /// - When:
-    ///    - `listAll` is called with an empty `.exclude` delimiter, an empty path, a path that starts with "/", and a
-    ///      `fromOutputs` name that `buckets` does not have; then for an identity path with both an empty delimiter and
-    ///      that name, and with the name alone; and for an empty path with that name
+    ///    - `listAll` is called with an empty `.exclude` delimiter, an empty path, a path that starts with "/", a path of
+    ///      1,025 bytes, and a `fromOutputs` name that `buckets` does not have; then for an identity path with both an
+    ///      empty delimiter and that name, and with the name alone; and for an empty path with that name
     /// - Then:
     ///    - each throws `.validation` with the texts of its first failing check
     ///    - nothing is sent, no credentials are resolved, and the identity ID provider is never called
@@ -477,6 +477,11 @@ final class ListAllTests: XCTestCase {
                 description: "The path starts with \"/\".",
                 suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of "
                     + "the key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
+            )),
+            (.fromString(String(repeating: "a", count: 1_024) + "/"), S3ListAllOptions(), ExpectedS3Error(
+                caseName: "validation",
+                description: "The path is 1025 bytes long in UTF-8; S3 keys are at most 1024 bytes.",
+                suggestion: "Use a shorter path."
             )),
             (photos, S3ListAllOptions(bucket: unknownName), unknownBucket),
             (identityPath, S3ListAllOptions(subpathStrategy: .exclude(delimitedBy: ""), bucket: unknownName), emptyDelimiter),

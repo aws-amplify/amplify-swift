@@ -31,17 +31,17 @@ public extension AmplifyS3Client {
     ///   directory bucket, each as `list` gives it: its key as `path`, its size, its last-modified date and its ETag,
     ///   but no content type, metadata or version ID. With `.exclude`, `items` holds only the objects directly under
     ///   the path, and `excludedSubpaths` the nested prefixes S3 grouped, in full, such as "photos/2024/".
-    /// - Throws: `S3Error.validation` for an empty `S3SubpathStrategy.exclude` delimiter, an empty path or one that
-    ///   starts with "/", a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket whose name or
-    ///   region is not valid; `S3Error.notFound` if the bucket does not exist; `S3Error.accessDenied` if the
-    ///   credentials may not list the bucket; `S3Error.configuration` for a `fromIdentityID` path on a client without
-    ///   an identity ID provider, or for a region, bucket or `configureClient` endpoint setting that S3's endpoint
-    ///   rules refuse; `S3Error.credentials` if the credentials provider or the identity ID provider fails;
-    ///   `S3Error.unknown` if S3's response has an object without a key, or a key or prefix that could not be
-    ///   URL-decoded, if S3 marks a page as truncated but sends no continuation token, or an empty one, or if it sends
-    ///   a continuation token it already sent, which would repeat pages forever; `S3Error.service` or `S3Error.unknown`
-    ///   for other failures; `CancellationError` if the task is cancelled before a page's request is sent, or before it
-    ///   fails. A cancel while the last page is in flight returns the listing.
+    /// - Throws: `S3Error.validation` for an empty `S3SubpathStrategy.exclude` delimiter, a path that is empty, starts
+    ///   with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not have, or a
+    ///   `fromBucketInfo` bucket whose name or region is not valid; `S3Error.notFound` if the bucket does not exist;
+    ///   `S3Error.accessDenied` if the credentials may not list the bucket; `S3Error.configuration` for a
+    ///   `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket or
+    ///   `configureClient` endpoint setting that S3's endpoint rules refuse; `S3Error.credentials` if the credentials
+    ///   provider or the identity ID provider fails; `S3Error.unknown` if S3's response has an object without a key, or
+    ///   a key or prefix that could not be URL-decoded, if S3 marks a page as truncated but sends no continuation
+    ///   token, or an empty one, or if it sends a continuation token it already sent, which would repeat pages forever;
+    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before
+    ///   a page's request is sent, or before it fails. A cancel while the last page is in flight returns the listing.
     func listAll(path: S3Path, options: S3ListAllOptions = S3ListAllOptions()) async throws -> S3ListAllResult {
         let delimiter = try options.subpathStrategy.delimiter
         let context = core.context
