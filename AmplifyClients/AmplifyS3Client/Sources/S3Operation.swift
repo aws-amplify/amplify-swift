@@ -32,10 +32,12 @@ public final class S3Operation<Value: Sendable>: Sendable {
     /// just the terminal snapshot.
     ///
     /// A stream keeps getting updates after this operation is released, until it ends or its consumer lets go of it; it
-    /// doesn't keep this operation alive, so `listTransfers` may then return a new `S3Operation` for the transfer.
-    /// Before iOS 15.4, macOS 12.3 and tvOS 15.4, a stream that is dropped or broken out of stays attached, keeping the
-    /// transfer's state in memory, until the transfer ends; to let go of one sooner there, cancel the task that
-    /// iterates it.
+    /// doesn't keep this operation alive, so `listTransfers` may then return a new `S3Operation` for the transfer. A
+    /// stream doesn't carry the result, so keep this operation to read `value`: a result that arrives while no
+    /// `S3Operation` of the transfer is held waits for `listTransfers`, which returns it once, for an `uploadFile`,
+    /// `uploadData` or `downloadFile` transfer; a `downloadData` result is lost. Before iOS 15.4, macOS 12.3 and tvOS
+    /// 15.4, a stream that is dropped or broken out of stays attached, keeping the transfer's state in memory, until
+    /// the transfer ends; to let go of one sooner there, cancel the task that iterates it.
     public var progress: AsyncStream<S3TransferProgress> {
         handle.progress()
     }
