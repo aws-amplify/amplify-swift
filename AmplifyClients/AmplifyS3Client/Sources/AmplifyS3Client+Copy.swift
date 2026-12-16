@@ -84,27 +84,65 @@ public extension AmplifyS3Client {
             key: destinationKey,
             metadataDirective: .copy
         )
-        // Read inside perform, so an answer without the copy's ETag is logged, and after a cancel is the cancel.
-        return try await core.perform("copy the object") {
-            let output = try await context.client(for: destinationTarget).copyObject(input: input)
-            // S3 sends every copy's ETag; the SDK reads an empty body, or any root but Error, as a result without one.
-            guard let result = output.copyObjectResult, let eTag = result.eTag, !eTag.isEmpty else {
-                throw S3Error.unknown(
-                    "S3's copy response has no ETag, so the copy may not have been made.",
-                    S3ErrorMapper.Text.retry
+        do {
+            // Read inside perform, so an answer without the copy's ETag is logged, and after a cancel is the cancel.
+            return try await core.perform("copy the object") {
+                let output = try await context.client(for: destinationTarget).copyObject(input: input)
+                // Every copy has an ETag; the SDK reads an empty body, or a non-Error root, as a result without one.
+                guard let result = output.copyObjectResult, let eTag = result.eTag, !eTag.isEmpty else {
+                    throw S3Error.unknown(
+                        "S3's copy response has no ETag, so the copy may not have been made.",
+                        S3ErrorMapper.Text.retry
+                    )
+                }
+                return S3Item(
+                    path: destinationKey,
+                    lastModified: result.lastModified,
+                    eTag: eTag,
+                    versionID: output.versionId
                 )
             }
-            return S3Item(
-                path: destinationKey,
-                lastModified: result.lastModified,
-                eTag: eTag,
-                versionID: output.versionId
-            )
+        } catch let error as S3Error {
+            throw Self.copyError(error)
         }
     }
 }
 
 private extension AmplifyS3Client {
+    /// `error` with copy's own texts where the mapper's speak of one object: a missing key can only be the source, a
+    /// missing bucket either bucket, and a denial is about reading the source or writing the destination.
+    static func copyError(_ error: S3Error) -> S3Error {
+        guard let details = error.responseDetails else {
+            return error
+        }
+        switch (error, details.errorCode) {
+        case (.notFound(_, _, let underlying), "NoSuchKey"?):
+            return .notFound(
+                "The source object does not exist. \(details.summary)",
+                "Check the source path, and that the object is in the source bucket.",
+                underlying
+            )
+        case (.notFound(_, _, let underlying), "NoSuchBucket"?):
+            return .notFound(
+                "The source bucket or the destination bucket does not exist. \(details.summary)",
+                "Check both buckets' names, in AmplifyS3ClientConfiguration or in the S3Bucket passed as "
+                    + "S3CopyOptions.sourceBucket or S3CopyOptions.destinationBucket.",
+                underlying
+            )
+        case (.accessDenied(let description, _, let underlying), "AccessDenied"?):
+            return .accessDenied(
+                description,
+                "Check that the IAM policy of the credentials, and the buckets' policies, allow reading the source and "
+                    + "writing the destination, and, for a tagged or annotated source, reading its tags or annotations "
+                    + "and writing them on the copy. S3 also answers 403 for a source that does not exist when the "
+                    + "credentials cannot list its bucket.",
+                underlying
+            )
+        default:
+            return error
+        }
+    }
+
     /// `path`'s key; a `.validation` description starts with the argument `path` was passed as and ": ", such as
     /// "source: ", since the resolver's texts don't say which path they are about.
     static func key(for path: S3Path, passedAs argument: String, with paths: inout PathResolver) async throws -> String {

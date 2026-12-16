@@ -358,16 +358,16 @@ final class CopyTests: XCTestCase {
         }
     }
 
-    /// A missing source is `.notFound`, and neither the error's texts nor the log hold either key, though S3's message
-    /// holds the source's.
+    /// A missing source is `.notFound`, saying it is the source, and neither the error's texts nor the log hold either
+    /// key, though S3's message holds the source's.
     ///
     /// - Given: S3 answering the PUT with 404 `NoSuchKey`, with a distinctive request ID and a message that holds the
     ///   source key, on a client whose SDK clients never retry, and a sink recording every log line
     /// - When:
     ///    - `copy` is called from a distinctive key to another
     /// - Then:
-    ///    - it throws `.notFound` saying the object does not exist, with status 404 and the code `NoSuchKey`, after one
-    ///      request
+    ///    - it throws `.notFound` saying the source object does not exist, and to check the source path and bucket,
+    ///      with status 404 and the code `NoSuchKey`, after one request
     ///    - one debug line says the object could not be copied, with the case, status, code and request ID, and neither
     ///      the description, the suggestion nor any log line holds either key
     ///
@@ -386,8 +386,8 @@ final class CopyTests: XCTestCase {
 
         assertS3Error(error, ExpectedS3Error(
             caseName: "notFound",
-            description: "The object does not exist. S3 returned HTTP 404 NoSuchKey.",
-            suggestion: "Check the path, and that the object was uploaded to this bucket.",
+            description: "The source object does not exist. S3 returned HTTP 404 NoSuchKey.",
+            suggestion: "Check the source path, and that the object is in the source bucket.",
             statusCode: 404,
             s3ErrorCode: "NoSuchKey"
         ))
@@ -405,7 +405,8 @@ final class CopyTests: XCTestCase {
 
     /// S3's other refusals of a copy map as for every API: a missing bucket is `.notFound`, a forbidden copy
     /// `.accessDenied`, and an archived source, a source over 5 GiB, a copy S3 finds is onto its source and an error
-    /// inside a 200 are `.service`; of the two `InvalidRequest`s, only the size refusal has a text of its own.
+    /// inside a 200 are `.service`; of the two `InvalidRequest`s, only the size refusal has a text of its own, and the
+    /// missing bucket's and the forbidden copy's texts are about both of copy's objects.
     ///
     /// - Given: S3 answering the PUT, on a client whose SDK clients never retry, with 404 `NoSuchBucket`, 403
     ///   `AccessDenied`, 403 `ObjectNotInActiveTierError`, which the SDK reads into an error type of its own for
@@ -415,27 +416,30 @@ final class CopyTests: XCTestCase {
     /// - When:
     ///    - `copy` is called for each
     /// - Then:
-    ///    - each throws its case, with the mapper's texts, status and code, after one request: the source over 5 GiB
-    ///      with a text that names the limit and UploadPartCopy, the copy onto itself with the generic texts, since
-    ///      only S3's message tells it apart; the 200 is the 500 the SDK makes of it, with the suggestion to retry
-    ///      later
+    ///    - each throws its case, with the mapper's texts, status and code, after one request: the missing bucket
+    ///      saying it is the source's or the destination's, with no region to check; the forbidden copy suggesting to
+    ///      check reading the source, writing the destination, and a tagged or annotated source's tags or
+    ///      annotations; the source over 5 GiB with a text that names the limit and UploadPartCopy, the copy onto
+    ///      itself with the generic texts, since only S3's message tells it apart; the 200 is the 500 the SDK makes of
+    ///      it, with the suggestion to retry later
     ///
     func testS3sOtherRefusalsMapToTheirCases() async throws {
         let cases: [(Int, Data, ExpectedS3Error)] = [
             (404, S3Responses.errorXML(code: "NoSuchBucket", message: "The specified bucket does not exist"), ExpectedS3Error(
                 caseName: "notFound",
-                description: "The bucket does not exist. S3 returned HTTP 404 NoSuchBucket.",
-                suggestion: "Check the bucket's name and region in AmplifyS3ClientConfiguration, or in the S3Bucket passed in "
-                    + "the options.",
+                description: "The source bucket or the destination bucket does not exist. S3 returned HTTP 404 NoSuchBucket.",
+                suggestion: "Check both buckets' names, in AmplifyS3ClientConfiguration or in the S3Bucket passed as "
+                    + "S3CopyOptions.sourceBucket or S3CopyOptions.destinationBucket.",
                 statusCode: 404,
                 s3ErrorCode: "NoSuchBucket"
             )),
             (403, S3Responses.errorXML(code: "AccessDenied", message: "Access Denied"), ExpectedS3Error(
                 caseName: "accessDenied",
                 description: "S3 denied access. S3 returned HTTP 403 AccessDenied.",
-                suggestion: "Check that the IAM policy of the credentials, and the bucket policy, allow this action on this "
-                    + "path. S3 also answers 403 to a read of an object that does not exist when the credentials cannot "
-                    + "list the bucket.",
+                suggestion: "Check that the IAM policy of the credentials, and the buckets' policies, allow reading the "
+                    + "source and writing the destination, and, for a tagged or annotated source, reading its tags or "
+                    + "annotations and writing them on the copy. S3 also answers 403 for a source that does not exist "
+                    + "when the credentials cannot list its bucket.",
                 statusCode: 403,
                 s3ErrorCode: "AccessDenied"
             )),
