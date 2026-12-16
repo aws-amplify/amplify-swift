@@ -62,9 +62,9 @@ public extension AmplifyS3Client {
     /// may not read the object, which S3 also answers for a missing object when they may not list the bucket;
     /// `S3Error.service` for other S3 errors, such as a range that starts past the object's end, or S3's 412
     /// `PreconditionFailed` for an object that changed again after the download started over for it;
-    /// `S3Error.localFile` if `local`'s directory does not exist, a directory is at `local`, or the downloaded file
-    /// can't be moved there; `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a
-    /// network failure on the last attempt.
+    /// `S3Error.localFile` if `local`'s directory does not exist or is not a directory, a directory is at `local`, or the
+    /// downloaded file can't be moved there; `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other
+    /// failures, such as a network failure on the last attempt.
     @discardableResult
     func downloadFile(path: S3Path, local: URL, options: S3DownloadFileOptions = S3DownloadFileOptions()) -> S3Operation<S3DownloadResult> {
         core.download(

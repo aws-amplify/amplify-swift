@@ -84,9 +84,9 @@ final class DownloadDestinationTests: XCTestCase {
         XCTAssertEqual(staged.remaining.count, 1)
     }
 
-    /// A local URL whose directory doesn't exist, or isn't a directory, can't be written.
+    /// A local URL whose directory doesn't exist can't be written.
     ///
-    /// - Given: a local URL in a directory that doesn't exist, and one "in" a file
+    /// - Given: a local URL in a directory that doesn't exist, and one in a directory inside it
     /// - When:
     ///    - a staged file is moved to each
     /// - Then:
@@ -95,16 +95,42 @@ final class DownloadDestinationTests: XCTestCase {
     func testAMissingDirectoryFailsTheMove() throws {
         let staged = try StagedFiles(for: self)
         let locals = try LocalFiles(for: self)
-        let file = locals.url("notes.txt")
-        try Data("notes".utf8).write(to: file)
         let destinations = [
             locals.directory.appendingPathComponent("missing/photo.jpg", isDirectory: false),
-            file.appendingPathComponent("photo.jpg", isDirectory: false)
+            locals.directory.appendingPathComponent("missing/inner/photo.jpg", isDirectory: false)
         ]
 
         for destination in destinations {
             XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: destination, for: download)) { error in
                 XCTAssertEqual(error as? DownloadDestination.Failure, .missingDirectory, "\(destination.path)")
+            }
+        }
+
+        XCTAssertEqual(locals.remaining, [])
+    }
+
+    /// A local URL whose directory is a file, or is in one, can't be written, and the move says so rather than calling
+    /// the directory missing.
+    ///
+    /// - Given: a file, and local URLs "in" it and in a directory "in" it
+    /// - When:
+    ///    - a staged file is moved to each
+    /// - Then:
+    ///    - each move throws `.notADirectory`, and the file is as it was
+    ///
+    func testAFileWhereTheDirectoryShouldBeFailsTheMove() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let file = locals.url("notes.txt")
+        try Data("notes".utf8).write(to: file)
+        let destinations = [
+            file.appendingPathComponent("photo.jpg", isDirectory: false),
+            file.appendingPathComponent("inner/photo.jpg", isDirectory: false)
+        ]
+
+        for destination in destinations {
+            XCTAssertThrowsError(try DownloadDestination.move(staged.stage(objectBytes(8)), to: destination, for: download)) { error in
+                XCTAssertEqual(error as? DownloadDestination.Failure, .notADirectory, "\(destination.path)")
             }
         }
 
@@ -763,14 +789,20 @@ final class DownloadDestinationTests: XCTestCase {
     /// - When:
     ///    - each is mapped
     /// - Then:
-    ///    - the missing directory, the directory and the protection class the file can't take yet have their own
-    ///      texts, the POSIX error the general one with it underneath, and the `S3Error` is unchanged
+    ///    - the missing directory, the file where the directory should be, the directory and the protection class the
+    ///      file can't take yet have their own texts, the POSIX error the general one with it underneath, and the
+    ///      `S3Error` is unchanged
     ///
     func testFailuresAreLocalFileErrors() {
         assertS3Error(DownloadDestination.failure(DownloadDestination.Failure.missingDirectory), ExpectedS3Error(
             caseName: "localFile",
             description: "The local URL's directory does not exist.",
             suggestion: "Create the directory, or pass a local URL in one that exists, then start the download again."
+        ))
+        assertS3Error(DownloadDestination.failure(DownloadDestination.Failure.notADirectory), ExpectedS3Error(
+            caseName: "localFile",
+            description: "The local URL's directory is not a directory.",
+            suggestion: "Pass a local URL in a directory that exists, then start the download again."
         ))
         assertS3Error(DownloadDestination.failure(DownloadDestination.Failure.directory), ExpectedS3Error(
             caseName: "localFile",

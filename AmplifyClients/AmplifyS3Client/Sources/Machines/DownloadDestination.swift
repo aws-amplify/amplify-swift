@@ -14,8 +14,10 @@ import Foundation
 enum DownloadDestination {
     /// A move the file system refuses for a reason the download's error names, or one that must wait.
     enum Failure: Error, Equatable {
-        /// The local file's directory doesn't exist, or isn't a directory.
+        /// Nothing is at the local file's directory's path.
         case missingDirectory
+        /// A file, not a directory, is at the local file's directory's path, or on the way to it.
+        case notADirectory
         /// A directory is at the local file's URL.
         case directory
         /// The file can't take its directory's protection class yet, as `complete` while the device is locked, and its
@@ -73,8 +75,8 @@ enum DownloadDestination {
         rename: (URL, URL) throws -> Void = { try renameFile($0, to: $1) }
     ) throws -> Int64 {
         let directory = destination.deletingLastPathComponent()
-        guard !lacks(directory) else {
-            throw Failure.missingDirectory
+        if let problem = problem(with: directory) {
+            throw problem
         }
         guard !isDirectory(destination) else {
             throw Failure.directory
@@ -101,6 +103,11 @@ enum DownloadDestination {
             return .localFile(
                 "The local URL's directory does not exist.",
                 "Create the directory, or pass a local URL in one that exists, then start the download again."
+            )
+        case .notADirectory:
+            return .localFile(
+                "The local URL's directory is not a directory.",
+                "Pass a local URL in a directory that exists, then start the download again."
             )
         case .directory:
             return .localFile(
@@ -238,21 +245,23 @@ enum DownloadDestination {
         }
     }
 
-    /// Whether `directory` can't hold the local file: nothing is there, or something that isn't a directory. A
-    /// directory `stat` can't reach for another reason, such as one under a folder the app may not search, is left to
-    /// the move, which then fails with the file system's own error.
-    private static func lacks(_ directory: URL) -> Bool {
+    /// Why `directory` can't hold the local file: nothing is there, or a file is there or on the way to it; `nil` if it
+    /// can. A directory `stat` can't reach for another reason, such as one under a folder the app may not search, is
+    /// left to the move, which then fails with the file system's own error.
+    private static func problem(with directory: URL) -> Failure? {
         var info = stat()
         let code = directory.withUnsafeFileSystemRepresentation { path in
             stat(path, &info) == 0 ? 0 : errno
         }
         switch code {
         case 0:
-            return (info.st_mode & S_IFMT) != S_IFDIR
-        case ENOENT, ENOTDIR:
-            return true
+            return (info.st_mode & S_IFMT) == S_IFDIR ? nil : .notADirectory
+        case ENOENT:
+            return .missingDirectory
+        case ENOTDIR:
+            return .notADirectory
         default:
-            return false
+            return nil
         }
     }
 
