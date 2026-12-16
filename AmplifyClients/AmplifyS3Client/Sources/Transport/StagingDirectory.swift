@@ -20,12 +20,12 @@ struct StagingDirectory: Sendable, Equatable {
         self.url = baseDirectory.appendingPathComponent(scope.hash16, isDirectory: true)
     }
 
-    /// Where a download task's file is staged: `<transferId>.<part>.<attempt>.download`.
+    /// Where a download task's file is staged: `<transferID>.<part>.<attempt>.download`.
     func downloadFile(for tag: TaskTag) -> URL {
         file(for: tag, kind: "download")
     }
 
-    /// Where an upload task's response body is collected: `<transferId>.<part>.<attempt>.response`.
+    /// Where an upload task's response body is collected: `<transferID>.<part>.<attempt>.response`.
     func responseFile(for tag: TaskTag) -> URL {
         file(for: tag, kind: "response")
     }
@@ -95,7 +95,7 @@ struct StagingDirectory: Sendable, Equatable {
         TransferStoreFiles.protect(url)
     }
 
-    /// `<transferId>.<part>.<attempt>.<kind>`, with every character of the ID but ASCII letters, digits and `-`
+    /// `<transferID>.<part>.<attempt>.<kind>`, with every character of the ID but ASCII letters, digits and `-`
     /// percent-encoded, so that no ID can name a file outside the directory.
     private func file(for tag: TaskTag, kind: String) -> URL {
         let id = tag.transfer.stringValue.addingPercentEncoding(withAllowedCharacters: Self.fileNameCharacters)

@@ -17,7 +17,7 @@ final class TaskTagDescriptionTests: XCTestCase {
     /// - When:
     ///    - each is written as a task description, and read back
     /// - Then:
-    ///    - the descriptions are `amplify-s3/1/<transferId>/<part>/<attempt>`, and each reads back as its tag, the
+    ///    - the descriptions are `amplify-s3/1/<transferID>/<part>/<attempt>`, and each reads back as its tag, the
     ///      whole ID included
     ///
     func testATagsTaskDescriptionReadsBackAsTheTag() {

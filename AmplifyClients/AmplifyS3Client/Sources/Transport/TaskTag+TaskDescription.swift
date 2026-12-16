@@ -11,7 +11,7 @@ extension TaskTag {
     /// The prefix of every tagged task's description; the `1` is the format's version.
     static let taskDescriptionPrefix = "amplify-s3/1/"
 
-    /// `amplify-s3/1/<transferId>/<part>/<attempt>`, the `taskDescription` a task is made with. URLSession keeps it
+    /// `amplify-s3/1/<transferID>/<part>/<attempt>`, the `taskDescription` a task is made with. URLSession keeps it
     /// across a relaunch, so tasks that `getAllTasks` finds can be linked to their transfers.
     var taskDescription: String {
         "\(Self.taskDescriptionPrefix)\(transfer.stringValue)/\(part)/\(attempt)"
