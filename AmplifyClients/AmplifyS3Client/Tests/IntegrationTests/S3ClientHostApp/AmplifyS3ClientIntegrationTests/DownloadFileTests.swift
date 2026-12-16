@@ -191,13 +191,16 @@ final class DownloadFileTests: XCTestCase {
 
     /// Pauses `operation` once its progress shows bytes, and returns once it shows `.paused`.
     ///
-    /// - Throws: `XCTSkip` if the download finishes before it pauses.
+    /// - Throws: The download's error if it fails or is cancelled before it pauses; `XCTSkip` only if it completes
+    ///   first.
     private func pause(_ operation: S3Operation<S3DownloadResult>) async throws {
         guard await snapshot(of: operation, where: { $0.transferredBytes > 0 }) != nil else {
+            _ = try await operation.value
             throw XCTSkip("The download finished before it could be paused.")
         }
         operation.pause()
         guard await snapshot(of: operation, where: { $0.state == .paused }) != nil else {
+            _ = try await operation.value
             throw XCTSkip("The download finished before it paused.")
         }
     }
