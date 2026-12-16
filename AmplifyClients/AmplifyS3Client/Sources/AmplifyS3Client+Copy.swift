@@ -53,8 +53,11 @@ public extension AmplifyS3Client {
     @discardableResult
     func copy(source: S3Path, destination: S3Path, options: S3CopyOptions = S3CopyOptions()) async throws -> S3Item {
         let context = core.context
-        let sourceTarget = try context.target(for: options.sourceBucket)
-        let destinationTarget = try context.target(for: options.destinationBucket)
+        let sourceTarget = try context.target(for: options.sourceBucket, passedAs: "S3CopyOptions.sourceBucket")
+        let destinationTarget = try context.target(
+            for: options.destinationBucket,
+            passedAs: "S3CopyOptions.destinationBucket"
+        )
         // One resolver for both paths, so the identity ID provider is asked once.
         var paths = context.pathResolver()
         let sourceKey = try await paths.key(for: source)

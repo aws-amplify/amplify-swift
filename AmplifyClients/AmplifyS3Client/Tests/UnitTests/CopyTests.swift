@@ -387,14 +387,15 @@ final class CopyTests: XCTestCase {
     /// - When:
     ///    - `copy` is called with an empty path and one that starts with "/", as the source, as the destination, and as
     ///      both, both ways round; with a `fromOutputs` name that `buckets` does not have, a `fromBucketInfo` bucket
-    ///      with an empty name, and one whose name has a space, as either bucket; with both buckets invalid, both ways
-    ///      round, one of them with an empty region; with an empty source path and an unknown destination bucket; with
-    ///      identity paths and an unknown destination bucket; and with a destination bucket whose region,
-    ///      "eu-west-1-", is not a valid DNS name
+    ///      with an empty name, and one whose name has a space, as either bucket; with a destination bucket with an
+    ///      empty region; with both buckets invalid, both ways round, one of them with an empty region; with an empty
+    ///      source path and an unknown destination bucket; with identity paths and an unknown destination bucket; and
+    ///      with a destination bucket whose region, "eu-west-1-", is not a valid DNS name
     /// - Then:
     ///    - each throws the error of its first failing check: the source's bucket, the destination's bucket, the
-    ///      source's path, the destination's path; the region passes the resolvers, and S3's endpoint rules refuse it
-    ///      with `.configuration`
+    ///      source's path, the destination's path; a `fromBucketInfo` bucket's description names the option it was
+    ///      passed as, `S3CopyOptions.sourceBucket` or `S3CopyOptions.destinationBucket`; the region passes the
+    ///      resolvers, and S3's endpoint rules refuse it with `.configuration`
     ///    - nothing is sent, no credentials are resolved, and the identity ID provider is never called
     ///
     func testInvalidBucketsAndPathsSendNothing() async throws {
@@ -429,21 +430,31 @@ final class CopyTests: XCTestCase {
             description: "No bucket named \"videos\" is in AmplifyS3ClientConfiguration.buckets.",
             suggestion: "Pass a name from buckets, or S3Bucket.fromBucketInfo with the bucket's name and region."
         )
-        let emptyName = ExpectedS3Error(
-            caseName: "validation",
-            description: "The bucket in S3Bucket.fromBucketInfo has an empty or blank bucket name.",
-            suggestion: "Set its S3BucketInfo.bucketName to the bucket's name."
-        )
-        let spacedName = ExpectedS3Error(
-            caseName: "validation",
-            description: "The bucket in S3Bucket.fromBucketInfo has the bucket name \"my photos\", which contains whitespace.",
-            suggestion: "Set its S3BucketInfo.bucketName to the bucket's name."
-        )
-        let emptyRegion = ExpectedS3Error(
-            caseName: "validation",
-            description: "The bucket \"my-photos\" in S3Bucket.fromBucketInfo has an empty or blank region.",
-            suggestion: "Set its S3BucketInfo.region to the bucket's region, such as \"us-east-1\"."
-        )
+        let asSource = "S3CopyOptions.sourceBucket"
+        let asDestination = "S3CopyOptions.destinationBucket"
+        func emptyName(_ option: String) -> ExpectedS3Error {
+            ExpectedS3Error(
+                caseName: "validation",
+                description: "The bucket in S3Bucket.fromBucketInfo, passed as \(option), has an empty or blank bucket name.",
+                suggestion: "Set its S3BucketInfo.bucketName to the bucket's name."
+            )
+        }
+        func spacedName(_ option: String) -> ExpectedS3Error {
+            ExpectedS3Error(
+                caseName: "validation",
+                description: "The bucket in S3Bucket.fromBucketInfo, passed as \(option), has the bucket name \"my photos\", "
+                    + "which contains whitespace.",
+                suggestion: "Set its S3BucketInfo.bucketName to the bucket's name."
+            )
+        }
+        func emptyRegion(_ option: String) -> ExpectedS3Error {
+            ExpectedS3Error(
+                caseName: "validation",
+                description: "The bucket \"my-photos\" in S3Bucket.fromBucketInfo, passed as \(option), has an empty or blank "
+                    + "region.",
+                suggestion: "Set its S3BucketInfo.region to the bucket's region, such as \"us-east-1\"."
+            )
+        }
         let unnamed = S3Bucket.fromBucketInfo(S3BucketInfo(bucketName: "", region: "eu-west-1"))
         let spaced = S3Bucket.fromBucketInfo(S3BucketInfo(bucketName: "my photos", region: "eu-west-1"))
         let regionless = S3Bucket.fromBucketInfo(S3BucketInfo(bucketName: "my-photos", region: ""))
@@ -456,11 +467,12 @@ final class CopyTests: XCTestCase {
             (.fromString("/a.txt"), .fromString(""), S3CopyOptions(), leadingSlash),
             (file, file, S3CopyOptions(sourceBucket: unknownName), unknownBucket),
             (file, file, S3CopyOptions(destinationBucket: unknownName), unknownBucket),
-            (file, file, S3CopyOptions(sourceBucket: unnamed), emptyName),
-            (file, file, S3CopyOptions(destinationBucket: unnamed), emptyName),
-            (file, file, S3CopyOptions(sourceBucket: spaced), spacedName),
-            (file, file, S3CopyOptions(destinationBucket: spaced), spacedName),
-            (file, file, S3CopyOptions(sourceBucket: regionless, destinationBucket: unknownName), emptyRegion),
+            (file, file, S3CopyOptions(sourceBucket: unnamed), emptyName(asSource)),
+            (file, file, S3CopyOptions(destinationBucket: unnamed), emptyName(asDestination)),
+            (file, file, S3CopyOptions(sourceBucket: spaced), spacedName(asSource)),
+            (file, file, S3CopyOptions(destinationBucket: spaced), spacedName(asDestination)),
+            (file, file, S3CopyOptions(destinationBucket: regionless), emptyRegion(asDestination)),
+            (file, file, S3CopyOptions(sourceBucket: regionless, destinationBucket: unknownName), emptyRegion(asSource)),
             (file, file, S3CopyOptions(sourceBucket: unknownName, destinationBucket: regionless), unknownBucket),
             (.fromString(""), file, S3CopyOptions(destinationBucket: unknownName), unknownBucket),
             (identityPath, identityPath, S3CopyOptions(destinationBucket: unknownName), unknownBucket),
