@@ -13,7 +13,10 @@ import Foundation
 /// - The first `finish` wins; after it, updates and commands change nothing.
 /// - Waiters are resumed and streams yielded to only after the lock is released. Each stream has at most one snapshot
 ///   pending, the newest, and one thread at a time delivers them, so each stream gets its snapshots in the order the
-///   handle stored them. A caller that stores a snapshot while another thread delivers only queues it.
+///   handle stored them. A caller that stores a snapshot while another thread delivers only queues it. That hand-off is
+///   a flag, not a lock, so the scheduler can't raise the delivering thread's priority: a starved low-priority one,
+///   such as an app task in `progress()`, holds up every stream, the final snapshot included, after `finish` has
+///   returned and `value` has resolved. Nothing may assume a stream has the final snapshot when `finish` returns.
 /// - Only `send` calls out under the lock, so commands keep their call order and none follows the terminal state.
 /// - A progress stream holds the handle until it ends or its consumer goes away, so the consumer outlives a dropped
 ///   `S3Operation`. Before iOS 15.4, macOS 12.3 and tvOS 15.4, a dropped stream stays until the terminal state; only

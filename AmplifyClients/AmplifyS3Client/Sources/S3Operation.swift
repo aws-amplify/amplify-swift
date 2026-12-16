@@ -28,7 +28,8 @@ public final class S3Operation<Value: Sendable>: Sendable {
 
     /// A new stream on each access: the latest snapshot, then every update, finishing after the terminal one. A stream
     /// holds only the newest snapshot its consumer has not read yet, so a slow consumer skips ahead, but it always gets
-    /// the terminal one. After the transfer finishes, a new stream holds just the terminal snapshot.
+    /// the terminal one, which may come after `value` has returned. After the transfer finishes, a new stream holds
+    /// just the terminal snapshot.
     ///
     /// A stream keeps getting updates after this operation is released, until it ends or its consumer lets go of it; it
     /// doesn't keep this operation alive, so `listTransfers` may then return a new `S3Operation` for the transfer.
