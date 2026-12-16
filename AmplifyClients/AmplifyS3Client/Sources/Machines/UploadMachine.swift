@@ -21,7 +21,7 @@ import Foundation
 /// - Every attempt after the first checks the file again, and the upload fails with `S3Error.localFile` unless the file
 ///   still has the inspection's attributes.
 /// - The stall watchdog, if the upload has one, is armed only while a task runs, from its start and on each progress
-///   report. A stall fails the upload with reason `.stall`.
+///   report, until the task has sent its whole body. A stall fails the upload with reason `.stall`.
 /// - It is persisted (D15): its record is written once its key is known, then when it pauses, when it resumes, and when
 ///   it ends, before its handle gets the result (T3).
 struct UploadMachine: TransferMachine {

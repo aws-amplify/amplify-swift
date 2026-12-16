@@ -434,6 +434,36 @@ final class UploadMachineTests: XCTestCase {
         XCTAssertNil(machine.deadline)
     }
 
+    /// Once a task has sent its whole body, the watchdog stops: URLSession's request timeout bounds the wait for S3's
+    /// response, so an upload S3 may be storing doesn't fail as stalled.
+    ///
+    /// - Given: a machine with a 60 s stall timeout, whose first task runs from 0 s
+    /// - When:
+    ///    - the task reports 40 of 100 bytes at 10 s, then 100 of 100 at 20 s; a `.due` comes at 200 s; the task
+    ///      completes with 200 at 300 s
+    /// - Then:
+    ///    - the deadline is 60 s after the first report, and there is none after the last; the `.due` asks for
+    ///      nothing; the upload completes
+    ///
+    func testTheWatchdogStopsOnceTheBodyIsSent() {
+        var machine = makeMachine(watchdog: StallWatchdog(timeout: 60))
+        _ = machine.transition(.start, context: context)
+        _ = machine.transition(.fileInspected(attributes(size: 100)), context: context)
+        _ = machine.transition(.resolved(key: "public/photo.jpg"), context: context)
+        _ = machine.transition(.presigned(tag(1), url), context: context)
+        _ = machine.transition(.taskCreated(tag(1)), context: at(0))
+        _ = machine.transition(.progress(tag(1), bytes: 40, total: 100), context: at(10))
+        XCTAssertEqual(machine.deadline, seconds(60))
+
+        _ = machine.transition(.progress(tag(1), bytes: 100, total: 100), context: at(20))
+
+        XCTAssertNil(machine.deadline)
+        XCTAssertEqual(describe(machine.transition(.due, context: at(200))), [])
+        XCTAssertEqual(machine.progress.state, .inProgress)
+        let completed = machine.transition(.completed(tag(1), uploaded()), context: at(300))
+        XCTAssertEqual(describe(completed), ["persist completed", "finish completed"])
+    }
+
     // MARK: - Attempts
 
     /// Events of an earlier attempt whose task never ran change nothing (T5), each given in a phase that handles its

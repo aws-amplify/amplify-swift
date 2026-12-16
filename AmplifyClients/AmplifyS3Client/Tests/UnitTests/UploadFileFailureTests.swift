@@ -490,6 +490,46 @@ final class UploadFileFailureTests: XCTestCase {
         XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2)])
     }
 
+    /// An upload whose PUT has sent the whole file isn't watched while it waits for S3's response, which URLSession's
+    /// request timeout bounds, so it doesn't stall.
+    ///
+    /// - Given: a client with a 60 s stall timeout, and an upload of a file of 10 bytes whose task runs from 0 s
+    /// - When:
+    ///    - the task reports all 10 bytes sent at 5 s; the clock reaches 50 s, where the wake armed at the start finds
+    ///      nothing due, and then 200 s; the task completes with 200
+    /// - Then:
+    ///    - no wake is armed after the tick, the upload is still in progress at 200 s, and it completes
+    ///
+    func testAnUploadWaitingForS3sResponseDoesntStall() async throws {
+        let harness = CoordinatorHarness()
+        let client = try AmplifyS3Client.test(options: .uploads(stallTimeout: 60), dependencies: harness.dependencies)
+        let coordinator = client.coordinator()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+
+        harness.clock.advance(to: seconds(5))
+        harness.transport.emit(.progress(operation.tag(), bytes: 10, total: 10))
+        await coordinator.quiesce()
+        harness.clock.advance(to: seconds(50))
+        let ticked = await waitFor { await coordinator.tickCount == 1 }
+        XCTAssertTrue(ticked)
+        let wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertNil(wakeDeadline)
+        harness.clock.advance(to: seconds(200))
+        await coordinator.barrier()
+        XCTAssertEqual(operation.state, .inProgress)
+
+        harness.transport.emit(.completed(operation.tag(), uploaded(headers: ["ETag": "\"etag-1\""])))
+        let completed = await waitUntil { operation.state == .completed }
+        XCTAssertTrue(completed, "\(operation.state)")
+        // A no-op once it has completed; on a regression it stops `value` waiting forever.
+        operation.cancel()
+        let result = try await operation.value
+
+        XCTAssertEqual(result.item.eTag, "\"etag-1\"")
+    }
+
     /// Progress in an open observation window can move the upload's deadline earlier, and the wake follows it: with a
     /// 15 s timeout the window opens 5 s after the task starts, and progress then waits only 5 s before the next.
     ///

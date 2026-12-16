@@ -31,10 +31,12 @@ public extension AmplifyS3Client {
     ///   succeed, and a resume starts the count again. An expired URL is presigned again at once, which isn't counted
     ///   the first time.
     /// - With a stall timeout, the upload's `progressStallTimeout`, else the client's, a PUT that sends no bytes for
-    ///   that long fails the upload with `S3Error.transfer`. A PUT is watched from when its task is resumed, but not
-    ///   while paused or waiting to retry, so one that URLSession holds back can stall too: past the session's
-    ///   connections per host, 4 on iOS and 6 on macOS by default, or in a background session that starts it later.
-    ///   Uploads beyond that limit to one bucket need a timeout longer than the uploads ahead of them take.
+    ///   that long fails the upload with `S3Error.transfer`. Once the PUT has sent the whole file, URLSession's request
+    ///   timeout bounds the wait for S3's response instead, and a timeout is retried. A PUT is watched from when its
+    ///   task is resumed, but not while paused or waiting to retry, so one that URLSession holds back can stall too:
+    ///   past the session's connections per host, 4 on iOS and 6 on macOS by default, or in a background session that
+    ///   starts it later. Uploads beyond that limit to one bucket need a timeout longer than the uploads ahead of them
+    ///   take.
     /// - `progress` counts the bytes sent out of the file's size. The count never decreases: after a resume, which sends
     ///   the file again from its first byte, it stays until the new PUT passes it. Its state is `.waiting` until the
     ///   PUT's task is resumed, after a resume too, and while a retry waits; then `.inProgress`, even while URLSession

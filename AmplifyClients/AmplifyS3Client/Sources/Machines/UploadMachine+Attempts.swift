@@ -113,8 +113,13 @@ private extension UploadMachine {
         }
         // An attempt sends one body, though URLSession may count one it sends again, as after a redirect.
         transferred = max(transferred, min(bytes, total ?? bytes))
-        // Bytes moved, even if not yet past those an earlier attempt sent.
-        watchdog?.arm(now: context.now)
+        if let total, bytes >= total {
+            // The body is sent: URLSession's request timeout bounds the wait for S3's response, and a retry follows it.
+            watchdog?.disarm()
+        } else {
+            // Bytes moved, even if not yet past those an earlier attempt sent.
+            watchdog?.arm(now: context.now)
+        }
         return []
     }
 
