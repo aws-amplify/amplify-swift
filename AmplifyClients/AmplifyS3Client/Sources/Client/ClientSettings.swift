@@ -188,7 +188,8 @@ struct ClientSettings: Sendable, Equatable {
     }
 }
 
-private extension String {
+// Bucket resolution checks `fromBucketInfo` buckets with these too.
+extension String {
     var isBlank: Bool {
         trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
