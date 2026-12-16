@@ -145,7 +145,8 @@ private struct Ledger {
     /// Tries each stale record's delete once more, before the store closes.
     mutating func deleteStaleRecords(from store: any TransferStore) async {
         for id in stale.sorted(by: { $0.stringValue < $1.stringValue }) {
-            if await delete(id, from: store) {
+            let deleted = await delete(id, from: store)
+            if deleted {
                 stale.remove(id)
             }
         }
