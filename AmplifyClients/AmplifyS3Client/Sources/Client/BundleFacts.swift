@@ -19,12 +19,15 @@ struct BundleFacts: Sendable, Equatable {
         self.extensionPoint = extensionPoint
     }
 
+    /// The facts of the bundle at `bundleURL` whose Info.plist is `info`: an extension's `NSExtension` dictionary holds
+    /// its extension point, beside dictionaries such as its `NSExtensionAttributes`.
+    init(bundleURL: URL, info: [String: Any]?) {
+        let extensionInfo = info?["NSExtension"] as? [String: Any]
+        self.init(bundleURL: bundleURL, extensionPoint: extensionInfo?["NSExtensionPointIdentifier"] as? String)
+    }
+
     static var main: BundleFacts {
-        let info = Bundle.main.object(forInfoDictionaryKey: "NSExtension") as? [String: Any]
-        return BundleFacts(
-            bundleURL: Bundle.main.bundleURL,
-            extensionPoint: info?["NSExtensionPointIdentifier"] as? String
-        )
+        BundleFacts(bundleURL: Bundle.main.bundleURL, info: Bundle.main.infoDictionary)
     }
 
     /// Whether the process is an app extension, whose main bundle is an `.appex`: the beta runs no transfers in one. A

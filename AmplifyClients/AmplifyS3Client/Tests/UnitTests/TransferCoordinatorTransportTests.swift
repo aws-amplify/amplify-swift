@@ -182,6 +182,46 @@ final class TransferCoordinatorTransportTests: XCTestCase {
         }
     }
 
+    /// A bundle's extension point is read from its Info.plist's `NSExtension` dictionary, which holds dictionaries of
+    /// its own, so a watch app's WatchKit extension is told from a share extension.
+    ///
+    /// - Given: the Info.plist of a WatchKit extension and of a share extension, each with `NSExtensionAttributes`, of
+    ///   an app, and none
+    /// - When:
+    ///    - each is read, with an `.appex` bundle for the extensions
+    /// - Then:
+    ///    - the extension points are `com.apple.watchkit`, `com.apple.share-services`, none and none; only the share
+    ///      extension is an app extension
+    ///
+    func testTheExtensionPointIsReadFromTheInfoPlist() {
+        let appex = URL(fileURLWithPath: "/Applications/Photos.app/PlugIns/Extension.appex", isDirectory: true)
+        let app = URL(fileURLWithPath: "/Applications/Photos.app", isDirectory: true)
+        let watchKit: [String: Any] = [
+            "CFBundleIdentifier": "com.example.photos.watchkitapp.watchkitextension",
+            "NSExtension": [
+                "NSExtensionAttributes": ["WKAppBundleIdentifier": "com.example.photos.watchkitapp"],
+                "NSExtensionPointIdentifier": "com.apple.watchkit"
+            ] as [String: Any]
+        ]
+        let share: [String: Any] = [
+            "NSExtension": [
+                "NSExtensionAttributes": ["NSExtensionActivationRule": "TRUEPREDICATE"],
+                "NSExtensionMainStoryboard": "MainInterface",
+                "NSExtensionPointIdentifier": "com.apple.share-services"
+            ] as [String: Any]
+        ]
+        let cases: [(BundleFacts, String?, Bool)] = [
+            (BundleFacts(bundleURL: appex, info: watchKit), "com.apple.watchkit", false),
+            (BundleFacts(bundleURL: appex, info: share), "com.apple.share-services", true),
+            (BundleFacts(bundleURL: app, info: ["CFBundleIdentifier": "com.example.photos"]), nil, false),
+            (BundleFacts(bundleURL: app, info: nil), nil, false)
+        ]
+        for (facts, extensionPoint, isAppExtension) in cases {
+            XCTAssertEqual(facts.extensionPoint, extensionPoint, facts.bundleURL.path)
+            XCTAssertEqual(facts.isAppExtension, isAppExtension, facts.bundleURL.path)
+        }
+    }
+
     /// The live dependencies run transfers on URLSession, and check the process's own bundle.
     ///
     /// - Given: the live dependencies
