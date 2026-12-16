@@ -24,7 +24,8 @@ public extension AmplifyS3Client {
     ///   it fails. A pause that comes after URLSession has finished the download does nothing: it completes.
     /// - A failed attempt is retried up to 3 times, after a backoff, when S3 or the network may let the next one
     ///   succeed, and a resume starts the count again. An expired URL is presigned again at once, which isn't counted
-    ///   the first time.
+    ///   the first time. A retry after a network failure continues from what URLSession had downloaded, when it kept
+    ///   it, as a resume does.
     /// - `progress` counts the bytes received, which never decrease, out of the range's size for a `.closed` range,
     ///   else out of the size S3 sends once it sends it: the object's, or for a `.from` range, the rest of the object
     ///   from its offset; once it has started over for a smaller version of the object, out of the bytes counted, which

@@ -256,13 +256,16 @@ final class SessionEventRecorder: @unchecked Sendable {
 }
 
 /// "progress <part>.<attempt> <bytes>/<total, or ?>", "completed <part>.<attempt> <status>", "completed
-/// <part>.<attempt> <S3Error case>", "completed <part>.<attempt> error <domain> <code>" or "invalidated".
+/// <part>.<attempt> <S3Error case>", "completed <part>.<attempt> error <domain> <code>", the same followed by
+/// "resumable" for a `ResumableDownloadFailure`, or "invalidated".
 func describe(_ event: SessionEvent) -> String {
     switch event {
     case .progress(let tag, let bytes, let total):
         "progress \(tag.part).\(tag.attempt) \(bytes)/\(total.map(String.init) ?? "?")"
     case .completed(let tag, .success(let response)):
         "completed \(tag.part).\(tag.attempt) \(response.statusCode)"
+    case .completed(let tag, .failure(let failure as ResumableDownloadFailure)):
+        "completed \(tag.part).\(tag.attempt) error \((failure.error as NSError).domain) \((failure.error as NSError).code) resumable"
     case .completed(let tag, .failure(let error as S3Error)):
         "completed \(tag.part).\(tag.attempt) \(error.caseName)"
     case .completed(let tag, .failure(let error)):

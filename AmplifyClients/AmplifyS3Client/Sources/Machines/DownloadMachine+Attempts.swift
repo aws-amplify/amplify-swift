@@ -141,12 +141,30 @@ private extension DownloadMachine {
                 return beginAttempt()
             }
             return failed(failure, context: context)
-        case .failure where fromResumeData:
-            // Its resume data didn't get a response, such as when URLSession had lost its file: download it again.
-            return beginAttempt()
-        case .failure(let error):
+        case .failure(let failure):
+            let resumable = failure as? ResumableDownloadFailure
+            let error = resumable?.error ?? failure
+            if fromResumeData, RetryPolicy.classify(error) == .permanent {
+                // The resume data was unusable, as when URLSession had lost its file (-1002 locally, -3003 in the
+                // background): download it again at once, uncounted.
+                return beginAttempt()
+            }
+            if let resumable {
+                keepResumeData(of: resumable)
+            }
             return failed(error, context: context)
         }
+    }
+
+    /// Keeps the resume data URLSession left in a failed task's error for the retry, pinned as a pause's is: a
+    /// failure's data of another version than the pinned one is kept back, since URLSession may have joined two
+    /// versions' bytes.
+    mutating func keepResumeData(of failure: ResumableDownloadFailure) {
+        if let eTag, let failed = failure.eTag, failed != eTag {
+            return
+        }
+        resumeData = failure.resumeData
+        eTag = eTag ?? failure.eTag
     }
 
     /// A paused task's own completion, which the coordinator passes on only with a 2xx: the task finished before the

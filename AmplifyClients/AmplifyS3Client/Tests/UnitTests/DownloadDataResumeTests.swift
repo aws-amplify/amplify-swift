@@ -470,9 +470,9 @@ final class DownloadDataResumeTests: XCTestCase {
         XCTAssertEqual(deadline, seconds(0.25))
     }
 
-    /// A task made from resume data that fails without a response, as one URLSession lost the file of does with
-    /// `NSURLErrorUnsupportedURL`, makes the download start again at once, uncounted, with a new presign of its range
-    /// for the paused version.
+    /// A task made from resume data that fails as the retry policy calls permanent, as one URLSession lost the file of
+    /// does with `NSURLErrorUnsupportedURL`, makes the download start again at once, uncounted, with a new presign of
+    /// its range for the paused version.
     ///
     /// - Given: a paused and resumed download of bytes 1,000 to 1,999, whose second task was made from resume data, on a
     ///   manual clock with a jitter of one half, on a transport whose responses have `ETag: "etag-1"`
@@ -482,7 +482,7 @@ final class DownloadDataResumeTests: XCTestCase {
     ///    - the third attempt was a new download of `bytes=1000-1999` with `If-Match: "etag-1"`, started without a
     ///      backoff; after its 503 the download waits 0.25 s, the first backoff, so the failed resume wasn't counted
     ///
-    func testAResumedTaskThatFailsWithoutAResponseStartsAgainUncounted() async throws {
+    func testAResumedTaskWhoseResumeDataIsUnusableStartsAgainUncounted() async throws {
         let harness = CoordinatorHarness(transport: FakeTransport(
             resumeData: { resumeData("attempt \($0.attempt)") },
             responseETag: { _ in "\"etag-1\"" }
@@ -511,6 +511,142 @@ final class DownloadDataResumeTests: XCTestCase {
         let deadline = await coordinator.wakeDeadline
         XCTAssertEqual(deadline, seconds(0.25))
         XCTAssertEqual(operation.state, .waiting)
+    }
+
+    /// A network failure after bytes arrived is retried from the bytes URLSession kept in its error, after its backoff
+    /// and counted, without a new presign.
+    ///
+    /// - Given: a download that has received 900 bytes of 1,000, on a manual clock with a jitter of one half
+    /// - When:
+    ///    - its task fails as a lost connection does, with resume data and its response's `ETag: "etag-1"`; the clock
+    ///      moves to the first connectivity backoff's end, 0.375 s; the next task reports 1,000 bytes of 1,000 and
+    ///      completes with 206, the same `ETag` and the whole object staged
+    /// - Then:
+    ///    - nothing was made before the wake; the second task was made from the error's resume data, with no second
+    ///      presign; the value is the whole object, and the final snapshot 1,000 of 1,000
+    ///
+    func testANetworkFailureRetriesFromTheBytesURLSessionKept() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"))
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(1), bytes: 900, total: 1_000))
+
+        let lost = interrupted(.networkConnectionLost, resumeData: resumeData("failure 1"), eTag: "\"etag-1\"")
+        harness.transport.emit(.completed(operation.tag(1), lost))
+        await advance(harness, to: seconds(0.375), untilResumed: operation.tag(2), on: coordinator)
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2)])
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("failure 1"))
+        harness.transport.emit(.progress(operation.tag(2), bytes: 1_000, total: 1_000))
+        let headers = ["Content-Length": "100", "Content-Range": "bytes 900-999/1000", "ETag": "\"etag-1\""]
+        harness.transport.emit(.completed(operation.tag(2), downloaded(206, headers: headers, file: try files.stage(objectBytes(1_000)))))
+        let result = try await operation.value
+
+        XCTAssertEqual(result.data, objectBytes(1_000))
+        XCTAssertEqual(harness.transport.madeRequests.compactMap(\.download).count, 1)
+        XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 1_000, totalBytes: 1_000, state: .completed))
+    }
+
+    /// A resumed task's network failure keeps what URLSession kept in its error: the retry, after its backoff, is a
+    /// task from that resume data, not a new download.
+    ///
+    /// - Given: a download paused at 250 bytes on `ETag: "etag-1"` with resume data, and resumed from it, on a manual
+    ///   clock with a jitter of one half
+    /// - When:
+    ///    - the task from the resume data fails as an offline device does, with resume data of its own and no response
+    /// - Then:
+    ///    - the download waits 0.375 s, the first connectivity backoff, with nothing made; then the third task is made
+    ///      from the failure's resume data, with no new presign
+    ///
+    func testAResumedTasksNetworkFailureKeepsThePausedBytes() async throws {
+        let harness = CoordinatorHarness(transport: FakeTransport(
+            resumeData: { resumeData("attempt \($0.attempt)") },
+            responseETag: { _ in "\"etag-1\"" }
+        ))
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"))
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(1), bytes: 250, total: 1_000))
+        operation.pause()
+        await coordinator.quiesce()
+        operation.resume()
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 1"))
+
+        harness.transport.emit(.completed(operation.tag(2), interrupted(.notConnectedToInternet, resumeData: resumeData("failure 2"))))
+        await advance(harness, to: seconds(0.375), untilResumed: operation.tag(3), on: coordinator)
+
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2), operation.tag(3)])
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("failure 2"))
+        XCTAssertEqual(harness.transport.madeRequests.compactMap(\.download).count, 1)
+    }
+
+    /// A resumed task's network failure without resume data is counted and retried after its backoff, as a new
+    /// download of the pinned version.
+    ///
+    /// - Given: a download paused on `ETag: "etag-1"` with resume data, and resumed from it, on a manual clock with a
+    ///   jitter of one half
+    /// - When:
+    ///    - the task from the resume data fails as an offline device does, with no resume data
+    /// - Then:
+    ///    - the download waits 0.375 s, the first connectivity backoff, with nothing made; then the third task is a
+    ///      new download with `If-Match: "etag-1"`
+    ///
+    func testAResumedTasksNetworkFailureWithoutResumeDataIsCounted() async throws {
+        let harness = CoordinatorHarness(transport: FakeTransport(
+            resumeData: { resumeData("attempt \($0.attempt)") },
+            responseETag: { _ in "\"etag-1\"" }
+        ))
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"))
+        await coordinator.quiesce()
+        operation.pause()
+        await coordinator.quiesce()
+        operation.resume()
+        await coordinator.quiesce()
+
+        harness.transport.emit(.completed(operation.tag(2), .failure(URLError(.notConnectedToInternet))))
+        await advance(harness, to: seconds(0.375), untilResumed: operation.tag(3), on: coordinator)
+
+        let request = try XCTUnwrap(harness.transport.madeRequests.last?.download)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2), operation.tag(3)])
+    }
+
+    /// A failure's resume data pins its response's version, as a pause's does: a result of another version from it
+    /// isn't taken.
+    ///
+    /// - Given: a download that was never paused, on a manual clock with a jitter of one half
+    /// - When:
+    ///    - its task fails as a lost connection does, with resume data and `ETag: "etag-1"`; after the backoff, the
+    ///      task made from that data completes with 206, `ETag: "etag-2"` and a staged file
+    /// - Then:
+    ///    - the file is deleted, and the next attempt is a new download with `If-Match: "etag-1"`
+    ///
+    func testAFailedTasksResumeDataIsKeptForItsVersion() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"))
+        await coordinator.quiesce()
+        let lost = interrupted(.networkConnectionLost, resumeData: resumeData("failure 1"), eTag: "\"etag-1\"")
+        harness.transport.emit(.completed(operation.tag(1), lost))
+        await advance(harness, to: seconds(0.375), untilResumed: operation.tag(2), on: coordinator)
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("failure 1"))
+
+        let headers = ["ETag": "\"etag-2\"", "Content-Range": "bytes 500-999/1000"]
+        harness.transport.emit(.completed(operation.tag(2), downloaded(206, headers: headers, file: try files.stage(objectBytes(1_000)))))
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+
+        XCTAssertEqual(files.remaining, [])
+        XCTAssertEqual(harness.transport.madeRequests.last?.download?.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
+        XCTAssertEqual(harness.transport.resumedTags.last, operation.tag(3))
     }
 
     /// A task made from resume data whose presigned URL has expired gets a new presign at once.
@@ -815,5 +951,26 @@ final class DownloadDataResumeTests: XCTestCase {
 
         XCTAssertEqual(result.data, objectBytes(10))
         XCTAssertEqual(operation.state, .completed)
+    }
+
+    // MARK: - Helpers
+
+    /// Moves the clock to `deadline` once the wake task sleeps until it, with nothing made meanwhile, then waits for
+    /// `tag`'s task to be resumed.
+    private func advance(
+        _ harness: CoordinatorHarness,
+        to deadline: UInt64,
+        untilResumed tag: TaskTag,
+        on coordinator: TransferCoordinator,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        let armed = await waitUntil { harness.clock.deadlines == [deadline] }
+        XCTAssertTrue(armed, "The wake should sleep until \(deadline): \(harness.clock.deadlines)", file: file, line: line)
+        XCTAssertFalse(harness.transport.madeTags.contains(tag), "Attempt \(tag.attempt) started early", file: file, line: line)
+        harness.clock.advance(to: deadline)
+        let retried = await waitUntil { harness.transport.resumedTags.contains(tag) }
+        XCTAssertTrue(retried, "Attempt \(tag.attempt) should start", file: file, line: line)
+        await coordinator.quiesce()
     }
 }

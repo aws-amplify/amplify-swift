@@ -21,9 +21,10 @@ import Foundation
 /// - Without usable resume data the next attempt downloads the range again from its first byte, since a download task
 ///   keeps its bytes only in its resume data, with `If-Match` on the pinned version. A 412 there means the object
 ///   changed: the download starts again from its first byte once, and the next time it fails.
-/// - A failed attempt is retried as `RetryPolicy` says, and a resume starts the count again. An attempt from resume
-///   data that gets no response, or a 416 for an offset past the end of what S3 has now, falls back to a new download
-///   at once, uncounted.
+/// - A failed attempt is retried as `RetryPolicy` says, and a resume starts the count again. A retry after a failure
+///   that left resume data, such as a lost connection, continues from it, pinned and checked as a pause's is. An
+///   attempt from resume data whose failure the policy calls permanent, as when URLSession had lost its file, or that
+///   gets a 416 for an offset past the end of what S3 has now, falls back to a new download at once, uncounted.
 /// - A pause that comes after the task finished is a no-op (T7): the download takes its result.
 /// - Its record is never written: a result in memory has no one to go to after a relaunch (D15).
 struct DownloadMachine: TransferMachine {
@@ -59,7 +60,7 @@ struct DownloadMachine: TransferMachine {
     var key: String?
     var attempt = 0
     var budget = RetryBudget()
-    /// The paused task's resume data, until a task made from it runs.
+    /// The resume data of the paused task, or of a failed one URLSession kept it for, until a task made from it runs.
     var resumeData: Data?
     /// The `ETag` of the version the download is for, from the first paused task's response, until the download starts
     /// over for a changed object. A later attempt must get that version: it is sent as `If-Match`.

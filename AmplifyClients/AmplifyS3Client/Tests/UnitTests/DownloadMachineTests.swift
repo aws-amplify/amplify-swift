@@ -159,6 +159,40 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
     }
 
+    /// A failure's resume data of another version than the pinned one is dropped, as a pause's is, since URLSession may
+    /// have joined two versions' bytes; a failure's data with no response keeps the pin and is used.
+    ///
+    /// - Given: machines paused on `ETag: "etag-1"` with resume data, resumed from it, on a context whose retry jitter
+    ///   is one half
+    /// - When:
+    ///    - the task from the resume data fails as a lost connection does, with resume data and `ETag: "etag-2"` for
+    ///      one machine and no `ETag` for the other, and the retry is due
+    /// - Then:
+    ///    - the first presigns attempt 3; the second makes it from the failure's resume data, still pinned to
+    ///      `"etag-1"`
+    ///
+    func testAFailuresResumeDataOfAnotherVersionIsDropped() throws {
+        let cases: [(String?, String)] = [("\"etag-2\"", "presign 3"), (nil, "start task 3 from resume data")]
+        for (failedETag, expected) in cases {
+            var machine = runningMachine()
+            _ = machine.transition(.command(.pause), context: context)
+            _ = machine.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
+            XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["start task 2 from resume data"])
+            XCTAssertEqual(describe(machine.transition(.taskCreated(tag(2)), context: context)), ["resume task 2"])
+
+            let failure = interrupted(.networkConnectionLost, resumeData: resumeData("failure 2"), eTag: failedETag)
+            XCTAssertEqual(describe(machine.transition(.completed(tag(2), failure), context: context)), [])
+            let due = TransferMachineContext(now: try XCTUnwrap(machine.deadline), date: context.date, retryPolicy: context.retryPolicy)
+            let actions = machine.transition(.due, context: due)
+
+            XCTAssertEqual(describe(actions), [expected], "\(String(describing: failedETag))")
+            XCTAssertEqual(machine.eTag, "\"etag-1\"")
+            if case .startTask(_, .resumeDownload(let data))? = actions.first {
+                XCTAssertEqual(data, resumeData("failure 2"))
+            }
+        }
+    }
+
     /// A paused task's own 2xx completion, which comes when the task finished before the pause could cancel it, is
     /// taken if it is of the pinned version (T7); an error, another version, or a completion of a task an attempt has
     /// replaced since, is not.

@@ -67,6 +67,12 @@ func downloaded(_ status: Int = 200, headers: [String: String] = [:], file: URL)
     .success(TaskResponse(statusCode: status, headers: headers, file: file))
 }
 
+/// A download's failure with `code`, as a lost connection's, after which URLSession kept its bytes as `resumeData`;
+/// `eTag` is that of the response the task had got.
+func interrupted(_ code: URLError.Code, resumeData: Data, eTag: String? = nil) -> Result<TaskResponse, any Error> {
+    .failure(ResumableDownloadFailure(error: URLError(code), resumeData: resumeData, eTag: eTag))
+}
+
 /// Resume data `LiveSession` accepts, a property-list dictionary, holding `marker`.
 func resumeData(_ marker: String) -> Data {
     // A dictionary of one string always serializes.

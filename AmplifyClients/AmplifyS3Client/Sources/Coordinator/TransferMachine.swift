@@ -70,7 +70,8 @@ enum TransferEvent: Sendable {
     /// A resumed task has moved `bytes` so far.
     case progress(TaskTag, bytes: Int64, total: Int64?)
     /// A resumed task ended, or one paused for its resume data had finished first, with a 2xx. A staged file the machine
-    /// doesn't take with `.readFile` is deleted.
+    /// doesn't take with `.readFile` is deleted. A download's failure after which URLSession kept its bytes is a
+    /// `ResumableDownloadFailure`.
     case completed(TaskTag, Result<TaskResponse, any Error>)
     /// The task for `tag` was cancelled for a pause; `resumeData` is `nil` when URLSession kept none, and `eTag` is that
     /// of its response. A task made from resume data has its own response, which names only the bytes it brought.

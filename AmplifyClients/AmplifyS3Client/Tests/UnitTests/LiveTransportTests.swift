@@ -497,9 +497,11 @@ final class LiveTransportTests: XCTestCase {
     ///      attempt and resumed
     /// - Then:
     ///    - the first task has no `ETag` before it is resumed, and its response's once cancelled; it completes with
-    ///      `NSURLErrorCancelled`; the new task is suspended until resumed and has its own tag; the stub gets
-    ///      `Range: bytes=50000-` with the transfer user agent; the attempt's progress starts at the offset and ends at
-    ///      the whole object, counted from byte 0, and it completes with 206 and the whole object staged
+    ///      `NSURLErrorCancelled`, whose error holds the same resume data, so it reads as a `ResumableDownloadFailure`,
+    ///      which the coordinator drops as a paused task's; the new task is suspended until resumed and has its own
+    ///      tag; the stub gets `Range: bytes=50000-` with the transfer user agent; the attempt's progress starts at the
+    ///      offset and ends at the whole object, counted from byte 0, and it completes with 206 and the whole object
+    ///      staged
     ///
     func testAPausedDownloadResumesFromItsResumeData() async throws {
         let staging = try makeStaging()
@@ -543,10 +545,58 @@ final class LiveTransportTests: XCTestCase {
         XCTAssertEqual(range?.value(forHTTPHeaderField: "Range"), "bytes=50000-")
         XCTAssertEqual(range?.value(forHTTPHeaderField: "User-Agent"), TransferUserAgent.value)
         let events = recorder.descriptions
-        XCTAssertTrue(events.contains("completed 0.1 error NSURLErrorDomain -999"), "\(events)")
+        XCTAssertTrue(events.contains("completed 0.1 error NSURLErrorDomain -999 resumable"), "\(events)")
+        XCTAssertEqual((recorder.error(of: first) as? ResumableDownloadFailure)?.resumeData, resumeData)
         XCTAssertEqual(events.first { $0.hasPrefix("progress 0.2 ") }?.hasPrefix("progress 0.2 50000/"), true, "\(events)")
         XCTAssertEqual(events.last { $0.hasPrefix("progress 0.2 ") }, "progress 0.2 100000/100000", "\(events)")
         XCTAssertEqual(events.last, "completed 0.2 206")
+        XCTAssertEqual(try Data(contentsOf: staging.downloadFile(for: second)), Data(repeating: 1, count: 50_000) + Data(repeating: 2, count: 50_000))
+    }
+
+    /// A download whose connection is lost after bytes arrived fails with the resume data URLSession kept in its error,
+    /// and a task made from that data continues from the offset.
+    ///
+    /// - Given: a stub that sends half of a 100,000-byte object with validators and holds, then answers a range request
+    ///   with the rest
+    /// - When:
+    ///    - the held request fails as a lost connection does, and a task is made from the failure's resume data for the
+    ///      next attempt and resumed
+    /// - Then:
+    ///    - the first task's completion is a `ResumableDownloadFailure` with -1005 and its response's `ETag`; the new
+    ///      task's request asks for `Range: bytes=50000-`, and it completes with 206 and the whole object staged
+    ///
+    func testADownloadThatLosesItsConnectionResumesFromItsErrorsResumeData() async throws {
+        let staging = try makeStaging()
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("video.mp4")
+        let validators = ["ETag": "\"etag-1\"", "Last-Modified": "Wed, 21 Oct 2026 07:28:00 GMT", "Accept-Ranges": "bytes"]
+        StubURLProtocol.reply(
+            to: url,
+            with: .init(
+                headers: validators.merging(["Content-Length": "100000"]) { $1 },
+                chunks: [Data(repeating: 1, count: 50_000)],
+                holds: true
+            ),
+            .init(
+                status: 206,
+                headers: validators.merging(["Content-Length": "50000", "Content-Range": "bytes 50000-99999/100000"]) { $1 },
+                chunks: [Data(repeating: 2, count: 50_000)]
+            )
+        )
+        let first = tag(part: 0)
+        try await session.makeTask(for: .download(URLRequest(url: url)), tag: first).resume()
+        await recorder.wait(for: "progress 0.1 50000/100000")
+
+        StubURLProtocol.failHeldRequest(to: url, with: URLError(.networkConnectionLost))
+        await recorder.wait(for: "completed 0.1 error NSURLErrorDomain -1005 resumable")
+        let failure = try XCTUnwrap(recorder.error(of: first) as? ResumableDownloadFailure, "\(recorder.descriptions)")
+        XCTAssertEqual(failure.eTag, "\"etag-1\"")
+        let second = tag(part: 0, attempt: 2)
+        try await session.makeTask(for: .resumeDownload(failure.resumeData), tag: second).resume()
+        await recorder.wait(for: "completed 0.2 206")
+
+        XCTAssertEqual(StubURLProtocol.received(at: url).last?.request.value(forHTTPHeaderField: "Range"), "bytes=50000-")
         XCTAssertEqual(try Data(contentsOf: staging.downloadFile(for: second)), Data(repeating: 1, count: 50_000) + Data(repeating: 2, count: 50_000))
     }
 
