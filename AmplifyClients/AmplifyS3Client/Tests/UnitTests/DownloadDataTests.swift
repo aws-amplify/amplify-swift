@@ -448,12 +448,13 @@ final class DownloadDataTests: XCTestCase {
             ExpectedS3Error(
                 caseName: "validation",
                 description: "The path starts with \"/\".",
-                suggestion: "Remove the leading \"/\": paths are used as given, so \"/photo.jpg\" and \"photo.jpg\" are different keys."
+                suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the key, "
+                    + "remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
             ),
             ExpectedS3Error(
                 caseName: "configuration",
                 description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-                suggestion: "Pass identityIdProvider when you create the AmplifyS3Client."
+                suggestion: "Set AmplifyS3ClientOptions.identityIDProvider when you create the AmplifyS3Client."
             )
         ]
 
@@ -617,8 +618,9 @@ final class DownloadDataTests: XCTestCase {
                 caseName: "service",
                 description: "S3 refused the request. S3 returned HTTP 400 with no error code.",
                 suggestion: "S3 sent no error code (a HEAD response never has one); a 400 without one usually means expired "
-                    + "or invalid credentials, or a request signed for another region. Check the credentials provider, the "
-                    + "device clock and the bucket's region.",
+                    + "or invalid credentials, a request signed for another region, or an object encrypted with a "
+                    + "customer-provided key (SSE-C), which AmplifyS3Client can't read. Check the credentials provider, "
+                    + "the device clock, the bucket's region and the object's encryption.",
                 statusCode: 400
             ))
         ]
@@ -773,7 +775,7 @@ final class DownloadDataTests: XCTestCase {
     /// - When:
     ///    - the task is let go
     /// - Then:
-    ///    - the session refused it, and the value throws `.unknown` saying the transfer session was closing; no task was
+    ///    - the session refused it, and the value throws `.unknown` saying the transfer session closed; no task was
     ///      made, and no other was asked for
     ///
     func testADownloadWhoseTaskCantBeMadeFails() async throws {
@@ -793,7 +795,7 @@ final class DownloadDataTests: XCTestCase {
         } catch {
             assertS3Error(error, ExpectedS3Error(
                 caseName: "unknown",
-                description: "The transfer could not start because this bucket's transfer session was closing.",
+                description: "The transfer stopped because this bucket's transfer session closed.",
                 suggestion: "Start the transfer again."
             ))
         }
