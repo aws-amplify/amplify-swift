@@ -100,6 +100,44 @@ final class CopyTests: XCTestCase {
         XCTAssertTrue(body?.isEmpty ?? true)
     }
 
+    /// A key's trailing "/" reaches S3 in the destination's path as well as in the copy source, though the SDK alone
+    /// would drop it from the path, so the copy is written at the key the item reports.
+    ///
+    /// - Given: a client whose HTTP engine records requests and answers each with S3's CopyObjectResult
+    /// - When:
+    ///    - `copy` copies the folder marker "photos/", as `list` returns one, to "archive/photos/", "a.txt" to "b//",
+    ///      and "photos/" to "photos"
+    /// - Then:
+    ///    - the PUTs go to ".../archive/photos/?x-id=CopyObject", ".../b//?x-id=CopyObject" and
+    ///      ".../photos?x-id=CopyObject", each "/" as given and none added
+    ///    - the copy sources are "my-app-bucket/photos/", "my-app-bucket/a.txt" and "my-app-bucket/photos/"
+    ///    - the items' paths are "archive/photos/", "b//" and "photos"
+    ///
+    func testAKeyThatEndsInSlashIsCopiedAsGiven() async throws {
+        let engine = CapturingHTTPClient(respond: copyResult())
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+        let cases = [("photos/", "archive/photos/"), ("a.txt", "b//"), ("photos/", "photos")]
+
+        var items: [S3Item] = []
+        for (source, destination) in cases {
+            let item = try await client.copy(source: .fromString(source), destination: .fromString(destination))
+            items.append(item)
+        }
+
+        let requests = engine.requests
+        XCTAssertEqual(requests.map { $0.destination.url?.absoluteString }, [
+            "https://my-app-bucket.s3.us-east-1.amazonaws.com/archive/photos/?x-id=CopyObject",
+            "https://my-app-bucket.s3.us-east-1.amazonaws.com/b//?x-id=CopyObject",
+            "https://my-app-bucket.s3.us-east-1.amazonaws.com/photos?x-id=CopyObject"
+        ])
+        XCTAssertEqual(requests.map { $0.headers.value(for: "x-amz-copy-source") }, [
+            "my-app-bucket/photos/",
+            "my-app-bucket/a.txt",
+            "my-app-bucket/photos/"
+        ])
+        XCTAssertEqual(items.map(\.path), ["archive/photos/", "b//", "photos"])
+    }
+
     /// The source key is percent-encoded once, as UTF-8, keeping only RFC 3986's unreserved characters and "/", and
     /// S3 receives the header as built: nothing between the client and the HTTP engine encodes it again.
     ///

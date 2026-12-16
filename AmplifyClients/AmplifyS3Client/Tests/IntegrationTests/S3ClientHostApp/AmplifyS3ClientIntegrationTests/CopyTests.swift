@@ -136,6 +136,33 @@ final class CopyTests: XCTestCase {
         XCTAssertEqual(properties.eTag, stored.eTag)
     }
 
+    /// A folder marker, a zero-byte object whose key ends in "/", is copied to a key that ends in "/" too, and S3
+    /// stores the copy at that key, with its "/".
+    ///
+    /// - Given: a zero-byte object stored with `s3Client.putObject` at "folder/" under a new prefix
+    /// - When:
+    ///    - `copy` copies it to "copied/" under the prefix
+    /// - Then:
+    ///    - the item's path is the prefix and "copied/"
+    ///    - `s3Client` lists exactly the prefix's "copied/" and "folder/", each with its "/"
+    ///
+    func testAFolderMarkerIsCopiedWithItsSlash() async throws {
+        let client = try makeClient()
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let marker = prefix + "folder/"
+        let destination = prefix + "copied/"
+        deleteAtTeardown(marker, with: client)
+        deleteAtTeardown(destination, with: client)
+        let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
+        _ = try await client.s3Client.putObject(input: PutObjectInput(body: .data(Data()), bucket: bucket, key: marker))
+
+        let item = try await client.copy(source: .fromString(marker), destination: .fromString(destination))
+
+        XCTAssertEqual(item.path, destination)
+        let listed = try await client.s3Client.listObjectsV2(input: ListObjectsV2Input(bucket: bucket, prefix: prefix))
+        XCTAssertEqual((listed.contents ?? []).compactMap(\.key), [destination, marker])
+    }
+
     /// A copy to a second bucket goes to that bucket's region, and names the source's bucket.
     ///
     /// It needs a second bucket in `clientConfiguration.buckets`. The Gen1 backend has none, so there it is skipped.
