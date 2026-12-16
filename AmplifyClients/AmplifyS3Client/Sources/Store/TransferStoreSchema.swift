@@ -50,37 +50,42 @@ enum TransferStoreSchema {
     /// Writes the scope into a new store's `meta` row, or checks that the existing row names it, and records `version`
     /// as the schema version.
     ///
-    /// - Throws: `S3Error.transfer` for a store of another bucket or region.
+    /// - Throws: `S3Error.transfer` for a store of another bucket, region or cacheIdentifier, a store with one against
+    ///   a scope without one included.
     static func checkMeta(_ connection: Connection, scope: TransferScope, version: Int64) throws {
         try connection.transaction(.immediate) {
-            let row = try connection.prepare("SELECT bucket, region FROM meta WHERE id = 1").failableNext()
+            let row = try connection.prepare("SELECT bucket, region, cache_identifier FROM meta WHERE id = 1").failableNext()
             guard let row else {
                 try connection.run(
-                    "INSERT INTO meta (id, schema_version, bucket, region) VALUES (1, ?, ?, ?)",
+                    "INSERT INTO meta (id, schema_version, bucket, region, cache_identifier) VALUES (1, ?, ?, ?, ?)",
                     version,
                     scope.bucket,
-                    scope.region
+                    scope.region,
+                    scope.cacheIdentifier.map(TransferRows.blob)
                 )
                 return
             }
+            let cacheIdentifier = (row[2] as? Blob).map { String(decoding: $0.bytes, as: UTF8.self) }
             // `==` on `String` ignores the normalization form, as `hash16` does.
-            guard row[0] as? String == scope.bucket, row[1] as? String == scope.region else {
+            guard row[0] as? String == scope.bucket, row[1] as? String == scope.region, cacheIdentifier == scope.cacheIdentifier else {
                 throw TransferStoreFailure.otherScope
             }
             try connection.run("UPDATE meta SET schema_version = ? WHERE id = 1", version)
         }
     }
 
-    // The key and content type are BLOBs of their UTF-8: SQLite.swift reads and writes TEXT only up to a NUL, which a
-    // key may hold. Dates are seconds since 2001, which convert to and from `Date` exactly. `range_upper` is NULL for a
-    // range from `range_lower` to the object's end. An inode number is stored as the signed INTEGER of its 64 bits.
+    // The key, the content type and the cacheIdentifier are BLOBs of their UTF-8: SQLite.swift reads and writes TEXT
+    // only up to a NUL, which they may hold. Dates are seconds since 2001, which convert to and from `Date` exactly.
+    // `range_upper` is NULL for a range from `range_lower` to the object's end. An inode number is stored as the signed
+    // INTEGER of its 64 bits.
     private static func createVersion1(_ connection: Connection) throws {
         try connection.execute("""
         CREATE TABLE meta (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             schema_version INTEGER NOT NULL,
             bucket TEXT NOT NULL,
-            region TEXT NOT NULL
+            region TEXT NOT NULL,
+            cache_identifier BLOB
         );
         CREATE TABLE transfers (
             id TEXT PRIMARY KEY NOT NULL,

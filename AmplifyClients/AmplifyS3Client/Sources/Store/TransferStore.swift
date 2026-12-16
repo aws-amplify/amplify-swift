@@ -92,7 +92,7 @@ enum TransferStoreFailure {
         "Transfers for this bucket still run, but are not saved until the app uses that version again."
     )
 
-    static let otherScope = S3Error.transfer("The transfer store belongs to another bucket or region.", notSaved)
+    static let otherScope = S3Error.transfer("The transfer store belongs to another bucket, region or cacheIdentifier.", notSaved)
 
     static let closed = S3Error.transfer(
         "The transfer store is closed.",

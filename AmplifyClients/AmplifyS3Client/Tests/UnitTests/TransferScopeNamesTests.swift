@@ -47,6 +47,37 @@ final class TransferScopeNamesTests: XCTestCase {
         XCTAssertNotEqual(TransferScope.photos.hash16, TransferScope(bucket: "my-photos", region: "us-west-2").hash16)
     }
 
+    /// A cacheIdentifier names a store and a background session of its own, and no identifier keeps the bucket and
+    /// region's names.
+    ///
+    /// - Given: the `my-photos` scope in `us-east-1` with no identifier, with "user-a", with "user-b", and with an
+    ///   identifier spelled with a composed é and with a decomposed one
+    /// - When:
+    ///    - their hashes, store file names and session identifiers are read
+    /// - Then:
+    ///    - no identifier keeps `7854079d79d63ca3`; "user-a" has the first 16 lowercase hex characters of
+    ///      `printf 'my-photos|us-east-1|user-a' | shasum -a 256`, and its own store file and session; "user-b" has
+    ///      others; the two spellings are one scope with one hash, the decomposed form's
+    ///
+    func testACacheIdentifierNamesAStoreAndSessionOfItsOwn() {
+        let userA = TransferScope(bucket: "my-photos", region: "us-east-1", cacheIdentifier: "user-a")
+        let userB = TransferScope(bucket: "my-photos", region: "us-east-1", cacheIdentifier: "user-b")
+        let composed = TransferScope(bucket: "my-photos", region: "us-east-1", cacheIdentifier: "caf\u{E9}")
+        let decomposed = TransferScope(bucket: "my-photos", region: "us-east-1", cacheIdentifier: "cafe\u{301}")
+
+        XCTAssertEqual(TransferScope(bucket: "my-photos", region: "us-east-1", cacheIdentifier: nil).hash16, "7854079d79d63ca3")
+        XCTAssertEqual(userA.hash16, "73e6b5130bd6be3d")
+        XCTAssertEqual(userA.storeFileName, "awss3transfer_73e6b5130bd6be3d.db")
+        XCTAssertEqual(userA.sessionIdentifier, "com.amazonaws.amplify.storage.73e6b5130bd6be3d")
+        XCTAssertEqual(userB.hash16, "05a525d5025a41a5")
+        XCTAssertNotEqual(userB.storeFileName, userA.storeFileName)
+        XCTAssertNotEqual(userB.sessionIdentifier, userA.sessionIdentifier)
+        XCTAssertEqual(composed, decomposed)
+        // The composed form's would be c3bee79468a55a35.
+        XCTAssertEqual(composed.hash16, "07a766e6826939ed")
+        XCTAssertEqual(decomposed.hash16, composed.hash16)
+    }
+
     /// The store file and the background session are named after the hash.
     ///
     /// - Given: the `my-photos` scope in `us-east-1`

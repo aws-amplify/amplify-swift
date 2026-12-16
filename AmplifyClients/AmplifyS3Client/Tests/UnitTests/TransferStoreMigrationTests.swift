@@ -385,31 +385,42 @@ final class TransferStoreMigrationTests: XCTestCase {
         file.close()
     }
 
-    /// A store that another scope's `meta` row names is refused, whether its bucket or its region differs.
+    /// A store that another scope's `meta` row names is refused, whether its bucket, its region or its cacheIdentifier
+    /// differs, one with an identifier against one without included.
     ///
-    /// - Given: the store of `my-videos` in `us-east-1`, and that of `my-photos` in `us-west-2`, each renamed to the
-    ///   file name of `my-photos` in `us-east-1`
+    /// - Given: the stores of `my-videos` in `us-east-1`, of `my-photos` in `us-west-2`, and of `my-photos` in
+    ///   `us-east-1` for "user-a", each renamed to the file name of `my-photos` in `us-east-1`; and that store renamed
+    ///   to the file name of "user-a"'s
     /// - When:
-    ///    - a store of `my-photos` in `us-east-1` opens each
+    ///    - a store of the file name's scope opens each
     /// - Then:
-    ///    - each open throws `S3Error.transfer`, saying the store belongs to another bucket or region, and the `meta`
-    ///      row still names the other scope
+    ///    - each open throws `S3Error.transfer`, saying the store belongs to another bucket, region or cacheIdentifier,
+    ///      and the `meta` row still names the other scope
     ///
     func testAStoreOfAnotherScopeIsRefused() async throws {
-        for other in [TransferScope.videos, TransferScope(bucket: "my-photos", region: "us-west-2")] {
+        let userA = TransferScope(bucket: "my-photos", region: "us-east-1", cacheIdentifier: "user-a")
+        let cases: [(written: TransferScope, opened: TransferScope)] = [
+            (.videos, .photos),
+            (TransferScope(bucket: "my-photos", region: "us-west-2"), .photos),
+            (userA, .photos),
+            (.photos, userA)
+        ]
+        for (written, opened) in cases {
             let base = try makeTemporaryDirectory(for: self)
-            let otherStore = SQLiteTransferStore(scope: other, baseDirectory: base)
-            try await otherStore.upsert(.make("other"))
-            await otherStore.close()
-            let photos = SQLiteTransferStore(scope: .photos, baseDirectory: base)
-            try FileManager.default.moveItem(at: otherStore.location.storeFile, to: photos.location.storeFile)
+            let writtenStore = SQLiteTransferStore(scope: written, baseDirectory: base)
+            try await writtenStore.upsert(.make("other"))
+            await writtenStore.close()
+            let store = SQLiteTransferStore(scope: opened, baseDirectory: base)
+            try FileManager.default.moveItem(at: writtenStore.location.storeFile, to: store.location.storeFile)
 
-            await assertStoreFailure("The transfer store belongs to another bucket or region.", notSaved) {
-                try await photos.open()
+            await assertStoreFailure("The transfer store belongs to another bucket, region or cacheIdentifier.", notSaved) {
+                try await store.open()
             }
 
-            let meta = try allRows(rawConnection(photos), "SELECT bucket, region FROM meta")
-            XCTAssertEqual(meta.map { $0.map { $0 as? String } }, [[other.bucket, other.region]], "\(other)")
+            let meta = try allRows(rawConnection(store), "SELECT bucket, region, cache_identifier FROM meta")
+            XCTAssertEqual(meta.map { $0[0] as? String }, [written.bucket], "\(written)")
+            XCTAssertEqual(meta.map { $0[1] as? String }, [written.region], "\(written)")
+            XCTAssertEqual(meta.map { ($0[2] as? Blob).map { String(decoding: $0.bytes, as: UTF8.self) } }, [written.cacheIdentifier], "\(written)")
         }
     }
 

@@ -62,17 +62,29 @@ final class SQLiteTransferStoreTests: XCTestCase {
 
     /// A new store has the schema, the settings and the scope's `meta` row.
     ///
-    /// - Given: an opened store
+    /// - Given: an opened store, and an opened store of the same bucket and region for the cacheIdentifier "user-a"
     /// - When:
-    ///    - its file is read through another connection
+    ///    - their files are read through other connections
     /// - Then:
-    ///    - it is in WAL mode at version 1, with the `meta`, `parts`, `tombstones` and `transfers` tables, and a `meta`
-    ///      row of version 1 with the scope's bucket and region
+    ///    - the first is in WAL mode at version 1, with the `meta`, `parts`, `tombstones` and `transfers` tables, and a
+    ///      `meta` row of version 1 with the scope's bucket and region and no identifier; the second's `meta` row holds
+    ///      the identifier's UTF-8
     ///
     func testANewStoreHasTheSchemaAndTheScope() async throws {
-        let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let base = try makeTemporaryDirectory(for: self)
+        let store = SQLiteTransferStore(scope: .photos, baseDirectory: base)
         try await store.open()
+        let userA = SQLiteTransferStore(
+            scope: TransferScope(bucket: "my-photos", region: "us-east-1", cacheIdentifier: "user-a"),
+            baseDirectory: base
+        )
+        try await userA.open()
 
+        let userAMeta = try allRows(rawConnection(userA), "SELECT cache_identifier FROM meta")
+        XCTAssertEqual(userAMeta.map { ($0[0] as? Blob)?.bytes }, [Array("user-a".utf8)])
+        let identifier = try allRows(rawConnection(store), "SELECT cache_identifier FROM meta")
+        XCTAssertEqual(identifier.count, 1)
+        XCTAssertNil(identifier.first?[0] ?? nil)
         let connection = try rawConnection(store)
         XCTAssertEqual(try connection.scalar("PRAGMA journal_mode") as? String, "wal")
         XCTAssertEqual(try connection.scalar("PRAGMA user_version") as? Int64, 1)
