@@ -117,12 +117,21 @@ public extension AmplifyS3Client {
 
 private extension AmplifyS3Client {
     /// `error` with copy's own texts where the mapper's speak of one object: a missing key can only be the source, a
-    /// missing bucket either bucket, and a denial is about reading the source or writing the destination.
+    /// missing bucket either bucket, and a denial is about reading the source or writing the destination. A source over
+    /// CopyObject's limit gets a text of its own; S3's message is matched for it, never shown.
     static func copyError(_ error: S3Error) -> S3Error {
         guard let details = error.responseDetails else {
             return error
         }
         switch (error, details.errorCode) {
+        case (.service(_, _, let underlying), "InvalidRequest"?)
+            where details.message?.contains("copy source is larger than the maximum allowable size") == true:
+            return .service(
+                "The source object is larger than 5 GiB, the most one CopyObject request copies. \(details.summary)",
+                "Copy an object of up to 5 GiB (5,368,709,120 bytes) with copy, which makes one CopyObject request and "
+                    + "does not copy in parts; copy a larger one with UploadPartCopy through s3Client.",
+                underlying
+            )
         case (.notFound(_, _, let underlying), "NoSuchKey"?):
             return .notFound(
                 "The source object does not exist. \(details.summary)",
