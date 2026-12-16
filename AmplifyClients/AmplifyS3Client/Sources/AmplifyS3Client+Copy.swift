@@ -15,12 +15,15 @@ public extension AmplifyS3Client {
     /// It makes one CopyObject call, through the SDK client for the destination bucket's region, never with Transfer
     /// Acceleration, which S3 does not offer for a copy between regions. S3 reads the source itself, so no data passes
     /// through the device, and the source bucket's region is not used: a copy between regions is one request too. The
-    /// buckets are checked first, the source's and then the destination's, then the paths in the same order, so an
-    /// invalid one sends nothing, and the identity ID provider is asked once for both `fromIdentityID` paths.
+    /// buckets are checked first, the source's and then the destination's, then the paths in the same order, and then
+    /// whether they name the same object, so an invalid one sends nothing, and the identity ID provider is asked once
+    /// for both `fromIdentityID` paths.
     ///
-    /// S3 copies the source's current version, if it is 5 GB or less; it refuses a larger one. Like an upload, the copy
-    /// replaces an object at the destination key, but S3 refuses a copy onto the source itself, the same bucket and
-    /// key, since `copy` sends no new metadata, storage class or encryption.
+    /// S3 copies the source's current version, if it is 5 GiB (5,368,709,120 bytes) or less, and refuses a larger one:
+    /// `copy` makes one CopyObject request and does not copy in parts, so a larger source needs UploadPartCopy through
+    /// `s3Client`. Like an upload, the copy replaces an object at the destination key, but `copy` refuses a copy onto
+    /// the source itself, the same bucket name and key byte for byte, without sending it, since S3 copies an object
+    /// onto itself only to change its metadata, storage class or encryption, which `copy` does not do.
     ///
     /// The copy keeps the source's content type and metadata, but not its storage class or encryption: S3 encrypts it
     /// as the destination bucket's default encryption says. In a general purpose bucket, S3 stores the copy in S3
@@ -41,15 +44,15 @@ public extension AmplifyS3Client {
     /// - Throws: `S3Error.notFound` if the source object or either bucket does not exist; `S3Error.accessDenied` if the
     ///   credentials may not read the source or write the destination, or, for a tagged source, read its tags or tag
     ///   the copy, and also for a missing source when they may not list its bucket; `S3Error.service` for an archived
-    ///   source, one larger than 5 GB, a copy onto the source itself, or a tagged source copied to a directory bucket;
-    ///   `S3Error.validation` for an empty key or one that starts with "/", a `fromOutputs` name that `buckets` does
-    ///   not have, or a `fromBucketInfo` bucket whose name or region is empty or contains whitespace;
-    ///   `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or for a
-    ///   destination region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a
-    ///   region that is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID
-    ///   provider fails; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is
-    ///   cancelled before the request is sent, or before it fails. A request that succeeds after a cancel returns the
-    ///   item, since S3 made the copy.
+    ///   source, one larger than 5 GiB, or a tagged source copied to a directory bucket; `S3Error.validation` for a
+    ///   source and destination with the same bucket name and key, an empty key or one that starts with "/", a
+    ///   `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is empty or
+    ///   contains whitespace; `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID
+    ///   provider, or for a destination region, bucket or `configureClient` endpoint setting that S3's endpoint rules
+    ///   refuse, such as a region that is not a valid DNS name; `S3Error.credentials` if the credentials provider or
+    ///   the identity ID provider fails; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError`
+    ///   if the task is cancelled before the request is sent, or before it fails. A request that succeeds after a
+    ///   cancel returns the item, since S3 made the copy.
     @discardableResult
     func copy(source: S3Path, destination: S3Path, options: S3CopyOptions = S3CopyOptions()) async throws -> S3Item {
         let context = core.context
@@ -62,6 +65,15 @@ public extension AmplifyS3Client {
         var paths = context.pathResolver()
         let sourceKey = try await paths.key(for: source)
         let destinationKey = try await paths.key(for: destination)
+        // Bytes, not String ==, which equates NFC and NFD keys that S3 keeps apart.
+        if sourceTarget.bucketName.utf8.elementsEqual(destinationTarget.bucketName.utf8),
+           sourceKey.utf8.elementsEqual(destinationKey.utf8) {
+            throw S3Error.validation(
+                "The source and the destination are the same object.",
+                "Copy to another key or bucket. S3 copies an object onto itself only to change its metadata, storage class "
+                    + "or encryption, which copy does not do."
+            )
+        }
         let input = CopyObjectInput(
             bucket: destinationTarget.bucketName,
             copySource: Self.copySource(bucket: sourceTarget.bucketName, key: sourceKey),

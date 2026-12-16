@@ -7,8 +7,10 @@
 
 @_spi(AmplifyExperimental) import AmplifyS3Client
 import AWSS3
+import ClientRuntime
 import Foundation
 import Smithy
+import SmithyHTTPAPI
 import XCTest
 
 final class CopyTests: XCTestCase {
@@ -82,6 +84,56 @@ final class CopyTests: XCTestCase {
             XCTAssertEqual((error as? S3Error)?.s3ErrorCode, "NoSuchKey")
         }
         await assertNotFound(destination, with: client)
+    }
+
+    /// A copy onto the source is refused before it is sent, and S3 itself refuses the same request, which is what
+    /// the client's check relies on.
+    ///
+    /// - Given: an object stored with `s3Client.putObject` under a new prefix
+    /// - When:
+    ///    - `copy` copies it onto itself
+    ///    - `s3Client` sends the CopyObject that `copy` would have sent: the same bucket and key, and the metadata
+    ///      directive COPY
+    /// - Then:
+    ///    - `copy` throws `.validation` saying the source and the destination are the same object
+    ///    - S3 refuses the CopyObject with 400
+    ///    - `getProperties` still shows the ETag of the upload
+    ///
+    func testACopyOntoTheSourceIsRefused() async throws {
+        let client = try makeClient()
+        let key = S3IntegrationEnvironment.makePrefix() + "self-copy.txt"
+        let data = Data("copy refuses to copy this object onto itself.".utf8)
+        let stored = try await put(data, at: key, metadata: [:], with: client)
+
+        do {
+            let item = try await client.copy(source: .fromString(key), destination: .fromString(key))
+            XCTFail("Expected .validation, not \(item)")
+        } catch {
+            guard case .validation = error as? S3Error else {
+                return XCTFail("Expected .validation, not \(error)")
+            }
+            XCTAssertEqual((error as? S3Error)?.errorDescription, "The source and the destination are the same object.")
+            XCTAssertEqual(
+                (error as? S3Error)?.recoverySuggestion,
+                "Copy to another key or bucket. S3 copies an object onto itself only to change its metadata, storage class "
+                    + "or encryption, which copy does not do."
+            )
+        }
+        let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
+        do {
+            // The key has only unreserved characters, so the copy source needs no escapes.
+            _ = try await client.s3Client.copyObject(input: CopyObjectInput(
+                bucket: bucket,
+                copySource: "\(bucket)/\(key)",
+                key: key,
+                metadataDirective: .copy
+            ))
+            XCTFail("Expected S3 to refuse a copy onto the source")
+        } catch let error as any HTTPError {
+            XCTAssertEqual(error.httpResponse.statusCode, .badRequest)
+        }
+        let properties = try await client.getProperties(path: .fromString(key))
+        XCTAssertEqual(properties.eTag, stored.eTag)
     }
 
     /// A copy to a second bucket goes to that bucket's region, and names the source's bucket.

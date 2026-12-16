@@ -297,17 +297,21 @@ final class CopyTests: XCTestCase {
     }
 
     /// S3's other refusals of a copy map as for every API: a missing bucket is `.notFound`, a forbidden copy
-    /// `.accessDenied`, and an archived source, a source over 5 GB and an error inside a 200 are `.service`.
+    /// `.accessDenied`, and an archived source, a source over 5 GiB, a copy S3 finds is onto its source and an error
+    /// inside a 200 are `.service`; of the two `InvalidRequest`s, only the size refusal has a text of its own.
     ///
     /// - Given: S3 answering the PUT, on a client whose SDK clients never retry, with 404 `NoSuchBucket`, 403
     ///   `AccessDenied`, 403 `ObjectNotInActiveTierError`, which the SDK reads into an error type of its own for
-    ///   CopyObject, 400 `InvalidRequest` for a source over 5 GB, and 200 with an `InternalError` body, as S3 answers a
-    ///   copy that fails after it started
+    ///   CopyObject, 400 `InvalidRequest` for a source over 5 GiB, 400 `InvalidRequest` for a copy onto the source
+    ///   itself, which S3 still sends when one side names the bucket by an access point alias, and 200 with an
+    ///   `InternalError` body, as S3 answers a copy that fails after it started
     /// - When:
     ///    - `copy` is called for each
     /// - Then:
-    ///    - each throws its case, with the mapper's texts, status and code, after one request; the 200 is the 500 the
-    ///      SDK makes of it, with the suggestion to retry later
+    ///    - each throws its case, with the mapper's texts, status and code, after one request: the source over 5 GiB
+    ///      with a text that names the limit and UploadPartCopy, the copy onto itself with the generic texts, since
+    ///      only S3's message tells it apart; the 200 is the 500 the SDK makes of it, with the suggestion to retry
+    ///      later
     ///
     func testS3sOtherRefusalsMapToTheirCases() async throws {
         let cases: [(Int, Data, ExpectedS3Error)] = [
@@ -350,6 +354,23 @@ final class CopyTests: XCTestCase {
                 ),
                 ExpectedS3Error(
                     caseName: "service",
+                    description: "The source object is larger than 5 GiB, the most one CopyObject request copies. S3 "
+                        + "returned HTTP 400 InvalidRequest.",
+                    suggestion: "Copy an object of up to 5 GiB (5,368,709,120 bytes) with copy, which makes one CopyObject "
+                        + "request and does not copy in parts; copy a larger one with UploadPartCopy through s3Client.",
+                    statusCode: 400,
+                    s3ErrorCode: "InvalidRequest"
+                )
+            ),
+            (
+                400,
+                S3Responses.errorXML(
+                    code: "InvalidRequest",
+                    message: "This copy request is illegal because it is trying to copy an object to itself without changing "
+                        + "the object's metadata, storage class, website redirect location or encryption attributes."
+                ),
+                ExpectedS3Error(
+                    caseName: "service",
                     description: "S3 refused the request. S3 returned HTTP 400 InvalidRequest.",
                     suggestion: "The description has S3's status and error code: check the request against them before retrying.",
                     statusCode: 400,
@@ -377,6 +398,114 @@ final class CopyTests: XCTestCase {
             assertS3Error(error, expected)
             XCTAssertEqual(engine.requests.count, 1, expected.description)
         }
+    }
+
+    /// A copy onto its source, the same bucket name and key, is refused before anything is sent, whichever way the
+    /// bucket is named and whatever region it is given: S3 would refuse it, since `copy` changes nothing.
+    ///
+    /// - Given: a client whose HTTP engine records requests, whose credentials provider counts its calls, and whose
+    ///   identity ID provider counts its calls
+    /// - When:
+    ///    - `copy` copies "a.txt" onto "a.txt" with no buckets, with both buckets `fromOutputs("archive")`, from a
+    ///      `fromBucketInfo` bucket with the archive's name and region to `fromOutputs("archive")`, and from a
+    ///      `fromBucketInfo` bucket with the default bucket's name in another region with no destination bucket
+    ///    - it copies the folder marker "photos/" onto itself, and `fromIdentityID { "private/\($0)/a.txt" }` onto itself
+    /// - Then:
+    ///    - each throws `.validation` saying the source and the destination are the same object
+    ///    - nothing is sent, no credentials are resolved, and the identity ID provider is asked once, for the identity
+    ///      paths, which resolve before the check
+    ///
+    func testACopyOntoTheSourceSendsNothing() async throws {
+        let identityCalls = Counter()
+        let credentials = ScriptedCredentialsProvider()
+        let engine = CapturingHTTPClient(respond: copyResult())
+        let client = try AmplifyS3Client.test(
+            configuration: configuration,
+            options: AmplifyS3ClientOptions(identityIDProvider: {
+                identityCalls.increment()
+                return "us-east-1:identity-1"
+            }),
+            dependencies: .test(engine: engine),
+            credentialsProvider: credentials
+        )
+        let file = S3Path.fromString("a.txt")
+        let identityPath = S3Path.fromIdentityID { "private/\($0)/a.txt" }
+        let archive = S3Bucket.fromOutputs(name: "archive")
+        let cases: [(S3Path, S3Path, S3CopyOptions)] = [
+            (file, file, S3CopyOptions()),
+            (file, file, S3CopyOptions(sourceBucket: archive, destinationBucket: archive)),
+            (
+                file,
+                file,
+                S3CopyOptions(
+                    sourceBucket: .fromBucketInfo(S3BucketInfo(bucketName: "my-archive", region: "eu-west-1")),
+                    destinationBucket: archive
+                )
+            ),
+            (
+                file,
+                file,
+                S3CopyOptions(sourceBucket: .fromBucketInfo(S3BucketInfo(bucketName: "my-app-bucket", region: "eu-west-1")))
+            ),
+            (.fromString("photos/"), .fromString("photos/"), S3CopyOptions()),
+            (identityPath, identityPath, S3CopyOptions())
+        ]
+        for (source, destination, options) in cases {
+            let error = try await failure { try await client.copy(source: source, destination: destination, options: options) }
+
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "validation",
+                description: "The source and the destination are the same object.",
+                suggestion: "Copy to another key or bucket. S3 copies an object onto itself only to change its metadata, "
+                    + "storage class or encryption, which copy does not do."
+            ))
+        }
+        XCTAssertTrue(engine.requests.isEmpty)
+        XCTAssertEqual(credentials.calls, 0)
+        XCTAssertEqual(identityCalls.value, 1)
+    }
+
+    /// Keys that S3 keeps apart are not taken for the same object: the check compares bytes, so keys that differ only
+    /// in Unicode normalization or in case are copied, and so is a key copied into another bucket.
+    ///
+    /// - Given: a client whose HTTP engine records requests and answers each with S3's CopyObjectResult
+    /// - When:
+    ///    - `copy` copies "café.jpg" with a precomposed "é" to "café.jpg" with a decomposed one, and "A.txt" to "a.txt",
+    ///      in the default bucket, and "a.txt" to "a.txt" in `fromOutputs("archive")`
+    /// - Then:
+    ///    - three PUTs are sent: to the decomposed key, ".../cafe%CC%81.jpg?x-id=CopyObject", and to ".../a.txt" in the
+    ///      default bucket and in the archive, with the copy sources "my-app-bucket/caf%C3%A9.jpg",
+    ///      "my-app-bucket/A.txt" and "my-app-bucket/a.txt"
+    ///    - each item's path has the destination key's bytes
+    ///
+    func testKeysThatDifferOnlyInNormalizationOrCaseAreCopied() async throws {
+        let engine = CapturingHTTPClient(respond: copyResult())
+        let client = try AmplifyS3Client.test(configuration: configuration, dependencies: .test(engine: engine))
+        let cases: [(String, String, S3CopyOptions)] = [
+            ("caf\u{E9}.jpg", "cafe\u{301}.jpg", S3CopyOptions()),
+            ("A.txt", "a.txt", S3CopyOptions()),
+            ("a.txt", "a.txt", S3CopyOptions(destinationBucket: .fromOutputs(name: "archive")))
+        ]
+
+        var items: [S3Item] = []
+        for (source, destination, options) in cases {
+            let item = try await client.copy(source: .fromString(source), destination: .fromString(destination), options: options)
+            items.append(item)
+        }
+
+        let requests = engine.requests
+        // Wire strings, and the paths' bytes: `String` `==` would take the two forms of "é" for one.
+        XCTAssertEqual(requests.map { $0.destination.url?.absoluteString }, [
+            "https://my-app-bucket.s3.us-east-1.amazonaws.com/cafe%CC%81.jpg?x-id=CopyObject",
+            "https://my-app-bucket.s3.us-east-1.amazonaws.com/a.txt?x-id=CopyObject",
+            "https://my-archive.s3.eu-west-1.amazonaws.com/a.txt?x-id=CopyObject"
+        ])
+        XCTAssertEqual(requests.map { $0.headers.value(for: "x-amz-copy-source") }, [
+            "my-app-bucket/caf%C3%A9.jpg",
+            "my-app-bucket/A.txt",
+            "my-app-bucket/a.txt"
+        ])
+        XCTAssertEqual(items.map { Array($0.path.utf8) }, cases.map { Array($0.1.utf8) })
     }
 
     /// A bucket or path that fails before S3 is asked sends nothing: both buckets are checked, the source's first,

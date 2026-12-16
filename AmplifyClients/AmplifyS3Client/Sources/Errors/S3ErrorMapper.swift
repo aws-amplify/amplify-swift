@@ -164,6 +164,13 @@ enum S3ErrorMapper {
                 "Turn on Transfer Acceleration for the bucket, or turn off useAccelerateEndpoint.",
                 underlying
             )
+        case "InvalidRequest" where details.message?.contains("copy source is larger than the maximum allowable size") == true:
+            return .service(
+                "The source object is larger than 5 GiB, the most one CopyObject request copies. \(summary)",
+                "Copy an object of up to 5 GiB (5,368,709,120 bytes) with copy, which makes one CopyObject request and does "
+                    + "not copy in parts; copy a larger one with UploadPartCopy through s3Client.",
+                underlying
+            )
         case let code? where rejectedCredentialsCodes.contains(code):
             return rejectedCredentials(summary, underlying: underlying)
         case let code? where transientCodes.contains(code):
