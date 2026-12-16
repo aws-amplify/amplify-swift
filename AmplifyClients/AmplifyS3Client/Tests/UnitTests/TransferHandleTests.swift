@@ -461,12 +461,14 @@ final class TransferHandleTests: XCTestCase {
     /// - When:
     ///    - a thread sends pause, and while the control holds it, another thread finishes the handle
     /// - Then:
-    ///    - `finish` returns only after the command is let go, so the control has the command first
+    ///    - `finish` doesn't return within 100 ms of its call, and returns only after the command is let go, so the
+    ///      control has the command first
     ///
     func testACommandOnItsWayHoldsOffTheFinish() {
         let control = HoldingTransferControl()
         let handle = TransferHandle<Int>(id: .new(), initial: .inProgress(10), control: control)
         let sent = DispatchSemaphore(value: 0)
+        let finishing = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
         // Threads, not tasks: under the test plan's strict pool, tasks would run one after another.
         Thread {
@@ -475,11 +477,14 @@ final class TransferHandleTests: XCTestCase {
         }.start()
         XCTAssertEqual(control.arrived.wait(timeout: .now() + 10), .success)
         Thread {
+            finishing.signal()
             handle.finish(.success(1), final: .completed)
             control.record(.finishReturned)
             finished.signal()
         }.start()
 
+        // The window starts when the thread is about to call `finish`, not when it starts, which may be later.
+        XCTAssertEqual(finishing.wait(timeout: .now() + 10), .success)
         let finishedEarly = finished.wait(timeout: .now() + 0.1) == .success
         XCTAssertFalse(finishedEarly, "finish returned while the command was on its way")
         control.letGo()
