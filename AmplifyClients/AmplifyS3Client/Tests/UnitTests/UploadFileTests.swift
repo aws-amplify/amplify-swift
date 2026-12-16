@@ -320,7 +320,8 @@ final class UploadFileTests: XCTestCase {
     /// - Then:
     ///    - each value throws `.localFile`: the missing file's text, the directory's for both URLs, and for the
     ///      unreadable file its text with POSIX's `EACCES` underneath; the provider was never called, no task was made,
-    ///      and the store was never written
+    ///      and the store was never written. The unreadable file is left out where its mode doesn't keep it closed, as
+    ///      for the superuser, whose upload of it would run on and never end
     ///
     func testALocalFileThatCantBeUploadedFailsWithLocalFile() async throws {
         let store = RecordingTransferStore()
@@ -343,12 +344,15 @@ final class UploadFileTests: XCTestCase {
         addTeardownBlock {
             try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: unreadable.path)
         }
-        let cases: [(URL, String)] = [
+        let isLocked = access(unreadable.path, R_OK) != 0
+        var cases: [(URL, String)] = [
             (locals.url("missing.jpg"), "The file to upload is missing."),
             (directory, "The local URL is a directory, which can't be uploaded."),
-            (URL(fileURLWithPath: path, isDirectory: false), "The local URL is a directory, which can't be uploaded."),
-            (unreadable, "The file to upload could not be read.")
+            (URL(fileURLWithPath: path, isDirectory: false), "The local URL is a directory, which can't be uploaded.")
         ]
+        if isLocked {
+            cases.append((unreadable, "The file to upload could not be read."))
+        }
 
         for (local, description) in cases {
             let operation = client.uploadFile(path: .fromIdentityID { "private/\($0)/photo.jpg" }, local: local)
@@ -361,8 +365,10 @@ final class UploadFileTests: XCTestCase {
             }
             XCTAssertEqual(operation.state, .failed)
         }
-        let readError = try await failure(of: client.uploadFile(path: .fromString("public/photo.jpg"), local: unreadable))
-        XCTAssertEqual((readError.underlyingError as? POSIXError)?.code, .EACCES, "\(readError)")
+        if isLocked {
+            let readError = try await failure(of: client.uploadFile(path: .fromString("public/photo.jpg"), local: unreadable))
+            XCTAssertEqual((readError.underlyingError as? POSIXError)?.code, .EACCES, "\(readError)")
+        }
         await client.coordinator().quiesce()
 
         XCTAssertEqual(calls.value, 0)
