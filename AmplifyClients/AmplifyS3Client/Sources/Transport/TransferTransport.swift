@@ -61,7 +61,7 @@ struct TaskTag: Hashable, Sendable {
     let transfer: TransferID
     /// The part of a multipart upload, from 1; 0 for a transfer with one request.
     let part: Int
-    /// From 1.
+    /// From 1; 0 only for a task made to discard resume data, which is never resumed.
     let attempt: Int
 }
 

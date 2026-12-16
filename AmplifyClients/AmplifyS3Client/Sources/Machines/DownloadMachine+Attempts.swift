@@ -89,18 +89,17 @@ private extension DownloadMachine {
             return fail(with: error)
         case .starting(tag, fromResumeData: true):
             // URLSession can't use the resume data: download the range again.
-            resumeData = nil
-            return beginAttempt()
+            return discardResumeData() + beginAttempt()
         case .pausing(tag, let resumes):
             // The session refused the resume data, unreadable or closing, while the task was paused: without it, the
             // resume downloads the range again.
-            resumeData = nil
+            let discards = discardResumeData()
             guard resumes else {
                 phase = .paused
-                return []
+                return discards
             }
             budget = RetryBudget()
-            return beginAttempt()
+            return discards + beginAttempt()
         default:
             return []
         }
@@ -173,24 +172,26 @@ private extension DownloadMachine {
             if fromResumeData, RetryPolicy.classify(error) == .permanent {
                 // The resume data was unusable, as when URLSession had lost its file (-1002 locally, -3003 in the
                 // background): download it again at once, uncounted.
-                return beginAttempt()
+                return (resumable.map { [discarding($0.resumeData)] } ?? []) + beginAttempt()
             }
+            var discards: [TransferAction] = []
             if let resumable {
-                keepResumeData(of: resumable)
+                discards = keepResumeData(of: resumable)
             }
-            return failed(error, context: context)
+            return discards + failed(error, context: context)
         }
     }
 
     /// Keeps the resume data URLSession left in a failed task's error for the retry, pinned as a pause's is: a
-    /// failure's data of another version than the pinned one is kept back, since URLSession may have joined two
+    /// failure's data of another version than the pinned one is discarded, since URLSession may have joined two
     /// versions' bytes.
-    mutating func keepResumeData(of failure: ResumableDownloadFailure) {
+    mutating func keepResumeData(of failure: ResumableDownloadFailure) -> [TransferAction] {
         if let eTag, let failed = failure.eTag, failed != eTag {
-            return
+            return [discarding(failure.resumeData)]
         }
         resumeData = failure.resumeData
         eTag = eTag ?? failure.eTag
+        return []
     }
 
     /// A paused task's own completion, which the coordinator passes on only with a 2xx: the task finished before the
@@ -255,19 +256,20 @@ private extension DownloadMachine {
         // Only a task cancelled before it ran leaves data here, since a task made from resume data clears it once it
         // runs: a cancel that gives none keeps the data the task was made from.
         resumeData = data ?? resumeData
+        var discards: [TransferAction] = []
         if eTag == nil {
             eTag = paused
         } else if let paused, paused != eTag {
             // A resumed response of another version, whose bytes URLSession joined to the kept ones.
-            resumeData = nil
+            discards = discardResumeData()
         }
         guard resumes else {
             phase = .paused
             finishing = data == nil ? tag : nil
-            return []
+            return discards
         }
         budget = RetryBudget()
-        return beginAttempt()
+        return discards + beginAttempt()
     }
 
     mutating func fileRead(_ tag: TaskTag, _ data: Data) -> [TransferAction] {

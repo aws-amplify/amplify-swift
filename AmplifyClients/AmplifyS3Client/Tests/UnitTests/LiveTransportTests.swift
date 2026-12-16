@@ -702,6 +702,30 @@ final class LiveTransportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: staging.downloadFile(for: second)), Data(repeating: 1, count: 40_000) + Data(repeating: 2, count: 60_000))
     }
 
+    /// A task made from resume data and cancelled before it runs deletes the bytes the data kept once it is let go, as
+    /// the coordinator lets go of the task it makes to discard resume data.
+    ///
+    /// - Given: a stub that sends half of a 100,000-byte object with validators and holds; the download's resume data,
+    ///   from a cancel for it, and the partial file it names in the temporary directory
+    /// - When:
+    ///    - a task is made from that data, cancelled without being resumed, and let go
+    /// - Then:
+    ///    - the partial file is gone
+    ///
+    func testATaskFromResumeDataCancelledBeforeItRunsDeletesItsBytes() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder)
+        let paused = try await pausedHalfway(at: StubURLProtocol.uniqueURL("video.mp4"), on: session, recorder: recorder)
+        guard let file = partialFile(of: paused) else {
+            throw XCTSkip("The resume data names no partial file in the temporary directory.")
+        }
+
+        try await session.makeTask(for: .resumeDownload(paused), tag: tag(part: 0, attempt: 0)).cancel()
+
+        let deleted = await waitUntil { !FileManager.default.fileExists(atPath: file.path) }
+        XCTAssertTrue(deleted)
+    }
+
     /// A resumed download that gets an error response reports no progress, and its completion carries S3's error.
     ///
     /// - Given: a stub that sends half of a 100,000-byte object and holds, then answers the range request with 403 and
@@ -1041,6 +1065,19 @@ final class LiveTransportTests: XCTestCase {
     /// since a local session lists no suspended one.
     private func probeTaskIdentifier(of session: LiveSession) -> Int {
         session.session.dataTask(with: URL(fileURLWithPath: "/dev/null")).taskIdentifier
+    }
+
+    /// The partial file `resumeData` names in the temporary directory, read as only a test may: the
+    /// `NSURLSessionResumeInfoTempFileName` of a flat property list, or a `CFNetworkDownload_` name among a keyed
+    /// archive's objects; `nil` unless that file exists.
+    private func partialFile(of resumeData: Data) -> URL? {
+        let plist = try? PropertyListSerialization.propertyList(from: resumeData, format: nil) as? [String: Any]
+        let archived = (plist?["$objects"] as? [Any])?.compactMap { $0 as? String }.first { $0.hasPrefix("CFNetworkDownload_") }
+        guard let name = plist?["NSURLSessionResumeInfoTempFileName"] as? String ?? archived, !name.contains("/") else {
+            return nil
+        }
+        let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
     /// The size of `file`; `nil` if there is none.

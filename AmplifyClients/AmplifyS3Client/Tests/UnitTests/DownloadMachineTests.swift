@@ -105,16 +105,16 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(machine.deadline, seconds(0.25))
     }
 
-    /// Resume data the session refuses while its task is paused leaves the download paused, without the data: the
-    /// resume downloads the range again; one resumed meanwhile does so at once.
+    /// Resume data the session refuses while its task is paused leaves the download paused, without the data, which is
+    /// discarded: the resume downloads the range again; one resumed meanwhile does so at once.
     ///
     /// - Given: machines whose second attempt is a task being made from resume data, paused, and for the second one
     ///   resumed again
     /// - When:
     ///    - the session refuses the resume data
     /// - Then:
-    ///    - the first asks for nothing and stays paused, and its resume presigns attempt 3; the second presigns attempt
-    ///      3 at once
+    ///    - each discards the data with a task of attempt 0; the first stays paused, and its resume presigns attempt 3;
+    ///      the second presigns attempt 3 at once
     ///
     func testRefusedResumeDataWhilePausingLeavesItPaused() {
         for resumes in [false, true] {
@@ -130,9 +130,9 @@ final class DownloadMachineTests: XCTestCase {
             let refused = machine.transition(.taskFailed(tag(2), LiveSession.unreadableResumeData), context: context)
 
             if resumes {
-                XCTAssertEqual(describe(refused), ["presign 3"])
+                XCTAssertEqual(describe(refused), ["start task 0 from resume data", "presign 3"])
             } else {
-                XCTAssertEqual(describe(refused), [])
+                XCTAssertEqual(describe(refused), ["start task 0 from resume data"])
                 XCTAssertEqual(machine.progress.state, .paused)
                 XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["presign 3"])
             }
@@ -238,8 +238,8 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
     }
 
-    /// A failure's resume data of another version than the pinned one is dropped, as a pause's is, since URLSession may
-    /// have joined two versions' bytes; a failure's data with no response keeps the pin and is used.
+    /// A failure's resume data of another version than the pinned one is discarded, as a pause's is, since URLSession
+    /// may have joined two versions' bytes; a failure's data with no response keeps the pin and is used.
     ///
     /// - Given: machines paused on `ETag: "etag-1"` with resume data, resumed from it, on a context whose retry jitter
     ///   is one half
@@ -247,12 +247,15 @@ final class DownloadMachineTests: XCTestCase {
     ///    - the task from the resume data fails as a lost connection does, with resume data and `ETag: "etag-2"` for
     ///      one machine and no `ETag` for the other, and the retry is due
     /// - Then:
-    ///    - the first presigns attempt 3; the second makes it from the failure's resume data, still pinned to
-    ///      `"etag-1"`
+    ///    - the first discards the failure's data with a task of attempt 0, and presigns attempt 3; the second keeps
+    ///      it, and makes attempt 3 from it, still pinned to `"etag-1"`
     ///
     func testAFailuresResumeDataOfAnotherVersionIsDropped() throws {
-        let cases: [(String?, String)] = [("\"etag-2\"", "presign 3"), (nil, "start task 3 from resume data")]
-        for (failedETag, expected) in cases {
+        let cases: [(String?, [String], String)] = [
+            ("\"etag-2\"", ["start task 0 from resume data"], "presign 3"),
+            (nil, [], "start task 3 from resume data")
+        ]
+        for (failedETag, discards, expected) in cases {
             var machine = runningMachine()
             _ = machine.transition(.command(.pause), context: context)
             _ = machine.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
@@ -260,7 +263,7 @@ final class DownloadMachineTests: XCTestCase {
             XCTAssertEqual(describe(machine.transition(.taskCreated(tag(2)), context: context)), ["resume task 2"])
 
             let failure = interrupted(.networkConnectionLost, resumeData: resumeData("failure 2"), eTag: failedETag)
-            XCTAssertEqual(describe(machine.transition(.completed(tag(2), failure), context: context)), [])
+            XCTAssertEqual(describe(machine.transition(.completed(tag(2), failure), context: context)), discards)
             let due = TransferMachineContext(now: try XCTUnwrap(machine.deadline), date: context.date, retryPolicy: context.retryPolicy)
             let actions = machine.transition(.due, context: due)
 
@@ -300,6 +303,68 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(describe(pausing.transition(.command(.pause), context: context)), ["pause task 2"])
         XCTAssertEqual(describe(pausing.transition(.completed(tag(2), .success(whole)), context: context)), ["read file 2"])
         XCTAssertEqual(pausing.eTag, "\"etag-2\"")
+    }
+
+    /// Resume data the download lets go of is discarded: a task made from it, tagged attempt 0, which the coordinator
+    /// cancels as one nothing resumes, so URLSession deletes the bytes it kept. Resume data a task is being made from
+    /// isn't, since that task's cancel releases it.
+    ///
+    /// - Given: machines with resume data: paused; pausing a resumed task pinned to `ETag: "etag-1"`; making a task
+    ///   from it; and running fresh attempts that fail with resume data, on a context whose retry jitter is one half
+    /// - When:
+    ///    - the paused one is cancelled; the pausing one's pause result gives resume data of `ETag: "etag-2"`; the
+    ///      starting one is cancelled, and in another the session refuses its task; and the running one's fourth
+    ///      timed-out attempt fails with resume data
+    /// - Then:
+    ///    - the cancel discards "attempt 1", then finishes; the pause discards "attempt 2" and stays paused; the
+    ///      starting cancel only finishes, and the refusal discards "attempt 1", then presigns attempt 3; the fourth
+    ///      failure discards "failure 4", then finishes failed
+    ///
+    func testResumeDataTheDownloadLetsGoOfIsDiscarded() throws {
+        var paused = resumedMachine(range: nil)
+        _ = paused.transition(.command(.pause), context: context)
+        _ = paused.transition(.taskPaused(tag(2), resumeData: resumeData("attempt 2"), eTag: "\"etag-1\""), context: context)
+        let cancelled = paused.transition(.command(.cancel), context: context)
+        XCTAssertEqual(describe(cancelled), ["start task 0 from resume data", "finish cancelled"])
+        XCTAssertEqual(discarded(by: cancelled), [resumeData("attempt 2")])
+
+        var pausing = resumedMachine(range: nil)
+        _ = pausing.transition(.command(.pause), context: context)
+        let otherVersion = pausing.transition(.taskPaused(tag(2), resumeData: resumeData("attempt 2"), eTag: "\"etag-2\""), context: context)
+        XCTAssertEqual(describe(otherVersion), ["start task 0 from resume data"])
+        XCTAssertEqual(discarded(by: otherVersion), [resumeData("attempt 2")])
+        XCTAssertEqual(pausing.progress.state, .paused)
+
+        for refuses in [false, true] {
+            var starting = runningMachine()
+            _ = starting.transition(.command(.pause), context: context)
+            _ = starting.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
+            XCTAssertEqual(describe(starting.transition(.command(.resume), context: context)), ["start task 2 from resume data"])
+            if refuses {
+                let refused = starting.transition(.taskFailed(tag(2), LiveSession.unreadableResumeData), context: context)
+                XCTAssertEqual(describe(refused), ["start task 0 from resume data", "presign 3"])
+                XCTAssertEqual(discarded(by: refused), [resumeData("attempt 1")])
+            } else {
+                XCTAssertEqual(describe(starting.transition(.command(.cancel), context: context)), ["finish cancelled"])
+            }
+        }
+
+        var failing = runningMachine()
+        var now: UInt64 = 0
+        var last: [TransferAction] = []
+        for attempt in 1 ... 4 {
+            let timedOut = interrupted(.timedOut, resumeData: resumeData("failure \(attempt)"), eTag: "\"etag-1\"")
+            last = failing.transition(.completed(tag(attempt), timedOut), context: TransferMachineContext(now: now, date: context.date, retryPolicy: context.retryPolicy))
+            guard attempt < 4 else {
+                break
+            }
+            now = try XCTUnwrap(failing.deadline)
+            let due = TransferMachineContext(now: now, date: context.date, retryPolicy: context.retryPolicy)
+            XCTAssertEqual(describe(failing.transition(.due, context: due)), ["start task \(attempt + 1) from resume data"])
+            XCTAssertEqual(describe(failing.transition(.taskCreated(tag(attempt + 1)), context: due)), ["resume task \(attempt + 1)"])
+        }
+        XCTAssertEqual(describe(last), ["start task 0 from resume data", "finish unknown"])
+        XCTAssertEqual(discarded(by: last), [resumeData("failure 4")])
     }
 
     /// A paused task's own 2xx completion, which comes when the task finished before the pause could cancel it, is
@@ -492,6 +557,16 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["start task 2 from resume data"])
         XCTAssertEqual(describe(machine.transition(.taskCreated(tag(2)), context: context)), ["resume task 2"])
         return machine
+    }
+
+    /// The resume data of each task of attempt 0 that `actions` make: the data they discard.
+    private func discarded(by actions: [TransferAction]) -> [Data] {
+        actions.compactMap { action in
+            guard case .startTask(let tag, .resumeDownload(let data)) = action, tag.attempt == 0 else {
+                return nil
+            }
+            return data
+        }
     }
 
     private func tag(_ attempt: Int) -> TaskTag {

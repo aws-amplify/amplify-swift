@@ -854,8 +854,9 @@ final class DownloadDataTests: XCTestCase {
     /// - When:
     ///    - both operations are released
     /// - Then:
-    ///    - the running one's task is cancelled, after the paused one's was for its resume data, and the coordinator
-    ///      holds neither
+    ///    - the running one's task is cancelled, after the paused one's was for its resume data, and the paused one's
+    ///      resume data is discarded with a task of attempt 0, cancelled and never resumed; the coordinator holds
+    ///      neither
     ///
     func testADownloadWhoseOperationIsReleasedIsCancelled() async throws {
         let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }))
@@ -877,7 +878,10 @@ final class DownloadDataTests: XCTestCase {
 
         count = await coordinator.transferCount
         XCTAssertEqual(count, 0)
-        XCTAssertEqual(harness.transport.cancelledTags, tags)
+        let discard = TaskTag(transfer: tags[0].transfer, part: 0, attempt: 0)
+        XCTAssertEqual(harness.transport.cancelledTags, tags + [discard])
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 1"))
+        XCTAssertFalse(harness.transport.resumedTags.contains(discard))
     }
 
     // MARK: - Staged files and the blocking-I/O queue

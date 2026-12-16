@@ -171,7 +171,8 @@ final class DownloadDataResumeTests: XCTestCase {
     }
 
     /// A second pause keeps the version the first pinned: a resumed response of another version, whose bytes URLSession
-    /// joined to the kept ones, leaves resume data that isn't kept, so the download asks for the pinned version again.
+    /// joined to the kept ones, leaves resume data that is discarded, so the download asks for the pinned version
+    /// again.
     ///
     /// - Given: a download paused at 500 bytes on `ETag: "etag-1"` with resume data, and resumed from it; the object has
     ///   changed, and S3, ignoring `If-Range`, answered the resume with `ETag: "etag-2"`
@@ -179,8 +180,9 @@ final class DownloadDataResumeTests: XCTestCase {
     ///    - it is paused at 750 bytes and resumed; that download gets 412, and the one after completes with the new
     ///      version
     /// - Then:
-    ///    - the third attempt is a new download with `If-Match: "etag-1"`, not one from the second pause's resume data;
-    ///      after its 412 the fourth has no `If-Match`, and the value is the new version's bytes, with its `ETag`
+    ///    - the third attempt is a new download with `If-Match: "etag-1"`, not one from the second pause's resume data,
+    ///      which a task of attempt 0 that is never resumed discards; after its 412 the fourth has no `If-Match`, and
+    ///      the value is the new version's bytes, with its `ETag`
     ///
     func testASecondPauseKeepsTheVersionTheFirstPinned() async throws {
         let harness = CoordinatorHarness(transport: FakeTransport(
@@ -212,7 +214,10 @@ final class DownloadDataResumeTests: XCTestCase {
         harness.transport.emit(.completed(operation.tag(4), downloaded(headers: headers, file: try files.stage(objectBytes(1_000)))))
         let result = try await operation.value
 
-        XCTAssertEqual(harness.transport.madeRequests.map { $0.resumeData != nil }, [false, true, false, false])
+        // The second pause's resume data, of both versions, is discarded with a task of attempt 0, never resumed.
+        XCTAssertEqual(harness.transport.madeTags.map(\.attempt), [1, 2, 0, 3, 4])
+        XCTAssertEqual(harness.transport.madeRequests.map(\.resumeData), [nil, resumeData("attempt 1"), resumeData("attempt 2"), nil, nil])
+        XCTAssertFalse(harness.transport.resumedTags.contains(operation.tag(0)))
         let pins = harness.transport.madeRequests.compactMap(\.download).map { $0.value(forHTTPHeaderField: "If-Match") }
         XCTAssertEqual(pins, [nil, "\"etag-1\"", nil])
         XCTAssertEqual(result.data, objectBytes(1_000))
@@ -1005,13 +1010,15 @@ final class DownloadDataResumeTests: XCTestCase {
         XCTAssertEqual(operation.state, .inProgress)
     }
 
-    /// A cancel while a pause waits for its resume data cancels the download, and nothing more starts.
+    /// A cancel while a pause waits for its resume data cancels the download, and nothing more starts; the resume
+    /// data that comes late is discarded.
     ///
     /// - Given: a running download, on a transport whose tasks keep resume data
     /// - When:
     ///    - it is paused and at once cancelled
     /// - Then:
-    ///    - the value throws `.cancelled`, with a cancelled final snapshot, and no second task was made
+    ///    - the value throws `.cancelled`, with a cancelled final snapshot; no second attempt was made, only a task
+    ///      from the late resume data, tagged attempt 0, which was cancelled and never resumed
     ///
     func testACancelWhilePausingCancels() async throws {
         let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }))
@@ -1031,7 +1038,58 @@ final class DownloadDataResumeTests: XCTestCase {
         await coordinator.quiesce()
 
         XCTAssertEqual(operation.handle.snapshot.state, .cancelled)
-        XCTAssertEqual(harness.transport.madeTags, [operation.tag()])
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(), operation.tag(0)])
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 1"))
+        XCTAssertEqual(harness.transport.cancelledTags, [operation.tag(), operation.tag(0)])
+        XCTAssertEqual(harness.transport.resumedTags, [operation.tag()])
+    }
+
+    /// A paused download that is cancelled or released discards the resume data its pause kept, and so does one whose
+    /// pause result comes after its cancel: the transport makes a task from the data, tagged attempt 0, that is
+    /// cancelled and never resumed, so URLSession deletes the bytes the data kept.
+    ///
+    /// - Given: downloads paused with resume data, and one whose pause waits for the transport's gate
+    /// - When:
+    ///    - the first is cancelled, the second's operation is released, and the third is cancelled before the gate
+    ///      opens
+    /// - Then:
+    ///    - for each, the last task made is one of attempt 0, from its resume data, cancelled and never resumed
+    ///
+    func testACancelledOrReleasedPausedDownloadDiscardsItsResumeData() async throws {
+        for ending in ["cancel", "release", "late"] {
+            let gate = Gate()
+            let harness = CoordinatorHarness(transport: FakeTransport(
+                pauseGate: ending == "late" ? gate : nil,
+                resumeData: { resumeData("attempt \($0.attempt)") },
+                responseETag: { _ in "\"etag-1\"" }
+            ))
+            let client = try harness.makeClient()
+            let coordinator = client.coordinator()
+            var operation: S3Operation<S3DownloadDataResult>? = client.downloadData(path: .fromString("public/video.mp4"))
+            await coordinator.quiesce()
+            let discard = try XCTUnwrap(operation).tag(0)
+
+            operation?.pause()
+            switch ending {
+            case "cancel":
+                await coordinator.quiesce()
+                operation?.cancel()
+            case "release":
+                await coordinator.quiesce()
+                operation = nil
+            default:
+                operation?.cancel()
+                await coordinator.barrier()
+                await gate.open()
+            }
+            await coordinator.quiesce()
+
+            XCTAssertEqual(harness.transport.madeTags.last, discard, ending)
+            XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 1"), ending)
+            XCTAssertTrue(harness.transport.cancelledTags.contains(discard), ending)
+            XCTAssertFalse(harness.transport.resumedTags.contains(discard), ending)
+            withExtendedLifetime(operation) {}
+        }
     }
 
     /// A download paused while its path resolves sends nothing until it is resumed.

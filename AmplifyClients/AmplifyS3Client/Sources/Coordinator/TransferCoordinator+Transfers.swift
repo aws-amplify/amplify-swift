@@ -13,6 +13,7 @@ extension TransferCoordinator {
     func step(_ event: TransferEvent, for id: TransferID, now: UInt64) {
         guard transfers[id] != nil, transfers[id]?.outcome == nil else {
             removeStagedFile(of: event, unlessTakenBy: [])
+            discardResumeData(of: event)
             return
         }
         if case .due = event {
@@ -59,6 +60,15 @@ extension TransferCoordinator {
             return
         }
         blockingIO.remove(file)
+    }
+
+    /// Discards the resume data of a pause that a cancel or release overtook: a task made from it that nothing resumes,
+    /// which `apply` cancels and lets go, so URLSession deletes the bytes it kept.
+    private func discardResumeData(of event: TransferEvent) {
+        guard case .taskPaused(let tag, let data?, _) = event else {
+            return
+        }
+        launch(.startTask(TaskTag(transfer: tag.transfer, part: tag.part, attempt: 0), .resumeDownload(data)))
     }
 
     /// Routes a session event to the transfer whose live task it is from, and a 2xx completion of a task paused for its

@@ -31,6 +31,9 @@ import Foundation
 ///   attempt from resume data whose failure the policy calls permanent, as when URLSession had lost its file, that
 ///   gets a 416 for an offset past the end of what S3 has now, or whose result doesn't hold the range, falls back to a
 ///   new download at once, uncounted.
+/// - Resume data the download lets go of, when it is cancelled or released while paused, gets another version's, or
+///   can't use it, is discarded: the coordinator cancels a task made from it that nothing resumes, and lets it go, so
+///   URLSession deletes the bytes the data kept.
 /// - A pause that comes after the task finished is a no-op (T7): the download takes its result.
 /// - Its record is never written: a result in memory has no one to go to after a relaunch (D15).
 struct DownloadMachine: TransferMachine {
@@ -291,8 +294,28 @@ extension DownloadMachine {
         case .failure(.cancelled): .cancelled
         case .failure: .failed
         }
+        var discards: [TransferAction] = []
+        switch phase {
+        case .starting(_, fromResumeData: true), .pausing:
+            // A task is being made from the data, or paused for it: its cancel, or the pause's result, releases it.
+            break
+        default:
+            discards = discardResumeData()
+        }
         phase = .finished(state)
-        return [.finish(outcome)]
+        return discards + [.finish(outcome)]
+    }
+
+    /// A task made from `data` that nothing resumes: the coordinator cancels it and lets it go, so URLSession deletes
+    /// the bytes the data kept.
+    func discarding(_ data: Data) -> TransferAction {
+        .startTask(TaskTag(transfer: id, part: 0, attempt: 0), .resumeDownload(data))
+    }
+
+    /// Discards the resume data the download kept, if any, and forgets it.
+    mutating func discardResumeData() -> [TransferAction] {
+        defer { resumeData = nil }
+        return resumeData.map { [discarding($0)] } ?? []
     }
 }
 
