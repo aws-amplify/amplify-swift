@@ -71,7 +71,8 @@ public struct S3ListResult: Sendable, Equatable {
     /// size, last-modified date and ETag, but no content type, metadata or version ID.
     public let items: [S3Item]
     /// The prefixes `S3SubpathStrategy.exclude` grouped nested objects under, in full and in S3's order, such as
-    /// "photos/2024/"; empty for `.include`.
+    /// "photos/2024/"; empty for `.include`. In a directory bucket they also include the prefixes of multipart uploads
+    /// in progress, which may hold no object yet.
     public let excludedSubpaths: [String]
     /// Pass this as `S3ListOptions.nextToken` to read the next page; `nil` on the last page.
     public let nextToken: String?
