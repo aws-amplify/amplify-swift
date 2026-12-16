@@ -123,7 +123,7 @@ final class PathResolverTests: XCTestCase {
     ///      `s3Client`, and "/photos/" is `.validation` saying it starts with "/"
     ///
     func testAPrefixIsCheckedAsAKeyIs() async throws {
-        var resolver = try makeContext(ScriptedIdentityIdProvider().closure).pathResolver()
+        var resolver = try makeContext(ScriptedIdentityIDProvider().closure).pathResolver()
         let folder = try await resolver.prefix(for: .fromString("photos/"))
         let space = try await resolver.prefix(for: .fromString(" "))
         let identity = try await resolver.prefix(for: .fromIdentityID { "private/\($0)/" })

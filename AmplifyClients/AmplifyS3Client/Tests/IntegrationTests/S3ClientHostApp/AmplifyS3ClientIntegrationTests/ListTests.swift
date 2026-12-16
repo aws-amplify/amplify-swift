@@ -72,7 +72,7 @@ final class ListTests: XCTestCase {
             assertIsUpload(item, of: fixture)
             XCTAssertNil(item.contentType)
             XCTAssertEqual(item.metadata, [:])
-            XCTAssertNil(item.versionId)
+            XCTAssertNil(item.versionID)
         }
         XCTAssertEqual(page.excludedSubpaths, [])
         XCTAssertNil(page.nextToken)

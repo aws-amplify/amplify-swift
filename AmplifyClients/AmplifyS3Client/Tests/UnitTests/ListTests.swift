@@ -395,7 +395,7 @@ final class ListTests: XCTestCase {
         let engine = CapturingHTTPClient(respond: listResponse("<IsTruncated>false</IsTruncated>"))
         let client = try AmplifyS3Client.test(
             configuration: configuration,
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -521,7 +521,7 @@ final class ListTests: XCTestCase {
         let scripted = ScriptedS3ServiceClient()
         scripted.always("ListObjectsV2") { (_: ListObjectsV2Input) in ListObjectsV2Output() }
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -606,7 +606,7 @@ final class ListTests: XCTestCase {
         let credentials = ScriptedCredentialsProvider()
         let engine = CapturingHTTPClient(respond: listResponse("<IsTruncated>false</IsTruncated>"))
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
