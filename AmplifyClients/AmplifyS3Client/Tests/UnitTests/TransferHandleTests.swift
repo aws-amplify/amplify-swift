@@ -306,7 +306,8 @@ final class TransferHandleTests: XCTestCase {
     ///
     /// - Given: a handle with one stream, consumed by a task
     /// - When:
-    ///    - the task is cancelled, then another stream is made and dropped at once
+    ///    - the task is cancelled, then, from iOS 15.4, macOS 12.3 and tvOS 15.4, another stream is made and dropped
+    ///      at once
     /// - Then:
     ///    - the handle keeps no stream after each
     ///
@@ -321,15 +322,17 @@ final class TransferHandleTests: XCTestCase {
         await consumer.value
         XCTAssertEqual(handle.subscriberCount, 0)
 
-        // Releasing an unread stream terminates it from iOS 15.4, macOS 12.3 and tvOS 15.4.
-        _ = handle.progress()
-        XCTAssertEqual(handle.subscriberCount, 0)
+        // Releasing an unread stream terminates it only from iOS 15.4, macOS 12.3 and tvOS 15.4.
+        if #available(iOS 15.4, macOS 12.3, tvOS 15.4, *) {
+            _ = handle.progress()
+            XCTAssertEqual(handle.subscriberCount, 0)
+        }
     }
 
     /// Releasing a handle tells its control once, whatever state the handle is in.
     ///
     /// - Given: a waiting handle; a finished handle; and a handle whose stream's consumer was cancelled and whose other
-    ///   stream was dropped
+    ///   stream was dropped, from iOS 15.4, macOS 12.3 and tvOS 15.4
     /// - When:
     ///    - each is released
     /// - Then:
@@ -361,7 +364,10 @@ final class TransferHandleTests: XCTestCase {
             XCTAssertTrue(started)
             consumer.cancel()
             await consumer.value
-            _ = handle.progress()
+            // Releasing an unread stream terminates it only from iOS 15.4, macOS 12.3 and tvOS 15.4.
+            if #available(iOS 15.4, macOS 12.3, tvOS 15.4, *) {
+                _ = handle.progress()
+            }
         }
         XCTAssertNil(weakHandle)
         XCTAssertEqual(control.events, [.released(waiting), .released(finished), .released(abandoned)])

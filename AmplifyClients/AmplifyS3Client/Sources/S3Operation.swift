@@ -35,9 +35,16 @@ public final class S3Operation<Value: Sendable>: Sendable {
     /// doesn't keep this operation alive, so `listTransfers` may then return a new `S3Operation` for the transfer. A
     /// stream doesn't carry the result, so keep this operation to read `value`: a result that arrives while no
     /// `S3Operation` of the transfer is held waits for `listTransfers`, which returns it once, for an `uploadFile`,
-    /// `uploadData` or `downloadFile` transfer; a `downloadData` result is lost. Before iOS 15.4, macOS 12.3 and tvOS
-    /// 15.4, a stream that is dropped or broken out of stays attached, keeping the transfer's state in memory, until
-    /// the transfer ends; to let go of one sooner there, cancel the task that iterates it.
+    /// `uploadData` or `downloadFile` transfer; a `downloadData` result is lost.
+    ///
+    /// Before iOS 15.4, macOS 12.3 and tvOS 15.4, a stream that is dropped or broken out of stays attached until the
+    /// transfer ends, as if its consumer still read it. Until then the transfer's state stays in memory; a
+    /// `downloadData` whose operation is released isn't cancelled, so it downloads to the end and its bytes are
+    /// dropped; and a paused transfer keeps its transfer store and URLSession open, which a paused `downloadData` whose
+    /// operation is released does for as long as the process runs. There, a stream goes sooner only if the task
+    /// iterating it is cancelled and its loop then waits for, or is already waiting for, a snapshot; a loop left with
+    /// `break` or a throw keeps its stream attached. So call `cancel()` before releasing the operation of a transfer
+    /// you no longer want.
     public var progress: AsyncStream<S3TransferProgress> {
         handle.progress()
     }

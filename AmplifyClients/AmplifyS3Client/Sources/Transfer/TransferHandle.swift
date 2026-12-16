@@ -20,8 +20,9 @@ import Foundation
 /// - Only `send` calls out under the lock, so commands keep their call order and none follows the terminal state.
 /// - A progress stream holds the handle until it ends or its consumer goes away, so the consumer outlives a dropped
 ///   `S3Operation`. Such a stream can't read `value`, so a live handle doesn't mean anything can; only a live
-///   `S3Operation` does. Before iOS 15.4, macOS 12.3 and tvOS 15.4, a dropped stream stays until the terminal state;
-///   only cancelling its task removes it sooner.
+///   `S3Operation` does. Before iOS 15.4, macOS 12.3 and tvOS 15.4, a stream that is dropped or broken out of stays
+///   until the terminal state, and so does the handle, with its `handleReleased`; only cancelling the task that
+///   iterates it removes it sooner, once its loop is waiting in `next()`.
 ///
 /// - Note: `@unchecked Sendable`: every `var` is only touched while holding `lock`.
 final class TransferHandle<Value: Sendable>: @unchecked Sendable {
