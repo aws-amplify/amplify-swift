@@ -617,6 +617,47 @@ final class TransferHandleTests: XCTestCase {
         XCTAssertEqual(recorder.snapshots, [.waiting, .inProgress(50), .completed])
     }
 
+    /// A stream started while another thread delivers gets the latest snapshot first, from that thread's next pass.
+    ///
+    /// - Given: a stream whose consumer has read its first snapshot, on a handle whose delivery hook holds the next pass
+    /// - When:
+    ///    - a thread stores an update and is held before it delivers it; a second stream starts; the pass is let go,
+    ///      and the handle then finishes
+    /// - Then:
+    ///    - the second stream's first snapshot is the update, the latest one, and both streams then get the final
+    ///      snapshot and end
+    ///
+    func testAStreamStartedDuringADeliveryGetsTheLatestSnapshotFirst() async {
+        let hold = DeliveryHold()
+        let handle = TransferHandle<Int>(
+            id: .new(),
+            initial: .waiting,
+            control: RecordingTransferControl(),
+            willDeliver: { hold.run() }
+        )
+        let (early, earlyConsumer) = startRecording(handle.progress())
+        let started = await waitUntil { early.snapshots == [.waiting] }
+        XCTAssertTrue(started)
+
+        hold.arm(passes: 1)
+        // A thread, not a task: it is held while this test runs, also on the strict pool's one thread.
+        Thread {
+            handle.update(.inProgress(50))
+        }.start()
+        let updateHeld = await waitUntil { hold.heldCount == 1 }
+        XCTAssertTrue(updateHeld)
+        let (late, lateConsumer) = startRecording(handle.progress())
+        hold.letGo()
+        let gotLatest = await waitUntil { late.snapshots == [.inProgress(50)] }
+        XCTAssertTrue(gotLatest)
+
+        handle.finish(.success(1), final: .completed)
+        let ended = await waitForAllToEnd([(early, earlyConsumer), (late, lateConsumer)])
+        XCTAssertTrue(ended)
+        XCTAssertEqual(early.snapshots, [.waiting, .inProgress(50), .completed])
+        XCTAssertEqual(late.snapshots, [.inProgress(50), .completed])
+    }
+
     /// A `finish` that delivers yields the final snapshot to every stream before it resumes the waiters, so a task that
     /// stops its progress loop once `value` returns still finds the final snapshot in its stream.
     ///
