@@ -34,14 +34,14 @@ public extension AmplifyS3Client {
     /// - Throws: `S3Error.validation` for a `pageSize` below 1 or above 2,147,483,647, an empty
     ///   `S3SubpathStrategy.exclude` delimiter, a path that is empty, starts with "/" or is longer than 1,024 bytes in
     ///   UTF-8, a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is
-    ///   empty or contains whitespace; `S3Error.notFound` if the bucket does not exist; `S3Error.accessDenied` if the
-    ///   credentials may not list the bucket; `S3Error.configuration` for a `fromIdentityID` path on a client without
-    ///   an identity ID provider, or for a region, bucket or `configureClient` endpoint setting that S3's endpoint
-    ///   rules refuse, such as a region that is not a valid DNS name; `S3Error.credentials` if the credentials provider
-    ///   or the identity ID provider fails; `S3Error.unknown` if S3's response has an object without a key, or a key or
-    ///   prefix that could not be URL-decoded, or is marked as truncated but has no continuation token;
-    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before
-    ///   the request is sent, or before it fails.
+    ///   not valid; `S3Error.notFound` if the bucket does not exist; `S3Error.accessDenied` if the credentials may not
+    ///   list the bucket; `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID
+    ///   provider, or for a region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such
+    ///   as a region that is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID
+    ///   provider fails; `S3Error.unknown` if S3's response has an object without a key, or a key or prefix that could
+    ///   not be URL-decoded, or is marked as truncated but has no continuation token; `S3Error.service` or
+    ///   `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before the request is sent,
+    ///   or before it fails.
     func list(path: S3Path, options: S3ListOptions = S3ListOptions()) async throws -> S3ListResult {
         let delimiter = try options.subpathStrategy.delimiter
         try Self.validate(pageSize: options.pageSize)
