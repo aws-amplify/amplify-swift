@@ -87,10 +87,13 @@ struct TaskResponse: Sendable, Equatable {
     /// The headers, by lowercased name, for a reader of them all, such as of the `x-amz-meta-` ones; `header(_:)` looks
     /// one up.
     let headers: [String: String]
+    /// The staged file's size, as the transport found it when the task completed; `nil` for an upload, or when it
+    /// couldn't tell.
+    let fileSize: Int64?
 
     /// - Parameter headers: The response's headers. Of names that differ only in case, which URLSession never reports,
     ///   the first in sorted order keeps its value.
-    init(statusCode: Int, headers: [String: String] = [:], body: Data? = nil, file: URL? = nil) {
+    init(statusCode: Int, headers: [String: String] = [:], body: Data? = nil, file: URL? = nil, fileSize: Int64? = nil) {
         self.statusCode = statusCode
         self.headers = Dictionary(
             headers.sorted { $0.key < $1.key }.map { ($0.key.lowercased(), $0.value) },
@@ -98,6 +101,7 @@ struct TaskResponse: Sendable, Equatable {
         )
         self.body = body
         self.file = file
+        self.fileSize = fileSize
     }
 
     /// The value of header `name`, matched ignoring case, as HTTP matches names.

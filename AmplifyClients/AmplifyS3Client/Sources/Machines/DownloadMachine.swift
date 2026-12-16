@@ -20,14 +20,16 @@ import Foundation
 ///   since a plain cancel spends the data it was made from. A resume continues from that data; URLSession asks for the
 ///   rest with `If-Range`, which S3 doesn't document, and joins what comes back to the kept bytes without checking its
 ///   `ETag`. So a resumed response of another version is never taken: its result is deleted, a pause of it drops its
-///   resume data, and a ranged one that brings the whole object is cancelled at its first progress.
+///   resume data, and a ranged one that brings the whole object is cancelled at its first progress. A resumed result
+///   is taken only if its file holds exactly the bytes asked for, as `Content-Range` gives them.
 /// - Without usable resume data the next attempt downloads the range again from its first byte, since a download task
 ///   keeps its bytes only in its resume data, with `If-Match` on the pinned version. A 412 there means the object
 ///   changed: the download starts again from its first byte once, and the next time it fails.
 /// - A failed attempt is retried as `RetryPolicy` says, and a resume starts the count again. A retry after a failure
 ///   that left resume data, such as a lost connection, continues from it, pinned and checked as a pause's is. An
-///   attempt from resume data whose failure the policy calls permanent, as when URLSession had lost its file, or that
-///   gets a 416 for an offset past the end of what S3 has now, falls back to a new download at once, uncounted.
+///   attempt from resume data whose failure the policy calls permanent, as when URLSession had lost its file, that
+///   gets a 416 for an offset past the end of what S3 has now, or whose result doesn't hold the range, falls back to a
+///   new download at once, uncounted.
 /// - A pause that comes after the task finished is a no-op (T7): the download takes its result.
 /// - Its record is never written: a result in memory has no one to go to after a relaunch (D15).
 struct DownloadMachine: TransferMachine {

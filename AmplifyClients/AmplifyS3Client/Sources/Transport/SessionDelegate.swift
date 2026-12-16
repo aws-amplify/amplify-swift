@@ -158,12 +158,13 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
             return .success(TaskResponse(statusCode: response.statusCode, headers: headers, body: body))
         }
         let file = staging.downloadFile(for: tag)
-        guard FileManager.default.fileExists(atPath: file.path) else {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path) else {
             return .failure(StagingDirectory.missingDownload)
         }
         // An error status's body is S3's error, which the machine reads.
         let errorBody = Self.isObject(response) ? nil : StagingDirectory.start(of: file)
-        return .success(TaskResponse(statusCode: response.statusCode, headers: headers, body: errorBody, file: file))
+        let fileSize = (attributes[.size] as? NSNumber)?.int64Value
+        return .success(TaskResponse(statusCode: response.statusCode, headers: headers, body: errorBody, file: file, fileSize: fileSize))
     }
 
     /// `error`, wrapped as a `ResumableDownloadFailure` for a download of the object whose error holds resume data.

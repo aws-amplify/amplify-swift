@@ -649,6 +649,143 @@ final class DownloadDataResumeTests: XCTestCase {
         XCTAssertEqual(harness.transport.resumedTags.last, operation.tag(3))
     }
 
+    /// A resumed range whose file doesn't hold exactly its bytes isn't taken, whatever offset URLSession resumed it at:
+    /// the range is downloaded again for the pinned version.
+    ///
+    /// - Given: a download of `.closed(1_000 ... Int64.max)` of a 10,000-byte object whose task received 4,000 bytes,
+    ///   paused on `ETag: "etag-1"` with resume data, and resumed from it
+    /// - When:
+    ///    - the task from the resume data completes with 206, the same `ETag` and `bytes 4000-9999/10000`, as if
+    ///      URLSession had counted the resumed offset from byte 0, its staged file the range's first 4,000 bytes joined
+    ///      to the object's from byte 4,000; the new download then completes with the range's 9,000 bytes
+    /// - Then:
+    ///    - the joined file is deleted; the third task is a new download of `bytes=1000-9223372036854775807` with
+    ///      `If-Match: "etag-1"`; the value is the range's 9,000 bytes
+    ///
+    func testAResumedRangeJoinedFromTheWrongOffsetIsDownloadedAgain() async throws {
+        let harness = CoordinatorHarness(transport: FakeTransport(
+            resumeData: { resumeData("attempt \($0.attempt)") },
+            responseETag: { _ in "\"etag-1\"" }
+        ))
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let coordinator = client.coordinator()
+        let object = objectBytes(10_000)
+        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .closed(1_000 ... .max)))
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(1), bytes: 4_000, total: 9_000))
+        operation.pause()
+        await coordinator.quiesce()
+        operation.resume()
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 1"))
+
+        let joined = try files.stage(object.subdata(in: 1_000 ..< 5_000) + object.subdata(in: 4_000 ..< 10_000))
+        let headers = ["Content-Range": "bytes 4000-9999/10000", "ETag": "\"etag-1\""]
+        harness.transport.emit(.completed(operation.tag(2), downloaded(206, headers: headers, file: joined)))
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: joined.path))
+        let request = try XCTUnwrap(harness.transport.madeRequests.last?.download)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=1000-9223372036854775807")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
+        let range = object.subdata(in: 1_000 ..< 10_000)
+        let whole = ["Content-Range": "bytes 1000-9999/10000", "ETag": "\"etag-1\""]
+        harness.transport.emit(.completed(operation.tag(3), downloaded(206, headers: whole, file: try files.stage(range))))
+        let result = try await operation.value
+
+        XCTAssertEqual(result.data, range)
+    }
+
+    /// A resumed range from an offset whose file holds more than the rest of the object isn't taken either.
+    ///
+    /// - Given: a download of `.from(1_000)` of a 10,000-byte object, paused on `ETag: "etag-1"` with resume data, and
+    ///   resumed from it
+    /// - When:
+    ///    - the task from the resume data completes with 206, the same `ETag` and `bytes 5000-9999/10000`, its staged
+    ///      file 9,500 bytes
+    /// - Then:
+    ///    - the file is deleted, and the third task is a new download of `bytes=1000-` with `If-Match: "etag-1"`
+    ///
+    func testAResumedRangeFromAnOffsetWhoseFileIsTooLongIsDownloadedAgain() async throws {
+        let harness = CoordinatorHarness(transport: FakeTransport(
+            resumeData: { resumeData("attempt \($0.attempt)") },
+            responseETag: { _ in "\"etag-1\"" }
+        ))
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .from(1_000)))
+        await coordinator.quiesce()
+        operation.pause()
+        await coordinator.quiesce()
+        operation.resume()
+        await coordinator.quiesce()
+
+        let long = try files.stage(objectBytes(9_500))
+        let headers = ["Content-Range": "bytes 5000-9999/10000", "ETag": "\"etag-1\""]
+        harness.transport.emit(.completed(operation.tag(2), downloaded(206, headers: headers, file: long)))
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: long.path))
+        let request = try XCTUnwrap(harness.transport.madeRequests.last?.download)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=1000-")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
+        XCTAssertEqual(harness.transport.resumedTags.last, operation.tag(3))
+    }
+
+    /// A paused task's own result, which it finished before the pause could cancel it, is taken only if its file holds
+    /// exactly the range (T7); one that doesn't is deleted, and the download stays paused.
+    ///
+    /// - Given: two downloads of bytes 1,000 to 1,999, each paused on `ETag: "etag-1"` with resume data and resumed
+    ///   from it, whose second task then finished without URLSession having reported its completion
+    /// - When:
+    ///    - each is paused, which keeps no resume data, and the completion comes: 206, the same `ETag` and
+    ///      `bytes 1400-1999/9000`, with a staged file of 1,100 bytes for the first and 1,000 for the second; the first
+    ///      is then resumed
+    /// - Then:
+    ///    - the first stays paused and its file is deleted, and its resume is a new download with `If-Match: "etag-1"`;
+    ///      the second's value is its file's 1,000 bytes
+    ///
+    func testAResumedTaskThatFinishedBeforeItsPauseIsTakenOnlyIfItHoldsTheRange() async throws {
+        for (size, holds) in [(1_100, false), (1_000, true)] {
+            let harness = CoordinatorHarness(transport: FakeTransport(
+                resumeData: { resumeData("attempt \($0.attempt)") },
+                responseETag: { _ in "\"etag-1\"" }
+            ))
+            let client = try harness.makeClient()
+            let files = try StagedFiles(for: self)
+            let coordinator = client.coordinator()
+            let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .closed(1_000 ... 1_999)))
+            await coordinator.quiesce()
+            operation.pause()
+            await coordinator.quiesce()
+            operation.resume()
+            await coordinator.quiesce()
+            harness.transport.finishWithoutReporting(operation.tag(2))
+            operation.pause()
+            await coordinator.quiesce()
+            XCTAssertEqual(operation.state, .paused)
+
+            let file = try files.stage(objectBytes(size))
+            let headers = ["Content-Range": "bytes 1400-1999/9000", "ETag": "\"etag-1\""]
+            harness.transport.emit(.completed(operation.tag(2), downloaded(206, headers: headers, file: file)))
+            guard holds else {
+                await coordinator.quiesce()
+                await coordinator.blockingIO.flush()
+                XCTAssertEqual(operation.state, .paused)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+                operation.resume()
+                await coordinator.quiesce()
+                XCTAssertEqual(harness.transport.madeRequests.last?.download?.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
+                continue
+            }
+            let result = try await operation.value
+            XCTAssertEqual(result.data, objectBytes(size))
+        }
+    }
+
     /// A task made from resume data whose presigned URL has expired gets a new presign at once.
     ///
     /// - Given: a paused and resumed download, whose second task was made from resume data

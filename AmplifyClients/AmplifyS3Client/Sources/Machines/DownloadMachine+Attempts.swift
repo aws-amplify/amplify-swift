@@ -147,6 +147,10 @@ private extension DownloadMachine {
     ) -> [TransferAction] {
         switch result {
         case .success(let response) where (200 ..< 300).contains(response.statusCode):
+            if fromResumeData, !response.holdsBytes(of: range) {
+                // URLSession joined bytes that aren't the range's: download it again, uncounted, as for another version.
+                return beginAttempt()
+            }
             if fromResumeData, let eTag, response.header("ETag") != eTag {
                 // URLSession may have joined another version's bytes to the paused ones. The file isn't taken, so the
                 // coordinator deletes it; a new download with `If-Match` lets S3 say whether the object changed.
@@ -190,10 +194,11 @@ private extension DownloadMachine {
     }
 
     /// A paused task's own completion, which the coordinator passes on only with a 2xx: the task finished before the
-    /// pause could cancel it, so the pause is a no-op (T7) and the result is taken, if it is of the pinned version.
+    /// pause could cancel it, so the pause is a no-op (T7) and the result is taken, if it is of the pinned version and
+    /// holds the range.
     mutating func pausedTaskFinished(_ tag: TaskTag, _ result: Result<TaskResponse, any Error>) -> [TransferAction] {
         guard case .success(let response) = result, (200 ..< 300).contains(response.statusCode),
-              eTag == nil || response.header("ETag") == eTag else {
+              response.holdsBytes(of: range), eTag == nil || response.header("ETag") == eTag else {
             return []
         }
         return read(response, of: tag)

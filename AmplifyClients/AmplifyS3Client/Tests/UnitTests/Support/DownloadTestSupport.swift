@@ -62,9 +62,11 @@ struct StagedFiles {
     }
 }
 
-/// A download's response: `status`, `headers`, and the staged `file` its body is in.
+/// A download's response: `status`, `headers`, and the staged `file` its body is in, with the file's size, as the
+/// transport finds it.
 func downloaded(_ status: Int = 200, headers: [String: String] = [:], file: URL) -> Result<TaskResponse, any Error> {
-    .success(TaskResponse(statusCode: status, headers: headers, file: file))
+    let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber
+    return .success(TaskResponse(statusCode: status, headers: headers, file: file, fileSize: size?.int64Value))
 }
 
 /// A download's failure with `code`, as a lost connection's, after which URLSession kept its bytes as `resumeData`;

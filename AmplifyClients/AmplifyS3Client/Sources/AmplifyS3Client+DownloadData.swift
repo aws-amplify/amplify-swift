@@ -18,7 +18,8 @@ public extension AmplifyS3Client {
     /// streams, nothing could get its result, and it is cancelled.
     ///
     /// - A pause keeps what URLSession has downloaded, and a resume continues from there with the same URL; what comes
-    ///   back is taken only if it is of the version of the object the download first paused on. When the download
+    ///   back is taken only if it is of the version of the object the download first paused on, and holds exactly the
+    ///   bytes asked for. When the download
     ///   can't continue, for example once the URL has expired, it starts again from its first byte, with a new URL, for
     ///   that version. If the object has changed, the download starts again for the new version, once; the next time,
     ///   it fails. A pause that comes after URLSession has finished the download does nothing: it completes.

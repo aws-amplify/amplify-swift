@@ -275,7 +275,7 @@ final class LiveTransportTests: XCTestCase {
     ///    - a session downloads it
     /// - Then:
     ///    - progress comes first, up to 10 of 10 bytes; the completion is last, with status 200, the ETag, no body,
-    ///      and the staged file, which holds the body and is the staging directory's only file
+    ///      and the staged file and its size, 10; the file holds the body and is the staging directory's only file
     ///
     func testADownloadIsStagedAndReportedInOrder() async throws {
         let staging = try makeStaging()
@@ -301,6 +301,7 @@ final class LiveTransportTests: XCTestCase {
         XCTAssertEqual(response.header("etag"), "\"etag-1\"")
         XCTAssertNil(response.body)
         XCTAssertEqual(response.file, staging.downloadFile(for: tag))
+        XCTAssertEqual(response.fileSize, 10)
         XCTAssertEqual(try Data(contentsOf: staging.downloadFile(for: tag)), Data("helloworld".utf8))
         XCTAssertEqual(try contents(of: staging), [staging.downloadFile(for: tag).lastPathComponent])
     }
@@ -653,6 +654,52 @@ final class LiveTransportTests: XCTestCase {
         await recorder.wait(for: "completed 0.3 206")
 
         XCTAssertEqual(StubURLProtocol.received(at: url).map { $0.request.value(forHTTPHeaderField: "Range") }, [nil, nil])
+    }
+
+    /// A paused range resumes inside itself: the task made from its resume data asks for the rest of the range, not of
+    /// the object.
+    ///
+    /// - Given: a stub that answers a request for bytes 1,000 to 100,999 with the first 40,000 of them, with
+    ///   validators, and holds, then answers a range request with the rest
+    /// - When:
+    ///    - the download's task is cancelled for its resume data, and a task made from that data is resumed
+    /// - Then:
+    ///    - the new task asks for `Range: bytes=41000-100999`, and completes with 206 and the range's 100,000 bytes
+    ///      staged
+    ///
+    func testAResumedRangeAsksForTheRestOfTheRange() async throws {
+        let staging = try makeStaging()
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("video.mp4")
+        let validators = ["ETag": "\"etag-1\"", "Last-Modified": "Wed, 21 Oct 2026 07:28:00 GMT", "Accept-Ranges": "bytes"]
+        StubURLProtocol.reply(
+            to: url,
+            with: .init(
+                status: 206,
+                headers: validators.merging(["Content-Length": "100000", "Content-Range": "bytes 1000-100999/200000"]) { $1 },
+                chunks: [Data(repeating: 1, count: 40_000)],
+                holds: true
+            ),
+            .init(
+                status: 206,
+                headers: validators.merging(["Content-Length": "60000", "Content-Range": "bytes 41000-100999/200000"]) { $1 },
+                chunks: [Data(repeating: 2, count: 60_000)]
+            )
+        )
+        var request = URLRequest(url: url)
+        request.setValue("bytes=1000-100999", forHTTPHeaderField: "Range")
+        let paused = try await session.makeTask(for: .download(request), tag: tag(part: 0))
+        paused.resume()
+        await recorder.wait(for: "progress 0.1 40000/100000")
+        let resumeData = await paused.cancelProducingResumeData()
+
+        let second = tag(part: 0, attempt: 2)
+        try await session.makeTask(for: .resumeDownload(try XCTUnwrap(resumeData)), tag: second).resume()
+        await recorder.wait(for: "completed 0.2 206")
+
+        XCTAssertEqual(StubURLProtocol.received(at: url).map { $0.request.value(forHTTPHeaderField: "Range") }, ["bytes=1000-100999", "bytes=41000-100999"])
+        XCTAssertEqual(try Data(contentsOf: staging.downloadFile(for: second)), Data(repeating: 1, count: 40_000) + Data(repeating: 2, count: 60_000))
     }
 
     /// A resumed download that gets an error response reports no progress, and its completion carries S3's error.

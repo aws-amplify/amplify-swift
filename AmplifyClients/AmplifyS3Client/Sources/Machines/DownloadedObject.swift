@@ -40,6 +40,62 @@ extension TaskResponse {
         return header("Content-Length").flatMap { Int64($0.trimmingCharacters(in: .whitespaces)) }
     }
 
+    /// `Content-Range`'s first and last bytes and the object's complete length, such as 100, 199 and 5000 in
+    /// "bytes 100-199/5000", the length `nil` for "*"; `nil` without the header, or for one that doesn't read.
+    var contentRange: (first: Int64, last: Int64, complete: Int64?)? {
+        guard let value = header("Content-Range"), value.hasPrefix("bytes "),
+              let slash = value.firstIndex(of: "/"), let dash = value[..<slash].firstIndex(of: "-"),
+              let first = Int64(value[value.index(value.startIndex, offsetBy: 6) ..< dash].trimmingCharacters(in: .whitespaces)),
+              let last = Int64(value[value.index(after: dash) ..< slash].trimmingCharacters(in: .whitespaces)),
+              first >= 0, first <= last else {
+            return nil
+        }
+        let length = value[value.index(after: slash)...].trimmingCharacters(in: .whitespaces)
+        guard length == "*" || Int64(length) != nil else {
+            return nil
+        }
+        return (first, last, Int64(length))
+    }
+
+    /// Whether the staged file holds exactly the bytes `range` asks for, from its first byte, F, to the last one the
+    /// object has, E: a 206 must end at E, by its `Content-Range`, and a 200, the whole object, is the range only when
+    /// F is 0 and E the object's last byte; the file must then hold E - F + 1 bytes. `true` when the response doesn't
+    /// say enough to check.
+    func holdsBytes(of range: S3ByteRange?) -> Bool {
+        let size: Int64
+        switch statusCode {
+        case 206:
+            guard let contentRange, let complete = contentRange.complete else {
+                return true
+            }
+            size = complete
+            guard contentRange.last == Self.lastByte(of: range, inObjectOf: size) else {
+                return false
+            }
+        case 200:
+            guard let length = header("Content-Length").flatMap({ Int64($0.trimmingCharacters(in: .whitespaces)) }) else {
+                return true
+            }
+            size = length
+            guard (range?.lowerBound ?? 0) == 0, Self.lastByte(of: range, inObjectOf: size) == size - 1 else {
+                return false
+            }
+        default:
+            return true
+        }
+        let expected = Self.lastByte(of: range, inObjectOf: size) - (range?.lowerBound ?? 0) + 1
+        return fileSize.map { $0 == expected } ?? true
+    }
+
+    /// The last byte of `range` an object of `size` bytes has: a closed range's upper bound, or the object's last byte
+    /// when that comes first, as for a range from an offset or none.
+    private static func lastByte(of range: S3ByteRange?, inObjectOf size: Int64) -> Int64 {
+        guard case .closed(let closed)? = range else {
+            return size - 1
+        }
+        return min(closed.upperBound, size - 1)
+    }
+
     /// The `x-amz-meta-` headers without that prefix; their names are lowercase, as S3 stores them.
     var userMetadata: [String: String] {
         let prefix = "x-amz-meta-"
