@@ -28,7 +28,7 @@ public extension AmplifyS3Client {
     ///   nothing else about the object, so the other fields are `nil` and `metadata` is empty.
     /// - Throws: `S3Error.accessDenied` if the credentials may not remove the object; `S3Error.notFound` if the bucket
     ///   does not exist; `S3Error.validation` for an empty key or one that starts with "/", a `fromOutputs` name that
-    ///   `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is empty or contains whitespace;
+    ///   `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is not valid;
     ///   `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or for a
     ///   region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region that is
     ///   not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID provider fails;
