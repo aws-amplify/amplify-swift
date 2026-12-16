@@ -316,6 +316,37 @@ final class DownloadDataTests: XCTestCase {
         XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 1_000, totalBytes: 1_000, state: .completed))
     }
 
+    /// A closed range that runs past the object's end counts out of the bytes S3 sends for it, once a new download's
+    /// response gives them, so its progress reaches the end.
+    ///
+    /// - Given: downloads of bytes 0 to 1,048,575 of a 204,800-byte object, and of bytes from 1,000 to the largest
+    ///   offset of a 10,000,000-byte one
+    /// - When:
+    ///    - their tasks report 100,000 bytes of 204,800, and 5,000,000 of 9,999,000, the bytes S3 sends for each
+    /// - Then:
+    ///    - the snapshots, of the ranges' sizes before, are then 100,000 of 204,800 and 5,000,000 of 9,999,000
+    ///
+    func testAClosedRangePastTheObjectsEndCountsOutOfWhatS3Sends() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let ranges: [(S3ByteRange, Int64, Int64, Int64)] = [
+            (.closed(0 ... 1_048_575), 1_048_576, 100_000, 204_800),
+            (.closed(1_000 ... .max), .max - 999, 5_000_000, 9_999_000)
+        ]
+
+        for (range, size, bytes, sent) in ranges {
+            let operation = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: range))
+            await coordinator.quiesce()
+            XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 0, totalBytes: size, state: .inProgress))
+            harness.transport.emit(.progress(operation.tag(), bytes: bytes, total: sent))
+            await coordinator.quiesce()
+
+            XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: bytes, totalBytes: sent, state: .inProgress))
+            operation.cancel()
+        }
+    }
+
     /// A download from an offset asks for the rest of the object, and counts out of the size S3 sends for that rest.
     ///
     /// - Given: a download of `.from(4_000)`

@@ -118,6 +118,9 @@ private extension DownloadMachine {
         if range?.size == nil, let reported {
             // No range, or one from an offset: out of the size S3 sends.
             total = max(reported, transferred)
+        } else if !fromResumeData, let size = range?.size, let reported {
+            // A closed range that runs past the object's end gets fewer bytes, as a new download's response says.
+            total = max(min(reported, size), transferred)
         }
         return []
     }

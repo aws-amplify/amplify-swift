@@ -99,9 +99,10 @@ struct DownloadMachine: TransferMachine {
         self.total = range?.size
     }
 
-    /// The bytes received, never fewer than before (T9), of a closed range's size, else of the size URLSession reports
-    /// from `Content-Length`; never of fewer than the bytes counted, which a version the download started over from may
-    /// have taken past the result's size.
+    /// The bytes received, never fewer than before (T9), of a closed range's size, or of the fewer bytes a new
+    /// download's response gives for one past the object's end, else of the size URLSession reports from
+    /// `Content-Length`; never of fewer than the bytes counted, which a version the download started over from may have
+    /// taken past the result's size.
     var progress: S3TransferProgress {
         S3TransferProgress(transferredBytes: transferred, totalBytes: total, state: state)
     }
