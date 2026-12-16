@@ -11,6 +11,7 @@ import XCTest
 final class TransferStoreLocationTests: XCTestCase {
 
     private let applicationSupport = URL(fileURLWithPath: "/Users/tester/Library/Application Support", isDirectory: true)
+    private let caches = URL(fileURLWithPath: "/Users/tester/Library/Caches", isDirectory: true)
 
     /// A scope's store and lock file are in the base directory, named after the scope's hash.
     ///
@@ -28,22 +29,43 @@ final class TransferStoreLocationTests: XCTestCase {
         XCTAssertEqual(location.lockFile.path, "/tmp/stores/awss3transfer_7854079d79d63ca3.db.lock")
     }
 
-    /// Off a Mac, the default base directory is `amplify-s3` in Application Support.
+    /// On iOS, watchOS and visionOS, the default base directory is `amplify-s3` in Application Support.
     ///
-    /// - Given: an Application Support directory, a bundle identifier and an executable name
+    /// - Given: an Application Support directory, a Caches directory, a bundle identifier and an executable name
     /// - When:
-    ///    - the default base directory is made for a platform other than macOS
+    ///    - the default base directory is made for the layout of platforms other than a Mac and tvOS
     /// - Then:
     ///    - it is `<Application Support>/amplify-s3/`, whatever the bundle identifier
     ///
     func testTheDefaultBaseDirectoryIsInApplicationSupport() {
         let directory = TransferStoreLocation.defaultBaseDirectory(
             applicationSupport: applicationSupport,
+            caches: caches,
             bundleIdentifier: "com.example.photos",
             executableName: "Photos",
-            isMac: false
+            layout: .other
         )
         XCTAssertEqual(directory.path, "/Users/tester/Library/Application Support/amplify-s3")
+        XCTAssertTrue(directory.hasDirectoryPath)
+    }
+
+    /// On tvOS, the default base directory is `amplify-s3` in Caches, since tvOS keeps only purgeable local data.
+    ///
+    /// - Given: an Application Support directory, a Caches directory, a bundle identifier and an executable name
+    /// - When:
+    ///    - the default base directory is made for tvOS's layout
+    /// - Then:
+    ///    - it is `<Caches>/amplify-s3/`, with no folder for the app, since a tvOS app is always sandboxed
+    ///
+    func testOnTVTheDefaultBaseDirectoryIsInCaches() {
+        let directory = TransferStoreLocation.defaultBaseDirectory(
+            applicationSupport: applicationSupport,
+            caches: caches,
+            bundleIdentifier: "com.example.photos",
+            executableName: "Photos",
+            layout: .tv
+        )
+        XCTAssertEqual(directory.path, "/Users/tester/Library/Caches/amplify-s3")
         XCTAssertTrue(directory.hasDirectoryPath)
     }
 
@@ -59,9 +81,10 @@ final class TransferStoreLocationTests: XCTestCase {
         func directory(bundleIdentifier: String?) -> String {
             TransferStoreLocation.defaultBaseDirectory(
                 applicationSupport: applicationSupport,
+                caches: caches,
                 bundleIdentifier: bundleIdentifier,
                 executableName: "photo-sync",
-                isMac: true
+                layout: .mac
             ).path
         }
         XCTAssertEqual(
@@ -72,13 +95,14 @@ final class TransferStoreLocationTests: XCTestCase {
         XCTAssertEqual(directory(bundleIdentifier: ""), "/Users/tester/Library/Application Support/photo-sync/amplify-s3")
     }
 
-    /// The live default follows this platform's layout, in this process's Application Support.
+    /// The live default follows this platform's layout, in this process's Application Support, or Caches on tvOS.
     ///
     /// - Given: this process
     /// - When:
     ///    - the live default base directory is read
     /// - Then:
-    ///    - it is the layout for this platform, from the process's Application Support, bundle identifier and name
+    ///    - it is the layout for this platform, from the process's Application Support or Caches, bundle identifier and
+    ///      name
     ///
     func testTheLiveDefaultFollowsThisPlatform() throws {
         let applicationSupport = try XCTUnwrap(
@@ -87,10 +111,14 @@ final class TransferStoreLocationTests: XCTestCase {
         #if os(macOS) || targetEnvironment(macCatalyst)
         let name = Bundle.main.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? ProcessInfo.processInfo.processName
         let expected = applicationSupport.appendingPathComponent(name).appendingPathComponent("amplify-s3")
-        XCTAssertTrue(TransferStoreLocation.isMac)
+        XCTAssertEqual(TransferStoreLocation.layout, .mac)
+        #elseif os(tvOS)
+        let caches = try XCTUnwrap(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
+        let expected = caches.appendingPathComponent("amplify-s3")
+        XCTAssertEqual(TransferStoreLocation.layout, .tv)
         #else
         let expected = applicationSupport.appendingPathComponent("amplify-s3")
-        XCTAssertFalse(TransferStoreLocation.isMac)
+        XCTAssertEqual(TransferStoreLocation.layout, .other)
         #endif
         XCTAssertEqual(TransferStoreLocation.defaultBaseDirectory.path, expected.path)
     }

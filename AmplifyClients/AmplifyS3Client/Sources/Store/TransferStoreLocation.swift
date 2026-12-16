@@ -23,39 +23,62 @@ struct TransferStoreLocation: Sendable, Equatable {
 
     /// The base directory when the client is given none; finding it creates nothing.
     static var defaultBaseDirectory: URL {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-            .appendingPathComponent("Library/Application Support", isDirectory: true)
+            ?? home.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? home.appendingPathComponent("Library/Caches", isDirectory: true)
         return defaultBaseDirectory(
             applicationSupport: applicationSupport,
+            caches: caches,
             bundleIdentifier: Bundle.main.bundleIdentifier,
             executableName: ProcessInfo.processInfo.processName,
-            isMac: isMac
+            layout: layout
         )
     }
 
-    /// `<applicationSupport>/amplify-s3/`. On a Mac it is `<applicationSupport>/<bundle identifier, else the executable
-    /// name>/amplify-s3/`, since there a process need not be sandboxed, and unsandboxed ones share Application Support.
+    /// `<applicationSupport>/amplify-s3/`, with two exceptions:
+    /// - On a Mac it is `<applicationSupport>/<bundle identifier, else the executable name>/amplify-s3/`, since there a
+    ///   process need not be sandboxed, and unsandboxed ones share Application Support.
+    /// - On tvOS it is `<caches>/amplify-s3/`, since tvOS keeps only purgeable local data: the system can purge it
+    ///   between launches, and with it the saved transfers and staged files.
     static func defaultBaseDirectory(
         applicationSupport: URL,
+        caches: URL,
         bundleIdentifier: String?,
         executableName: String,
-        isMac: Bool
+        layout: Layout
     ) -> URL {
-        var directory = applicationSupport
-        if isMac {
+        switch layout {
+        case .mac:
             let name = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? executableName
-            directory.appendPathComponent(name, isDirectory: true)
+            return applicationSupport.appendingPathComponent(name, isDirectory: true)
+                .appendingPathComponent("amplify-s3", isDirectory: true)
+        case .tv:
+            return caches.appendingPathComponent("amplify-s3", isDirectory: true)
+        case .other:
+            return applicationSupport.appendingPathComponent("amplify-s3", isDirectory: true)
         }
-        return directory.appendingPathComponent("amplify-s3", isDirectory: true)
     }
 
-    /// Whether this is macOS or Mac Catalyst.
-    static var isMac: Bool {
+    /// Which default base directory a platform has.
+    enum Layout: Sendable, Equatable {
+        /// macOS and Mac Catalyst.
+        case mac
+        /// tvOS.
+        case tv
+        /// iOS, watchOS and visionOS.
+        case other
+    }
+
+    /// This platform's layout.
+    static var layout: Layout {
         #if os(macOS) || targetEnvironment(macCatalyst)
-        return true
+        return .mac
+        #elseif os(tvOS)
+        return .tv
         #else
-        return false
+        return .other
         #endif
     }
 }
