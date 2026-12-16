@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+@_spi(AmplifyExperimental) import AmplifyFoundation
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import XCTest
 
@@ -111,6 +112,45 @@ final class RetryPolicyTests: XCTestCase {
             ("another error", FixtureError(), permanent)
         ]
         for (name, error, expected) in rows {
+            XCTAssertEqual(RetryPolicy.classify(error), expected, name)
+        }
+    }
+
+    /// A credentials provider's failure is as its error says: transient for a `CredentialsError` whose disposition is
+    /// `.retryWithBackoff`, whatever is under it; another error a custom provider threw keeps its class when a retry
+    /// may help; any other, or none, is permanent.
+    ///
+    /// - Given: `S3Error.credentials` over `CredentialsError`s of each disposition, over network failures a custom
+    ///   provider threw, over another error, and over nothing
+    /// - When:
+    ///    - each is classified
+    /// - Then:
+    ///    - `.unknown`, `.storageUnavailable(.locked)` and `(.interrupted)` are transient; an offline device is a
+    ///      connectivity failure, and a timeout transient; `.sessionExpired`, `.notSignedIn`, `.notConfigured`,
+    ///      `.notConfigured` over an offline device, `.storageUnavailable(.denied)`, another error and none are
+    ///      permanent
+    ///
+    func testACredentialsFailureIsTransientOnlyWhenItsProviderSaysSo() {
+        let rows: [(String, Error?, RetryPolicy.Classification)] = [
+            ("unknown", CredentialsError.unknown("The refresh failed.", "Retry later."), .transient),
+            ("locked", CredentialsError.storageUnavailable(.locked, "The keychain is locked.", "Unlock the device."), .transient),
+            ("interrupted", CredentialsError.storageUnavailable(.interrupted, "The keychain failed.", "Retry later."), .transient),
+            ("custom provider offline", URLError(.notConnectedToInternet), .connectivity),
+            ("custom provider timed out", URLError(.timedOut), .transient),
+            ("session expired", CredentialsError.sessionExpired("The session expired.", "Sign in again."), .permanent),
+            ("not signed in", CredentialsError.notSignedIn("No one is signed in.", "Sign in."), .permanent),
+            ("not configured", CredentialsError.notConfigured("No identity pool.", "Configure one."), .permanent),
+            (
+                "not configured over an offline device",
+                CredentialsError.notConfigured("No identity pool.", "Configure one.", URLError(.notConnectedToInternet)),
+                .permanent
+            ),
+            ("denied", CredentialsError.storageUnavailable(.denied, "The keychain is denied.", "Check the entitlement."), .permanent),
+            ("another error", FixtureError(), .permanent),
+            ("nothing", nil, .permanent)
+        ]
+        for (name, underlying, expected) in rows {
+            let error = S3Error.credentials("The credentials provider failed.", "Check it.", underlying)
             XCTAssertEqual(RetryPolicy.classify(error), expected, name)
         }
     }

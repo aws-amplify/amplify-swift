@@ -24,10 +24,12 @@ public extension AmplifyS3Client {
     ///   new version, once, or takes it when S3 sends it whole on resume; the next time, it fails. A pause that comes
     ///   after URLSession has finished the download does nothing: it completes. A cancel or release of a paused
     ///   download deletes the bytes the pause kept.
-    /// - A failed attempt is retried up to 3 times, after a backoff, when S3 or the network may let the next one
-    ///   succeed, and a resume starts the count again. An expired URL is presigned again at once, which isn't counted
-    ///   the first time. A retry after a network failure continues from what URLSession had downloaded, when it kept
-    ///   it, as a resume does.
+    /// - A failed attempt is retried after a backoff when S3, the network or the credentials provider may let the next
+    ///   one succeed: up to 3 times, up to 7 when S3 asks for fewer requests, and up to 9 over 45 to 90 seconds when
+    ///   the device has no network connection or loses it; a resume starts the count again. A presign whose credentials
+    ///   provider failed is retried only when the provider's error says to retry with backoff. An expired URL is
+    ///   presigned again at once, which isn't counted the first time. A retry after a network failure continues from
+    ///   what URLSession had downloaded, when it kept it, as a resume does.
     /// - `progress` counts the bytes received, which never decrease, out of the range's size for a `.closed` range,
     ///   else out of the size S3 sends once it sends it: the object's, or for a `.from` range, the rest of the object
     ///   from its offset; once it has started over for a smaller version of the object, out of the bytes counted, which
@@ -46,18 +48,19 @@ public extension AmplifyS3Client {
     ///   without the `x-amz-meta-` prefix, and its version ID.
     ///
     /// Errors, including validation errors, arrive through the returned operation's `value`. The bucket is checked
-    /// first, and a bucket that is not valid fails the operation before it returns. The range is checked next, then
-    /// the path, so an invalid one presigns and sends nothing. `value` throws `S3Error.validation` for a `fromOutputs`
-    /// name that `buckets` does not have, a `fromBucketInfo` bucket whose name or region is empty or contains
-    /// whitespace, a range that starts below 0, or an empty key or one that starts with "/"; `S3Error.configuration`
-    /// for a `fromIdentityID` path on a client without an identity ID provider, for a region, bucket or acceleration
-    /// setting that S3's endpoint rules refuse, or in an app extension; `S3Error.credentials` if the credentials
-    /// provider or the identity ID provider fails; `S3Error.notFound` if the object or its bucket does not exist;
-    /// `S3Error.accessDenied` if the credentials may not read the object, which S3 also answers for a missing object
-    /// when they may not list the bucket; `S3Error.service` for other S3 errors, such as a range that starts past the
-    /// object's end, or S3's 412 `PreconditionFailed` for an object that changed again after the download started over
-    /// for it; `S3Error.localFile` if the downloaded bytes cannot be read into memory; `S3Error.cancelled` after
-    /// `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the last attempt.
+    /// first, and a bucket that is not valid fails the operation before it returns. The range is checked next, then the
+    /// path, so an invalid one presigns and sends nothing. `value` throws `S3Error.validation` for a `fromOutputs` name
+    /// that `buckets` does not have, a `fromBucketInfo` bucket whose name or region is empty or contains whitespace, a
+    /// range that starts below 0, or an empty key or one that starts with "/"; `S3Error.configuration` for a
+    /// `fromIdentityID` path on a client without an identity ID provider, for a region, bucket or acceleration setting
+    /// that S3's endpoint rules refuse, or in an app extension; `S3Error.credentials` if the identity ID provider
+    /// fails, or the credentials provider does, after its retries when the provider's error says to retry with backoff;
+    /// `S3Error.notFound` if the object or its bucket does not exist; `S3Error.accessDenied` if the credentials may not
+    /// read the object, which S3 also answers for a missing object when they may not list the bucket; `S3Error.service`
+    /// for other S3 errors, such as a range that starts past the object's end, or S3's 412 `PreconditionFailed` for an
+    /// object that changed again after the download started over for it; `S3Error.localFile` if the downloaded bytes
+    /// cannot be read into memory; `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such
+    /// as a network failure on the last attempt.
     func downloadData(path: S3Path, options: S3DownloadDataOptions = S3DownloadDataOptions()) -> S3Operation<S3DownloadDataResult> {
         let context = core.context
         let target: BucketTarget

@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+@_spi(AmplifyExperimental) import AmplifyFoundation
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import XCTest
 
@@ -578,6 +579,85 @@ final class DownloadDataTests: XCTestCase {
         }
         XCTAssertEqual(harness.transport.madeTags, [])
         XCTAssertEqual(operation.state, .failed)
+    }
+
+    /// A presign whose credentials provider fails for a reason that may pass is retried after a backoff, counted.
+    ///
+    /// - Given: a client whose credentials provider throws `CredentialsError.unknown` once, then succeeds, on a manual
+    ///   clock with a jitter of one half
+    /// - When:
+    ///    - it downloads an object
+    /// - Then:
+    ///    - no task is made and the download waits until 0.25 s, the first backoff; then it presigns again, its task
+    ///      completes with the object, and the provider was asked twice
+    ///
+    func testAPresignWhoseCredentialsFailForAPassingReasonIsRetried() async throws {
+        let harness = CoordinatorHarness()
+        let credentials = ScriptedCredentialsProvider([CredentialsError.unknown("The refresh failed.", "Retry later.")])
+        let client = try AmplifyS3Client.test(dependencies: harness.dependencies, credentialsProvider: credentials)
+        let files = try StagedFiles(for: self)
+        let operation = client.downloadData(path: .fromString("public/photo.jpg"))
+        let armed = await waitUntil { harness.clock.deadlines == [seconds(0.25)] }
+        guard armed else {
+            return XCTFail("The retry should wait until 0.25 s: \(harness.clock.deadlines), \(operation.state)")
+        }
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(operation.state, .waiting)
+
+        harness.clock.advance(to: seconds(0.25))
+        let resumed = await waitUntil { harness.transport.resumedTags == [operation.tag(2)] }
+        XCTAssertTrue(resumed, "\(harness.transport.resumedTags)")
+        harness.transport.emit(.completed(operation.tag(2), downloaded(file: try files.stage(objectBytes(10)))))
+        let result = try await operation.value
+
+        XCTAssertEqual(result.data, objectBytes(10))
+        XCTAssertEqual(credentials.calls, 2)
+    }
+
+    /// A presign whose credentials provider keeps failing for a reason that may pass fails after its retries, and one
+    /// whose provider says the session expired fails at once.
+    ///
+    /// - Given: clients whose credentials providers throw `CredentialsError.unknown`, and `.sessionExpired`, on every
+    ///   call, on manual clocks with a jitter of one half
+    /// - When:
+    ///    - each downloads an object, and the first's clock moves on to each backoff's end
+    /// - Then:
+    ///    - the first waits 0.25 s, 0.5 s and 1 s, and after its fourth presign fails with `.credentials`, the
+    ///      provider's error underneath; the second fails so after its first presign, with no backoff; neither made a
+    ///      task
+    ///
+    func testAPresignWhoseCredentialsKeepFailingFailsAfterItsRetriesOrAtOnce() async throws {
+        let cases: [(CredentialsError, [TimeInterval])] = [
+            (.unknown("The refresh failed.", "Retry later."), [0.25, 0.5, 1]),
+            (.sessionExpired("The session expired.", "Sign in again."), [])
+        ]
+        for (failure, backoffs) in cases {
+            let harness = CoordinatorHarness()
+            let credentials = ScriptedCredentialsProvider(Array(repeating: failure, count: backoffs.count + 1))
+            let client = try AmplifyS3Client.test(dependencies: harness.dependencies, credentialsProvider: credentials)
+            let operation = client.downloadData(path: .fromString("public/photo.jpg"))
+            var now: UInt64 = 0
+            for backoff in backoffs {
+                now += seconds(backoff)
+                let armed = await waitUntil { harness.clock.deadlines == [now] }
+                guard armed else {
+                    XCTFail("The retry should wait until \(now): \(harness.clock.deadlines)")
+                    break
+                }
+                harness.clock.advance(to: now)
+            }
+
+            do {
+                _ = try await operation.value
+                XCTFail("Expected the presign to fail")
+            } catch {
+                XCTAssertEqual((error as? S3Error)?.caseName, "credentials")
+                XCTAssertTrue((error as? S3Error)?.underlyingError is CredentialsError, "\(error)")
+            }
+            XCTAssertEqual(credentials.calls, backoffs.count + 1)
+            XCTAssertEqual(harness.transport.madeTags, [])
+            XCTAssertEqual(harness.clock.deadlines, [])
+        }
     }
 
     // MARK: - Errors and retries

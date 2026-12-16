@@ -16,7 +16,7 @@ extension DownloadMachine {
         case .presigned(let tag, let url):
             presigned(tag, url)
         case .presignFailed(let tag, let error):
-            presignFailed(tag, error)
+            presignFailed(tag, error, context: context)
         case .taskCreated(let tag):
             taskCreated(tag)
         case .taskFailed(let tag, let error):
@@ -54,11 +54,12 @@ private extension DownloadMachine {
         return [.startTask(tag, .download(request))]
     }
 
-    mutating func presignFailed(_ tag: TaskTag, _ error: Error) -> [TransferAction] {
+    /// A presign that may pass, as when the credentials provider failed transiently, is retried as a failed attempt.
+    mutating func presignFailed(_ tag: TaskTag, _ error: Error, context: TransferMachineContext) -> [TransferAction] {
         guard phase == .presigning(tag) else {
             return []
         }
-        return fail(with: error)
+        return failed(error, context: context)
     }
 
     mutating func taskCreated(_ tag: TaskTag) -> [TransferAction] {

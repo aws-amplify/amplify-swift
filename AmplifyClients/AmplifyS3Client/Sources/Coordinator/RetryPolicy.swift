@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+@_spi(AmplifyExperimental) import AmplifyFoundation
 import Foundation
 
 /// How a presigned transfer request whose attempt failed is retried. A request is one part of a multipart upload, or a
@@ -26,6 +27,10 @@ import Foundation
 ///   counts as a transient failure, whose retry presigns again too, so a device clock far behind S3's still fails the
 ///   request.
 /// - A task the system cancelled is transient; the coordinator's own cancellations never reach the policy.
+/// - A presign whose credentials provider failed, `S3Error.credentials`, is as the provider's error says: transient
+///   when it is a `CredentialsError` with disposition `.retryWithBackoff`, and nothing under it is read; another error,
+///   such as a lost network connection a custom provider threw, keeps its class when a retry may help; any other, or
+///   none, is permanent.
 /// - Any other failure fails the request at once with its error.
 struct RetryPolicy: Sendable {
     /// What a failed attempt's error says about the next one.
@@ -105,6 +110,9 @@ struct RetryPolicy: Sendable {
     }
 
     static func classify(_ error: Error) -> Classification {
+        if case .credentials(_, _, let underlying)? = error as? S3Error {
+            return classify(credentialsFailure: underlying)
+        }
         if let failure = error as? TransferResponseFailure {
             return classify(failure)
         }
@@ -156,6 +164,19 @@ struct RetryPolicy: Sendable {
         default:
             false
         }
+    }
+
+    /// A credentials provider's failure, `underlying` the error it threw: its disposition decides for a
+    /// `CredentialsError`; another keeps its class when a retry may help.
+    private static func classify(credentialsFailure underlying: Error?) -> Classification {
+        if let credentials = underlying as? CredentialsError {
+            return credentials.disposition == .retryWithBackoff ? .transient : .permanent
+        }
+        guard let underlying else {
+            return .permanent
+        }
+        let classification = classify(underlying)
+        return [.transient, .throttled, .connectivity].contains(classification) ? classification : .permanent
     }
 
     private static func classify(_ failure: TransferResponseFailure) -> Classification {
