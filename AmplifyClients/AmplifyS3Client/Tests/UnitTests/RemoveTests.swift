@@ -7,6 +7,7 @@
 
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
+import ClientRuntime
 import Foundation
 import SmithyHTTPAPI
 import XCTest
@@ -442,6 +443,51 @@ final class RemoveTests: XCTestCase {
         XCTAssertEqual(identityCalls.value, 0)
     }
 
+    /// A cancel is seen until the credentials provider answers; a later one, while the SDK signs the DELETE, doesn't
+    /// stop it, and the DELETE that succeeds returns its item, as the doc says.
+    ///
+    /// - Given: a client whose credentials provider waits at a gate, and a client whose `configureClient` adds an
+    ///   interceptor that cancels the calling task before the request is signed, with S3 answering 204 with a version
+    ///   ID
+    /// - When:
+    ///    - the first client's call is cancelled while its provider waits, and the gate then opens
+    ///    - the second client's call is made
+    /// - Then:
+    ///    - the first throws `CancellationError` and sends nothing
+    ///    - the second sends one DELETE and returns its item, with the version ID
+    ///
+    func testACancelIsSeenUntilTheCredentialsProviderAnswers() async throws {
+        let gate = Gate()
+        let credentials = ScriptedCredentialsProvider(gate: gate)
+        let unsent = CapturingHTTPClient(respond: S3Responses.respond(status: 204))
+        let waiting = try AmplifyS3Client.test(dependencies: .test(engine: unsent), credentialsProvider: credentials)
+        let task = Task { try await waiting.remove(path: .fromString("a.txt")) }
+        let asked = await waitUntil { credentials.calls == 1 }
+        task.cancel()
+        await gate.open()
+        do {
+            let item = try await task.value
+            XCTFail("Expected CancellationError, not \(item)")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+
+        let answer = S3Responses.respond(status: 204, headers: ["x-amz-version-id": "version-2"])
+        let sent = CapturingHTTPClient(respond: answer)
+        let cancelling = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(configureClient: { configuration in
+                configuration.addInterceptorProvider(CancellingInterceptorProvider())
+            }),
+            dependencies: .test(engine: sent)
+        )
+        let item = try await Task { try await cancelling.remove(path: .fromString("a.txt")) }.value
+
+        XCTAssertTrue(asked)
+        XCTAssertTrue(unsent.requests.isEmpty)
+        XCTAssertEqual(sent.requests.map(\.method), [.delete])
+        XCTAssertEqual(item, S3Item(path: "a.txt", versionID: "version-2"))
+    }
+
     /// A remove already sent returns its item when the task is cancelled: S3 removed the object, so the success is not
     /// reported as a cancel.
     ///
@@ -486,5 +532,22 @@ final class RemoveTests: XCTestCase {
             return error
         }
         throw FixtureError()
+    }
+}
+
+/// Adds `CancellingInterceptor` to every SDK operation.
+private struct CancellingInterceptorProvider: HttpInterceptorProvider {
+    func create<InputType, OutputType>() -> any Interceptor<InputType, OutputType, HTTPRequest, HTTPResponse> {
+        CancellingInterceptor<InputType, OutputType>()
+    }
+}
+
+/// Cancels the calling task before the request is signed, after the credentials provider has answered.
+private struct CancellingInterceptor<InputType, OutputType>: Interceptor {
+    typealias RequestType = HTTPRequest
+    typealias ResponseType = HTTPResponse
+
+    func modifyBeforeSigning(context: some MutableRequest<InputType, HTTPRequest>) async throws {
+        withUnsafeCurrentTask { $0?.cancel() }
     }
 }

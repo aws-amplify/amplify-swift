@@ -33,8 +33,8 @@ public extension AmplifyS3Client {
     ///   for a region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region
     ///   that is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID provider
     ///   fails; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled
-    ///   before the request is sent, or before it fails. A request that succeeds after a cancel returns the item, since
-    ///   S3 removed the object.
+    ///   by the time the credentials provider answers, or before the request fails. A later cancel doesn't stop the
+    ///   DELETE, and one that succeeds returns the item, since S3 removed the object.
     @discardableResult
     func remove(path: S3Path, options: S3RemoveOptions = S3RemoveOptions()) async throws -> S3Item {
         let context = core.context
