@@ -73,17 +73,19 @@ final class RemoveTests: XCTestCase {
         XCTAssertEqual(item, S3Item(path: "photos/a b.jpg"))
     }
 
-    /// The item's version ID is the one S3's response has, and `nil` when it has none.
+    /// The item's version ID is the one S3's response has, "null" included, and `nil` when it has none.
     ///
     /// - Given: S3 answering the DELETE with 204, first with `x-amz-version-id`, as a versioned bucket sends its delete
-    ///   marker's version ID, and with headers the item has no field for, then with no headers, as a bucket without
+    ///   marker's version ID, and with headers the item has no field for, then with `x-amz-version-id: null`, as a
+    ///   bucket with versioning suspended sends its delete marker's, then with no headers, as a bucket without
     ///   versioning answers
     /// - When:
     ///    - `remove` is called for "a.txt" for each
     /// - Then:
-    ///    - the first item has the key and the version ID; the second has only the key
+    ///    - the first item has the key and the version ID; the second has the version ID "null", as S3 sent it, not
+    ///      `nil`; the third has only the key
     ///
-    func testTheVersionIdComesFromTheResponse() async throws {
+    func testTheVersionIDComesFromTheResponse() async throws {
         let versionID = "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo"
         let cases: [([String: String], S3Item)] = [
             (
@@ -95,6 +97,7 @@ final class RemoveTests: XCTestCase {
                 ],
                 S3Item(path: "a.txt", versionID: versionID)
             ),
+            (["x-amz-version-id": "null", "x-amz-delete-marker": "true"], S3Item(path: "a.txt", versionID: "null")),
             ([:], S3Item(path: "a.txt"))
         ]
         for (headers, expected) in cases {

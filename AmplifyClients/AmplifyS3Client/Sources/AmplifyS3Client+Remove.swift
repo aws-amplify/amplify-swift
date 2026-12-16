@@ -23,9 +23,9 @@ public extension AmplifyS3Client {
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
     ///   - options: The bucket, when it is not `clientConfiguration.bucket`.
-    /// - Returns: An item with the key as `path`, and as `versionId` the version ID S3 returns: with versioning, the
-    ///   delete marker's, not one of the object's; `nil` without. S3 returns nothing else about the object, so the
-    ///   other fields are `nil` and `metadata` is empty.
+    /// - Returns: An item with the key as `path`, and as `versionID` the version ID S3 returns: with versioning, the
+    ///   delete marker's, not one of the object's, and "null" when versioning is suspended; `nil` without. S3 returns
+    ///   nothing else about the object, so the other fields are `nil` and `metadata` is empty.
     /// - Throws: `S3Error.accessDenied` if the credentials may not remove the object; `S3Error.notFound` if the bucket
     ///   does not exist; `S3Error.validation` for an empty key or one that starts with "/", a `fromOutputs` name that
     ///   `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is empty or contains whitespace;

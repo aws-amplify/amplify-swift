@@ -20,7 +20,8 @@ public struct S3Item: Sendable, Equatable {
     public let contentType: String?
     /// User metadata, without the `x-amz-meta-` prefix.
     public let metadata: [String: String]
-    /// The version ID, when the bucket is versioned.
+    /// The version ID, when the bucket is versioned. For an item from `remove` or `removeMany`, it is the ID of the
+    /// delete marker S3 added, not of a version of the object, and "null" when versioning is suspended.
     public let versionID: String?
 
     public init(
