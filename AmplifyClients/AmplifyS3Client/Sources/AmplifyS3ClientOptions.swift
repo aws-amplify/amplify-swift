@@ -15,7 +15,9 @@ public struct AmplifyS3ClientOptions {
     /// Resolves `S3Path.fromIdentityID` paths; required only by them.
     public let identityIDProvider: AmplifyS3ClientIdentityIDProvider?
     /// How long a `getURL` URL is valid when its options set no expiry, in seconds, from 1 to 2^63, which is
-    /// `TimeInterval(Int64.max)`; URLs are signed in whole seconds.
+    /// `TimeInterval(Int64.max)`; URLs are signed in whole seconds. S3 refuses a URL valid for more than 604,800
+    /// seconds (7 days); the client signs one anyway and logs a warning, and a default above that also logs one when
+    /// the client is created.
     public let defaultURLExpiration: TimeInterval
     /// Whether presigned data requests use S3 Transfer Acceleration.
     public let useAccelerateEndpoint: Bool
@@ -51,6 +53,9 @@ public struct AmplifyS3ClientOptions {
     /// The transfer APIs move an object's bytes with URLSession, on URLs presigned with this configuration, so its HTTP
     /// engine, timeouts and retry strategy don't apply to those requests, only to the ones the SDK client sends, such
     /// as `list`'s, or a multipart upload's CreateMultipartUpload.
+    ///
+    /// The interceptors it adds also run when `getURL` presigns a URL, so a header one adds before signing is signed
+    /// into the URL, and only a request that sends that header can use it.
     ///
     /// The configuration ignores endpoint URLs from the shared AWS config files and the environment, so requests and
     /// presigned URLs go to S3 unless this sets `endpoint`, or sets `ignoreConfiguredEndpointURLs` to false.
