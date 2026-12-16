@@ -221,6 +221,37 @@ final class DownloadDestinationTests: XCTestCase {
     }
     #endif
 
+    /// On every platform, the move gives the staged file its new directory's class before it is moved: it asks the
+    /// directory, not the file or the local URL, and sets the class once, on the staged file, while nothing is at the
+    /// local URL yet.
+    ///
+    /// - Given: classes that report `complete` for the local file's directory and
+    ///   `completeUntilFirstUserAuthentication` for any other URL, and record each set
+    /// - When:
+    ///    - a staged file is moved to a local URL with no file there
+    /// - Then:
+    ///    - exactly one class was set: `complete`, on the staged file, while nothing was at the local URL; the move
+    ///      returns the size, and the local file has the bytes
+    ///
+    func testTheStagedFileTakesItsDirectorysClassBeforeItIsMoved() throws {
+        let staged = try StagedFiles(for: self)
+        let local = try LocalFiles(for: self).url("photo.jpg")
+        let file = try staged.stage(objectBytes(8))
+        let sets = Locked<[ProtectionSet]>([])
+        let recording = DownloadDestination.ProtectionClasses.recording(
+            sets,
+            local: local,
+            directoryClass: .complete,
+            otherClass: .completeUntilFirstUserAuthentication
+        )
+
+        let size = try DownloadDestination.move(file, to: local, protection: recording)
+
+        XCTAssertEqual(sets.value, [ProtectionSet(protection: .complete, path: file.path, localExisted: false)])
+        XCTAssertEqual(size, 8)
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(8))
+    }
+
     // MARK: - A class the file can't take yet
 
     /// A move that can't give the staged file its directory's stricter class changes nothing: the staged file stays

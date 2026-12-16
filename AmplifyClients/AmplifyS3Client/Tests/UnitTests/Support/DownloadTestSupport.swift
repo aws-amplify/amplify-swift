@@ -132,6 +132,31 @@ extension DownloadDestination.ProtectionClasses {
             }
         )
     }
+
+    /// Classes that report `directoryClass` for `local`'s directory and `otherClass` for any other URL, and record each
+    /// set in `sets` without making it.
+    static func recording(
+        _ sets: Locked<[ProtectionSet]>,
+        local: URL,
+        directoryClass: URLFileProtection,
+        otherClass: URLFileProtection
+    ) -> Self {
+        let directory = local.deletingLastPathComponent().path
+        return Self(
+            classOf: { $0.path == directory ? directoryClass : otherClass },
+            set: { protection, url in
+                let localExists = FileManager.default.fileExists(atPath: local.path)
+                sets.update { $0.append(ProtectionSet(protection: protection, path: url.path, localExisted: localExists)) }
+            }
+        )
+    }
+}
+
+/// A class set a move made: the class, the path of the file it was set on, and whether the local file existed then.
+struct ProtectionSet: Equatable {
+    let protection: URLFileProtection
+    let path: String
+    let localExisted: Bool
 }
 
 /// A download's response: `status`, `headers`, and the staged `file` its body is in, with the file's size, as the
