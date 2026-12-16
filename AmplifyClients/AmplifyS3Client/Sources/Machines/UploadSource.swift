@@ -55,7 +55,9 @@ enum UploadSource {
     }
 
     /// The size, modification date and inode number of `file`, once it is found to be a regular file that the app can
-    /// open for reading, as URLSession will. Run it on the blocking-I/O queue.
+    /// open for reading, as URLSession will. Run it on the blocking-I/O queue. On a network volume that stops
+    /// answering, its `stat(2)` or `open(2)` holds that queue, and so the bucket's other file work, until the volume
+    /// gives up, and a cancel can't stop it.
     ///
     /// - Throws: `Failure`, or the `POSIXError` of a file the app can't reach or read.
     static func inspect(_ file: URL) throws -> Attributes {
