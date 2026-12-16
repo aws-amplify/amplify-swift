@@ -134,15 +134,18 @@ final class StallWatchdogTests: XCTestCase {
         XCTAssertEqual(watchdog.deadline, seconds(102))
     }
 
-    /// A timeout that turns the watchdog off builds none, and an upload inherits the client's timeout unless it sets
-    /// its own.
+    /// A timeout that turns the watchdog off builds none, and an upload takes the client's timeout unless it sets its
+    /// own.
     ///
-    /// - Given: timeouts of 0, -1, NaN, a tenth of a nanosecond and 60 s, and pairs of client and upload timeouts
+    /// - Given: test timeouts of 0, -1, NaN, a tenth of a nanosecond and 60 s, and pairs of client and upload
+    ///   `S3StallTimeout`s
     /// - When:
     ///    - a watchdog is built from each
     /// - Then:
-    ///    - only 60 s builds one, with a 60 s interval; an upload's `nil` takes the client's timeout, its own replaces
-    ///      it, and its `<= 0` turns the watchdog off; a client's `nil` leaves an upload without one unless it sets one
+    ///    - of the test timeouts only 60 s builds one, with a 60 s interval
+    ///    - an upload's `nil` takes the client's timeout, its `.seconds(_:)` replaces it, and its `.disabled` turns the
+    ///      watchdog off; a client's `.disabled` leaves an upload without one unless the upload sets one
+    ///    - a validated timeout under a nanosecond still arms one, of a nanosecond
     ///
     func testATimeoutThatTurnsTheWatchdogOffBuildsNone() {
         for timeout in [0, -1, .nan, 1e-10] as [TimeInterval] {
@@ -150,12 +153,12 @@ final class StallWatchdogTests: XCTestCase {
         }
         XCTAssertEqual(StallWatchdog(timeout: 60)?.interval, seconds(60))
 
-        XCTAssertEqual(StallWatchdog(clientTimeout: 60, uploadTimeout: nil)?.interval, seconds(60))
-        XCTAssertEqual(StallWatchdog(clientTimeout: 60, uploadTimeout: 30)?.interval, seconds(30))
-        XCTAssertNil(StallWatchdog(clientTimeout: 60, uploadTimeout: 0))
-        XCTAssertNil(StallWatchdog(clientTimeout: 60, uploadTimeout: -5))
-        XCTAssertNil(StallWatchdog(clientTimeout: nil, uploadTimeout: nil))
-        XCTAssertEqual(StallWatchdog(clientTimeout: nil, uploadTimeout: 30)?.interval, seconds(30))
+        XCTAssertEqual(StallWatchdog(clientTimeout: .seconds(60), uploadTimeout: nil)?.interval, seconds(60))
+        XCTAssertEqual(StallWatchdog(clientTimeout: .seconds(60), uploadTimeout: .seconds(30))?.interval, seconds(30))
+        XCTAssertNil(StallWatchdog(clientTimeout: .seconds(60), uploadTimeout: .disabled))
+        XCTAssertNil(StallWatchdog(clientTimeout: .disabled, uploadTimeout: nil))
+        XCTAssertEqual(StallWatchdog(clientTimeout: .disabled, uploadTimeout: .seconds(30))?.interval, seconds(30))
+        XCTAssertEqual(StallWatchdog(clientTimeout: .seconds(1e-10), uploadTimeout: nil)?.interval, 1)
     }
 
     /// The stall error names its timeout in plain seconds.

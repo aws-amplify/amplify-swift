@@ -45,13 +45,13 @@ struct StallWatchdog: Sendable, Equatable {
         self.init(interval: interval)
     }
 
-    /// An upload's watchdog, or `nil` if it has none. On the client `nil` turns the watchdog off; on an upload `nil`
-    /// inherits the client's timeout, and `<= 0` turns it off.
-    init?(clientTimeout: TimeInterval?, uploadTimeout: TimeInterval?) {
-        guard let timeout = uploadTimeout ?? clientTimeout else {
+    /// An upload's watchdog: for the upload's timeout, else the client's; `nil` for `.disabled`. Both are validated, so
+    /// `.seconds(_:)` always arms one, of at least a nanosecond.
+    init?(clientTimeout: S3StallTimeout, uploadTimeout: S3StallTimeout?) {
+        guard case .seconds(let seconds) = uploadTimeout ?? clientTimeout else {
             return nil
         }
-        self.init(timeout: timeout)
+        self.init(interval: max(seconds.nanoseconds, 1))
     }
 
     var window: UInt64 {
