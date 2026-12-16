@@ -321,6 +321,43 @@ final class TransferCoordinatorTransportTests: XCTestCase {
         XCTAssertEqual(fake.twoLiveViolations, 0)
     }
 
+    /// A task that the system's invalidation of the session left running ends as a disconnection, so its transfer
+    /// retries on a new session: URLSession reports every task's end before the invalidation, so such a task was made
+    /// as the session invalidated, and never ends.
+    ///
+    /// - Given: two running transfers, one of whose tasks ended, with a jitter of one half
+    /// - When:
+    ///    - the system invalidates the session
+    /// - Then:
+    ///    - the other transfer's attempt fails with `NSURLErrorBackgroundSessionWasDisconnected`; after its backoff its
+    ///      next attempt runs on a second session, the only one live, and the transfer completes
+    ///
+    func testATaskASystemInvalidationLeftRunningIsRetried() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let finished = client.submit(harness.machine())
+        let running = client.submit(harness.machine())
+        await running.coordinator.quiesce()
+        harness.transport.emit(.completed(finished.tag(), response(200)))
+        _ = try await finished.handle.value
+
+        harness.transport.emit(.invalidated)
+        await running.coordinator.barrier()
+
+        XCTAssertEqual(harness.log.lines(for: running.id), ["start", "created 1", "completed 1 error -997"])
+        harness.clock.advance(by: seconds(0.25))
+        let retried = await waitUntil { harness.log.lines(for: running.id).last == "created 2" }
+        guard retried else {
+            return XCTFail("The second attempt didn't start: \(harness.log.lines(for: running.id))")
+        }
+        harness.transport.emit(.completed(running.tag(2), response(200)))
+        _ = try await running.handle.value
+        XCTAssertEqual(harness.log.lines(for: finished.id), ["start", "created 1", "completed 1 200"])
+        XCTAssertEqual(harness.transport.openCount, 2)
+        XCTAssertEqual(harness.transport.liveSessionCount, 1)
+        XCTAssertEqual(harness.transport.twoLiveViolations, 0)
+    }
+
     /// A download's staged file is deleted when its completion is stale, since no transfer takes it.
     ///
     /// - Given: a transfer whose first attempt's task is live, and two staged files
