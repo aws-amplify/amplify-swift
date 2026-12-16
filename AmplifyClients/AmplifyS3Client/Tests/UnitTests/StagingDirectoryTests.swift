@@ -133,14 +133,13 @@ final class StagingDirectoryTests: XCTestCase {
         XCTAssertNil(StagingDirectory.start(of: directory.appendingPathComponent("missing.download", isDirectory: false)))
     }
 
-    /// A staged download is excluded from backup, and protected as the store is, by itself as well as by its directory.
+    /// A staged download is excluded from backup by itself as well as by its directory.
     ///
     /// - Given: a staging directory that already exists, so staging doesn't protect it
     /// - When:
     ///    - a download is staged
     /// - Then:
-    ///    - the directory is not excluded from backup, and the staged file is; where the platform reports file
-    ///      protection, the file's is the store's, `completeUntilFirstUserAuthentication`
+    ///    - the directory is not excluded from backup, and the staged file is
     ///
     func testAStagedDownloadIsProtectedByItself() throws {
         let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
@@ -150,12 +149,42 @@ final class StagingDirectoryTests: XCTestCase {
 
         XCTAssertEqual(try staging.url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, false)
         XCTAssertEqual(try staged.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
-        #if !os(macOS)
-        if let protection = try staged.resourceValues(forKeys: [.fileProtectionKey]).fileProtection {
-            XCTAssertEqual(protection, .completeUntilFirstUserAuthentication)
-        }
-        #endif
     }
+
+    #if !os(macOS)
+    /// A staged download, and its directory, can be read from the device's first unlock on, as the store can, whatever
+    /// the classes of the base directory and of URLSession's file.
+    ///
+    /// - Given: a base directory and a downloaded file whose protection class is `complete`, as an app's default can
+    ///   be, where the file system keeps classes
+    /// - When:
+    ///    - the download is staged
+    /// - Then:
+    ///    - the staging directory and the staged file are `completeUntilFirstUserAuthentication`
+    ///
+    func testAStagedDownloadIsReadableFromTheFirstUnlockOn() throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("amplify-s3", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let location = try makeFile(Data("bytes".utf8))
+        for url in [base, location] {
+            try? (url as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)
+            guard try fileProtection(of: url) == .complete else {
+                throw XCTSkip("The file system doesn't keep protection classes.")
+            }
+        }
+        let staging = StagingDirectory(scope: .photos, baseDirectory: base)
+
+        let staged = try staging.stageDownload(from: location, for: tag)
+
+        for url in [staging.url, staged] {
+            XCTAssertEqual(try fileProtection(of: url), .completeUntilFirstUserAuthentication, url.lastPathComponent)
+        }
+    }
+
+    private func fileProtection(of url: URL) throws -> URLFileProtection? {
+        try url.resourceValues(forKeys: [.fileProtectionKey]).fileProtection
+    }
+    #endif
 
     /// An upload's link is its file: a hard link in the staging directory, to the file a symbolic link names, which
     /// replaces an earlier link of its attempt and leaves the file as it was.
