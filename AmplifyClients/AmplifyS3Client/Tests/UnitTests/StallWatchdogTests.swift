@@ -163,12 +163,13 @@ final class StallWatchdogTests: XCTestCase {
 
     /// The stall error names its timeout in plain seconds.
     ///
-    /// - Given: timeouts of 1, 60, 0.25, 1.5 and 1,000,000 seconds
+    /// - Given: timeouts of 1, 60, 0.25, 1.5 and 1,000,000 seconds, and valid ones under half a millisecond
     /// - When:
     ///    - the stall error is made for each
     /// - Then:
     ///    - its description says "1 second", and otherwise the number of seconds, rounded to the millisecond and never
-    ///      with an exponent
+    ///      with an exponent; one under half a millisecond is given to the nanosecond, and one under a nanosecond as
+    ///      the nanosecond the watchdog waits, so none reads "0 seconds"
     ///
     func testTheStallErrorNamesItsTimeoutInPlainSeconds() {
         let texts: [(TimeInterval, String)] = [
@@ -176,7 +177,9 @@ final class StallWatchdogTests: XCTestCase {
             (60, "60 seconds"),
             (0.25, "0.25 seconds"),
             (1.5, "1.5 seconds"),
-            (1_000_000, "1000000 seconds")
+            (1_000_000, "1000000 seconds"),
+            (0.0004, "0.0004 seconds"),
+            (1e-10, "0.000000001 seconds")
         ]
         for (timeout, text) in texts {
             XCTAssertEqual(

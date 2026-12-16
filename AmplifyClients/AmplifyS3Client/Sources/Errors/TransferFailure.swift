@@ -38,9 +38,10 @@ extension S3Error {
         )
     }
 
-    /// "1 second", "0.25 seconds" or "90 seconds": rounded to the millisecond, never with an exponent.
+    /// "1 second", "0.25 seconds" or "90 seconds": rounded to the millisecond, never with an exponent. One that would
+    /// round to 0 is given to the nanosecond, the least the watchdog waits, so a valid timeout never reads as 0.
     private static func describe(seconds: TimeInterval) -> String {
-        var number = String(format: "%.3f", seconds)
+        var number = seconds < 0.0005 ? String(format: "%.9f", max(seconds, 1e-9)) : String(format: "%.3f", seconds)
         while number.hasSuffix("0") {
             number.removeLast()
         }
