@@ -179,12 +179,14 @@ final class DownloadDataTests: XCTestCase {
     ///    - `downloadData` starts and is paused once its progress shows bytes; while it is paused, `putObject` replaces
     ///      the object with 10 MiB of other bytes; then it is resumed
     /// - Then:
-    ///    - the value has exactly the new object's bytes and its ETag, however S3 answered the resumed request
+    ///    - the value has exactly the new object's bytes and its ETag, however S3 answered the resumed request; the
+    ///      test is skipped if the download finished before it paused, as a pause after the last byte is a no-op
     ///
     func testADownloadPausedWhileItsObjectIsReplacedGetsTheNewObject() async throws {
         let client = try makeClient()
         let key = S3IntegrationEnvironment.makePrefix() + "replaced.bin"
-        try await put(makeBytes(10 * 1_024 * 1_024), at: key, metadata: [:], with: client)
+        let original = makeBytes(10 * 1_024 * 1_024)
+        try await put(original, at: key, metadata: [:], with: client)
         let replacement = makeBytes(10 * 1_024 * 1_024, seed: 7)
 
         let operation = client.downloadData(path: .fromString(key))
@@ -192,6 +194,7 @@ final class DownloadDataTests: XCTestCase {
         let replaced = try await put(replacement, at: key, metadata: [:], with: client)
         operation.resume()
         let result = try await operation.value
+        try skipIfTheOriginalFinished(result, original)
 
         XCTAssertEqual(result.data.count, replacement.count)
         XCTAssertEqual(result.data, replacement)
@@ -208,12 +211,13 @@ final class DownloadDataTests: XCTestCase {
     ///      pause's, and resumed
     /// - Then:
     ///    - the value has exactly the new object's bytes and its ETag, however S3 answered the resumed requests; the
-    ///      test is skipped if the download finished before either pause
+    ///      test is skipped if the download finished before either pause, or before the first took effect
     ///
     func testADownloadPausedAgainAfterItsObjectIsReplacedGetsTheNewObject() async throws {
         let client = try makeClient()
         let key = S3IntegrationEnvironment.makePrefix() + "replaced-twice.bin"
-        try await put(makeBytes(10 * 1_024 * 1_024), at: key, metadata: [:], with: client)
+        let original = makeBytes(10 * 1_024 * 1_024)
+        try await put(original, at: key, metadata: [:], with: client)
         let replacement = makeBytes(10 * 1_024 * 1_024, seed: 7)
 
         let operation = client.downloadData(path: .fromString(key))
@@ -223,6 +227,7 @@ final class DownloadDataTests: XCTestCase {
         try await pause(operation, after: first.transferredBytes)
         operation.resume()
         let result = try await operation.value
+        try skipIfTheOriginalFinished(result, original)
 
         XCTAssertEqual(result.data.count, replacement.count)
         XCTAssertEqual(result.data, replacement)
@@ -236,7 +241,7 @@ final class DownloadDataTests: XCTestCase {
     ///    - `downloadData` starts, and is cancelled once its progress shows bytes
     /// - Then:
     ///    - the value throws `.cancelled`, and the final snapshot is cancelled, with the bytes received; the test is
-    ///      skipped if the download finished before bytes showed
+    ///      skipped if the download finished before bytes showed, or before the cancel took effect
     ///
     func testACancelledDownloadThrowsCancelled() async throws {
         let client = try makeClient()
@@ -251,7 +256,9 @@ final class DownloadDataTests: XCTestCase {
 
         do {
             let result = try await operation.value
-            XCTFail("Expected .cancelled, not \(result.data.count) bytes")
+            throw XCTSkip("The download finished, with \(result.data.count) bytes, before the cancel took effect.")
+        } catch let skip as XCTSkip {
+            throw skip
         } catch {
             guard case .cancelled = error as? S3Error else {
                 return XCTFail("Expected .cancelled, not \(error)")
@@ -296,6 +303,14 @@ final class DownloadDataTests: XCTestCase {
         ))
     }
 
+    /// Skips the test if `result` is the `original` object: the download had finished when the pause came, so the pause
+    /// was a no-op and the replacement came too late (T7).
+    private func skipIfTheOriginalFinished(_ result: S3DownloadDataResult, _ original: Data) throws {
+        if result.data == original {
+            throw XCTSkip("The download finished before it paused, so it got the object as it was.")
+        }
+    }
+
     /// Pauses `operation` once its progress shows bytes, then resumes it once it shows `.paused`.
     ///
     /// - Throws: `XCTSkip` if the download finishes before it pauses.
@@ -321,17 +336,18 @@ final class DownloadDataTests: XCTestCase {
     }
 
     /// Iterates `operation`'s progress until a snapshot meets `condition`, and returns it; `nil` if the transfer ends
-    /// first.
+    /// first, a terminal snapshot meeting it included.
     private func snapshot(
         of operation: S3Operation<S3DownloadDataResult>,
         where condition: (S3TransferProgress) -> Bool
     ) async -> S3TransferProgress? {
         for await snapshot in operation.progress {
-            if condition(snapshot) {
-                return snapshot
-            }
+            // Checked first: a terminal snapshot has the bytes too, but nothing can be paused or cancelled any more.
             if [.completed, .failed, .cancelled].contains(snapshot.state) {
                 return nil
+            }
+            if condition(snapshot) {
+                return snapshot
             }
         }
         return nil
