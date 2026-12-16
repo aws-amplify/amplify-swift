@@ -291,8 +291,8 @@ final class GetURLTests: XCTestCase {
 
     /// An expiry above 7 days logs a warning that S3 refuses such URLs, and is signed anyway.
     ///
-    /// - Given: a sink recording every log line, an expiry a random number of seconds above 604,800, and the largest
-    ///   expiry, 2^63 seconds, which is `TimeInterval(Int64.max)`
+    /// - Given: a sink recording every log line; 604,801 seconds, the shortest expiry over 7 days; a random number of
+    ///   seconds above that; and the largest expiry, 2^63 seconds, which is `TimeInterval(Int64.max)`
     /// - When:
     ///    - `getURL` is called with each, for a distinctive key
     /// - Then:
@@ -305,6 +305,7 @@ final class GetURLTests: XCTestCase {
         let key = "private/secret-\(UUID().uuidString).txt"
         let random = 604_801 + Int.random(in: 0 ..< 1_000_000)
         let cases: [(TimeInterval, String)] = [
+            (604_801, "604801"),
             (TimeInterval(random), "\(random)"),
             (TimeInterval(Int64.max), "9223372036854775808")
         ]
