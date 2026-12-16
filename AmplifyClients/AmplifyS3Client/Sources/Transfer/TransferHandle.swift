@@ -74,14 +74,12 @@ final class TransferHandle<Value: Sendable>: @unchecked Sendable {
         return latest
     }
 
-    /// The stored result at once, or the one `finish` stores.
+    /// The stored result at once, or the one `finish` stores. Every read goes through `addWaiter`, which looks for a
+    /// stored result first, so a read that races `finish` takes the path a later read takes.
     ///
     /// A task that is cancelled before the result arrives throws `CancellationError`; the transfer is untouched.
     var value: Value {
         get async throws {
-            if let result = storedResult {
-                return try result.get()
-            }
             let token = reserveToken()
             return try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
@@ -193,12 +191,6 @@ final class TransferHandle<Value: Sendable>: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return subscribers.count
-    }
-
-    private var storedResult: Result<Value, S3Error>? {
-        lock.lock()
-        defer { lock.unlock() }
-        return result
     }
 
     /// A key for a waiter or a stream.
