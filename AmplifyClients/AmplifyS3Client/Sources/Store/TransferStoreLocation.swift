@@ -55,7 +55,7 @@ struct TransferStoreLocation: Sendable, Equatable {
             let name = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? executableName
             return applicationSupport.appendingPathComponent(name, isDirectory: true)
                 .appendingPathComponent("amplify-s3", isDirectory: true)
-        case .tv:
+        case .tvOS:
             return caches.appendingPathComponent("amplify-s3", isDirectory: true)
         case .other:
             return applicationSupport.appendingPathComponent("amplify-s3", isDirectory: true)
@@ -66,8 +66,7 @@ struct TransferStoreLocation: Sendable, Equatable {
     enum Layout: Sendable, Equatable {
         /// macOS and Mac Catalyst.
         case mac
-        /// tvOS.
-        case tv
+        case tvOS
         /// iOS, watchOS and visionOS.
         case other
     }
@@ -77,7 +76,7 @@ struct TransferStoreLocation: Sendable, Equatable {
         #if os(macOS) || targetEnvironment(macCatalyst)
         return .mac
         #elseif os(tvOS)
-        return .tv
+        return .tvOS
         #else
         return .other
         #endif

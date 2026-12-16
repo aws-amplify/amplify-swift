@@ -63,7 +63,7 @@ final class TransferStoreLocationTests: XCTestCase {
             caches: caches,
             bundleIdentifier: "com.example.photos",
             executableName: "Photos",
-            layout: .tv
+            layout: .tvOS
         )
         XCTAssertEqual(directory.path, "/Users/tester/Library/Caches/amplify-s3")
         XCTAssertTrue(directory.hasDirectoryPath)
@@ -115,7 +115,7 @@ final class TransferStoreLocationTests: XCTestCase {
         #elseif os(tvOS)
         let caches = try XCTUnwrap(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
         let expected = caches.appendingPathComponent("amplify-s3")
-        XCTAssertEqual(TransferStoreLocation.layout, .tv)
+        XCTAssertEqual(TransferStoreLocation.layout, .tvOS)
         #else
         let expected = applicationSupport.appendingPathComponent("amplify-s3")
         XCTAssertEqual(TransferStoreLocation.layout, .other)

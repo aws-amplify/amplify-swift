@@ -93,12 +93,6 @@ final class SQLiteTransferFile {
         }
     }
 
-    /// Whether `error` is SQLite's report of a damaged file, `SQLITE_CORRUPT` or `SQLITE_NOTADB`.
-    static func isDamaged(_ error: Error) -> Bool {
-        let code = resultCode(of: error).map { $0 & 0xff }
-        return code == SQLITE_CORRUPT || code == SQLITE_NOTADB
-    }
-
     /// Replaces a damaged store with an empty one, under the lock this file holds: closes the connection, removes the
     /// store's file and SQLite's files beside it, never the lock file, and opens the new store.
     ///
@@ -211,34 +205,9 @@ final class SQLiteTransferFile {
         return connection.changes
     }
 
-    /// Puts the store in WAL mode with `synchronous = NORMAL`. Where the file system can't use WAL, the store keeps the
-    /// journal SQLite gives it, with `synchronous = FULL`, and logs that, with the store's hash and no path.
-    static func configureJournal(_ connection: Connection, store hash16: String) throws {
-        let mode = try connection.scalar("PRAGMA journal_mode = WAL") as? String
-        guard mode?.lowercased() == "wal" else {
-            // A rollback journal needs FULL to survive a power loss.
-            try connection.execute("PRAGMA synchronous = FULL")
-            AmplifyLogging.logger(for: "AmplifyS3Client").warn(
-                "Transfer store \(hash16) can't use WAL, so it keeps its \(mode ?? "unknown") journal with synchronous = FULL."
-            )
-            return
-        }
-        // NORMAL suits WAL: an app crash loses no commit, a power loss or OS crash those since the last checkpoint.
-        try connection.execute("PRAGMA synchronous = NORMAL")
-    }
-
     /// `PRAGMA <name>` on the store's own connection, for tests: some settings belong to the connection, not the file.
     func pragma(_ name: String) throws -> Binding? {
         try openConnection().scalar("PRAGMA \(name)")
-    }
-
-    /// SQLite's result code for `error`, extended where SQLite gives one; `nil` for other errors.
-    static func resultCode(of error: Error) -> Int32? {
-        switch error as? SQLite.Result {
-        case .error(_, let code, _): code
-        case .extendedError(_, let code, _): code
-        case nil: nil
-        }
     }
 
     private func openConnection() throws -> Connection {
@@ -306,14 +275,6 @@ final class SQLiteTransferFile {
         return loaded
     }
 
-    /// The rowid a row's query selected first.
-    private static func rowID(of row: [Binding?]) throws -> Int64 {
-        guard let rowID = (row.first ?? nil) as? Int64 else {
-            throw MissingColumn(column: "rowid")
-        }
-        return rowID
-    }
-
     private struct StoredRevision {
         let revision: Int64
         let uploadId: String?
@@ -338,5 +299,46 @@ final class SQLiteTransferFile {
             throw UnreadableValue(column: "revision")
         }
         return revision
+    }
+}
+
+extension SQLiteTransferFile {
+    /// Whether `error` is SQLite's report of a damaged file, `SQLITE_CORRUPT` or `SQLITE_NOTADB`.
+    static func isDamaged(_ error: Error) -> Bool {
+        let code = resultCode(of: error).map { $0 & 0xff }
+        return code == SQLITE_CORRUPT || code == SQLITE_NOTADB
+    }
+
+    /// Puts the store in WAL mode with `synchronous = NORMAL`. Where the file system can't use WAL, the store keeps the
+    /// journal SQLite gives it, with `synchronous = FULL`, and logs that, with the store's hash and no path.
+    static func configureJournal(_ connection: Connection, store hash16: String) throws {
+        let mode = try connection.scalar("PRAGMA journal_mode = WAL") as? String
+        guard mode?.lowercased() == "wal" else {
+            // A rollback journal needs FULL to survive a power loss.
+            try connection.execute("PRAGMA synchronous = FULL")
+            AmplifyLogging.logger(for: "AmplifyS3Client").warn(
+                "Transfer store \(hash16) can't use WAL, so it keeps its \(mode ?? "unknown") journal with synchronous = FULL."
+            )
+            return
+        }
+        // NORMAL suits WAL: an app crash loses no commit, a power loss or OS crash those since the last checkpoint.
+        try connection.execute("PRAGMA synchronous = NORMAL")
+    }
+
+    /// SQLite's result code for `error`, extended where SQLite gives one; `nil` for other errors.
+    static func resultCode(of error: Error) -> Int32? {
+        switch error as? SQLite.Result {
+        case .error(_, let code, _): code
+        case .extendedError(_, let code, _): code
+        case nil: nil
+        }
+    }
+
+    /// The rowid a row's query selected first.
+    private static func rowID(of row: [Binding?]) throws -> Int64 {
+        guard let rowID = (row.first ?? nil) as? Int64 else {
+            throw MissingColumn(column: "rowid")
+        }
+        return rowID
     }
 }
