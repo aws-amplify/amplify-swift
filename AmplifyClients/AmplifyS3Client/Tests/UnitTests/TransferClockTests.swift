@@ -155,6 +155,24 @@ final class TransferClockTests: XCTestCase {
         XCTAssertLessThan(seconds(0.25) * 2, StallWatchdog.lateTolerance)
     }
 
+    /// A deadline too far off for dispatch is its distant future, so its timer never fires, whatever the timebase.
+    ///
+    /// - Given: deadlines of 5 s, just under 2^62 ns, 2^62 ns, 2^63 ns plus 10 s, and the largest time
+    /// - When:
+    ///    - each is made a dispatch time for the live clock's timer
+    /// - Then:
+    ///    - the first two keep their uptime, and the others are dispatch's distant future; on a 1:1 timebase, as on
+    ///      x86_64, a time with bit 63 set would otherwise be one that has passed, and the wake would fire in a loop
+    ///
+    func testAFarDeadlineIsDispatchsDistantFuture() {
+        for deadline: UInt64 in [seconds(5), (1 << 62) - 1] {
+            XCTAssertEqual(LiveTransferClock.dispatchTime(for: deadline), DispatchTime(uptimeNanoseconds: deadline), "\(deadline)")
+        }
+        for deadline: UInt64 in [1 << 62, (1 << 63) + seconds(10), .max] {
+            XCTAssertEqual(LiveTransferClock.dispatchTime(for: deadline), .distantFuture, "\(deadline)")
+        }
+    }
+
     /// Seconds convert to nanoseconds, saturating, and deadlines add without overflowing.
     ///
     /// - Given: intervals in seconds, and deadlines near the clock's end

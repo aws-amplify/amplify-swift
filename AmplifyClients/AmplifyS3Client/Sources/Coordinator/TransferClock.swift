@@ -46,12 +46,18 @@ struct LiveTransferClock: TransferClock {
         let sleep = TimerSleep()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                // A deadline too far off for dispatch is its distant future, which never comes.
-                sleep.start(at: DispatchTime(uptimeNanoseconds: deadline), leeway: Self.leeway, continuation)
+                sleep.start(at: Self.dispatchTime(for: deadline), leeway: Self.leeway, continuation)
             }
         } onCancel: {
             sleep.cancel()
         }
+    }
+
+    /// `deadline` as a dispatch time. One from 2^62 ns of uptime, 146 years, is dispatch's distant future, which never
+    /// comes: on a 1:1 timebase, as on x86_64, dispatch would read a value with a high bit set as a time on another
+    /// clock that has passed, and fire at once.
+    static func dispatchTime(for deadline: UInt64) -> DispatchTime {
+        deadline >= 1 << 62 ? .distantFuture : DispatchTime(uptimeNanoseconds: deadline)
     }
 }
 
