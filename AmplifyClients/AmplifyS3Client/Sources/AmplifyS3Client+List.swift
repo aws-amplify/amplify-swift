@@ -17,8 +17,9 @@ public extension AmplifyS3Client {
     /// only the "/" delimiter; S3 refuses others with `S3Error.service`. A prefix with no objects gives an empty page.
     /// The options are checked first, then the bucket and the path, so an invalid one sends nothing.
     ///
-    /// S3 sends keys as XML, so a page with a key that XML 1.0 cannot carry, such as one with U+0001, cannot be read:
-    /// every call for it throws `S3Error.unknown`, and retrying does not help.
+    /// S3 is asked to URL-encode the keys and prefixes in its answer, and they are decoded, so a key with a character
+    /// XML 1.0 cannot carry, such as U+0001, is listed, and a carriage return stays one instead of being read as a line
+    /// feed.
     ///
     /// - Parameters:
     ///   - path: The key prefix, or a resolver that builds it from the identity ID.
@@ -37,9 +38,9 @@ public extension AmplifyS3Client {
     ///   credentials may not list the bucket; `S3Error.configuration` for a `fromIdentityID` path on a client without
     ///   an identity ID provider, or for a region, bucket or `configureClient` endpoint setting that S3's endpoint
     ///   rules refuse, such as a region that is not a valid DNS name; `S3Error.credentials` if the credentials provider
-    ///   or the identity ID provider fails; `S3Error.unknown` if S3's response has an object without a key, or a key
-    ///   that XML 1.0 cannot carry; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if
-    ///   the task is cancelled before the request is sent, or before it fails.
+    ///   or the identity ID provider fails; `S3Error.unknown` if S3's response has an object without a key, or a key or
+    ///   prefix that could not be URL-decoded; `S3Error.service` or `S3Error.unknown` for other failures;
+    ///   `CancellationError` if the task is cancelled before the request is sent, or before it fails.
     func list(path: S3Path, options: S3ListOptions = S3ListOptions()) async throws -> S3ListResult {
         let delimiter = try options.subpathStrategy.delimiter
         try Self.validate(pageSize: options.pageSize)
@@ -81,7 +82,8 @@ extension ClientCore {
     ///   - delimiter: Groups nested keys into `excludedSubpaths`; `nil` lists them as items.
     ///   - pageSize: Sent as `max-keys`; `nil` sends none, and S3 returns up to 1,000.
     ///   - token: The previous page's `nextToken`; `nil` reads the first page.
-    /// - Throws: What `perform` throws, and `S3Error.unknown` for an object without a key.
+    /// - Throws: What `perform` throws, and `S3Error.unknown` for an object without a key, or a key or prefix that
+    ///   could not be URL-decoded.
     func listPage(
         prefix: String,
         in target: BucketTarget,
@@ -93,25 +95,54 @@ extension ClientCore {
             bucket: target.bucketName,
             continuationToken: token,
             delimiter: delimiter,
+            encodingType: .url,
             maxKeys: pageSize,
             prefix: prefix
         )
         let output = try await perform("list the objects") {
             try await context.client(for: target).listObjectsV2(input: input)
         }
+        // S3 echoes EncodingType when it encoded the values; an endpoint that ignores the parameter sends them raw.
+        let isEncoded = output.encodingType == .url
         let items = try (output.contents ?? []).map { object in
             guard let key = object.key else {
                 throw S3Error.unknown("S3's list response has an object without a key.", S3ErrorMapper.Text.retry)
             }
             // The SDK reads Size into an `Int`, so an unreadable value, or 2 GiB or more on arm64_32, is `nil`.
-            return S3Item(path: key, size: object.size.map(Int64.init), lastModified: object.lastModified, eTag: object.eTag)
+            return try S3Item(
+                path: Self.decoded(key, if: isEncoded),
+                size: object.size.map(Int64.init),
+                lastModified: object.lastModified,
+                eTag: object.eTag
+            )
+        }
+        // As in V2, a common prefix without a Prefix is skipped.
+        let excludedSubpaths = try (output.commonPrefixes ?? []).compactMap(\.prefix).map {
+            try Self.decoded($0, if: isEncoded)
         }
         return S3ListResult(
             items: items,
-            // As in V2, a common prefix without a Prefix is skipped.
-            excludedSubpaths: (output.commonPrefixes ?? []).compactMap(\.prefix),
+            excludedSubpaths: excludedSubpaths,
             nextToken: output.nextContinuationToken
         )
+    }
+
+    /// `value` as S3 sent it, or, if S3 says it URL-encoded it, decoded as botocore's `unquote_plus` decodes it: "+"
+    /// becomes a space first, so a sent "%2B" stays a "+", then one percent-decoding pass, so "%2541" becomes "%41".
+    ///
+    /// - Throws: `S3Error.unknown` for a value that does not decode, rather than return the encoded text, which would
+    ///   name another key.
+    private static func decoded(_ value: String, if isEncoded: Bool) throws -> String {
+        guard isEncoded else {
+            return value
+        }
+        guard let decoded = value.replacingOccurrences(of: "+", with: " ").removingPercentEncoding else {
+            throw S3Error.unknown(
+                "S3's list response has a key or prefix that could not be URL-decoded.",
+                S3ErrorMapper.Text.retry
+            )
+        }
+        return decoded
     }
 }
 

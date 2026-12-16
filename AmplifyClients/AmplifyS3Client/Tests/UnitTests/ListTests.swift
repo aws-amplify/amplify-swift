@@ -9,7 +9,6 @@
 import AWSS3
 import Foundation
 import SmithyHTTPAPI
-import SmithySerialization
 import XCTest
 
 final class ListTests: XCTestCase {
@@ -24,14 +23,22 @@ final class ListTests: XCTestCase {
     /// A continuation token with the "+", "/" and "=" of base64.
     private let token = "1ueGcxLPRx1Tr+XYExHnhbYLgveDs2J/wm36Hy4vbOwM="
 
+    /// A page as S3 URL-encodes it, with the `EncodingType` echo: a key with a space, a "+", a literal "%41", U+0001
+    /// and "\u{E9}", and a common prefix with a space, a "+" and U+0001.
+    private let encodedPage = """
+    <EncodingType>url</EncodingType><IsTruncated>false</IsTruncated>
+    <Contents><Key>photos/a+b%2Bc%2541%01%C3%A9.jpg</Key><Size>3</Size></Contents>
+    <CommonPrefixes><Prefix>photos/d+e%2B%01/</Prefix></CommonPrefixes>
+    """
+
     /// With the default options, the request is one ListObjectsV2 for the bucket, with the path as its prefix.
     ///
     /// - Given: a client whose S3 calls are scripted, answering ListObjectsV2 with an output that has no field set
     /// - When:
     ///    - `list` is called for "photos/a b" with the default options
     /// - Then:
-    ///    - one ListObjectsV2 is sent, for the default bucket, with the path byte for byte as the prefix, `maxKeys`
-    ///      1,000 and every other field unset, so no delimiter and no continuation token
+    ///    - one ListObjectsV2 is sent, for the default bucket, with the path byte for byte as the prefix, the URL
+    ///      encoding type, `maxKeys` 1,000 and every other field unset, so no delimiter and no continuation token
     ///    - the page has no items, no excluded subpaths and no next token
     ///
     func testListSendsOneListObjectsV2ForTheBucketAndPrefix() async throws {
@@ -45,7 +52,12 @@ final class ListTests: XCTestCase {
         let input = try XCTUnwrap(scripted.inputs("ListObjectsV2", as: ListObjectsV2Input.self).first)
         XCTAssertEqual(
             String(reflecting: input),
-            String(reflecting: ListObjectsV2Input(bucket: "my-app-bucket", maxKeys: 1_000, prefix: "photos/a b"))
+            String(reflecting: ListObjectsV2Input(
+                bucket: "my-app-bucket",
+                encodingType: .url,
+                maxKeys: 1_000,
+                prefix: "photos/a b"
+            ))
         )
         XCTAssertEqual(page, S3ListResult(items: [], excludedSubpaths: [], nextToken: nil))
         XCTAssertFalse(page.hasNextPage)
@@ -102,7 +114,8 @@ final class ListTests: XCTestCase {
     ///      and a token that holds "+", "/" and "="
     /// - Then:
     ///    - both are GETs of "/" on the default bucket's regional host, signed for us-east-1
-    ///    - the first query is `list-type` 2, the prefix and `max-keys` 1000, with no delimiter or token
+    ///    - the first query is `list-type` 2, the prefix, `encoding-type` url and `max-keys` 1000, with no delimiter
+    ///      or token
     ///    - the second also has the delimiter "/" and the token as `continuation-token`, with `max-keys` 2; the token is
     ///      sent percent-encoded, so its "+" is not read as a space
     ///
@@ -125,9 +138,12 @@ final class ListTests: XCTestCase {
             let authorization = request.headers.value(for: "Authorization") ?? ""
             XCTAssertTrue(authorization.contains("/us-east-1/s3/aws4_request"), authorization)
         }
-        XCTAssertEqual(queryItems(of: urls[0]), ["list-type": "2", "prefix": "photos/a b/", "max-keys": "1000"])
+        XCTAssertEqual(queryItems(of: urls[0]), [
+            "list-type": "2", "prefix": "photos/a b/", "encoding-type": "url", "max-keys": "1000"
+        ])
         XCTAssertEqual(queryItems(of: urls[1]), [
-            "list-type": "2", "prefix": "photos/a b/", "delimiter": "/", "max-keys": "2", "continuation-token": token
+            "list-type": "2", "prefix": "photos/a b/", "delimiter": "/", "encoding-type": "url", "max-keys": "2",
+            "continuation-token": token
         ])
         XCTAssertEqual(percentEncodedQueryItem("prefix", of: urls[0]), "photos%2Fa%20b%2F")
         XCTAssertEqual(
@@ -138,23 +154,24 @@ final class ListTests: XCTestCase {
 
     /// Every field of each object, the excluded subpaths and the next token come from S3's response, through the SDK.
     ///
-    /// - Given: S3 answering with two objects that have every field, among them a 5 TiB size, a quoted multipart ETag
-    ///   and fields the item has none for (checksum, owner, storage class, restore status); two common prefixes; and
-    ///   both a `ContinuationToken` and a `NextContinuationToken`
+    /// - Given: S3 answering, URL-encoded as it says with `EncodingType`, with two objects that have every field,
+    ///   among them a key with a space, sent as "+", a 5 TiB size, a quoted multipart ETag and fields the item has none
+    ///   for (checksum, owner, storage class, restore status); two common prefixes; and both a `ContinuationToken` and
+    ///   a `NextContinuationToken`
     /// - When:
     ///    - `list` is called for "photos/" with `.exclude`
     /// - Then:
-    ///    - the items have the keys, the sizes as `Int64`, the dates and the ETags with their quotes, and no content
-    ///      type, metadata or version ID
+    ///    - the items have the keys, decoded, the sizes as `Int64`, the dates and the ETags with their quotes, and no
+    ///      content type, metadata or version ID
     ///    - the excluded subpaths are the two prefixes in full, in S3's order
     ///    - the next token is `NextContinuationToken`, not the `ContinuationToken` S3 echoes, and `hasNextPage` is true
     ///
     func testEveryFieldComesFromTheResponse() async throws {
         let engine = CapturingHTTPClient(respond: listResponse("""
         <Name>my-app-bucket</Name><Prefix>photos/</Prefix><Delimiter>/</Delimiter><MaxKeys>4</MaxKeys>
-        <KeyCount>4</KeyCount><IsTruncated>true</IsTruncated><ContinuationToken>token-1</ContinuationToken>
-        <NextContinuationToken>token-2</NextContinuationToken>
-        <Contents><Key>photos/a b.jpg</Key><LastModified>2015-10-21T07:28:00.000Z</LastModified>
+        <EncodingType>url</EncodingType><KeyCount>4</KeyCount><IsTruncated>true</IsTruncated>
+        <ContinuationToken>token-1</ContinuationToken><NextContinuationToken>token-2</NextContinuationToken>
+        <Contents><Key>photos/a+b.jpg</Key><LastModified>2015-10-21T07:28:00.000Z</LastModified>
         <ETag>&quot;3858f62230ac3c915f300c664312c11f-9&quot;</ETag><ChecksumAlgorithm>CRC32</ChecksumAlgorithm>
         <ChecksumType>COMPOSITE</ChecksumType><Size>5497558138880</Size>
         <Owner><DisplayName>owner</DisplayName><ID>0123456789abcdef</ID></Owner><StorageClass>STANDARD</StorageClass>
@@ -319,34 +336,127 @@ final class ListTests: XCTestCase {
         scripted.assertConsumed()
     }
 
-    /// A page with a key that XML 1.0 cannot carry cannot be read, on every call: as in V2, the request asks S3 for no
-    /// encoding of the keys.
+    /// Keys and common prefixes that S3 URL-encoded, as its `EncodingType` echo says, are decoded as botocore's
+    /// `unquote_plus` decodes them: "+" becomes a space, then one percent-decoding pass.
     ///
-    /// - Given: S3 answering every request with a page whose one key holds U+0001, as `&#x1;`, on a client whose SDK
-    ///   clients never retry
+    /// - Given: S3 answering with `EncodingType` url, the key "photos/a+b%2Bc%2541%01%C3%A9.jpg" and the common prefix
+    ///   "photos/d+e%2B%01/"
     /// - When:
-    ///    - `list` is called twice
+    ///    - `list` is called for "photos/" with `.exclude`
     /// - Then:
-    ///    - each call throws `.unknown` saying S3's response could not be read, with the SDK's decoding error
-    ///      underneath, after one request
+    ///    - the item's path is "photos/a b+c%41\u{1}\u{E9}.jpg", byte for byte: "+" is a space, "%2B" a "+", "%2541"
+    ///      "%41", decoded once, and "%01" and "%C3%A9" are U+0001 and "\u{E9}"
+    ///    - the excluded subpath is "photos/d e+\u{1}/", decoded the same way, after one request
     ///
-    func testAPageWithAKeyXMLCannotCarryIsUnreadable() async throws {
-        let engine = CapturingHTTPClient(respond: listResponse(
-            "<IsTruncated>false</IsTruncated><Contents><Key>photos/a&#x1;.jpg</Key><Size>3</Size></Contents>"
-        ))
-        let client = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: engine))
+    func testURLEncodedKeysAndPrefixesAreDecoded() async throws {
+        let engine = CapturingHTTPClient(respond: listResponse(encodedPage))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
 
-        for call in 1 ... 2 {
-            let error = try await failure { try await client.list(path: .fromString("photos/")) }
+        let page = try await client.list(path: .fromString("photos/"), options: S3ListOptions(subpathStrategy: .exclude))
+
+        let path = "photos/a b+c%41\u{1}\u{E9}.jpg"
+        XCTAssertEqual(page, S3ListResult(
+            items: [S3Item(path: path, size: 3)],
+            excludedSubpaths: ["photos/d e+\u{1}/"],
+            nextToken: nil
+        ))
+        XCTAssertEqual(page.items.map { Array($0.path.utf8) }, [Array(path.utf8)])
+        XCTAssertEqual(engine.requests.count, 1)
+    }
+
+    /// Without an `EncodingType` echo, keys and prefixes are used as sent, as botocore and amplify-js do: an
+    /// S3-compatible endpoint that ignores `encoding-type` keeps its keys, "+" and "%" included.
+    ///
+    /// - Given: an answer with no `EncodingType`, holding the key "photos/a+b%2Bc%2541%01%C3%A9.jpg" and the common
+    ///   prefix "photos/d+e%2B%01/"
+    /// - When:
+    ///    - `list` is called for "photos/" with `.exclude`
+    /// - Then:
+    ///    - the item's path and the excluded subpath are those texts, byte for byte
+    ///
+    func testKeysAreUsedAsSentWithoutAnEncodingTypeEcho() async throws {
+        let engine = CapturingHTTPClient(respond: listResponse(encodedPage.replacingOccurrences(
+            of: "<EncodingType>url</EncodingType>",
+            with: ""
+        )))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let page = try await client.list(path: .fromString("photos/"), options: S3ListOptions(subpathStrategy: .exclude))
+
+        XCTAssertEqual(page.items.map { Array($0.path.utf8) }, [Array("photos/a+b%2Bc%2541%01%C3%A9.jpg".utf8)])
+        XCTAssertEqual(page.excludedSubpaths.map { Array($0.utf8) }, [Array("photos/d+e%2B%01/".utf8)])
+    }
+
+    /// A key or common prefix that does not URL-decode is `.unknown`, rather than returned encoded, as a path that
+    /// names another object.
+    ///
+    /// - Given: S3 answering with `EncodingType` url and, in turn, the key "photos/a%2", the key "photos/%FF.jpg" and
+    ///   the common prefix "photos/%G1/": an escape cut short, a byte that is not UTF-8 and an escape that is not hex
+    /// - When:
+    ///    - `list` is called for "photos/" with `.exclude` for each
+    /// - Then:
+    ///    - each throws `.unknown` saying S3's list response has a key or prefix that could not be URL-decoded,
+    ///      suggesting a retry, with nothing underneath, after one request; neither text holds the path
+    ///
+    func testAKeyOrPrefixThatDoesNotDecodeIsUnknown() async throws {
+        let pages = [
+            "<Contents><Key>photos/a%2</Key></Contents>",
+            "<Contents><Key>photos/%FF.jpg</Key></Contents>",
+            "<CommonPrefixes><Prefix>photos/%G1/</Prefix></CommonPrefixes>"
+        ]
+        for page in pages {
+            let engine = CapturingHTTPClient(respond: listResponse(
+                "<EncodingType>url</EncodingType><IsTruncated>false</IsTruncated>" + page
+            ))
+            let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+            let error = try await failure {
+                try await client.list(path: .fromString("photos/"), options: S3ListOptions(subpathStrategy: .exclude))
+            }
 
             assertS3Error(error, ExpectedS3Error(
                 caseName: "unknown",
-                description: "S3's response could not be read.",
-                suggestion: "This is usually temporary. Retry the operation later."
+                description: "S3's list response has a key or prefix that could not be URL-decoded.",
+                suggestion: "Retry the operation."
             ))
-            XCTAssertTrue((error as? S3Error)?.underlyingError is ResponseDecodingError, "\(error)")
-            XCTAssertEqual(engine.requests.count, call)
+            let s3Error = try XCTUnwrap(error as? S3Error)
+            XCTAssertNil(s3Error.underlyingError, page)
+            XCTAssertFalse(s3Error.errorDescription.contains("photos"), page)
+            XCTAssertFalse(s3Error.recoverySuggestion.contains("photos"), page)
+            XCTAssertEqual(engine.requests.count, 1, page)
         }
+    }
+
+    /// A carriage return in a key or common prefix comes back as one: S3 sends it URL-encoded, as "%0D", which XML
+    /// parsing leaves alone, where it would read a raw one as a line feed. CR, LF and CRLF stay apart.
+    ///
+    /// - Given: S3 answering with `EncodingType` url, the keys "photos/Icon%0D", "photos/a%0A.txt",
+    ///   "photos/a%0D%0A.txt" and "photos/a%0D.txt", in S3's byte order, and the common prefix "photos/b%0D/"
+    /// - When:
+    ///    - `list` is called for "photos/" with `.exclude`
+    /// - Then:
+    ///    - the items are "photos/Icon\r", "photos/a\n.txt", "photos/a\r\n.txt" and "photos/a\r.txt", byte for byte,
+    ///      and the excluded subpath is "photos/b\r/"
+    ///
+    func testCarriageReturnsInKeysAndPrefixesAreKept() async throws {
+        let engine = CapturingHTTPClient(respond: listResponse("""
+        <EncodingType>url</EncodingType><IsTruncated>false</IsTruncated>
+        <Contents><Key>photos/Icon%0D</Key></Contents><Contents><Key>photos/a%0A.txt</Key></Contents>
+        <Contents><Key>photos/a%0D%0A.txt</Key></Contents><Contents><Key>photos/a%0D.txt</Key></Contents>
+        <CommonPrefixes><Prefix>photos/b%0D/</Prefix></CommonPrefixes>
+        """))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let page = try await client.list(path: .fromString("photos/"), options: S3ListOptions(subpathStrategy: .exclude))
+
+        let paths = ["photos/Icon\r", "photos/a\n.txt", "photos/a\r\n.txt", "photos/a\r.txt"]
+        XCTAssertEqual(page, S3ListResult(
+            items: paths.map { S3Item(path: $0) },
+            excludedSubpaths: ["photos/b\r/"],
+            nextToken: nil
+        ))
+        XCTAssertEqual(page.items.map { Array($0.path.utf8) }, paths.map { Array($0.utf8) })
+        XCTAssertEqual(page.excludedSubpaths.map { Array($0.utf8) }, [Array("photos/b\r/".utf8)])
     }
 
     /// Invalid options, paths and buckets fail before anything is sent, checked in this order: the delimiter, the page
@@ -651,6 +761,7 @@ final class ListTests: XCTestCase {
             bucket: "my-app-bucket",
             continuationToken: token,
             delimiter: delimiter,
+            encodingType: .url,
             maxKeys: maxKeys,
             prefix: "photos/"
         )
