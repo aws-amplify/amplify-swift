@@ -14,13 +14,14 @@ final class UploadSourceTests: XCTestCase {
 
     // MARK: - The file
 
-    /// A regular file's size and modification date are read.
+    /// A regular file's size, modification date and inode number are read.
     ///
     /// - Given: a file of 300 bytes whose modification date is set to a known time, with a fraction of a second
     /// - When:
     ///    - it is inspected
     /// - Then:
-    ///    - its attributes have the size, 300, and the modification date, to the millisecond
+    ///    - its attributes have the size, 300, the modification date, to the millisecond, and the inode number
+    ///      `FileManager` gives as its system file number
     ///
     func testInspectReadsTheSizeAndModificationDate() throws {
         let file = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(300))
@@ -31,6 +32,37 @@ final class UploadSourceTests: XCTestCase {
 
         XCTAssertEqual(attributes.size, 300)
         XCTAssertEqual(attributes.modificationDate.timeIntervalSince1970, modified.timeIntervalSince1970, accuracy: 0.001)
+        let number = try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? NSNumber
+        XCTAssertEqual(attributes.inode, try XCTUnwrap(number).uint64Value)
+    }
+
+    /// Another file moved into a file's place is another file, though it has the same size and modification date: only
+    /// the inode number tells them apart.
+    ///
+    /// - Given: a file of 300 bytes modified at a known time, inspected; another file of 300 bytes beside it, given the
+    ///   same modification date
+    /// - When:
+    ///    - the second is moved over the first, and the first's URL is inspected again
+    /// - Then:
+    ///    - the attributes have the same size and modification date, another inode number, and so aren't equal
+    ///
+    func testAReplacedFileOfTheSameSizeAndDateIsAnotherFile() throws {
+        let locals = try LocalFiles(for: self)
+        let file = try locals.file("photo.jpg", holding: objectBytes(300))
+        let replacement = try locals.file("photo.jpg.new", holding: objectBytes(300))
+        let modified = Date(timeIntervalSince1970: 1_800_000_000)
+        for url in [file, replacement] {
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        }
+        let inspected = try UploadSource.inspect(file)
+
+        XCTAssertEqual(rename(replacement.path, file.path), 0, "\(errno)")
+        let found = try UploadSource.inspect(file)
+
+        XCTAssertEqual(found.size, inspected.size)
+        XCTAssertEqual(found.modificationDate, inspected.modificationDate)
+        XCTAssertNotEqual(found.inode, inspected.inode)
+        XCTAssertNotEqual(found, inspected)
     }
 
     /// An empty file is a file to upload, and so is a symbolic link to a file, which is read through.

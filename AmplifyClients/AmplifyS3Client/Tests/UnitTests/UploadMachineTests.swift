@@ -718,8 +718,8 @@ final class UploadMachineTests: XCTestCase {
     /// - Given: machines uploading a file of 100 bytes modified at 0 s, each paused while its first task ran and
     ///   resumed before that pause was through, so it checks the file once it is
     /// - When:
-    ///    - the check finds 400 bytes, 50 bytes, or 100 bytes modified 1 s later; or the file is missing; then the
-    ///      paused task's 200 arrives
+    ///    - the check finds 400 bytes, 50 bytes, 100 bytes modified 1 s later, or another file of 100 bytes modified at
+    ///      0 s, with another inode number; or the file is missing; then the paused task's 200 arrives
     /// - Then:
     ///    - each asks to persist a failed record and finishes with `.localFile`: "The file to upload changed after the
     ///      upload started." for the changes, and "The file to upload is missing." for the missing one; the 200 asks
@@ -740,6 +740,7 @@ final class UploadMachineTests: XCTestCase {
             ("grown", .fileInspected(attributes(size: 400)), changed),
             ("truncated", .fileInspected(attributes(size: 50)), changed),
             ("modified", .fileInspected(attributes(size: 100, modified: 1)), changed),
+            ("replaced", .fileInspected(attributes(size: 100, inode: 2)), changed),
             ("missing", .inspectFailed(UploadSource.Failure.missing), missing)
         ]
 

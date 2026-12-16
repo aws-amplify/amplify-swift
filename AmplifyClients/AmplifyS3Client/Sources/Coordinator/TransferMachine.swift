@@ -105,8 +105,8 @@ enum TransferEvent: Sendable {
 
 /// What a machine asks of the coordinator.
 enum TransferAction: Sendable {
-    /// Checks that `file`, an upload's local file, is a regular file the app can read, and reads its size and
-    /// modification date, on the coordinator's blocking-I/O queue; `.fileInspected` or `.inspectFailed` follows.
+    /// Checks that `file`, an upload's local file, is a regular file the app can read, and reads its size, modification
+    /// date and inode number, on the coordinator's blocking-I/O queue; `.fileInspected` or `.inspectFailed` follows.
     case inspectFile(URL)
     /// Resolves `path` to its object key with the identity ID provider of the client that submitted the transfer;
     /// `.resolved` or `.resolveFailed` follows.

@@ -261,13 +261,15 @@ final class UploadFileFailureTests: XCTestCase {
     // MARK: - The file, before each later attempt
 
     /// A file that changed after its upload started fails the upload before an attempt after the first sends it, with
-    /// `.localFile`, whether that attempt follows a resume, a retry's backoff or an expired URL.
+    /// `.localFile`, whether that attempt follows a resume, a retry's backoff or an expired URL, and so does another
+    /// file put in its place with the same size and modification date.
     ///
-    /// - Given: three uploads of files of 1,000 bytes, on a manual clock with a jitter of one half
+    /// - Given: four uploads of files of 1,000 bytes, on a manual clock with a jitter of one half
     /// - When:
     ///    - the first is paused, its file rewritten with 4,000 bytes, and resumed; the second's PUT gets a 503, and its
     ///      file is cut to 500 bytes before the backoff ends; the third's file gets a modification date a second later,
-    ///      and then its PUT gets S3's 403 "Request has expired"
+    ///      and then its PUT gets S3's 403 "Request has expired"; the fourth's file is replaced by one of 1,000 bytes
+    ///      made beside it with its modification date, and then its PUT gets the same 403
     /// - Then:
     ///    - each value throws `.localFile` saying the file changed after the upload started, and each ends failed; no
     ///      task was made after each upload's first
@@ -312,8 +314,19 @@ final class UploadFileFailureTests: XCTestCase {
         harness.transport.emit(.completed(represigned.tag(), uploadFailed(403, code: "AccessDenied", message: "Request has expired")))
         await assertFails(represigned, with: changed)
 
+        let original = try locals.file("replaced.jpg", holding: objectBytes(1_000))
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: original.path)
+        let replaced = client.uploadFile(path: .fromString("public/replaced.jpg"), local: original)
         await coordinator.quiesce()
-        XCTAssertEqual(harness.transport.madeTags, [resumed.tag(), retried.tag(), represigned.tag()])
+        let replacement = try locals.file("replaced.jpg.new", holding: objectBytes(1_000))
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: replacement.path)
+        XCTAssertEqual(rename(replacement.path, original.path), 0, "\(errno)")
+        harness.transport.emit(.completed(replaced.tag(), uploadFailed(403, code: "AccessDenied", message: "Request has expired")))
+        await assertFails(replaced, with: changed)
+
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeTags, [resumed.tag(), retried.tag(), represigned.tag(), replaced.tag()])
     }
 
     // MARK: - The stall watchdog

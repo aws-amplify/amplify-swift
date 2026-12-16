@@ -7,14 +7,18 @@
 
 import Foundation
 
-/// The local file `uploadFile` reads: the checks on its URL and on the file, its size and modification date when the
-/// upload starts, and the errors its checks and URLSession's reads of it fail with. No text names the file.
+/// The local file `uploadFile` reads: the checks on its URL and on the file, its size, modification date and inode
+/// number when the upload starts, and the errors its checks and URLSession's reads of it fail with. No text names the
+/// file.
 enum UploadSource {
     /// What the file has when the upload inspects it.
     struct Attributes: Sendable, Equatable {
         /// In bytes.
         let size: Int64
         let modificationDate: Date
+        /// The file's inode number. Another file put in its place has another, as when `replaceItemAt` runs, or a copy
+        /// keeps the modification date.
+        let inode: UInt64
     }
 
     /// A check on the file that it fails, for a reason the upload's error names.
@@ -25,7 +29,7 @@ enum UploadSource {
         case directory
         /// Something else that is not a regular file is there, such as a named pipe or a socket.
         case notAFile
-        /// The file's size or modification date isn't what it was when the upload inspected it.
+        /// The file isn't the one the upload inspected, or its size or modification date isn't what it was then.
         case changed
     }
 
@@ -50,8 +54,8 @@ enum UploadSource {
         return nil
     }
 
-    /// The size and modification date of `file`, once it is found to be a regular file that the app can open for
-    /// reading, as URLSession will. Run it on the blocking-I/O queue.
+    /// The size, modification date and inode number of `file`, once it is found to be a regular file that the app can
+    /// open for reading, as URLSession will. Run it on the blocking-I/O queue.
     ///
     /// - Throws: `Failure`, or the `POSIXError` of a file the app can't reach or read.
     static func inspect(_ file: URL) throws -> Attributes {
@@ -81,7 +85,8 @@ enum UploadSource {
             size: Int64(info.st_size),
             modificationDate: Date(
                 timeIntervalSince1970: TimeInterval(modified.tv_sec) + TimeInterval(modified.tv_nsec) / 1_000_000_000
-            )
+            ),
+            inode: UInt64(info.st_ino)
         )
     }
 

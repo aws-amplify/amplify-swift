@@ -44,8 +44,8 @@ public extension AmplifyS3Client {
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
     ///   - local: The file to upload: a file URL with an absolute path. URLSession reads the file again for each
     ///     attempt, so it must stay there, unchanged and readable, until the upload ends; keep a security-scoped URL's
-    ///     access until then. Each attempt after the first checks it first, and the upload fails if it has another
-    ///     size or modification date than when the upload started.
+    ///     access until then. Each attempt after the first checks it first, and the upload fails if another file is
+    ///     there, or it has another size or modification date than when the upload started.
     ///   - options: The metadata, without the `x-amz-meta-` prefix, sent as given: ASCII is the portable choice, since
     ///     S3 may return other text RFC 2047-encoded. The bucket, when it is not `clientConfiguration.bucket`; the
     ///     content type, `application/octet-stream` when `nil`; whether to use S3 Transfer Acceleration instead of the
@@ -62,14 +62,14 @@ public extension AmplifyS3Client {
     /// contains whitespace, a `local` that is not a file URL or has a relative path, or an empty key or one that starts
     /// with "/"; `S3Error.localFile` if nothing is at `local`, a directory, whether or not `local` ends in "/", or
     /// something else that is not a regular file is there, the app can't read it, it can't be read during the upload,
-    /// or an attempt after the first finds it with another size or modification date; `S3Error.configuration` for a
-    /// `fromIdentityID` path on a client without an identity ID provider, for a region, bucket or acceleration setting
-    /// that S3's endpoint rules refuse, or in an app extension; `S3Error.credentials` if the credentials provider or
-    /// the identity ID provider fails; `S3Error.accessDenied` if the credentials may not write the object;
-    /// `S3Error.notFound` if the bucket does not exist; `S3Error.service` for other S3 errors, such as an accelerated
-    /// upload to a bucket without Transfer Acceleration; `S3Error.transfer` if the upload stalled; `S3Error.cancelled`
-    /// after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the last attempt, and
-    /// for the uploads not implemented yet.
+    /// or an attempt after the first finds another file there, or one of another size or modification date;
+    /// `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, for a region,
+    /// bucket or acceleration setting that S3's endpoint rules refuse, or in an app extension; `S3Error.credentials` if
+    /// the credentials provider or the identity ID provider fails; `S3Error.accessDenied` if the credentials may not
+    /// write the object; `S3Error.notFound` if the bucket does not exist; `S3Error.service` for other S3 errors, such
+    /// as an accelerated upload to a bucket without Transfer Acceleration; `S3Error.transfer` if the upload stalled;
+    /// `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the
+    /// last attempt, and for the uploads not implemented yet.
     @discardableResult
     func uploadFile(path: S3Path, local: URL, options: S3UploadFileOptions = S3UploadFileOptions()) -> S3Operation<S3UploadResult> {
         core.upload(path, from: local, options: options)

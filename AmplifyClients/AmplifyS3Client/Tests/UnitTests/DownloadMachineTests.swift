@@ -514,7 +514,7 @@ final class DownloadMachineTests: XCTestCase {
             .command(.pause),
             .command(.resume),
             .command(.cancel),
-            .fileInspected(UploadSource.Attributes(size: 10, modificationDate: Date(timeIntervalSinceReferenceDate: 0))),
+            .fileInspected(UploadSource.Attributes(size: 10, modificationDate: Date(timeIntervalSinceReferenceDate: 0), inode: 1)),
             .inspectFailed(FixtureError()),
             .resolved(key: "public/other.jpg"),
             .resolveFailed(FixtureError()),

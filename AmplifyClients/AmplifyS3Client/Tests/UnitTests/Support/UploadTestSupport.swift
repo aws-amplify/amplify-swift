@@ -56,9 +56,10 @@ func queryItems(of url: URL?) -> [String: String] {
     return Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
 }
 
-/// The attributes of a local file of `size` bytes modified `modified` seconds after the reference date.
-func attributes(size: Int64, modified: TimeInterval = 0) -> UploadSource.Attributes {
-    UploadSource.Attributes(size: size, modificationDate: Date(timeIntervalSinceReferenceDate: modified))
+/// The attributes of a local file of `size` bytes modified `modified` seconds after the reference date, whose inode
+/// number is `inode`.
+func attributes(size: Int64, modified: TimeInterval = 0, inode: UInt64 = 1) -> UploadSource.Attributes {
+    UploadSource.Attributes(size: size, modificationDate: Date(timeIntervalSinceReferenceDate: modified), inode: inode)
 }
 
 extension AmplifyS3ClientOptions {
