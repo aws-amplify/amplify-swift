@@ -295,7 +295,8 @@ final class LiveTransportTests: XCTestCase {
     /// - When:
     ///    - a session uploads a file
     /// - Then:
-    ///    - the completion carries `NSURLErrorNotConnectedToInternet`, a transient failure
+    ///    - the completion carries `NSURLErrorNotConnectedToInternet`, a connectivity failure, which the retry policy
+    ///      retries on a budget of its own
     ///
     func testARequestWithoutAResponseCompletesWithItsError() async throws {
         let recorder = SessionEventRecorder()
@@ -308,7 +309,7 @@ final class LiveTransportTests: XCTestCase {
         await recorder.wait(for: "completed 0.1 error NSURLErrorDomain -1009")
 
         XCTAssertEqual(recorder.descriptions, ["completed 0.1 error NSURLErrorDomain -1009"])
-        XCTAssertEqual(RetryPolicy.classify(try XCTUnwrap(recorder.error(of: tag))), .transient)
+        XCTAssertEqual(RetryPolicy.classify(try XCTUnwrap(recorder.error(of: tag))), .connectivity)
     }
 
     /// Invalidating a session cancels its tasks, reports them, then reports `.invalidated`; no task can be made after.
