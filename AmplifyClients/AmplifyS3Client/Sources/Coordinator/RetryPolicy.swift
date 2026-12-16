@@ -1,0 +1,195 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+/// How a presigned transfer request whose attempt failed is retried. A request is one part of a multipart upload, or a
+/// whole single-part upload or download, and each has its own `RetryBudget`.
+///
+/// - A transient failure is retried after a full-jitter backoff: a random time below `0.5 s × 2^(n - 1)` after its nth
+///   counted failure. A request has 1 + 3 attempts, and the fourth such failure fails it with that attempt's error.
+/// - Throttling, a 429 or S3's `SlowDown` or `Throttling`, is counted apart, with 1 + 7 attempts. Its full-jitter
+///   bounds double up to `maximumDelay`: 0.5, 1, 2, 4, 8, 16 and 20 s, at most 51.5 s of backoff in all.
+/// - A missing or lost network connection, -1009 or -1005, is counted apart too, with 1 + 9 attempts. The macOS and
+///   visionOS session doesn't wait for connectivity, so while the device is offline every attempt fails at once; these
+///   backoffs are equal jitter, half to all of each bound, so the nine retries wait 45.75 to 91.5 s in all. A timeout
+///   stays transient, since each one has already waited out the session's request timeout, and so does a failed host
+///   lookup, so a wrong region still fails fast.
+/// - An expired presigned URL, S3's 403 `AccessDenied` "Request has expired", or a session token signed into it that S3
+///   refuses with its 400 `ExpiredToken` or `TokenRefreshRequired`, is presigned again at once. An attempt whose task
+///   ended after its URL had expired, by the wall clock, waited longer than the URL lives, in URLSession's queue or
+///   while the app was suspended, so its expiry never counts. Of the other expiries the first is free, and a later one
+///   counts as a transient failure, whose retry presigns again too, so a device clock far behind S3's still fails the
+///   request.
+/// - A task the system cancelled is transient; the coordinator's own cancellations never reach the policy.
+/// - Any other failure fails the request at once with its error.
+struct RetryPolicy: Sendable {
+    /// What a failed attempt's error says about the next one.
+    enum Classification: Sendable, Equatable {
+        /// The presigned URL, or the session token signed into it, expired, or the token must be refreshed.
+        case expiredURL
+        /// S3 asked for fewer requests: a 429, or the code `SlowDown` or `Throttling`.
+        case throttled
+        /// The device had no network connection, or lost the request's: `NSURLErrorNotConnectedToInternet` or
+        /// `NSURLErrorNetworkConnectionLost`, in the URL or CFNetwork domain.
+        case connectivity
+        /// The next attempt may succeed.
+        case transient
+        /// The next attempt would fail the same way.
+        case permanent
+    }
+
+    /// Attempts per request, the first included.
+    static let maximumAttempts = 4
+    /// Attempts per request while S3 throttles it: 1 + 7, enough doublings from `baseDelay` to reach `maximumDelay`.
+    static let maximumThrottledAttempts = 8
+    /// Attempts per request while the device has no network connection: 1 + 9, at least 45 s of backoff in all.
+    static let maximumConnectivityAttempts = 10
+    /// The bound of the first backoff, in seconds; each later bound doubles it.
+    static let baseDelay: TimeInterval = 0.5
+    /// The largest bound, in seconds.
+    static let maximumDelay: TimeInterval = 20
+
+    /// A random value in `0 ..< 1`, for the jitter.
+    let random: @Sendable () -> Double
+
+    /// What to do after an attempt failed with `error`, counting it in `budget`. `attemptOutlivedItsURL` is whether the
+    /// attempt's task ended after the URL presigned for it had expired.
+    func decision(after error: Error, budget: inout RetryBudget, attemptOutlivedItsURL: Bool) -> RetryDecision {
+        let classification = Self.classify(error)
+        if classification == .expiredURL, attemptOutlivedItsURL {
+            return .represign
+        }
+        if classification == .expiredURL, !budget.hasRepresigned {
+            budget.hasRepresigned = true
+            return .represign
+        }
+        return backoff(after: error, as: classification, budget: &budget)
+    }
+
+    /// Counts a failure of `classification` in `budget`, a counted expiry as a transient one, and backs off unless the
+    /// attempts it may have are spent.
+    private func backoff(after error: Error, as classification: Classification, budget: inout RetryBudget) -> RetryDecision {
+        switch classification {
+        case .permanent:
+            return .fail(error)
+        case .throttled:
+            budget.throttles += 1
+            guard budget.throttles < Self.maximumThrottledAttempts else {
+                return .fail(error)
+            }
+            return .retry(after: random() * Self.backoffBound(afterFailures: budget.throttles))
+        case .connectivity:
+            budget.connectivityFailures += 1
+            guard budget.connectivityFailures < Self.maximumConnectivityAttempts else {
+                return .fail(error)
+            }
+            let bound = Self.backoffBound(afterFailures: budget.connectivityFailures)
+            return .retry(after: bound / 2 + random() * bound / 2)
+        case .transient, .expiredURL:
+            budget.failures += 1
+            guard budget.failures < Self.maximumAttempts else {
+                return .fail(error)
+            }
+            return .retry(after: random() * Self.backoffBound(afterFailures: budget.failures))
+        }
+    }
+
+    /// The bound a backoff is drawn below after `failures` counted failures.
+    static func backoffBound(afterFailures failures: Int) -> TimeInterval {
+        min(maximumDelay, baseDelay * pow(2, Double(max(failures - 1, 0))))
+    }
+
+    static func classify(_ error: Error) -> Classification {
+        if let failure = error as? TransferResponseFailure {
+            return classify(failure)
+        }
+        let nsError = error as NSError
+        switch nsError.domain {
+        case NSURLErrorDomain where connectivityURLErrorCodes.contains(nsError.code),
+             "kCFErrorDomainCFNetwork" where connectivityURLErrorCodes.contains(nsError.code):
+            return .connectivity
+        case NSURLErrorDomain:
+            return transientURLErrorCodes.contains(nsError.code) ? .transient : .permanent
+        case "kCFErrorDomainCFNetwork":
+            let codes = S3ErrorMapper.networkURLErrorCodes.union(S3ErrorMapper.hostLookupURLErrorCodes)
+                .union(S3ErrorMapper.cfNetworkHostLookupCodes)
+            return codes.contains(nsError.code) ? .transient : .permanent
+        case NSPOSIXErrorDomain:
+            return S3ErrorMapper.networkPOSIXCodes.contains(Int32(truncatingIfNeeded: nsError.code)) ? .transient : .permanent
+        default:
+            return .permanent
+        }
+    }
+
+    /// The statuses S3, or a proxy before it, answers with when it may take the request later, as the SDK's retry
+    /// strategy and the error mapper have them; a 429 is throttling.
+    static let transientStatuses: Set<Int> = [408, 500, 502, 503, 504]
+
+    /// The codes S3 throttles with. A 503 with another code or none is transient, as the SDK's retry strategy has it.
+    static let throttlingCodes: Set<String> = ["SlowDown", "Throttling"]
+
+    /// The URL loading failures that mean the device had no network connection, or lost the request's.
+    static let connectivityURLErrorCodes: Set<Int> = [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost]
+
+    /// URL loading failures a later attempt may not hit: network and host lookup failures, unreadable responses, a
+    /// background session that disconnected, and a task the system cancelled. Connectivity failures are checked first.
+    static let transientURLErrorCodes: Set<Int> = S3ErrorMapper.networkURLErrorCodes
+        .union(S3ErrorMapper.hostLookupURLErrorCodes)
+        .union([
+            NSURLErrorBadServerResponse, NSURLErrorCannotParseResponse, NSURLErrorCannotDecodeRawData,
+            NSURLErrorCannotDecodeContentData, NSURLErrorBackgroundSessionWasDisconnected, NSURLErrorCancelled
+        ])
+
+    /// Whether S3 refused a presigned request because its URL expired, or the session token signed into it expired or
+    /// must be refreshed, which a presign with the provider's next credentials may cure.
+    static func isExpiredURL(_ failure: TransferResponseFailure) -> Bool {
+        switch (failure.statusCode, failure.s3ErrorCode) {
+        case (403, "AccessDenied"?):
+            failure.message?.hasPrefix("Request has expired") == true
+        case (400, "ExpiredToken"?), (400, "TokenRefreshRequired"?):
+            true
+        default:
+            false
+        }
+    }
+
+    private static func classify(_ failure: TransferResponseFailure) -> Classification {
+        if isExpiredURL(failure) {
+            return .expiredURL
+        }
+        if failure.statusCode == 429 || failure.s3ErrorCode.map(throttlingCodes.contains) == true {
+            return .throttled
+        }
+        if let code = failure.s3ErrorCode, S3ErrorMapper.transientCodes.contains(code) {
+            return .transient
+        }
+        return transientStatuses.contains(failure.statusCode) ? .transient : .permanent
+    }
+}
+
+/// One request's attempts so far, each kind against its own maximum.
+struct RetryBudget: Sendable, Equatable {
+    /// The failed attempts that count against `RetryPolicy.maximumAttempts`.
+    fileprivate(set) var failures = 0
+    /// The throttled attempts, against `RetryPolicy.maximumThrottledAttempts`.
+    fileprivate(set) var throttles = 0
+    /// The attempts that found no network connection, against `RetryPolicy.maximumConnectivityAttempts`.
+    fileprivate(set) var connectivityFailures = 0
+    /// Whether the one free presign after an expired URL is spent.
+    fileprivate(set) var hasRepresigned = false
+}
+
+/// What to do after a request's attempt failed.
+enum RetryDecision: Sendable {
+    /// Presign the request again and send it at once; the failed attempt doesn't count.
+    case represign
+    /// Presign the request again and send it after `delay` seconds.
+    case retry(after: TimeInterval)
+    /// Fail the request with `error`, the last attempt's.
+    case fail(any Error)
+}

@@ -38,7 +38,8 @@ final class RecordingTransferControl: TransferControl, @unchecked Sendable {
         }
     }
 
-    func send(_ command: TransferCommand, for id: TransferID) {
+    /// Records `command`, and doesn't keep `handle`, so a handle's release comes when the test lets go of it.
+    func send(_ command: TransferCommand, for id: TransferID, from handle: any AnyObject & Sendable) {
         lock.lock()
         log.append(.command(command, id))
         lock.unlock()
@@ -85,8 +86,8 @@ final class HoldingTransferControl: TransferControl, @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Holds the command for at most 10 seconds, so a failing test can't hang.
-    func send(_ command: TransferCommand, for id: TransferID) {
+    /// Holds the command for at most 10 seconds, so a failing test can't hang. It doesn't keep `handle`.
+    func send(_ command: TransferCommand, for id: TransferID, from handle: any AnyObject & Sendable) {
         arrived.signal()
         _ = release.wait(timeout: .now() + 10)
         record(.command(command))

@@ -17,7 +17,8 @@ import Foundation
 ///   a flag, not a lock, so the scheduler can't raise the delivering thread's priority: a starved low-priority one,
 ///   such as an app task in `progress()`, holds up every stream, the final snapshot included, after `finish` has
 ///   returned and `value` has resolved. Nothing may assume a stream has the final snapshot when `finish` returns.
-/// - Only `send` calls out under the lock, so commands keep their call order and none follows the terminal state.
+/// - Only `send` calls out under the lock, so commands keep their call order and none follows the terminal state. The
+///   control may hold the handle until a command is applied, so a handle outlives the commands it sent.
 /// - A progress stream holds the handle until it ends or its consumer goes away, so the consumer outlives a dropped
 ///   `S3Operation`. Such a stream can't read `value`, so a live handle doesn't mean anything can; only a live
 ///   `S3Operation` does. Before iOS 15.4, macOS 12.3 and tvOS 15.4, a stream that is dropped or broken out of stays
@@ -168,15 +169,15 @@ final class TransferHandle<Value: Sendable>: @unchecked Sendable {
         return true
     }
 
-    /// Forwards `command` to the control, under the lock, so commands keep their call order and none can follow the
-    /// terminal state. After the terminal state it does nothing.
+    /// Forwards `command` to the control, with the handle as its sender, under the lock, so commands keep their call
+    /// order and none can follow the terminal state. After the terminal state it does nothing.
     func send(_ command: TransferCommand) {
         lock.lock()
         defer { lock.unlock() }
         guard result == nil else {
             return
         }
-        control.send(command, for: id)
+        control.send(command, for: id, from: self)
     }
 
     /// The tasks awaiting `value`; tests check that a cancelled one is removed.
