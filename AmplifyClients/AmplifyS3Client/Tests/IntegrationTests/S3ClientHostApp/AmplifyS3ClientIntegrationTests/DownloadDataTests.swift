@@ -118,7 +118,8 @@ final class DownloadDataTests: XCTestCase {
         XCTAssertEqual(whole.item.size, 4_096)
     }
 
-    /// A download paused once bytes arrive resumes and completes with the whole object.
+    /// A download paused once bytes arrive completes with the whole object after its resume, whether it continued from
+    /// the paused bytes or started again.
     ///
     /// - Given: an object of 10 MiB stored under a new prefix
     /// - When:
@@ -126,7 +127,7 @@ final class DownloadDataTests: XCTestCase {
     /// - Then:
     ///    - the value has all of the stored bytes; the test is skipped if the download finished before it paused
     ///
-    func testAPausedDownloadResumesAndCompletes() async throws {
+    func testAPausedDownloadCompletesAfterItsResume() async throws {
         let client = try makeClient()
         let key = S3IntegrationEnvironment.makePrefix() + "paused.bin"
         let bytes = makeBytes(10 * 1_024 * 1_024)
@@ -141,7 +142,9 @@ final class DownloadDataTests: XCTestCase {
         XCTAssertEqual(result.item.size, Int64(bytes.count))
     }
 
-    /// A ranged download paused once bytes arrive resumes inside its range, and completes with the range's bytes.
+    /// A ranged download paused once bytes arrive completes with exactly the range's bytes after its resume, whether it
+    /// continued inside the range or downloaded it again: from here, a resume and a restart look the same, so the unit
+    /// tests and the local-session probes check how it resumes.
     ///
     /// - Given: an object of 10 MiB stored under a new prefix
     /// - When:
@@ -151,7 +154,7 @@ final class DownloadDataTests: XCTestCase {
     ///    - the value has exactly that range's bytes, its total was the range's 8 MiB, and the item's size is 10 MiB;
     ///      the test is skipped if the download finished before it paused
     ///
-    func testAPausedRangedDownloadResumesInsideItsRange() async throws {
+    func testAPausedRangedDownloadCompletesWithItsRange() async throws {
         let client = try makeClient()
         let key = S3IntegrationEnvironment.makePrefix() + "paused-ranged.bin"
         let mebibyte = 1_024 * 1_024
