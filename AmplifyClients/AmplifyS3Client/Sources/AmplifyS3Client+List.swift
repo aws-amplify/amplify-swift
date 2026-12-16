@@ -19,9 +19,9 @@ public extension AmplifyS3Client {
     /// `clientConfiguration.region` and with credentials that may list it without a prefix. The options are checked
     /// first, then the bucket and the path, so an invalid one sends nothing.
     ///
-    /// S3 is asked to URL-encode the keys and prefixes in its answer, and they are decoded, so a key with a character
-    /// XML 1.0 cannot carry, such as U+0001, is listed, and a carriage return stays one instead of being read as a line
-    /// feed.
+    /// S3 is asked to URL-encode the keys and prefixes in its answer, and they are decoded, so a key, path or delimiter
+    /// with a character XML 1.0 cannot carry, such as U+0001, works, and a carriage return stays one instead of being
+    /// read as a line feed.
     ///
     /// - Parameters:
     ///   - path: The key prefix, or a resolver that builds it from the identity ID.
