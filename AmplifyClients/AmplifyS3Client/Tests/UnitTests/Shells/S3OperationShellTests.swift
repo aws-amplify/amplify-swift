@@ -8,7 +8,7 @@
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import XCTest
 
-// Delete this file when `S3Operation` is implemented.
+// Delete this file when the last transfer API that returns this failing handle is implemented.
 final class S3OperationShellTests: XCTestCase {
 
     /// The failing handle the transfer APIs return until they are implemented.
