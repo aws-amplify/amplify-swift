@@ -480,6 +480,10 @@ final class UploadFileTests: XCTestCase {
         try FileManager.default.removeItem(at: local)
         await gate.open()
 
+        let failed = await waitUntil { operation.state == .failed }
+        XCTAssertTrue(failed, "\(operation.state)")
+        // A no-op once it has failed; on a regression it stops `value` waiting forever.
+        operation.cancel()
         let error = try await failure(of: operation)
         assertS3Error(error, ExpectedS3Error(
             caseName: "localFile",

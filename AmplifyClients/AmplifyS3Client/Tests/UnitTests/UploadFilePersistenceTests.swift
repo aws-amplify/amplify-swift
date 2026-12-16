@@ -48,6 +48,10 @@ final class UploadFilePersistenceTests: XCTestCase {
         operation.resume()
         await coordinator.quiesce()
         harness.transport.emit(.completed(operation.tag(2), uploaded(headers: ["ETag": "\"etag-1\"", "x-amz-version-id": "version-1"])))
+        let completed = await waitUntil { operation.state == .completed }
+        XCTAssertTrue(completed, "\(operation.state)")
+        // A no-op once it has completed; on a regression it stops `value` waiting forever.
+        operation.cancel()
         _ = try await operation.value
         await coordinator.quiesce()
 
@@ -251,6 +255,10 @@ final class UploadFilePersistenceTests: XCTestCase {
         operation.resume()
         await coordinator.quiesce()
         harness.transport.emit(.completed(operation.tag(2), uploaded(headers: ["ETag": "\"etag-1\""])))
+        let completed = await waitUntil { operation.state == .completed }
+        XCTAssertTrue(completed, "\(operation.state)")
+        // A no-op once it has completed; on a regression it stops `value` waiting forever.
+        operation.cancel()
         let result = try await operation.value
         await coordinator.quiesce()
 

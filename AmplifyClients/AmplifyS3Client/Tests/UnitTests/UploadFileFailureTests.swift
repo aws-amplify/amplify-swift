@@ -61,14 +61,10 @@ final class UploadFileFailureTests: XCTestCase {
             let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
             await coordinator.quiesce()
             harness.transport.emit(.completed(operation.tag(), uploadFailed(status, code: code, message: message)))
-            do {
-                _ = try await operation.value
-                XCTFail("Expected HTTP \(status) to fail the upload")
-            } catch {
-                assertS3Error(error, expected)
-            }
             await coordinator.quiesce()
             XCTAssertEqual(harness.transport.madeTags.last, operation.tag(), "HTTP \(status) should not be retried")
+            XCTAssertEqual(harness.clock.deadlines, [], "HTTP \(status) should not back off")
+            await assertFails(operation, with: expected)
         }
     }
 
@@ -102,18 +98,13 @@ final class UploadFileFailureTests: XCTestCase {
             await advance(harness, to: now, untilResumed: operation.tag(attempt + 1), on: coordinator)
         }
 
-        do {
-            _ = try await operation.value
-            XCTFail("Expected the fourth 503 to fail the upload")
-        } catch {
-            assertS3Error(error, ExpectedS3Error(
-                caseName: "service",
-                description: "S3 could not complete the request. S3 returned HTTP 503 SlowDown.",
-                suggestion: "This is usually temporary. Retry the operation later.",
-                statusCode: 503,
-                s3ErrorCode: "SlowDown"
-            ))
-        }
+        await assertFails(operation, with: ExpectedS3Error(
+            caseName: "service",
+            description: "S3 could not complete the request. S3 returned HTTP 503 SlowDown.",
+            suggestion: "This is usually temporary. Retry the operation later.",
+            statusCode: 503,
+            s3ErrorCode: "SlowDown"
+        ))
         XCTAssertEqual(harness.transport.madeTags, (1 ... 4).map { operation.tag($0) })
         XCTAssertEqual(harness.transport.madeRequests.compactMap(\.upload?.file), Array(repeating: local, count: 4))
         XCTAssertEqual(credentials.calls, 4)
@@ -217,15 +208,11 @@ final class UploadFileFailureTests: XCTestCase {
 
             harness.transport.emit(.completed(operation.tag(), .failure(URLError(code))))
 
-            do {
-                _ = try await operation.value
-                XCTFail("Expected \(code.rawValue) to fail the upload")
-            } catch {
-                assertS3Error(error, expected)
-                XCTAssertEqual(((error as? S3Error)?.underlyingError as? URLError)?.code, code)
-            }
             await coordinator.quiesce()
             XCTAssertEqual(harness.transport.madeTags.last, operation.tag(), "\(code.rawValue) should not be retried")
+            XCTAssertEqual(harness.clock.deadlines, [], "\(code.rawValue) should not back off")
+            let error = await assertFails(operation, with: expected)
+            XCTAssertEqual((error?.underlyingError as? URLError)?.code, code)
         }
     }
 
@@ -417,18 +404,13 @@ final class UploadFileFailureTests: XCTestCase {
         XCTAssertEqual(operation.state, .inProgress)
         harness.clock.advance(to: seconds(60))
 
-        do {
-            _ = try await operation.value
-            XCTFail("Expected a stall")
-        } catch {
-            assertS3Error(error, ExpectedS3Error(
-                caseName: "transfer",
-                description: "The upload made no progress for 60 seconds, so it was stopped.",
-                suggestion: "Check the network connection, then upload again. progressStallTimeout sets how long an upload "
-                    + "may go without progress."
-            ))
-            XCTAssertEqual(((error as? S3Error)?.underlyingError as? TransferFailure)?.reason, .stall)
-        }
+        let error = await assertFails(operation, with: ExpectedS3Error(
+            caseName: "transfer",
+            description: "The upload made no progress for 60 seconds, so it was stopped.",
+            suggestion: "Check the network connection, then upload again. progressStallTimeout sets how long an upload "
+                + "may go without progress."
+        ))
+        XCTAssertEqual((error?.underlyingError as? TransferFailure)?.reason, .stall)
         XCTAssertEqual(operation.handle.snapshot.state, .failed)
         XCTAssertEqual(harness.transport.cancelledTags, [operation.tag()])
         await coordinator.quiesce()
@@ -481,6 +463,10 @@ final class UploadFileFailureTests: XCTestCase {
         XCTAssertTrue(windowOpened)
         harness.clock.advance(to: seconds(260))
 
+        let stalled = await waitUntil { operation.state == .failed }
+        XCTAssertTrue(stalled, "\(operation.state)")
+        // A no-op once it has failed; on a regression it stops `value` waiting forever.
+        operation.cancel()
         do {
             _ = try await operation.value
             XCTFail("Expected a stall")
@@ -599,6 +585,10 @@ final class UploadFileFailureTests: XCTestCase {
         let windowOpened = await waitFor { await coordinator.wakeDeadline == seconds(20) }
         XCTAssertTrue(windowOpened)
         harness.clock.advance(to: seconds(20))
+        let stalled = await waitUntil { short.state == .failed }
+        XCTAssertTrue(stalled, "\(short.state)")
+        // A no-op once it has failed; on a regression it stops `value` waiting forever.
+        short.cancel()
         do {
             _ = try await short.value
             XCTFail("Expected a stall")
