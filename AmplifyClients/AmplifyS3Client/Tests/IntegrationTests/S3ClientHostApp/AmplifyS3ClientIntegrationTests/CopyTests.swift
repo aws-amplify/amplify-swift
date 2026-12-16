@@ -47,7 +47,7 @@ final class CopyTests: XCTestCase {
         XCTAssertEqual(copied.contentType, "text/plain")
         XCTAssertEqual(copied.metadata, metadata)
         XCTAssertEqual(copied.eTag, item.eTag)
-        XCTAssertEqual(copied.versionId, item.versionId)
+        XCTAssertEqual(copied.versionID, item.versionID)
         let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
         let output = try await client.s3Client.getObject(input: GetObjectInput(bucket: bucket, key: destination))
         let body = try await output.body?.readData()

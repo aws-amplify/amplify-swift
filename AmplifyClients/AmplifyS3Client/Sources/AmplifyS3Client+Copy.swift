@@ -35,7 +35,7 @@ public extension AmplifyS3Client {
     ///   - options: The source's and the destination's buckets, when they are not `clientConfiguration.bucket`.
     /// - Returns: The copy, with its key as `path`, and the last-modified date, ETag and version ID S3 returns for it.
     ///   `eTag` is as S3 sends it, quotes included; a copy is stored in one part, so the copy of a multipart upload has
-    ///   another ETag than its source. `versionId` is `nil` unless the destination bucket has versioning on. S3 returns
+    ///   another ETag than its source. `versionID` is `nil` unless the destination bucket has versioning on. S3 returns
     ///   nothing else about the copy, so `size` and `contentType` are `nil` and `metadata` is empty; `getProperties`
     ///   reads them.
     /// - Throws: `S3Error.notFound` if the source object or either bucket does not exist; `S3Error.accessDenied` if the
@@ -72,7 +72,7 @@ public extension AmplifyS3Client {
             path: destinationKey,
             lastModified: output.copyObjectResult?.lastModified,
             eTag: output.copyObjectResult?.eTag,
-            versionId: output.versionId
+            versionID: output.versionId
         )
     }
 }

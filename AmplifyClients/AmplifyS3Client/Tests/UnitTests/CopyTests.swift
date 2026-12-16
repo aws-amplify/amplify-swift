@@ -227,7 +227,7 @@ final class CopyTests: XCTestCase {
                 ],
                 "<LastModified>2009-10-12T17:50:30.000Z</LastModified><ETag>&quot;9b2cf535f27731c974343645a3985328&quot;"
                     + "</ETag><ChecksumCRC64NVME>3SdV1y6O2ys=</ChecksumCRC64NVME><ChecksumType>FULL_OBJECT</ChecksumType>",
-                S3Item(path: "photos/b.jpg", lastModified: lastModified, eTag: eTag, versionId: "QUpfdndhfd8438MNFDN93jdnJFkdmqnh893")
+                S3Item(path: "photos/b.jpg", lastModified: lastModified, eTag: eTag, versionID: "QUpfdndhfd8438MNFDN93jdnJFkdmqnh893")
             ),
             ([:], "", S3Item(path: "photos/b.jpg")),
             (
@@ -403,7 +403,7 @@ final class CopyTests: XCTestCase {
         let engine = CapturingHTTPClient(respond: copyResult())
         let client = try AmplifyS3Client.test(
             configuration: configuration,
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -500,10 +500,10 @@ final class CopyTests: XCTestCase {
     ///    - nothing is sent, and no credentials are resolved
     ///
     func testAnIdentityPathThatCannotBeResolvedSendsNothing() async throws {
-        let throwing: AmplifyS3ClientIdentityIdProvider = { throw FixtureError() }
-        let answering: AmplifyS3ClientIdentityIdProvider = { "us-east-1:identity-1" }
+        let throwing: AmplifyS3ClientIdentityIDProvider = { throw FixtureError() }
+        let answering: AmplifyS3ClientIdentityIDProvider = { "us-east-1:identity-1" }
         let identityPath = S3Path.fromIdentityID { "private/\($0)/a.txt" }
-        let cases: [(S3Path, S3Path, AmplifyS3ClientIdentityIdProvider?, ExpectedS3Error)] = [
+        let cases: [(S3Path, S3Path, AmplifyS3ClientIdentityIDProvider?, ExpectedS3Error)] = [
             (identityPath, .fromString("b.txt"), nil, ExpectedS3Error(
                 caseName: "configuration",
                 description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
@@ -521,11 +521,11 @@ final class CopyTests: XCTestCase {
                     + "different keys."
             ))
         ]
-        for (index, (source, destination, identityIdProvider, expected)) in cases.enumerated() {
+        for (index, (source, destination, identityIDProvider, expected)) in cases.enumerated() {
             let credentials = ScriptedCredentialsProvider()
             let engine = CapturingHTTPClient(respond: copyResult())
             let client = try AmplifyS3Client.test(
-                options: AmplifyS3ClientOptions(identityIdProvider: identityIdProvider),
+                options: AmplifyS3ClientOptions(identityIDProvider: identityIDProvider),
                 dependencies: .test(engine: engine),
                 credentialsProvider: credentials
             )
@@ -559,7 +559,7 @@ final class CopyTests: XCTestCase {
         let scripted = ScriptedS3ServiceClient()
         scripted.always("CopyObject") { (_: CopyObjectInput) in CopyObjectOutput() }
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -604,7 +604,7 @@ final class CopyTests: XCTestCase {
         let credentials = ScriptedCredentialsProvider()
         let engine = CapturingHTTPClient(respond: copyResult())
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -658,7 +658,7 @@ final class CopyTests: XCTestCase {
 
         let item = try await task.value
 
-        XCTAssertEqual(item, S3Item(path: "b.txt", lastModified: lastModified, eTag: eTag, versionId: "version-2"))
+        XCTAssertEqual(item, S3Item(path: "b.txt", lastModified: lastModified, eTag: eTag, versionID: "version-2"))
         XCTAssertEqual(engine.requests.count, 1)
     }
 
