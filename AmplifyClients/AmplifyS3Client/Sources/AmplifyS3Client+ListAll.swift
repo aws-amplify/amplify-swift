@@ -36,10 +36,11 @@ public extension AmplifyS3Client {
     ///   `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket or
     ///   `configureClient` endpoint setting that S3's endpoint rules refuse; `S3Error.credentials` if the credentials
     ///   provider or the identity ID provider fails; `S3Error.unknown` if S3's response has an object without a key, or
-    ///   a key or prefix that could not be URL-decoded, or if S3 answers a page with the continuation token it was
-    ///   sent, which would repeat that page forever; `S3Error.service` or `S3Error.unknown` for other failures;
-    ///   `CancellationError` if the task is cancelled before a page's request is sent, or before it fails. A cancel
-    ///   while the last page is in flight returns the listing.
+    ///   a key or prefix that could not be URL-decoded, if S3 marks a page as truncated but sends no continuation
+    ///   token, or an empty one, or if S3 answers a page with the continuation token it was sent, which would repeat
+    ///   that page forever; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task
+    ///   is cancelled before a page's request is sent, or before it fails. A cancel while the last page is in flight
+    ///   returns the listing.
     func listAll(path: S3Path, options: S3ListAllOptions = S3ListAllOptions()) async throws -> S3ListAllResult {
         let delimiter = try options.subpathStrategy.delimiter
         let context = core.context

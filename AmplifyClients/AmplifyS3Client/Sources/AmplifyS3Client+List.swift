@@ -42,9 +42,9 @@ public extension AmplifyS3Client {
     ///   provider, or for a region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such
     ///   as a region that is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID
     ///   provider fails; `S3Error.unknown` if S3's response has an object without a key, or a key or prefix that could
-    ///   not be URL-decoded, or is marked as truncated but has no continuation token; `S3Error.service` or
-    ///   `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before the request is sent,
-    ///   or before it fails.
+    ///   not be URL-decoded, or is marked as truncated but has no continuation token, or an empty one;
+    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before
+    ///   the request is sent, or before it fails.
     func list(path: S3Path, options: S3ListOptions = S3ListOptions()) async throws -> S3ListResult {
         let delimiter = try options.subpathStrategy.delimiter
         try Self.validate(pageSize: options.pageSize)
@@ -88,7 +88,7 @@ extension ClientCore {
     ///   - token: The previous page's `nextToken`; `nil` reads the first page.
     /// - Throws: What `perform` throws for the call and for reading its answer, which is `S3Error.unknown` for an
     ///   object without a key, or a key or prefix that could not be URL-decoded, or for a page marked as truncated
-    ///   without a continuation token.
+    ///   without a continuation token, or with an empty one.
     func listPage(
         prefix: String,
         in target: BucketTarget,
@@ -114,7 +114,7 @@ extension ClientCore {
     /// The page `output` holds, its keys and prefixes decoded if S3 says it URL-encoded them.
     ///
     /// - Throws: `S3Error.unknown` for an object without a key, or a key or prefix that could not be URL-decoded, or
-    ///   for a page marked as truncated without a continuation token.
+    ///   for a page marked as truncated without a continuation token, or with an empty one.
     private static func page(from output: ListObjectsV2Output) throws -> S3ListResult {
         // S3 echoes EncodingType when it encoded the values; an endpoint that ignores the parameter sends them raw.
         let isEncoded = output.encodingType == .url
@@ -134,8 +134,10 @@ extension ClientCore {
         let excludedSubpaths = try (output.commonPrefixes ?? []).compactMap(\.prefix).map {
             try decoded($0, if: isEncoded)
         }
+        // An empty token is none, as Smithy's paginated trait says.
+        let nextToken = output.nextContinuationToken.flatMap { $0.isEmpty ? nil : $0 }
         // A truncated page without a token would end a paging loop early, as if the listing were complete.
-        if output.isTruncated == true, output.nextContinuationToken == nil {
+        if output.isTruncated == true, nextToken == nil {
             throw S3Error.unknown(
                 "S3 marked a page as truncated but sent no continuation token.",
                 S3ErrorMapper.Text.retry
@@ -144,8 +146,7 @@ extension ClientCore {
         return S3ListResult(
             items: items,
             excludedSubpaths: excludedSubpaths,
-            // An empty token ends the listing, as Smithy's paginated trait says.
-            nextToken: output.nextContinuationToken.flatMap { $0.isEmpty ? nil : $0 }
+            nextToken: nextToken
         )
     }
 

@@ -91,33 +91,109 @@ final class ListAllTests: XCTestCase {
         scripted.assertConsumed()
     }
 
-    /// A page without a next token is the last, even one S3 marks as truncated: as for `list`'s `hasNextPage`, only the
-    /// token decides.
+    /// A page without a next token that S3 doesn't mark as truncated is the last, whether `IsTruncated` is false or
+    /// missing.
     ///
-    /// - Given: a client whose S3 calls are scripted to answer with one page that has an object, a common prefix,
-    ///   `IsTruncated` set and no next token
+    /// - Given: a client whose S3 calls are scripted to answer with one page that has an object, a common prefix and no
+    ///   next token, with `IsTruncated` false, and then with it missing
+    /// - When:
+    ///    - `listAll` is called for "photos/" with `.exclude`, once for each
+    /// - Then:
+    ///    - each sends one ListObjectsV2, with the delimiter and no continuation token
+    ///    - each result is that page's object and prefix
+    ///
+    func testAPageWithoutATokenIsTheLast() async throws {
+        for isTruncated in [false, nil] as [Bool?] {
+            let scripted = scriptedClient(answering: [ListObjectsV2Output(
+                commonPrefixes: [S3ClientTypes.CommonPrefix(prefix: "photos/2015/")],
+                contents: [S3ClientTypes.Object(key: "photos/a.jpg")],
+                isTruncated: isTruncated
+            )])
+            let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
+
+            let result = try await client.listAll(path: .fromString("photos/"), options: S3ListAllOptions(subpathStrategy: .exclude))
+
+            let label = "IsTruncated \(isTruncated.map(String.init) ?? "missing")"
+            XCTAssertEqual(
+                scripted.inputs("ListObjectsV2", as: ListObjectsV2Input.self).map { String(reflecting: $0) },
+                [String(reflecting: expectedInput(delimiter: "/"))],
+                label
+            )
+            XCTAssertEqual(
+                result,
+                S3ListAllResult(items: [S3Item(path: "photos/a.jpg")], excludedSubpaths: ["photos/2015/"]),
+                label
+            )
+            scripted.assertConsumed()
+        }
+    }
+
+    /// A later page that S3 marks as truncated but sends without a token is `.unknown`, and nothing is returned:
+    /// ending there would pass the pages read so far off as the whole listing.
+    ///
+    /// - Given: a client whose S3 calls are scripted to answer with a page that has an object and the token "token-2",
+    ///   and then with a page that has an object, a common prefix, `IsTruncated` set and no next token
     /// - When:
     ///    - `listAll` is called for "photos/" with `.exclude`
     /// - Then:
-    ///    - one ListObjectsV2 is sent, with the delimiter and no continuation token
-    ///    - the result is that page's object and prefix
+    ///    - it throws `.unknown` saying S3 marked a page as truncated but sent no continuation token, suggesting a
+    ///      retry, with no status, no S3 error code and nothing underneath
+    ///    - two requests are sent, the second with "token-2"
     ///
-    func testAPageWithoutATokenIsTheLast() async throws {
-        let scripted = scriptedClient(answering: [ListObjectsV2Output(
-            commonPrefixes: [S3ClientTypes.CommonPrefix(prefix: "photos/2015/")],
-            contents: [S3ClientTypes.Object(key: "photos/a.jpg")],
-            isTruncated: true
-        )])
+    func testATruncatedPageWithoutATokenIsUnknown() async throws {
+        let scripted = scriptedClient(answering: [
+            page(["photos/a.jpg"], next: "token-2"),
+            ListObjectsV2Output(
+                commonPrefixes: [S3ClientTypes.CommonPrefix(prefix: "photos/2015/")],
+                contents: [S3ClientTypes.Object(key: "photos/b.jpg")],
+                isTruncated: true
+            )
+        ])
         let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
 
-        let result = try await client.listAll(path: .fromString("photos/"), options: S3ListAllOptions(subpathStrategy: .exclude))
+        let error = try await failure {
+            try await client.listAll(path: .fromString("photos/"), options: S3ListAllOptions(subpathStrategy: .exclude))
+        }
 
-        XCTAssertEqual(
-            scripted.inputs("ListObjectsV2", as: ListObjectsV2Input.self).map { String(reflecting: $0) },
-            [String(reflecting: expectedInput(delimiter: "/"))]
-        )
-        XCTAssertEqual(result, S3ListAllResult(items: [S3Item(path: "photos/a.jpg")], excludedSubpaths: ["photos/2015/"]))
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "unknown",
+            description: "S3 marked a page as truncated but sent no continuation token.",
+            suggestion: "Retry the operation."
+        ))
+        XCTAssertNil((error as? S3Error)?.underlyingError)
+        XCTAssertEqual(scripted.inputs("ListObjectsV2", as: ListObjectsV2Input.self).map(\.continuationToken), [nil, "token-2"])
         scripted.assertConsumed()
+    }
+
+    /// A page that S3 marks as truncated with an empty token is `.unknown` too: the empty token counts as none, so it
+    /// is checked as a missing one is.
+    ///
+    /// - Given: a client whose HTTP engine records requests and answers each with a page that is marked as truncated,
+    ///   has an object and has an empty `NextContinuationToken`, written as `<NextContinuationToken/>` and as an
+    ///   element with no content
+    /// - When:
+    ///    - `listAll` is called once for each
+    /// - Then:
+    ///    - each throws `.unknown` saying S3 marked a page as truncated but sent no continuation token, suggesting a
+    ///      retry, with nothing underneath, after one request
+    ///
+    func testATruncatedPageWithAnEmptyTokenIsUnknown() async throws {
+        for element in ["<NextContinuationToken/>", "<NextContinuationToken></NextContinuationToken>"] {
+            let engine = CapturingHTTPClient(respond: listResponse(
+                "<IsTruncated>true</IsTruncated>\(element)<Contents><Key>photos/a.jpg</Key></Contents>"
+            ))
+            let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+            let error = try await failure { try await client.listAll(path: .fromString("photos/")) }
+
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "unknown",
+                description: "S3 marked a page as truncated but sent no continuation token.",
+                suggestion: "Retry the operation."
+            ))
+            XCTAssertNil((error as? S3Error)?.underlyingError, element)
+            XCTAssertEqual(engine.requests.count, 1, element)
+        }
     }
 
     /// An empty next token is no token, as Smithy's paginated trait says, so its page is the last: following it would
