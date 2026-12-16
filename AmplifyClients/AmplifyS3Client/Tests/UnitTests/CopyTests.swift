@@ -247,13 +247,14 @@ final class CopyTests: XCTestCase {
     ///   the source's `x-amz-copy-source-version-id` and headers the item has no field for, and a CopyObjectResult
     ///   with LastModified, a quoted ETag and checksums; then with no headers and a CopyObjectResult with an ETag and
     ///   the LastModified "yesterday"; then, as for a copy from a versioned bucket into an unversioned one, with only
-    ///   the source's `x-amz-copy-source-version-id`, and a CopyObjectResult with LastModified and a quoted ETag
+    ///   the source's `x-amz-copy-source-version-id`, and a CopyObjectResult with LastModified and a quoted ETag; then
+    ///   with `x-amz-version-id: null`, as a bucket with versioning suspended sends the copy's, and that result
     /// - When:
     ///    - `copy` is called from "photos/a.jpg" to "photos/b.jpg" for each
     /// - Then:
     ///    - the first item has the destination key, the date, the ETag with its quotes and the copy's version ID; the
     ///      second has the key and the ETag, and no date; the third has the key, the date and the ETag, and no version
-    ///      ID
+    ///      ID; the fourth has the version ID "null", as S3 sent it, not `nil`
     ///
     func testTheItemComesFromTheResponse() async throws {
         let cases: [([String: String], String, S3Item)] = [
@@ -277,6 +278,11 @@ final class CopyTests: XCTestCase {
                 ["x-amz-copy-source-version-id": "3/L4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo"],
                 "<LastModified>2009-10-12T17:50:30.000Z</LastModified><ETag>&quot;9b2cf535f27731c974343645a3985328&quot;</ETag>",
                 S3Item(path: "photos/b.jpg", lastModified: lastModified, eTag: eTag)
+            ),
+            (
+                ["x-amz-version-id": "null"],
+                "<LastModified>2009-10-12T17:50:30.000Z</LastModified><ETag>&quot;9b2cf535f27731c974343645a3985328&quot;</ETag>",
+                S3Item(path: "photos/b.jpg", lastModified: lastModified, eTag: eTag, versionID: "null")
             )
         ]
         for (headers, elements, expected) in cases {
