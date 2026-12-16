@@ -334,6 +334,35 @@ final class DownloadDestinationTests: XCTestCase {
 
     // MARK: - Across volumes
 
+    /// A move that `rename` can't make, because the local file is on another volume, copies the file there instead.
+    ///
+    /// - Given: a local file holding other bytes, and a rename that fails with POSIX's `EXDEV`, as one to another volume
+    ///   does
+    /// - When:
+    ///    - a staged file is moved there
+    /// - Then:
+    ///    - the rename was tried once, and the move returns the size; the local file has the staged bytes and nothing
+    ///      else is beside it, and the staged file is gone
+    ///
+    func testAMoveToAnotherVolumeCopiesTheFile() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let local = locals.url("photo.jpg")
+        try Data("old photo".utf8).write(to: local)
+        var renames = 0
+
+        let size = try DownloadDestination.move(staged.stage(objectBytes(64)), to: local, for: download, rename: { _, _ in
+            renames += 1
+            throw POSIXError(.EXDEV)
+        })
+
+        XCTAssertEqual(renames, 1)
+        XCTAssertEqual(size, 64)
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(64))
+        XCTAssertEqual(locals.remaining, ["photo.jpg"])
+        XCTAssertEqual(staged.remaining, [])
+    }
+
     /// A copy across volumes replaces a leftover copy of its transfer, as a killed copy leaves, at the same name.
     ///
     /// - Given: a local file holding other bytes and, beside it, the transfer's copy name holding 5 stale bytes

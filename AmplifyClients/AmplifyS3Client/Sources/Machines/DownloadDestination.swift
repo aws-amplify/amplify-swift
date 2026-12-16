@@ -61,13 +61,16 @@ enum DownloadDestination {
     /// - Parameters:
     ///   - transfer: The download's transfer, whose ID names its copy across volumes.
     ///   - protection: How classes are read and set: the file system's, unless a test gives its own.
+    ///   - rename: Renames the file over `destination`: `rename(2)`, unless a test gives its own; its `EXDEV`, for
+    ///     another volume, makes the move a copy.
     /// - Returns: The moved file's size, in bytes.
     /// - Throws: `Failure`, or the file system's error.
     static func move(
         _ file: URL,
         to destination: URL,
         for transfer: TransferID,
-        protection: ProtectionClasses = .system
+        protection: ProtectionClasses = .system,
+        rename: (URL, URL) throws -> Void = { try renameFile($0, to: $1) }
     ) throws -> Int64 {
         let directory = destination.deletingLastPathComponent()
         guard !lacks(directory) else {
@@ -81,7 +84,7 @@ enum DownloadDestination {
         // A file left out of backup isn't less protected, so a flag that can't be cleared only logs a warning.
         set(.isExcludedFromBackupKey, to: false, on: file)
         do {
-            try renameFile(file, to: destination)
+            try rename(file, destination)
         } catch let error as POSIXError where error.code == .EXDEV {
             try copy(file, to: destination, for: transfer)
         }
