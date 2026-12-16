@@ -887,6 +887,43 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(machine.progress.state, .failed)
     }
 
+    /// A download to a local file that starts over because the object changed saves its record without the pin, so a
+    /// relaunch doesn't check the new version against the old one; a download into memory saves nothing.
+    ///
+    /// - Given: machines downloading to a local file and into memory, paused with resume data on `ETag: "etag-1"` and
+    ///   resumed; their task from that data got a 206 of `ETag: "etag-2"`, which isn't taken, so each made a GET with
+    ///   `If-Match: "etag-1"`
+    /// - When:
+    ///    - each GET gets S3's 412 `PreconditionFailed`; then the file download's next GET gets another 412
+    /// - Then:
+    ///    - the file download asks to persist a waiting record with no `ETag` and no resume data, and presigns attempt 4,
+    ///      whose GET has no `If-Match`; its second 412 persists its failed record and fails it; the download into
+    ///      memory only presigns attempt 4
+    ///
+    func testAFileDownloadThatStartsOverForAChangedObjectSavesItsRecordWithoutThePin() throws {
+        var file = changedObjectMachine(destination: .file(URL(fileURLWithPath: "/tmp/photo.jpg")))
+        var memory = changedObjectMachine(destination: .memory)
+        let xml = S3Responses.errorXML(code: "PreconditionFailed", message: "At least one of the pre-conditions you specified did not hold")
+        let changed = TaskResponse(statusCode: 412, body: xml, file: URL(fileURLWithPath: "/tmp/412.download"))
+
+        let restart = file.transition(.completed(tag(3), .success(changed)), context: context)
+        let memoryRestart = memory.transition(.completed(tag(3), .success(changed)), context: context)
+
+        XCTAssertEqual(describe(restart), ["persist waiting", "presign 4"])
+        let record = try XCTUnwrap(records(restart).first)
+        XCTAssertEqual(record.state, .waiting)
+        XCTAssertNil(record.eTag)
+        XCTAssertNil(record.resumeData)
+        XCTAssertEqual(describe(memoryRestart), ["presign 4"])
+        let actions = file.transition(.presigned(tag(4), url), context: context)
+        guard case .startTask(_, .download(let request))? = actions.first else {
+            return XCTFail("Expected a new download: \(describe(actions))")
+        }
+        XCTAssertNil(request.value(forHTTPHeaderField: "If-Match"))
+        _ = file.transition(.taskCreated(tag(4)), context: context)
+        XCTAssertEqual(describe(file.transition(.completed(tag(4), .success(changed)), context: context)), ["persist failed", "finish service"])
+    }
+
     // MARK: - A move that waits for its protection class
 
     /// A move that must wait for the file's protection class asks for nothing and leaves the download in progress, and
@@ -985,6 +1022,30 @@ final class DownloadMachineTests: XCTestCase {
             range: range,
             destination: destination
         )
+    }
+
+    /// A machine paused with resume data on `ETag: "etag-1"` and resumed, whose task from that data got a 206 of
+    /// `ETag: "etag-2"`, which it doesn't take, so its third attempt, a GET with `If-Match: "etag-1"`, runs.
+    private func changedObjectMachine(destination: DownloadMachine.Destination) -> DownloadMachine {
+        var machine = runningMachine(destination: destination)
+        _ = machine.transition(.command(.pause), context: context)
+        _ = machine.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
+        _ = machine.transition(.command(.resume), context: context)
+        _ = machine.transition(.taskCreated(tag(2)), context: context)
+        let joined = TaskResponse(
+            statusCode: 206,
+            headers: ["ETag": "\"etag-2\"", "Content-Range": "bytes 500-999/1000"],
+            file: URL(fileURLWithPath: "/tmp/joined.download")
+        )
+        XCTAssertEqual(describe(machine.transition(.completed(tag(2), .success(joined)), context: context)), ["presign 3"])
+        let actions = machine.transition(.presigned(tag(3), url), context: context)
+        if case .startTask(_, .download(let request))? = actions.first {
+            XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
+        } else {
+            XCTFail("Expected a new download: \(describe(actions))")
+        }
+        XCTAssertEqual(describe(machine.transition(.taskCreated(tag(3)), context: context)), ["resume task 3"])
+        return machine
     }
 
     /// A machine downloading to `local` whose first task completed with 200, so it moves the staged file.

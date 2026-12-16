@@ -270,14 +270,15 @@ private extension DownloadMachine {
     }
 
     /// S3 refused `If-Match` on the pinned version: the object changed. The first time the download starts again from
-    /// its first byte, without `If-Match`, uncounted; the next time it fails with S3's 412.
+    /// its first byte, without `If-Match`, uncounted, and saves its record without the pin, so a relaunch doesn't check
+    /// the new version's download against the old one; the next time it fails with S3's 412.
     mutating func objectChanged(_ failure: TransferResponseFailure) -> [TransferAction] {
         guard !hasRestarted else {
             return fail(with: failure)
         }
         hasRestarted = true
         eTag = nil
-        return beginAttempt()
+        return beginAttemptAndPersist()
     }
 
     mutating func failed(_ error: Error, context: TransferMachineContext) -> [TransferAction] {

@@ -44,8 +44,9 @@ import Foundation
 ///   give the file its directory's protection class changes nothing, and is tried again every 10 s; a cancel wins
 ///   while it waits.
 /// - Only a download to a local file is persisted (D15): its record is written once its key is known, then when it
-///   pauses, with the resume data and the pinned `ETag`, when it resumes, and when it ends, before its handle gets the
-///   result (T3). A result in memory has no one to go to after a relaunch.
+///   pauses, with the resume data and the pinned `ETag`, when it resumes, when it starts again for a changed object,
+///   without the pin, and when it ends, before its handle gets the result (T3). A result in memory has no one to go to
+///   after a relaunch.
 struct DownloadMachine: TransferMachine {
     /// Where a finished download goes.
     enum Destination: Equatable {
@@ -354,7 +355,8 @@ extension DownloadMachine {
         return [.presign(tag, request)]
     }
 
-    /// Starts the next attempt, the first or one after a pause, and saves the record with the state it starts in.
+    /// Starts the next attempt, the first, one after a pause, or one after the object changed, and saves the record with
+    /// the state it starts in.
     mutating func beginAttemptAndPersist() -> [TransferAction] {
         let attempt = beginAttempt()
         return persist() + attempt

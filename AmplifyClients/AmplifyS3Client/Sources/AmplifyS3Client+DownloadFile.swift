@@ -15,11 +15,11 @@ public extension AmplifyS3Client {
     /// background one, and its bytes are staged in a file of the client's, then moved to `local` off the cooperative
     /// thread pool. A download is a GET with a URL presigned for 50 minutes.
     ///
-    /// - It is saved in the bucket's transfer store once its key is known, and again when it pauses, resumes and ends,
-    ///   so that `listTransfers` can return it after the app restarts. If the store can't save it, it runs on in memory
-    ///   only. Once its operation has the result, it is forgotten. While no operation of it is held it runs on, and its
-    ///   result stays in the store for `listTransfers`, also when a progress stream outlives the operation: a stream
-    ///   ends with the final snapshot, but carries no value or error.
+    /// - It is saved in the bucket's transfer store once its key is known, and again when it pauses, resumes, starts
+    ///   again for a changed object, and ends, so that `listTransfers` can return it after the app restarts. If the
+    ///   store can't save it, it runs on in memory only. Once its operation has the result, it is forgotten. While no
+    ///   operation of it is held it runs on, and its result stays in the store for `listTransfers`, also when a progress
+    ///   stream outlives the operation: a stream ends with the final snapshot, but carries no value or error.
     /// - `local` is written only once every byte has arrived, and a file there is replaced in one step, so a failed
     ///   download leaves it as it was. On another volume than the client's staging directory, such as a Mac's external
     ///   drive, the download is first copied to a hidden file beside `local`, named after the transfer, or, where the

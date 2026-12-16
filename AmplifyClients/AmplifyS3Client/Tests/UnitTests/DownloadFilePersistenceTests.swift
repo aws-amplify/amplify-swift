@@ -227,6 +227,59 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 1"))
     }
 
+    /// A download that starts over because the object changed saves its record without the pin, so a relaunch wouldn't
+    /// check the new version against the old one; it then completes with the new version, and its record is deleted.
+    ///
+    /// - Given: a store that records its writes, and a transport whose pauses keep no resume data and whose responses
+    ///   have `ETag: "etag-1"`
+    /// - When:
+    ///    - a download to a local file receives 500 bytes, is paused and resumed, and its GET with `If-Match: "etag-1"`
+    ///      gets S3's 412 `PreconditionFailed`; then the next GET completes with the object, `ETag: "etag-2"`
+    /// - Then:
+    ///    - the store got the first record, the paused one, the resumed one, and then a waiting one with no `ETag`, at
+    ///      revision 4; the third attempt's GET has no `If-Match`; the download completes at the local URL with the new
+    ///      version, and the store saves the completed record, then deletes it
+    ///
+    func testAChangedObjectsRestartIsSavedWithoutThePin() async throws {
+        let store = RecordingTransferStore()
+        let harness = CoordinatorHarness(transport: FakeTransport(responseETag: { _ in "\"etag-1\"" })) { _, _ in store }
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let local = try LocalFiles(for: self).url("video.mp4")
+        let coordinator = client.coordinator()
+        let operation = client.downloadFile(path: .fromString("public/video.mp4"), local: local)
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(), bytes: 500, total: 1_000))
+        operation.pause()
+        await coordinator.quiesce()
+        operation.resume()
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeRequests.last?.download?.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
+
+        let xml = S3Responses.errorXML(code: "PreconditionFailed", message: "At least one of the pre-conditions you specified did not hold")
+        harness.transport.emit(.completed(operation.tag(2), .success(TaskResponse(statusCode: 412, body: xml, file: try files.stage(xml)))))
+        await coordinator.quiesce()
+
+        var log = await store.log
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 waiting", "upsert 4 waiting"])
+        let upserts = await store.upserts
+        let restart = try XCTUnwrap(upserts.last)
+        XCTAssertEqual(restart.revision, 4)
+        XCTAssertNil(restart.eTag)
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2), operation.tag(3)])
+        XCTAssertNil(harness.transport.madeRequests.last?.download?.value(forHTTPHeaderField: "If-Match"))
+
+        let headers = ["Content-Length": "10", "ETag": "\"etag-2\""]
+        harness.transport.emit(.completed(operation.tag(3), downloaded(headers: headers, file: try files.stage(objectBytes(10)))))
+        let result = try await operation.value
+        await coordinator.quiesce()
+
+        XCTAssertEqual(result.item.eTag, "\"etag-2\"")
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(10))
+        log = await store.log
+        XCTAssertEqual(Array(log.suffix(2)), ["upsert 5 completed", "delete"])
+    }
+
     /// A result that only a progress stream gets, once the stream has outlived its operation, doesn't count as
     /// delivered: the stream holds the transfer's handle but can't read the result, so the record is kept for
     /// `listTransfers`.
