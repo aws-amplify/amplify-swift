@@ -31,8 +31,9 @@ final class ListAllTests: XCTestCase {
     /// - When:
     ///    - `listAll` is called for "photos/" with the default options
     /// - Then:
-    ///    - three ListObjectsV2 are sent, for the default bucket and the prefix, with no delimiter and no `maxKeys`: the
-    ///      first with no continuation token, the second with "token-2" and the third with "token-3"
+    ///    - three ListObjectsV2 are sent, for the default bucket and the prefix, with the URL encoding type, no
+    ///      delimiter and no `maxKeys`: the first with no continuation token, the second with "token-2" and the third
+    ///      with "token-3"
     ///    - the result has the four objects in the order of the pages, and no excluded subpaths
     ///
     func testListAllReadsEveryPageWithThePreviousToken() async throws {
@@ -143,27 +144,31 @@ final class ListAllTests: XCTestCase {
         }
     }
 
-    /// The pages reach S3 as ListObjectsV2 queries without `max-keys`, so each holds up to S3's default of 1,000
-    /// entries, and each page after the first sends the previous page's token, encoded by the SDK.
+    /// The pages reach S3 as ListObjectsV2 queries that ask for URL-encoded keys, without `max-keys`, so each holds up
+    /// to S3's default of 1,000 entries, and each page after the first sends the previous page's token, encoded by the
+    /// SDK.
     ///
-    /// - Given: a client whose HTTP engine records requests, and answers the first with a page that has an object, a
-    ///   common prefix and a token that holds "+", "/" and "=", and the second with a page that has an object and no
-    ///   token
+    /// - Given: a client whose HTTP engine records requests, and answers, URL-encoded as it says with `EncodingType`,
+    ///   the first with a page that has an object, a common prefix and a token that holds "+", "/" and "=", and the
+    ///   second with a page that has an object and no token
     /// - When:
     ///    - `listAll` is called for "photos/a b/" with `.exclude`
     /// - Then:
     ///    - both are GETs of "/" on the default bucket's regional host
-    ///    - the first query is `list-type` 2, the prefix and the delimiter "/", with no `max-keys` and no token; the
-    ///      second also has the token as `continuation-token`, percent-encoded, so its "+" is not read as a space
-    ///    - the result has both objects and the common prefix
+    ///    - the first query is `list-type` 2, the prefix, the delimiter "/" and `encoding-type` url, with no `max-keys`
+    ///      and no token; the second also has the token as `continuation-token`, percent-encoded, so its "+" is not
+    ///      read as a space
+    ///    - the result has both objects and the common prefix, decoded, with the space their "+" stands for
     ///
     func testThePagesAreListObjectsV2QueriesWithoutMaxKeys() async throws {
         let engine = CapturingHTTPClient(respond: listResponses(
             """
-            <IsTruncated>true</IsTruncated><NextContinuationToken>\(token)</NextContinuationToken>
-            <Contents><Key>photos/a b/1.jpg</Key></Contents><CommonPrefixes><Prefix>photos/a b/2024/</Prefix></CommonPrefixes>
+            <EncodingType>url</EncodingType><IsTruncated>true</IsTruncated>
+            <NextContinuationToken>\(token)</NextContinuationToken>
+            <Contents><Key>photos/a+b/1.jpg</Key></Contents><CommonPrefixes><Prefix>photos/a+b/2024/</Prefix></CommonPrefixes>
             """,
-            then: "<IsTruncated>false</IsTruncated><Contents><Key>photos/a b/2.jpg</Key></Contents>"
+            then: "<EncodingType>url</EncodingType><IsTruncated>false</IsTruncated>"
+                + "<Contents><Key>photos/a+b/2.jpg</Key></Contents>"
         ))
         let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
 
@@ -177,9 +182,13 @@ final class ListAllTests: XCTestCase {
         }
         XCTAssertEqual(urls.map(\.host), ["my-app-bucket.s3.us-east-1.amazonaws.com", "my-app-bucket.s3.us-east-1.amazonaws.com"])
         XCTAssertEqual(urls.map(\.path), ["/", "/"])
-        XCTAssertEqual(queryItems(of: urls[0]), ["list-type": "2", "prefix": "photos/a b/", "delimiter": "/"])
+        XCTAssertEqual(
+            queryItems(of: urls[0]),
+            ["list-type": "2", "prefix": "photos/a b/", "delimiter": "/", "encoding-type": "url"]
+        )
         XCTAssertEqual(queryItems(of: urls[1]), [
-            "list-type": "2", "prefix": "photos/a b/", "delimiter": "/", "continuation-token": token
+            "list-type": "2", "prefix": "photos/a b/", "delimiter": "/", "encoding-type": "url",
+            "continuation-token": token
         ])
         XCTAssertEqual(
             percentEncodedQueryItem("continuation-token", of: urls[1]),
@@ -519,9 +528,16 @@ final class ListAllTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// The ListObjectsV2 input for "photos/" on the default bucket, with no `maxKeys`, and these fields.
+    /// The ListObjectsV2 input for "photos/" on the default bucket, with the URL encoding type and no `maxKeys`, and
+    /// these fields.
     private func expectedInput(token: String? = nil, delimiter: String? = nil) -> ListObjectsV2Input {
-        ListObjectsV2Input(bucket: "my-app-bucket", continuationToken: token, delimiter: delimiter, prefix: "photos/")
+        ListObjectsV2Input(
+            bucket: "my-app-bucket",
+            continuationToken: token,
+            delimiter: delimiter,
+            encodingType: .url,
+            prefix: "photos/"
+        )
     }
 
     /// A page with an object for each key, a common prefix for each prefix, and `next` as its next token.
