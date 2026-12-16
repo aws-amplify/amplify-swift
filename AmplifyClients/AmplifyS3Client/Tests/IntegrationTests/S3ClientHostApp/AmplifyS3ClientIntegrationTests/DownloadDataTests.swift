@@ -376,12 +376,13 @@ final class DownloadDataTests: XCTestCase {
         XCTAssertEqual(last, expected, file: file, line: line)
     }
 
-    /// `count` bytes in a pattern that shows where a slice of them was cut; another `seed` gives other bytes.
+    /// `count` bytes in a pattern that shows where a slice of them was cut, with no period below 64 MiB, so no slice of
+    /// a test's object matches one cut elsewhere; another `seed` gives other bytes.
     private func makeBytes(_ count: Int, seed: Int = 0) -> Data {
         var data = Data(count: count)
         data.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
             for index in 0 ..< count {
-                buffer[index] = UInt8(truncatingIfNeeded: index &* 31 &+ index >> 10 &+ seed)
+                buffer[index] = UInt8(truncatingIfNeeded: index &* 31 &+ index >> 10 &+ index >> 18 &+ seed)
             }
         }
         return data
