@@ -12,10 +12,9 @@ import Foundation
 public struct S3ListOptions: Sendable, Equatable {
     /// Whether objects under nested prefixes are listed, or grouped into `excludedSubpaths`.
     public let subpathStrategy: S3SubpathStrategy
-    /// The most entries the page holds, objects and `excludedSubpaths` together. Negative is `S3Error.validation`; 0
-    /// and sizes above 1,000 are sent as given, and S3 returns at most 1,000. 0 gives an empty page with no
-    /// `nextToken`, since S3 reports it as not truncated whatever remains. S3 refuses a size above 2,147,483,647, the
-    /// most its `max-keys` holds, so on 64-bit platforms such a size, `Int.max` among them, is `S3Error.service`.
+    /// The most entries the page holds, objects and `excludedSubpaths` together, from 1 to 2,147,483,647, the most S3's
+    /// `max-keys` holds; any other size, `Int.max` on 64-bit platforms among them, is `S3Error.validation`. S3 returns
+    /// at most 1,000, so a larger size gives up to 1,000.
     public let pageSize: Int
     /// The bucket; `nil` means `clientConfiguration.bucket`.
     public let bucket: S3Bucket?

@@ -58,11 +58,11 @@ final class ListTests: XCTestCase {
     /// - Given: a client whose S3 calls are scripted, answering every ListObjectsV2 with an empty output
     /// - When:
     ///    - `list` is called for "photos/" with `.include`, `.exclude`, `.exclude(delimitedBy:)` with "-", "::" and a
-    ///      space, page sizes of 0, 1, 1,001 and `Int.max`, a token, and `.exclude` with a page size and a token
+    ///      space, page sizes of 1, 1,001 and 2,147,483,647, a token, and `.exclude` with a page size and a token
     /// - Then:
     ///    - `.include` sends no delimiter, and `.exclude` sends "/" or the delimiter given, unchanged
-    ///    - each page size is sent unchanged, 0 and sizes above 1,000 included, and `Int.max` too, though S3 refuses
-    ///      a size above 2,147,483,647
+    ///    - each page size is sent unchanged, sizes above 1,000 included, up to 2,147,483,647, the most S3's
+    ///      `max-keys` holds
     ///    - the token is sent byte for byte as the continuation token
     ///    - every other field is as with the default options
     ///
@@ -76,10 +76,9 @@ final class ListTests: XCTestCase {
             (S3ListOptions(subpathStrategy: .exclude(delimitedBy: "-")), expectedInput(delimiter: "-")),
             (S3ListOptions(subpathStrategy: .exclude(delimitedBy: "::")), expectedInput(delimiter: "::")),
             (S3ListOptions(subpathStrategy: .exclude(delimitedBy: " ")), expectedInput(delimiter: " ")),
-            (S3ListOptions(pageSize: 0), expectedInput(maxKeys: 0)),
             (S3ListOptions(pageSize: 1), expectedInput(maxKeys: 1)),
             (S3ListOptions(pageSize: 1_001), expectedInput(maxKeys: 1_001)),
-            (S3ListOptions(pageSize: .max), expectedInput(maxKeys: .max)),
+            (S3ListOptions(pageSize: Int(Int32.max)), expectedInput(maxKeys: Int(Int32.max))),
             (S3ListOptions(nextToken: token), expectedInput(token: token)),
             (
                 S3ListOptions(subpathStrategy: .exclude, pageSize: 2, nextToken: token),
@@ -135,31 +134,6 @@ final class ListTests: XCTestCase {
             percentEncodedQueryItem("continuation-token", of: urls[1]),
             "1ueGcxLPRx1Tr%2BXYExHnhbYLgveDs2J%2Fwm36Hy4vbOwM%3D"
         )
-    }
-
-    /// A page size of 0 is sent as `max-keys` 0, not dropped or raised, and an empty answer is an empty last page.
-    ///
-    /// - Given: a client whose HTTP engine records requests and answers with a page that has no objects and no
-    ///   prefixes, and is not truncated
-    /// - When:
-    ///    - `list` is called with a page size of 0
-    /// - Then:
-    ///    - one request is sent, whose query has `max-keys` 0
-    ///    - the page has no items, no excluded subpaths and no next token
-    ///
-    func testAPageSizeOfZeroIsSentAsZero() async throws {
-        let engine = CapturingHTTPClient(respond: listResponse(
-            "<MaxKeys>0</MaxKeys><KeyCount>0</KeyCount><IsTruncated>false</IsTruncated>"
-        ))
-        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
-
-        let page = try await client.list(path: .fromString("photos/"), options: S3ListOptions(pageSize: 0))
-
-        XCTAssertEqual(engine.requests.count, 1)
-        let url = try XCTUnwrap(engine.requests.first?.destination.url)
-        XCTAssertEqual(queryItems(of: url)["max-keys"], "0")
-        XCTAssertEqual(page, S3ListResult(items: [], excludedSubpaths: [], nextToken: nil))
-        XCTAssertFalse(page.hasNextPage)
     }
 
     /// Every field of each object, the excluded subpaths and the next token come from S3's response, through the SDK.
@@ -381,12 +355,13 @@ final class ListTests: XCTestCase {
     /// - Given: a client whose credentials provider and identity ID provider count their calls, and whose HTTP engine
     ///   records requests
     /// - When:
-    ///    - `list` is called with page sizes of -1 and `Int.min`, an empty `.exclude` delimiter, an empty path, a path
-    ///      that starts with "/", and a `fromOutputs` name that `buckets` does not have; then for an identity path with
-    ///      all of an empty delimiter, a page size of -1 and that name, with the last two, and with the name alone; and
-    ///      for an empty path with that name
+    ///    - `list` is called with page sizes of 0, -1 and `Int.min`, and where `Int` has 64 bits 2,147,483,648 and
+    ///      `Int.max`, an empty `.exclude` delimiter, an empty path, a path that starts with "/", and a `fromOutputs`
+    ///      name that `buckets` does not have; then for an identity path with all of an empty delimiter, a page size of
+    ///      -1 and that name, with the last two, and with the name alone; and for an empty path with that name
     /// - Then:
-    ///    - each throws `.validation` with the texts of its first failing check
+    ///    - each throws `.validation` with the texts of its first failing check; each page size's names it and the
+    ///      range from 1 to 2,147,483,647
     ///    - nothing is sent, no credentials are resolved, and the identity ID provider is never called
     ///
     func testInvalidInputSendsNothing() async throws {
@@ -405,12 +380,6 @@ final class ListTests: XCTestCase {
         let photos = S3Path.fromString("photos/")
         let identityPath = S3Path.fromIdentityID { "private/\($0)/" }
         let unknownName = S3Bucket.fromOutputs(name: "videos")
-        let pageSizeSuggestion = "Pass the most objects a page can hold, such as 1000, the most S3 returns on one page."
-        let negativePageSize = ExpectedS3Error(
-            caseName: "validation",
-            description: "pageSize is -1; it must be 0 or greater.",
-            suggestion: pageSizeSuggestion
-        )
         let emptyDelimiter = ExpectedS3Error(
             caseName: "validation",
             description: "The delimiter is empty.",
@@ -421,13 +390,10 @@ final class ListTests: XCTestCase {
             description: "No bucket named \"videos\" is in AmplifyS3ClientConfiguration.buckets.",
             suggestion: "Pass a name from buckets, or S3Bucket.fromBucketInfo with the bucket's name and region."
         )
-        let cases: [(S3Path, S3ListOptions, ExpectedS3Error)] = [
-            (photos, S3ListOptions(pageSize: -1), negativePageSize),
-            (photos, S3ListOptions(pageSize: .min), ExpectedS3Error(
-                caseName: "validation",
-                description: "pageSize is \(Int.min); it must be 0 or greater.",
-                suggestion: pageSizeSuggestion
-            )),
+        var cases: [(S3Path, S3ListOptions, ExpectedS3Error)] = [
+            (photos, S3ListOptions(pageSize: 0), pageSizeOutOfRange("0")),
+            (photos, S3ListOptions(pageSize: -1), pageSizeOutOfRange("-1")),
+            (photos, S3ListOptions(pageSize: .min), pageSizeOutOfRange("\(Int.min)")),
             (photos, S3ListOptions(subpathStrategy: .exclude(delimitedBy: "")), emptyDelimiter),
             (.fromString(""), S3ListOptions(), ExpectedS3Error(
                 caseName: "validation",
@@ -446,10 +412,17 @@ final class ListTests: XCTestCase {
                 S3ListOptions(subpathStrategy: .exclude(delimitedBy: ""), pageSize: -1, bucket: unknownName),
                 emptyDelimiter
             ),
-            (identityPath, S3ListOptions(pageSize: -1, bucket: unknownName), negativePageSize),
+            (identityPath, S3ListOptions(pageSize: -1, bucket: unknownName), pageSizeOutOfRange("-1")),
             (identityPath, S3ListOptions(bucket: unknownName), unknownBucket),
             (.fromString(""), S3ListOptions(bucket: unknownName), unknownBucket)
         ]
+        // Sizes that arm64_32's 32-bit `Int` can't hold.
+        if let justAboveInt32Max = Int(exactly: Int64(Int32.max) + 1) {
+            cases.append((photos, S3ListOptions(pageSize: justAboveInt32Max), pageSizeOutOfRange("2147483648")))
+        }
+        if Int.max > Int(Int32.max) {
+            cases.append((photos, S3ListOptions(pageSize: .max), pageSizeOutOfRange("9223372036854775807")))
+        }
         for (path, options, expected) in cases {
             let error = try await failure { try await client.list(path: path, options: options) }
 
@@ -662,6 +635,15 @@ final class ListTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// The `.validation` for a page size outside 1 to 2,147,483,647, whose description reads `pageSize`.
+    private func pageSizeOutOfRange(_ pageSize: String) -> ExpectedS3Error {
+        ExpectedS3Error(
+            caseName: "validation",
+            description: "pageSize is \(pageSize); it must be from 1 to 2147483647.",
+            suggestion: "Pass the most objects a page can hold, such as 1000, the most S3 returns on one page."
+        )
+    }
 
     /// The ListObjectsV2 input for "photos/" on the default bucket, with these fields.
     private func expectedInput(delimiter: String? = nil, maxKeys: Int = 1_000, token: String? = nil) -> ListObjectsV2Input {

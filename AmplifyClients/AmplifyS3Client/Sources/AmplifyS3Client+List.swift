@@ -28,18 +28,18 @@ public extension AmplifyS3Client {
     ///   `path`, its size, its last-modified date and its ETag as S3 sends it, quotes included; a list returns no
     ///   content type, metadata or version ID. With `.exclude`, `excludedSubpaths` holds the nested prefixes S3
     ///   grouped, in full, such as "photos/2024/", and S3 counts each as one entry against `pageSize`. `nextToken` is
-    ///   set when more remain, except with a `pageSize` of 0. On 32-bit watchOS (arm64_32), `size` is `nil` for an
-    ///   object of 2 GiB or more, because the SDK reads the size into an `Int`.
-    /// - Throws: `S3Error.validation` for a negative `pageSize`, an empty `S3SubpathStrategy.exclude` delimiter, a path
-    ///   that is empty, starts with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets`
-    ///   does not have, or a `fromBucketInfo` bucket whose name or region is empty or contains whitespace;
-    ///   `S3Error.notFound` if the bucket does not exist; `S3Error.accessDenied` if the credentials may not list the
-    ///   bucket; `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or
-    ///   for a region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region
-    ///   that is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID provider
-    ///   fails; `S3Error.unknown` if S3's response has an object without a key, or a key that XML 1.0 cannot carry;
-    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before
-    ///   the request is sent, or before it fails.
+    ///   set when more remain. On 32-bit watchOS (arm64_32), `size` is `nil` for an object of 2 GiB or more, because
+    ///   the SDK reads the size into an `Int`.
+    /// - Throws: `S3Error.validation` for a `pageSize` below 1 or above 2,147,483,647, an empty
+    ///   `S3SubpathStrategy.exclude` delimiter, a path that is empty, starts with "/" or is longer than 1,024 bytes in
+    ///   UTF-8, a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is
+    ///   empty or contains whitespace; `S3Error.notFound` if the bucket does not exist; `S3Error.accessDenied` if the
+    ///   credentials may not list the bucket; `S3Error.configuration` for a `fromIdentityID` path on a client without
+    ///   an identity ID provider, or for a region, bucket or `configureClient` endpoint setting that S3's endpoint
+    ///   rules refuse, such as a region that is not a valid DNS name; `S3Error.credentials` if the credentials provider
+    ///   or the identity ID provider fails; `S3Error.unknown` if S3's response has an object without a key, or a key
+    ///   that XML 1.0 cannot carry; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if
+    ///   the task is cancelled before the request is sent, or before it fails.
     func list(path: S3Path, options: S3ListOptions = S3ListOptions()) async throws -> S3ListResult {
         let delimiter = try options.subpathStrategy.delimiter
         try Self.validate(pageSize: options.pageSize)
@@ -58,13 +58,15 @@ public extension AmplifyS3Client {
 }
 
 private extension AmplifyS3Client {
-    /// 0, and sizes above 1,000, the most S3 returns, are sent as given; S3 refuses one above 2,147,483,647.
+    /// S3 answers 0 with an empty page it reports as not truncated, whatever remains, and refuses a size above
+    /// 2,147,483,647, such as `Int.max` on 64-bit platforms, with 400 `InvalidArgument`. Sizes above 1,000, the most S3
+    /// returns, are sent as given.
     ///
-    /// - Throws: `S3Error.validation` for a negative page size.
+    /// - Throws: `S3Error.validation` for a page size below 1 or above 2,147,483,647.
     static func validate(pageSize: Int) throws {
-        guard pageSize >= 0 else {
+        guard (1 ... Int(Int32.max)).contains(pageSize) else {
             throw S3Error.validation(
-                "pageSize is \(pageSize); it must be 0 or greater.",
+                "pageSize is \(pageSize); it must be from 1 to \(Int32.max).",
                 "Pass the most objects a page can hold, such as 1000, the most S3 returns on one page."
             )
         }

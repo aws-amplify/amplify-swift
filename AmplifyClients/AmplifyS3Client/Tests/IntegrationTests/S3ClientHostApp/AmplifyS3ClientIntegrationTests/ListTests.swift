@@ -78,52 +78,25 @@ final class ListTests: XCTestCase {
         XCTAssertNil(page.nextToken)
     }
 
-    /// A page size of 0 is sent to S3 as `max-keys=0`. This pins what S3 answers today: an empty page that is not
-    /// truncated, so no objects, no excluded subpaths and no next token, although four objects are under the prefix.
-    /// If S3 answers otherwise, change this test and what `S3ListOptions.pageSize`'s doc says 0 gives to match.
-    ///
-    /// - Given: the same four objects under a new prefix
-    /// - When:
-    ///    - `list` is called for the prefix with a page size of 0
-    /// - Then:
-    ///    - the page has no items, no excluded subpaths and no next token
-    ///
-    func testAPageSizeOfZeroGivesAnEmptyPage() async throws {
-        let client = try makeClient()
-        let fixture = try await storeFixture(with: client)
-
-        let page = try await client.list(path: .fromString(fixture.prefix), options: S3ListOptions(pageSize: 0))
-
-        XCTAssertEqual(page.items, [])
-        XCTAssertEqual(page.excludedSubpaths, [])
-        XCTAssertNil(page.nextToken)
-        XCTAssertFalse(page.hasNextPage)
-    }
-
-    /// A page size above 2,147,483,647, the most S3's `max-keys` holds, is sent as given. This pins what S3 answers
-    /// today: 400 `InvalidArgument`, which is `.service`. If S3 answers otherwise, change this test and what
-    /// `S3ListOptions.pageSize`'s doc says such a size gives to match.
+    /// The largest page size, 2,147,483,647, the most S3's `max-keys` holds, is sent as given, and S3 takes it. If S3
+    /// ever refuses it, lower the bound in `validate(pageSize:)` and in `S3ListOptions.pageSize`'s doc to match.
     ///
     /// - Given: a new, empty prefix
     /// - When:
-    ///    - `list` is called for it with a page size of 2,147,483,648
+    ///    - `list` is called for it with a page size of 2,147,483,647
     /// - Then:
-    ///    - it throws `.service`, with status 400 and the code `InvalidArgument`
+    ///    - it returns an empty page with no next token
     ///
-    func testAPageSizeAboveInt32MaxIsRefused() async throws {
+    func testTheLargestPageSizeIsAccepted() async throws {
         let client = try makeClient()
-        let options = S3ListOptions(pageSize: Int(Int32.max) + 1)
 
-        do {
-            let page = try await client.list(path: .fromString(S3IntegrationEnvironment.makePrefix()), options: options)
-            XCTFail("Expected .service, not \(page)")
-        } catch {
-            guard case .service = error as? S3Error else {
-                return XCTFail("Expected .service, not \(error)")
-            }
-            XCTAssertEqual((error as? S3Error)?.statusCode, 400)
-            XCTAssertEqual((error as? S3Error)?.s3ErrorCode, "InvalidArgument")
-        }
+        let page = try await client.list(
+            path: .fromString(S3IntegrationEnvironment.makePrefix()),
+            options: S3ListOptions(pageSize: Int(Int32.max))
+        )
+
+        XCTAssertEqual(page, S3ListResult(items: [], excludedSubpaths: [], nextToken: nil))
+        XCTAssertFalse(page.hasNextPage)
     }
 
     // MARK: - Helpers

@@ -73,7 +73,7 @@ public struct S3ListResult: Sendable, Equatable {
     /// The prefixes `S3SubpathStrategy.exclude` grouped nested objects under, in full and in S3's order, such as
     /// "photos/2024/"; empty for `.include`.
     public let excludedSubpaths: [String]
-    /// Pass this as `S3ListOptions.nextToken` to read the next page; `nil` on the last page, and for a `pageSize` of 0.
+    /// Pass this as `S3ListOptions.nextToken` to read the next page; `nil` on the last page.
     public let nextToken: String?
 
     /// Whether another page follows.
