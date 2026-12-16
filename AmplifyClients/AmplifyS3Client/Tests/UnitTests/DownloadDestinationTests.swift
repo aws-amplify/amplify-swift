@@ -231,32 +231,31 @@ final class DownloadDestinationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: local), Data("old photo".utf8))
     }
 
-    /// The moved file is backed up, as a file the app writes is, though its staging directory was excluded from backup.
+    /// The moved file is backed up, as a file the app writes is, though it was excluded from backup where it was staged:
+    /// the move clears its flag.
     ///
-    /// - Given: a file staged in a directory excluded from backup, as the staging directory is; the flag is set on the
-    ///   directory, and has settled, before the file is staged, since macOS sets it asynchronously
+    /// - Given: a staged file excluded from backup, the test's own flag, in a directory excluded from backup, as the
+    ///   staging directory is; both flags have settled, since macOS may set them asynchronously
     /// - When:
     ///    - it is moved to a local URL
     /// - Then:
-    ///    - the local file is not excluded from backup
+    ///    - the local file reads as backed up, within 10 seconds
     ///
-    func testTheMovedFileIsBackedUp() throws {
+    func testTheMovedFileIsBackedUp() async throws {
         let staged = try StagedFiles(for: self)
         try excludeFromBackup(staged.directory)
-        let settled = expectation(description: "the directory's flag has settled")
-        DispatchQueue.global().async {
-            while !((try? isExcludedFromBackup(staged.directory)) ?? false) {
-                usleep(5_000)
-            }
-            settled.fulfill()
-        }
-        wait(for: [settled], timeout: 10)
-        let local = try LocalFiles(for: self).url("photo.jpg")
         let file = try staged.stage(objectBytes(8))
+        try excludeFromBackup(file)
+        let settled = await waitUntil {
+            ((try? isExcludedFromBackup(staged.directory)) ?? false) && ((try? isExcludedFromBackup(file)) ?? false)
+        }
+        XCTAssertTrue(settled, "The flags didn't settle")
+        let local = try LocalFiles(for: self).url("photo.jpg")
 
         _ = try DownloadDestination.move(file, to: local, for: download)
 
-        XCTAssertFalse(try isExcludedFromBackup(local))
+        let backedUp = await waitUntil { (try? isExcludedFromBackup(local)) == false }
+        XCTAssertTrue(backedUp, "The moved file is still excluded from backup")
     }
 
     #if !os(macOS)

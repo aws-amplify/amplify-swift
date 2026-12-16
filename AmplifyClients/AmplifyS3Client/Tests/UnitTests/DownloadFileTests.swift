@@ -190,11 +190,12 @@ final class DownloadFileTests: XCTestCase {
 
     /// The downloaded file is backed up, as a file the app writes is, though its staged file was excluded from backup.
     ///
-    /// - Given: a running download whose staged file is excluded from backup, as the staging directory's files are
+    /// - Given: a running download whose staged file the test excludes from backup itself, as no staged file of the
+    ///   client's is, its flag settled since macOS may set it asynchronously
     /// - When:
     ///    - its task completes
     /// - Then:
-    ///    - the local file is not excluded from backup
+    ///    - the local file reads as backed up, within 10 seconds
     ///
     func testTheDownloadedFileIsBackedUp() async throws {
         let harness = CoordinatorHarness()
@@ -203,14 +204,16 @@ final class DownloadFileTests: XCTestCase {
         let local = try LocalFiles(for: self).url("photo.jpg")
         let staged = try files.stage(objectBytes(64))
         try excludeFromBackup(staged)
-        XCTAssertTrue(try isExcludedFromBackup(staged))
+        let settled = await waitUntil { (try? isExcludedFromBackup(staged)) ?? false }
+        XCTAssertTrue(settled, "The staged file's flag didn't settle")
         let operation = client.downloadFile(path: .fromString("public/photo.jpg"), local: local)
         await client.coordinator().quiesce()
 
         harness.transport.emit(.completed(operation.tag(), downloaded(file: staged)))
         _ = try await operation.value
 
-        XCTAssertFalse(try isExcludedFromBackup(local))
+        let backedUp = await waitUntil { (try? isExcludedFromBackup(local)) == false }
+        XCTAssertTrue(backedUp, "The downloaded file is still excluded from backup")
     }
 
     // MARK: - The local file's failures
