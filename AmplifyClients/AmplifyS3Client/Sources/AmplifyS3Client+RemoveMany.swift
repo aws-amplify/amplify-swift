@@ -15,10 +15,11 @@ public extension AmplifyS3Client {
     /// each key.
     ///
     /// The bucket is checked first, then every path, in order, so an invalid one sends nothing, and the identity ID
-    /// provider is asked once however many `fromIdentityID` paths there are. An empty `paths` sends nothing. The keys
-    /// then go in order, at most 1,000 to a batch, each batch through the SDK client for the bucket's region, never
-    /// with Transfer Acceleration, and with the CRC32 checksum S3 requires, which the SDK computes. Duplicate paths are
-    /// sent as given. The task is checked for a cancel before each batch.
+    /// provider is asked once however many `fromIdentityID` paths there are. An invalid path's error starts with its
+    /// index, such as "paths[2]: ", never its key. An empty `paths` sends nothing. The keys then go in order, at most
+    /// 1,000 to a batch, each batch through the SDK client for the bucket's region, never with Transfer Acceleration,
+    /// and with the CRC32 checksum S3 requires, which the SDK computes. Duplicate paths are sent as given. The task is
+    /// checked for a cancel before each batch.
     ///
     /// S3 answers a key that does not exist as it answers one it removed. With versioning, as for `remove`, S3 adds a
     /// delete marker and keeps the object's versions; when versioning is suspended, it also deletes the version whose
@@ -57,10 +58,15 @@ public extension AmplifyS3Client {
         var resolver = context.pathResolver()
         var keys: [String] = []
         keys.reserveCapacity(paths.count)
-        for path in paths {
-            let key = try await resolver.key(for: path)
-            try Self.validateForXML(key)
-            keys.append(key)
+        for (index, path) in paths.enumerated() {
+            do {
+                let key = try await resolver.key(for: path)
+                try Self.validateForXML(key)
+                keys.append(key)
+            } catch S3Error.validation(let description, let suggestion, let underlying) {
+                // Which path it is, by its index: the texts never hold a key.
+                throw S3Error.validation("paths[\(index)]: \(description)", suggestion, underlying)
+            }
         }
         var removedItems: [S3Item] = []
         var failures: [S3RemoveManyResult.Failure] = []
@@ -123,7 +129,7 @@ private extension AmplifyS3Client {
             return
         }
         throw S3Error.validation(
-            "A path has the character \(String(format: "U+%04X", scalar.value)), which XML 1.0 cannot carry, and "
+            "The path has the character \(String(format: "U+%04X", scalar.value)), which XML 1.0 cannot carry, and "
                 + "removeMany sends its paths to S3 as XML.",
             "Remove that object with remove(path:), which sends its key in the URL."
         )

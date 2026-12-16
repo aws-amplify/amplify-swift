@@ -560,7 +560,8 @@ final class RemoveManyTests: XCTestCase {
     ///      does not have; and no paths with that name
     /// - Then:
     ///    - each throws `.validation` with the texts of its first failing check, the bucket's before any path's, and a
-    ///      path's before the next path resolves
+    ///      path's before the next path resolves; a path's description starts with its index in `paths`, such as
+    ///      "paths[3]: "
     ///    - nothing is sent, no credentials are resolved, and the identity ID provider is never called
     ///
     func testAnInvalidPathAmongValidOnesSendsNothing() async throws {
@@ -579,11 +580,11 @@ final class RemoveManyTests: XCTestCase {
         let valid = (0 ..< 1_500).map { S3Path.fromString("photos/\($0).jpg") }
         let photo = S3Path.fromString("photos/a.jpg")
         let unknownName = S3Bucket.fromOutputs(name: "videos")
-        let notXML = { (character: String) in
+        let notXML = { (character: String, index: Int) in
             ExpectedS3Error(
                 caseName: "validation",
-                description: "A path has the character \(character), which XML 1.0 cannot carry, and removeMany sends "
-                    + "its paths to S3 as XML.",
+                description: "paths[\(index)]: The path has the character \(character), which XML 1.0 cannot carry, "
+                    + "and removeMany sends its paths to S3 as XML.",
                 suggestion: "Remove that object with remove(path:), which sends its key in the URL."
             )
         }
@@ -595,31 +596,31 @@ final class RemoveManyTests: XCTestCase {
         let cases: [([S3Path], S3Bucket?, ExpectedS3Error)] = [
             (valid + [.fromString("")] + valid.prefix(3), nil, ExpectedS3Error(
                 caseName: "validation",
-                description: "The path is empty.",
+                description: "paths[1500]: The path is empty.",
                 suggestion: "Pass the object's key, such as \"public/photo.jpg\"."
             )),
             (Array(valid.prefix(3)) + [.fromString("/a.txt")], nil, ExpectedS3Error(
                 caseName: "validation",
-                description: "The path starts with \"/\".",
+                description: "paths[3]: The path starts with \"/\".",
                 suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the "
                     + "key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
             )),
             (Array(valid.prefix(3)) + [.fromString(String(repeating: "a", count: 1_025))], nil, ExpectedS3Error(
                 caseName: "validation",
-                description: "The path is 1025 bytes long in UTF-8; S3 keys are at most 1024 bytes.",
+                description: "paths[3]: The path is 1025 bytes long in UTF-8; S3 keys are at most 1024 bytes.",
                 suggestion: "Use a shorter path."
             )),
-            ([photo, .fromString("photos/a\u{0}b.jpg")], nil, notXML("U+0000")),
-            ([photo, .fromString("photos/a\u{1}b.jpg")], nil, notXML("U+0001")),
-            ([photo, .fromString("photos/a\u{8}b.jpg")], nil, notXML("U+0008")),
-            ([photo, .fromString("photos/a\u{B}b.jpg")], nil, notXML("U+000B")),
-            ([photo, .fromString("photos/a\u{C}b.jpg")], nil, notXML("U+000C")),
-            ([photo, .fromString("photos/a\u{E}b.jpg")], nil, notXML("U+000E")),
-            ([photo, .fromString("photos/a\u{1F}b.jpg")], nil, notXML("U+001F")),
-            ([photo, .fromString("photos/a\u{FFFE}b.jpg")], nil, notXML("U+FFFE")),
-            ([photo, .fromString("photos/a\u{FFFF}b.jpg")], nil, notXML("U+FFFF")),
-            (valid + [.fromString("photos/a\u{1}b.jpg")], nil, notXML("U+0001")),
-            ([.fromString("photos/a\u{1}b.jpg"), .fromIdentityID { "private/\($0)/a.jpg" }], nil, notXML("U+0001")),
+            ([photo, .fromString("photos/a\u{0}b.jpg")], nil, notXML("U+0000", 1)),
+            ([photo, .fromString("photos/a\u{1}b.jpg")], nil, notXML("U+0001", 1)),
+            ([photo, .fromString("photos/a\u{8}b.jpg")], nil, notXML("U+0008", 1)),
+            ([photo, .fromString("photos/a\u{B}b.jpg")], nil, notXML("U+000B", 1)),
+            ([photo, .fromString("photos/a\u{C}b.jpg")], nil, notXML("U+000C", 1)),
+            ([photo, .fromString("photos/a\u{E}b.jpg")], nil, notXML("U+000E", 1)),
+            ([photo, .fromString("photos/a\u{1F}b.jpg")], nil, notXML("U+001F", 1)),
+            ([photo, .fromString("photos/a\u{FFFE}b.jpg")], nil, notXML("U+FFFE", 1)),
+            ([photo, .fromString("photos/a\u{FFFF}b.jpg")], nil, notXML("U+FFFF", 1)),
+            (valid + [.fromString("photos/a\u{1}b.jpg")], nil, notXML("U+0001", 1_500)),
+            ([.fromString("photos/a\u{1}b.jpg"), .fromIdentityID { "private/\($0)/a.jpg" }], nil, notXML("U+0001", 0)),
             ([.fromIdentityID { "private/\($0)/a.jpg" }, .fromString("")], unknownName, unknownBucket),
             ([], unknownName, unknownBucket)
         ]
