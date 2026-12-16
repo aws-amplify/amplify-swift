@@ -487,6 +487,35 @@ final class TransferCoordinatorDrainTests: XCTestCase {
         withExtendedLifetime(client) {}
     }
 
+    /// A paused download whose task gave its resume data lets the coordinator drain once its operation and client are
+    /// released: the task's cancelled completion takes it out of the tasks paused for their resume data, which would
+    /// otherwise keep the coordinator.
+    ///
+    /// - Given: a client with a running download to a local file, and a transport whose tasks keep resume data
+    /// - When:
+    ///    - the download is paused, and its operation and the client are released
+    /// - Then:
+    ///    - the download was paused, and the coordinator drains
+    ///
+    func testAPausedDownloadWithResumeDataLetsTheCoordinatorDrain() async throws {
+        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }))
+        var client: AmplifyS3Client? = try harness.makeClient()
+        let local = try LocalFiles(for: self).url("video.mp4")
+        let coordinator = try XCTUnwrap(client).coordinator()
+        var operation: S3Operation<S3DownloadResult>? = try XCTUnwrap(client).downloadFile(path: .fromString("public/video.mp4"), local: local)
+        await coordinator.quiesce()
+        operation?.pause()
+        await coordinator.quiesce()
+        XCTAssertEqual(operation?.state, .paused)
+
+        operation = nil
+        client = nil
+
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        withExtendedLifetime(client) {}
+    }
+
     /// A running transfer keeps the coordinator after the app has let go of its handle.
     ///
     /// - Given: a client with a running persisted transfer whose handle nothing holds
