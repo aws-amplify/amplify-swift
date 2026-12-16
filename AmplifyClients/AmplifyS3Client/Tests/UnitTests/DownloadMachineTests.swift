@@ -151,7 +151,8 @@ final class DownloadMachineTests: XCTestCase {
     ///      pauses, and attempt 2's read results while attempt 3's file is read; and, for another machine whose
     ///      attempt 2 is a task from resume data paused before it is made, attempt 1's task and task failure then
     /// - Then:
-    ///    - none asks for anything or changes the snapshot, and each current attempt then goes on as if they hadn't come
+    ///    - none asks for anything or changes the snapshot, the stale pause result pins no version and keeps no resume
+    ///      data, and each current attempt then goes on as if they hadn't come
     ///
     func testEventsOfAnEarlierAttemptAreIgnored() throws {
         var machine = makeMachine()
@@ -172,6 +173,9 @@ final class DownloadMachineTests: XCTestCase {
 
         XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), ["pause task 2"])
         assertIgnored([.taskPaused(tag(1), resumeData: resumeData("stale"), eTag: "\"etag-0\"")], by: &machine)
+        // A stale pause result pins nothing and keeps nothing, which the snapshot can't show.
+        XCTAssertNil(machine.eTag)
+        XCTAssertNil(machine.resumeData)
 
         _ = machine.transition(.taskPaused(tag(2), resumeData: nil, eTag: nil), context: context)
         XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["presign 3"])
