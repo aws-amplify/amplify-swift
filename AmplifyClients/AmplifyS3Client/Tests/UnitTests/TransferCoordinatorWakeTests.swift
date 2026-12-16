@@ -53,7 +53,8 @@ final class TransferCoordinatorWakeTests: XCTestCase {
         XCTAssertEqual(staleTicks, 0)
         wakeDeadline = await coordinator.wakeDeadline
         XCTAssertEqual(wakeDeadline, seconds(50))
-        XCTAssertEqual(harness.clock.deadlines, [seconds(50)])
+        let asleepForTheStall = await waitUntil { harness.clock.deadlines == [seconds(50)] }
+        XCTAssertTrue(asleepForTheStall, "The wake armed after the tick should sleep until the stall deadline")
     }
 
     /// A pause and a resume while the stall watchdog's window is open wait a full interval before a stall.
@@ -63,7 +64,7 @@ final class TransferCoordinatorWakeTests: XCTestCase {
     ///    - it is paused and resumed at 55 s, and then makes no progress
     /// - Then:
     ///    - at 60 s the wake armed for the old window's end fires on time and finds nothing due, so it arms itself for
-    ///      105 s; nothing stalls by 104 s; at 105 s a new window opens, and at 115 s, a full 60 s after the resume, the
+    ///      105 s, and sleeps until then; at 105 s a new window opens, and at 115 s, a full 60 s after the resume, the
     ///      upload fails with `.transfer`, reason `.stall` and a failed final snapshot
     ///
     func testAPauseAndResumeWhileAWindowIsOpenWaitAFullInterval() async throws {
@@ -86,9 +87,8 @@ final class TransferCoordinatorWakeTests: XCTestCase {
         let foundNothingDue = await waitFor { await coordinator.wakeDeadline == seconds(105) }
         XCTAssertTrue(foundNothingDue, "The wake armed for the old window's end should find nothing due")
         XCTAssertEqual(transfer.handle.snapshot.state, .inProgress)
-        harness.clock.advance(to: seconds(104))
-        await coordinator.barrier()
-        XCTAssertEqual(transfer.handle.snapshot.state, .inProgress)
+        let asleep = await waitUntil { harness.clock.deadlines == [seconds(105)] }
+        XCTAssertTrue(asleep, "The wake should sleep until 105 s")
         harness.clock.advance(to: seconds(105))
         let nextWindow = await waitFor { await coordinator.wakeDeadline == seconds(115) }
         XCTAssertTrue(nextWindow)
