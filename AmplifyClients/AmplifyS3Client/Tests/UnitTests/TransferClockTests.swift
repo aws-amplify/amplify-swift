@@ -107,16 +107,16 @@ final class TransferClockTests: XCTestCase {
         XCTAssertEqual(ManualTransferClock(now: seconds(5)).date(), Date(timeIntervalSinceReferenceDate: 5))
     }
 
-    /// The live clock reads uptime and the wall clock, returns at once for a deadline that has passed, and stops
-    /// sleeping when cancelled.
+    /// The live clock reads uptime and the wall clock, returns at once for a deadline that has passed, and doesn't
+    /// sleep in a task that is cancelled.
     ///
     /// - Given: the live clock
     /// - When:
-    ///    - it is read twice, slept until a deadline that has passed, and slept for a minute in a task that is
-    ///      cancelled
+    ///    - it is read twice, slept until a deadline that has passed, and slept for a minute in a task cancelled as it
+    ///      starts, mostly before its sleep begins
     /// - Then:
     ///    - time doesn't go back, the date is the wall clock's, the past deadline returns at once, and the cancelled
-    ///      sleep throws `CancellationError`
+    ///      sleep throws `CancellationError`; `testCancellingAnArmedTimerSleepEndsItOnce` cancels an armed one
     ///
     func testTheLiveClock() async throws {
         let clock = LiveTransferClock()
@@ -135,6 +135,43 @@ final class TransferClockTests: XCTestCase {
         } catch {
             XCTAssertTrue(error is CancellationError, "\(error)")
         }
+    }
+
+    /// Cancelling an armed timer sleep resumes its sleeper at once, with `CancellationError`, and lets go of the timer.
+    ///
+    /// - Given: one of the live clock's timer sleeps, armed for a minute from now
+    /// - When:
+    ///    - it is cancelled, and then cancelled again
+    /// - Then:
+    ///    - its sleeper throws `CancellationError` well before the minute, the timer is gone, and the second cancel
+    ///      resumes nothing
+    ///
+    func testCancellingAnArmedTimerSleepEndsItOnce() async throws {
+        let sleep = TimerSleep()
+        let ended = Locked(false)
+        let sleeper = Task {
+            defer { ended.update { $0 = true } }
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                sleep.start(at: .now() + .seconds(60), leeway: LiveTransferClock.leeway, continuation)
+            }
+        }
+        let armed = await waitUntil { sleep.isArmed }
+        XCTAssertTrue(armed)
+
+        sleep.cancel()
+        let endedAtOnce = await waitUntil(timeout: 5) { ended.value }
+        XCTAssertTrue(endedAtOnce, "The cancelled sleep should end well before its minute")
+        guard endedAtOnce else {
+            return
+        }
+        do {
+            try await sleeper.value
+            XCTFail("Expected CancellationError")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertFalse(sleep.isArmed)
+        sleep.cancel()
     }
 
     /// The live clock's sleep ends at its deadline or later, on a timer whose leeway is well inside the stall

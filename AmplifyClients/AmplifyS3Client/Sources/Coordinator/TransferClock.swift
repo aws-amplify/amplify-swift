@@ -65,7 +65,7 @@ struct LiveTransferClock: TransferClock {
 /// One sleep of the live clock: a timer that resumes its sleeper once, when it fires or the sleep is cancelled.
 ///
 /// - Note: `@unchecked Sendable`: `continuation`, `timer` and `isCancelled` are only touched while holding `lock`.
-private final class TimerSleep: @unchecked Sendable {
+final class TimerSleep: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Void, Error>?
     private var timer: DispatchSourceTimer?
@@ -96,6 +96,13 @@ private final class TimerSleep: @unchecked Sendable {
         isCancelled = true
         lock.unlock()
         end(throwing: CancellationError())
+    }
+
+    /// Whether its timer is scheduled; tests check that a cancel ends an armed sleep.
+    var isArmed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return timer != nil
     }
 
     /// Resumes the sleeper unless it was resumed, and cancels the timer, which lets go of its handler.
