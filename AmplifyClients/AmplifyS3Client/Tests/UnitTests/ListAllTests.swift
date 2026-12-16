@@ -350,13 +350,13 @@ final class ListAllTests: XCTestCase {
             (.fromString(""), S3ListAllOptions(), ExpectedS3Error(
                 caseName: "validation",
                 description: "The path is empty.",
-                suggestion: "Pass a key prefix, such as \"public/\". To list the whole bucket, use s3Client."
+                suggestion: "Pass a key prefix, such as \"public/\"."
             )),
             (.fromString("/photos/"), S3ListAllOptions(), ExpectedS3Error(
                 caseName: "validation",
                 description: "The path starts with \"/\".",
-                suggestion: "Remove the leading \"/\": paths are used as given, so \"/photo.jpg\" and \"photo.jpg\" are "
-                    + "different keys."
+                suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of "
+                    + "the key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
             )),
             (photos, S3ListAllOptions(bucket: unknownName), unknownBucket),
             (identityPath, S3ListAllOptions(subpathStrategy: .exclude(delimitedBy: ""), bucket: unknownName), emptyDelimiter),
