@@ -105,7 +105,8 @@ enum SessionEvent: Sendable {
     /// A task has sent or received `bytes` so far, of `total` when known. A download reports none for a response
     /// outside 2xx, whose body is S3's error, not the object.
     case progress(TaskTag, bytes: Int64, total: Int64?)
-    /// A task ended with a response, whatever its status, or failed without one. Only a task's first completion counts:
+    /// A task ended with a response, whatever its status, or failed: with its error, but for an upload whose connection
+    /// failed after S3's whole error response, which reports that response. Only a task's first completion counts:
     /// `LiveTransport` reports a download whose file it could not stage at once, and URLSession's own completion of
     /// that task follows, which the coordinator drops (T5).
     case completed(TaskTag, Result<TaskResponse, any Error>)

@@ -123,9 +123,9 @@ final class SessionDelegateTests: XCTestCase {
 
     /// An upload's response body is deleted from the staging directory whatever the task ends with.
     ///
-    /// - Given: a tagged upload task that received its response body in two pieces
+    /// - Given: a tagged upload task that received its response body in two pieces, and has no response
     /// - When:
-    ///    - the task completes with an error, as when the connection drops after the body arrived
+    ///    - the task completes with an error, as when the connection drops before any response arrived
     /// - Then:
     ///    - its completion is the error, and no response body is left in the staging directory
     ///

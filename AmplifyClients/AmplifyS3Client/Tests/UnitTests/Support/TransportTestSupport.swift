@@ -41,7 +41,8 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         var headers: [String: String] = [:]
         /// The body, in the pieces it is loaded in.
         var chunks: [Data] = []
-        /// After the response and the chunks, never finishes, as a slow transfer wouldn't, until the task is cancelled.
+        /// After the response and the chunks, never finishes, as a slow transfer wouldn't, until the task is cancelled
+        /// or `failHeldRequest(to:with:)` fails it.
         var holds = false
         /// Fails the request with this instead of answering.
         var failure: URLError?
@@ -79,6 +80,16 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         StubTable.shared.received(at: url)
     }
 
+    /// Fails the request to `url` that a reply holds with `error`, as a connection lost after the answer would. Through
+    /// a protocol, URLSession drops an answer it hasn't given the task yet when the request fails, and gives none of a
+    /// body under about a kilobyte until the request ends, so a test waits for the answer before it calls this.
+    static func failHeldRequest(to url: URL, with error: URLError) {
+        guard let held = StubTable.shared.takeHeld(for: url) else {
+            return
+        }
+        held.client?.urlProtocol(held, didFailWithError: error)
+    }
+
     override class func canInit(with request: URLRequest) -> Bool {
         true
     }
@@ -103,12 +114,18 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         for chunk in reply.chunks {
             client?.urlProtocol(self, didLoad: chunk)
         }
-        if !reply.holds {
+        if reply.holds {
+            StubTable.shared.hold(self, for: url)
+        } else {
             client?.urlProtocolDidFinishLoading(self)
         }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        if let url = request.url {
+            StubTable.shared.release(self, for: url)
+        }
+    }
 
     private static func bodyBytes(of request: URLRequest) -> Int {
         guard let stream = request.httpBodyStream else {
@@ -128,14 +145,37 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     }
 }
 
-/// The stub's replies and the requests it got, by URL.
+/// The stub's replies, the requests it got and the requests its replies hold, by URL.
 ///
-/// - Note: `@unchecked Sendable`: `replies` and `requests` are only touched while holding `lock`.
+/// - Note: `@unchecked Sendable`: `replies`, `requests` and `held` are only touched while holding `lock`.
 private final class StubTable: @unchecked Sendable {
     static let shared = StubTable()
     private let lock = NSLock()
     private var replies: [String: [StubURLProtocol.Reply]] = [:]
     private var requests: [String: [StubURLProtocol.Received]] = [:]
+    private var held: [String: StubURLProtocol] = [:]
+
+    func hold(_ loading: StubURLProtocol, for url: URL) {
+        lock.lock()
+        held[url.absoluteString] = loading
+        lock.unlock()
+    }
+
+    /// The loading held for `url`, which this forgets.
+    func takeHeld(for url: URL) -> StubURLProtocol? {
+        lock.lock()
+        defer { lock.unlock() }
+        return held.removeValue(forKey: url.absoluteString)
+    }
+
+    /// Forgets `loading` if it is the one held for `url`.
+    func release(_ loading: StubURLProtocol, for url: URL) {
+        lock.lock()
+        if held[url.absoluteString] === loading {
+            held[url.absoluteString] = nil
+        }
+        lock.unlock()
+    }
 
     func setReplies(_ replies: [StubURLProtocol.Reply], for url: URL) {
         lock.lock()

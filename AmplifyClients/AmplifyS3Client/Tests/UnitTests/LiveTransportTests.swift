@@ -178,6 +178,63 @@ final class LiveTransportTests: XCTestCase {
         XCTAssertEqual(try contents(of: staging), [])
     }
 
+    /// An upload that S3 refused before its connection failed completes with S3's error, once the whole error document
+    /// arrived; otherwise, and for a download, the connection's error stands.
+    ///
+    /// - Given: a stub that answers and holds, each body padded after it with whitespace, so that URLSession gives it
+    ///   to the delegate at once: an upload with 403 and S3's `AccessDenied`, an upload with that error cut in half, an
+    ///   upload with 200 and the whole error, and a download with the 403 and the whole error
+    /// - When:
+    ///    - once each answer has reached the task, and an upload's body the delegate, the connection is lost
+    /// - Then:
+    ///    - the first upload completes with status 403 and the whole body, which reads as `AccessDenied`, a permanent
+    ///      failure; the others complete with `NSURLErrorNetworkConnectionLost`; nothing is left in the staging
+    ///      directory
+    ///
+    func testAnUploadS3RefusedBeforeItsConnectionFailedCompletesWithS3sError() async throws {
+        let staging = try makeStaging()
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder)
+        let xml = S3Responses.errorXML(code: "AccessDenied", message: "Access Denied", requestId: "REQUEST-403")
+        let padding = Data(repeating: 0x20, count: 16_384)
+        let file = try makeFile(Data(repeating: 7, count: 1_000))
+        let cases: [(name: String, status: Int, body: Data, isDownload: Bool)] = [
+            ("refused", 403, xml + padding, false),
+            ("cut-short", 403, xml.prefix(xml.count / 2) + padding, false),
+            ("accepted", 200, xml + padding, false),
+            ("download", 403, xml + padding, true)
+        ]
+        let tags = cases.indices.map { tag(part: 0, attempt: $0 + 1) }
+
+        for (entry, tag) in zip(cases, tags) {
+            let url = StubURLProtocol.uniqueURL(entry.name)
+            StubURLProtocol.reply(to: url, with: .init(status: entry.status, chunks: [entry.body], holds: true))
+            let request: TransportRequest = entry.isDownload ? .download(URLRequest(url: url)) : .upload(put(url), file: file)
+            let task = try await session.makeTask(for: request, tag: tag)
+            task.resume()
+            let answered = await waitUntil {
+                task.urlSessionTask?.response != nil && (entry.isDownload || size(of: staging.responseFile(for: tag)) == entry.body.count)
+            }
+            XCTAssertTrue(answered, entry.name)
+            StubURLProtocol.failHeldRequest(to: url, with: URLError(.networkConnectionLost))
+        }
+        _ = await waitUntil { recorder.descriptions.count(where: { $0.hasPrefix("completed") }) == cases.count }
+
+        XCTAssertEqual(Set(recorder.descriptions), [
+            "completed 0.1 403",
+            "completed 0.2 error NSURLErrorDomain -1005",
+            "completed 0.3 error NSURLErrorDomain -1005",
+            "completed 0.4 error NSURLErrorDomain -1005"
+        ])
+        let response = try XCTUnwrap(recorder.response(of: tags[0]))
+        XCTAssertEqual(response.body, xml + padding)
+        let failure = TransferResponseFailure(statusCode: response.statusCode, header: response.header, body: response.body)
+        XCTAssertEqual(failure.s3ErrorCode, "AccessDenied")
+        XCTAssertEqual(failure.requestId, "REQUEST-403")
+        XCTAssertEqual(RetryPolicy.classify(failure), .permanent)
+        XCTAssertEqual(try contents(of: staging), [])
+    }
+
     /// A download is staged before it is reported, and its events come in order.
     ///
     /// - Given: a stub that answers a GET with 200, a length of 10 and an ETag, and the body
@@ -613,6 +670,11 @@ final class LiveTransportTests: XCTestCase {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         return request
+    }
+
+    /// The size of `file`; `nil` if there is none.
+    private func size(of file: URL) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int
     }
 
     /// The names in the staging directory; none if it doesn't exist.

@@ -16,6 +16,9 @@ import Foundation
 /// - A download's file is moved into the staging directory before `didFinishDownloadingTo` returns, since URLSession
 ///   deletes it then, and the task's completion carries the staged file. A move that fails is reported at once, as
 ///   the task's completion.
+/// - An upload that URLSession ends with an error after S3's whole error response, as when S3 refuses it mid-body and
+///   closes the connection, completes with that response, which V2 also reads first. Any other task that fails
+///   reports its error, a download's even after a response, since its body may be cut short.
 /// - An upload's response body, which S3 sends only with an error, is collected in the staging directory, since the
 ///   delegate keeps nothing in memory, and goes with the upload's completion.
 /// - Invalidation is reported as `.invalidated`. The delegate never makes a session, as V2's does in that callback.
@@ -114,10 +117,15 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
     private func completion(of task: URLSessionTask, tag: TaskTag, error: Error?) -> Result<TaskResponse, any Error> {
         let isDownload = task is URLSessionDownloadTask
         let body = isDownload ? nil : staging.takeResponseBody(for: tag)
+        let response = task.response as? HTTPURLResponse
         if let error {
+            // S3 answered before the connection failed, so its error is the upload's; a cut-short body keeps the error.
+            if !isDownload, let response, !Self.isObject(response), body.flatMap(S3ErrorBody.init(xml:)) != nil {
+                return .success(TaskResponse(statusCode: response.statusCode, headers: Self.headers(of: response), body: body))
+            }
             return .failure(error)
         }
-        guard let response = task.response as? HTTPURLResponse else {
+        guard let response else {
             return .failure(URLError(.badServerResponse))
         }
         let headers = Self.headers(of: response)
