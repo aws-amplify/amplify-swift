@@ -45,8 +45,9 @@ public extension AmplifyS3Client {
     /// - Throws: `S3Error.validation` for an expiry below 1 second, above 2^63 seconds or NaN, a key that is empty,
     ///   starts with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not have, or
     ///   a `fromBucketInfo` bucket whose name or region is not valid; `S3Error.configuration` for a `fromIdentityID`
-    ///   path on a client without an identity ID provider, or for a region, bucket, acceleration or `configureClient`
-    ///   endpoint setting that S3's endpoint rules refuse, such as acceleration for a bucket name that contains a dot;
+    ///   path on a client without an identity ID provider, for a region, bucket, acceleration or `configureClient`
+    ///   endpoint setting that S3's endpoint rules refuse, such as acceleration for a bucket name that contains a dot,
+    ///   or for an endpoint or HTTP interceptor set in `configureClient` with which the SDK builds no URL;
     ///   `S3Error.credentials` if the credentials provider, a resolver set in `configureClient`, or the identity ID
     ///   provider fails; for a GET with `validateObjectExistence`, `S3Error.notFound` if the object or its bucket does
     ///   not exist, `S3Error.accessDenied` if the credentials may not read the object, which S3 also answers for a

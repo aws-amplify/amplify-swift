@@ -927,17 +927,19 @@ final class GetURLTests: XCTestCase {
         }
     }
 
-    /// A URL the SDK cannot build is `.unknown` with the generic text, and nothing holds the key.
+    /// A URL the SDK cannot build is `.configuration`, pointing at `configureClient`, since retrying can't help, and
+    /// nothing holds the key.
     ///
     /// - Given: a client whose `configureClient` adds an interceptor that gives the presigned request a path without a
     ///   leading "/", so the SDK has no URL for it, and a sink recording every log line
     /// - When:
     ///    - `getURL` is called for a distinctive key
     /// - Then:
-    ///    - it throws `.unknown` saying the client could not create the URL, with `Presigner.UnreadableURL` underneath
+    ///    - it throws `.configuration` saying the client could not create the URL, with a suggestion to check the
+    ///      endpoint and interceptors set in `configureClient`, and `Presigner.UnreadableURL` underneath
     ///    - one debug line names the action and the case; no error text or log line holds the key
     ///
-    func testAURLTheSDKCannotBuildIsUnknown() async throws {
+    func testAURLTheSDKCannotBuildIsAConfigurationError() async throws {
         let sink = RecordingLogSink.shared
         let key = "private/secret-\(UUID().uuidString).txt"
         let client = try AmplifyS3Client.test(options: AmplifyS3ClientOptions(configureClient: { configuration in
@@ -948,16 +950,17 @@ final class GetURLTests: XCTestCase {
         let error = try await failure { try await client.getURL(path: .fromString(key)) }
 
         assertS3Error(error, ExpectedS3Error(
-            caseName: "unknown",
+            caseName: "configuration",
             description: "The client could not create the URL.",
-            suggestion: "Retry the operation."
+            suggestion: "Check the endpoint and any HTTP interceptors set in configureClient: the S3 SDK could not build a "
+                + "URL with them."
         ))
-        guard case .unknown(_, _, let underlying) = error as? S3Error else {
+        guard case .configuration(_, _, let underlying) = error as? S3Error else {
             return XCTFail("Unexpected error: \(error)")
         }
         XCTAssertTrue(underlying is Presigner.UnreadableURL, "\(String(describing: underlying))")
         XCTAssertEqual(sink.recorded.dropFirst(linesBefore).filter { $0.contains("create the URL") }, [
-            "debug AmplifyS3Client: Could not create the URL: unknown."
+            "debug AmplifyS3Client: Could not create the URL: configuration."
         ])
         assertNoText(of: error, holds: key)
         XCTAssertFalse(sink.recorded.contains { $0.contains(key) })

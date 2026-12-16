@@ -15,6 +15,17 @@ struct Presigner: Sendable {
     /// access key ID and the session token.
     struct UnreadableURL: Error {}
 
+    /// What a presign throws when the SDK builds no URL it can read. With the default configuration it builds one for
+    /// any key, so only an endpoint or HTTP interceptor set in `configureClient` causes it, and a retry can't help.
+    static var unbuildableURL: S3Error {
+        .configuration(
+            "The client could not create the URL.",
+            "Check the endpoint and any HTTP interceptors set in configureClient: the S3 SDK could not build a URL "
+                + "with them.",
+            UnreadableURL()
+        )
+    }
+
     let clients: ServiceClientCache
 
     /// A URL for `method` on `key` in `target`, normalised by `normalized(_:)`.
@@ -25,7 +36,7 @@ struct Presigner: Sendable {
     /// - Parameter seconds: How long the URL is valid, in whole seconds from 1 to 2^63. The signer drops a fraction,
     ///   and traps on a negative or NaN value.
     /// - Throws: What the SDK throws, such as the credentials provider's error or an `EndpointError`, or
-    ///   `UnreadableURL`.
+    ///   `unbuildableURL`.
     func url(
         _ method: S3AccessMethod,
         key: String,
@@ -43,7 +54,7 @@ struct Presigner: Sendable {
                 .presignURL(config: configuration, expiration: seconds)
         }
         guard let presigned, let url = Self.normalized(presigned) else {
-            throw UnreadableURL()
+            throw Self.unbuildableURL
         }
         return url
     }
