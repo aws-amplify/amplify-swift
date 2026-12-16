@@ -15,11 +15,12 @@ final class TransferStoreContractTests: XCTestCase {
     /// Every field of a record comes back as it was written.
     ///
     /// - Given: each store, a record with every field set, one with only the required fields, one of each other kind,
-    ///   one of them with empty resume data and a one-byte range, and a download of the bytes from an offset on
+    ///   one of them with empty resume data and a one-byte range and one with a decomposed key, and a download of the
+    ///   bytes from an offset on
     /// - When:
     ///    - they are written and loaded
     /// - Then:
-    ///    - each loads exactly as it was written, with no parts
+    ///    - each loads exactly as it was written, its key, content type and KMS key ID byte for byte, with no parts
     ///
     func testEveryFieldOfARecordRoundTrips() async throws {
         for (name, store) in try await makeStores(for: self) {
@@ -34,7 +35,7 @@ final class TransferStoreContractTests: XCTestCase {
                 TransferRecord.make("required-only", created: 10),
                 download,
                 fromOffset,
-                .make("data", kind: .uploadData, state: .inProgress, created: 30),
+                .make("data", kind: .uploadData, state: .inProgress, created: 30, key: "public/cafe\u{301}.jpg"),
                 .everyField()
             ]
             for record in written.reversed() {
@@ -45,6 +46,14 @@ final class TransferStoreContractTests: XCTestCase {
             let loaded = try await store.load()
             XCTAssertEqual(loaded.map(\.record), written, name)
             XCTAssertTrue(loaded.allSatisfy(\.parts.isEmpty), name)
+            // `==` on `String` ignores the normalization form, so these compare the bytes S3 would be sent.
+            XCTAssertEqual(loaded.map { Array($0.record.key.utf8) }, written.map { Array($0.key.utf8) }, name)
+            XCTAssertEqual(loaded.map { $0.record.contentType.map { Array($0.utf8) } }, written.map { $0.contentType.map { Array($0.utf8) } }, name)
+            XCTAssertEqual(
+                loaded.map { $0.record.serverSideEncryption?.keyID.map { Array($0.utf8) } },
+                written.map { $0.serverSideEncryption?.keyID.map { Array($0.utf8) } },
+                name
+            )
         }
     }
 
