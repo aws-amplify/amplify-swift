@@ -339,8 +339,9 @@ final class ListTests: XCTestCase {
     /// - When:
     ///    - `list` is called
     /// - Then:
-    ///    - it throws `.unknown` saying S3's list response has an object without a key, suggesting a retry, with no
-    ///      status, no S3 error code and nothing underneath
+    ///    - it throws `.unknown` saying S3's list response has an object without a key, with no status, no S3 error
+    ///      code and nothing underneath; it suggests checking any endpoint set in `configureClient` rather than a
+    ///      retry, which would get the same answer
     ///
     func testAnObjectWithoutAKeyIsUnknown() async throws {
         let scripted = ScriptedS3ServiceClient()
@@ -357,7 +358,8 @@ final class ListTests: XCTestCase {
         assertS3Error(error, ExpectedS3Error(
             caseName: "unknown",
             description: "S3's list response has an object without a key.",
-            suggestion: "Retry the operation."
+            suggestion: "Check any endpoint set in configureClient: S3 itself sends every key and prefix, "
+                + "URL-encoded as asked."
         ))
         XCTAssertNil((error as? S3Error)?.underlyingError)
         XCTAssertEqual(scripted.operations, ["ListObjectsV2"])
@@ -424,7 +426,8 @@ final class ListTests: XCTestCase {
     ///    - `list` is called for "photos/" with `.exclude` for each
     /// - Then:
     ///    - each throws `.unknown` saying S3's list response has a key or prefix that could not be URL-decoded,
-    ///      suggesting a retry, with nothing underneath, after one request; neither text holds the path
+    ///      suggesting checking any endpoint set in `configureClient`, with nothing underneath, after one request;
+    ///      neither text holds the path
     ///
     func testAKeyOrPrefixThatDoesNotDecodeIsUnknown() async throws {
         let pages = [
@@ -445,7 +448,8 @@ final class ListTests: XCTestCase {
             assertS3Error(error, ExpectedS3Error(
                 caseName: "unknown",
                 description: "S3's list response has a key or prefix that could not be URL-decoded.",
-                suggestion: "Retry the operation."
+                suggestion: "Check any endpoint set in configureClient: S3 itself sends every key and prefix, "
+                    + "URL-encoded as asked."
             ))
             let s3Error = try XCTUnwrap(error as? S3Error)
             XCTAssertNil(s3Error.underlyingError, page)

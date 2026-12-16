@@ -110,7 +110,7 @@ extension ClientCore {
         let isEncoded = output.encodingType == .url
         let items = try (output.contents ?? []).map { object in
             guard let key = object.key else {
-                throw S3Error.unknown("S3's list response has an object without a key.", S3ErrorMapper.Text.retry)
+                throw S3Error.unknown("S3's list response has an object without a key.", Self.checkListEndpoint)
             }
             // The SDK reads Size into an `Int`, so an unreadable value, or 2 GiB or more on arm64_32, is `nil`.
             return try S3Item(
@@ -138,6 +138,10 @@ extension ClientCore {
         )
     }
 
+    /// The suggestion for a list answer that S3 itself never sends, which a retry would most likely get again.
+    private static let checkListEndpoint = "Check any endpoint set in configureClient: S3 itself sends every key and "
+        + "prefix, URL-encoded as asked."
+
     /// `value` as S3 sent it, or, if S3 says it URL-encoded it, decoded as botocore's `unquote_plus` decodes it: "+"
     /// becomes a space first, so a sent "%2B" stays a "+", then one percent-decoding pass, so "%2541" becomes "%41".
     ///
@@ -150,7 +154,7 @@ extension ClientCore {
         guard let decoded = value.replacingOccurrences(of: "+", with: " ").removingPercentEncoding else {
             throw S3Error.unknown(
                 "S3's list response has a key or prefix that could not be URL-decoded.",
-                S3ErrorMapper.Text.retry
+                checkListEndpoint
             )
         }
         return decoded
