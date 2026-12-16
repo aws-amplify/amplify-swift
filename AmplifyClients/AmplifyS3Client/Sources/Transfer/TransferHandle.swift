@@ -141,8 +141,10 @@ final class TransferHandle<Value: Sendable>: @unchecked Sendable {
     }
 
     /// Stores the result and the final snapshot unless a result is stored already: the first call wins. The winner
-    /// resumes every waiter, queues the final snapshot for every stream, which then ends, and stops the commands. As
-    /// with `update`, a thread already delivering may yield the final snapshot after this returns.
+    /// queues the final snapshot for every stream, which then ends, resumes every waiter and stops the commands. If no
+    /// other thread is delivering, it yields the final snapshots before it resumes the waiters, so a task that `value`
+    /// resumes finds the final snapshot in every stream. As with `update`, a thread already delivering may yield the
+    /// final snapshot after this returns, and after the waiters have resumed.
     ///
     /// - Returns: Whether this call stored its result; a later call changes nothing.
     @discardableResult
@@ -159,11 +161,11 @@ final class TransferHandle<Value: Sendable>: @unchecked Sendable {
         let delivers = enqueue(final, isFinal: true)
         subscribers = [:]
         lock.unlock()
-        for waiter in resumed {
-            waiter.resume(with: result)
-        }
         if delivers {
             deliver()
+        }
+        for waiter in resumed {
+            waiter.resume(with: result)
         }
         return true
     }

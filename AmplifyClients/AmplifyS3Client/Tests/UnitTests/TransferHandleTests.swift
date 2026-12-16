@@ -617,6 +617,57 @@ final class TransferHandleTests: XCTestCase {
         XCTAssertEqual(recorder.snapshots, [.waiting, .inProgress(50), .completed])
     }
 
+    /// A `finish` that delivers yields the final snapshot to every stream before it resumes the waiters, so a task that
+    /// stops its progress loop once `value` returns still finds the final snapshot in its stream.
+    ///
+    /// - Given: a stream consumed by a task, and a task awaiting `value` that cancels that consumer as soon as it gets
+    ///   the value, on a handle whose delivery hook holds the next pass
+    /// - When:
+    ///    - a thread finishes the handle, so the pass of the final snapshot is held, and the pass is then let go
+    /// - Then:
+    ///    - `value` doesn't return within 100 ms while the pass is held; then it does, and the consumer got the final
+    ///      snapshot before its stream ended
+    ///
+    func testAFinishYieldsTheFinalSnapshotBeforeItResumesTheWaiters() async throws {
+        let hold = DeliveryHold()
+        let handle = TransferHandle<Int>(
+            id: .new(),
+            initial: .waiting,
+            control: RecordingTransferControl(),
+            willDeliver: { hold.run() }
+        )
+        let (recorder, consumer) = startRecording(handle.progress())
+        let started = await waitUntil { recorder.snapshots == [.waiting] }
+        XCTAssertTrue(started)
+        let returned = Counter()
+        let waiter = Task {
+            let value = try await handle.value
+            // As an app's progress task that stops once `value` returns.
+            consumer.cancel()
+            returned.increment()
+            return value
+        }
+        let waiting = await waitUntil { handle.waiterCount == 1 }
+        XCTAssertTrue(waiting)
+
+        hold.arm(passes: 1)
+        // A thread, not a task: it is held while this test runs, also on the strict pool's one thread.
+        Thread {
+            handle.finish(.success(1), final: .completed)
+        }.start()
+        let finalHeld = await waitUntil { hold.heldCount == 1 }
+        XCTAssertTrue(finalHeld)
+        let returnedWhileHeld = await waitUntil(timeout: 0.1) { returned.value == 1 }
+        XCTAssertFalse(returnedWhileHeld, "value returned before the final snapshot was yielded")
+
+        hold.letGo()
+        let value = try await bounded { try await waiter.value }
+        XCTAssertEqual(value, 1)
+        let ended = await recorder.waitForEnd(of: consumer)
+        XCTAssertTrue(ended)
+        XCTAssertEqual(recorder.snapshots, [.waiting, .completed])
+    }
+
     /// Updates racing the finish never reach a stream after the final snapshot.
     ///
     /// - Given: a handle with 16 streams, each consumed by its own task
