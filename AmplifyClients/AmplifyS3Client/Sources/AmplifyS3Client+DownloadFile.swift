@@ -32,11 +32,12 @@ public extension AmplifyS3Client {
     ///   then stays `.inProgress`, its bytes in the client's staged file, which is readable from the first unlock on,
     ///   and is moved within 10 seconds of the app running with the device unlocked.
     /// - A pause keeps what URLSession has downloaded, and a resume continues from there; a download whose object has
-    ///   changed starts again, once. A failed attempt is retried up to 3 times, after a backoff. `progress` counts the
-    ///   bytes received, which never decrease. All of these work as for `downloadData`. A pause or a cancel that comes
-    ///   once the file is being moved does nothing, even during a long copy to another volume: the download ends as the
-    ///   move does. While the move waits for the device to be unlocked, a pause still does nothing, and a cancel ends
-    ///   the download, leaving `local` as it was.
+    ///   changed starts again, once. A failed attempt is retried, after a backoff, up to 3 times, up to 7 when S3 asks
+    ///   for fewer requests, and up to 9 over 45 to 90 seconds when the device has no network connection or loses it.
+    ///   `progress` counts the bytes received, which never decrease. All of these work as for `downloadData`. A pause
+    ///   or a cancel that comes once the file is being moved does nothing, even during a long copy to another volume:
+    ///   the download ends as the move does. While the move waits for the device to be unlocked, a pause still does
+    ///   nothing, and a cancel ends the download, leaving `local` as it was.
     ///
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
