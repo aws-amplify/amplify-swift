@@ -777,6 +777,40 @@ final class SQLiteTransferStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.location.storeFile.path))
     }
 
+    /// A store whose file system can't lock its lock file keeps its records in memory, says so once, and never makes
+    /// the store's file.
+    ///
+    /// - Given: a store whose lock file is a named pipe, which `flock` refuses with `ENOTSUP`, as a volume without
+    ///   locks refuses every file
+    /// - When:
+    ///    - it opens, writes and loads, and opens again
+    /// - Then:
+    ///    - both opens report `.memoryOnly`, the load returns the record, one warning gives the store's hash and the
+    ///      POSIX code, and there is no store file
+    ///
+    func testAStoreThatCantBeLockedKeepsItsRecordsInMemory() async throws {
+        let sink = RecordingLogSink.shared
+        let scope = TransferScope(bucket: "no-flock-\(UUID().uuidString.lowercased())", region: "us-east-1")
+        let store = SQLiteTransferStore(scope: scope, baseDirectory: try makeTemporaryDirectory(for: self))
+        XCTAssertEqual(mkfifo(store.location.lockFile.path, 0o600), 0)
+
+        let mode = try await store.open()
+        try await store.upsert(.make("upload"))
+        let loaded = try await store.load()
+        let modeLater = try await store.open()
+
+        XCTAssertEqual([mode, modeLater], [.memoryOnly, .memoryOnly])
+        XCTAssertEqual(loaded.map(\.record.id), [TransferID("upload")])
+        XCTAssertEqual(
+            sink.recorded.filter { $0.contains(scope.hash16) },
+            [
+                "warn AmplifyS3Client: Transfer store \(scope.hash16) can't be locked on its file system (NSPOSIXErrorDomain 45), so it "
+                    + "keeps its transfers in memory."
+            ]
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.location.storeFile.path))
+    }
+
     /// The store's own connection has the settings the store relies on, which another connection can't see.
     ///
     /// - Given: a store's file, opened

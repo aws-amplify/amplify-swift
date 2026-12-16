@@ -11,10 +11,11 @@ import Foundation
 /// A scope's transfer store in `<base>/awss3transfer_<hash16>.db`.
 ///
 /// Nothing is created until the first call, which creates the directory, takes the file's lock and opens the file; a
-/// failed open leaves the store unopened, so the next call tries again. If another holder has the lock, the store keeps
-/// its records in memory instead, for its whole life, and says so. A file SQLite finds damaged, at the open or in a
-/// later call, is replaced with an empty store, whose earlier transfers are lost, and a row the store can't read is
-/// dropped. It logs each of these, and each failure to open, read or write, with no key and no path.
+/// failed open leaves the store unopened, so the next call tries again. If another holder has the lock, or the file
+/// system can't lock files, the store keeps its records in memory instead, for its whole life, and says so. A file
+/// SQLite finds damaged, at the open or in a later call, is replaced with an empty store, whose earlier transfers are
+/// lost, and a row the store can't read is dropped. It logs each of these, and each failure to open, read or write,
+/// with no key and no path.
 ///
 /// Its connection is created and used only inside the actor, and no call waits for another task: the lock is taken
 /// without waiting. Each statement runs synchronously on the caller's thread (SQLite.swift's `queue.sync`), so store
@@ -65,6 +66,12 @@ actor SQLiteTransferStore: TransferStore {
             return .persistent
         } catch {
             let failure = error as? S3Error ?? TransferStoreFailure.open(error)
+            if TransferStoreLock.isUnsupported(failure) {
+                state = .memoryOnly
+                let detail = Self.describe(error).map { " (\($0))" } ?? ""
+                Self.log("Transfer store \(scope.hash16) can't be locked on its file system\(detail), so it keeps its transfers in memory.")
+                return .memoryOnly
+            }
             let detail = Self.describe(error).map { ", \($0)" } ?? ""
             Self.log("\(failure.errorDescription) Store \(scope.hash16)\(detail).")
             throw failure

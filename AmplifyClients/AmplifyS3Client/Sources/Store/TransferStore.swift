@@ -12,8 +12,9 @@ enum TransferStoreMode: Sendable, Equatable {
     /// In the scope's file, which the store holds locked: the records outlive the process, and earlier launches'
     /// records are there.
     case persistent
-    /// In memory only, because another holder has the scope's file locked. The records go with the store, and the
-    /// file's transfers are the other holder's, so the coordinator skips reattach and cleanup.
+    /// In memory only, because another holder has the scope's file locked, or its file system can't lock files. The
+    /// records go with the store, and the file's transfers, if there are any, aren't this store's to drive, so the
+    /// coordinator skips reattach and cleanup.
     case memoryOnly
 }
 

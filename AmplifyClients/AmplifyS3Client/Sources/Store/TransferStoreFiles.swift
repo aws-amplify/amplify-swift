@@ -41,6 +41,15 @@ final class TransferStoreLock {
         return TransferStoreLock(descriptor: descriptor)
     }
 
+    /// Whether `failure`, which `acquire` threw, says the file system can't lock files at all, as on a network volume
+    /// mounted without locks: no retry gets the lock then.
+    static func isUnsupported(_ failure: S3Error) -> Bool {
+        guard let code = (failure.underlyingError as? POSIXError)?.code else {
+            return false
+        }
+        return code == .ENOTSUP || code == .EOPNOTSUPP
+    }
+
     private static func posixError(_ code: Int32) -> POSIXError {
         POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
     }
