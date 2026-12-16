@@ -21,6 +21,8 @@ final class CoordinatorHarness: Sendable {
     let clock = ManualTransferClock()
     let log = MachineLog()
     private let makeStore: @Sendable (TransferScope, URL) -> any TransferStore
+    /// The coordinators `makeCoordinator` built, whose inboxes it finishes when it goes.
+    private let unregistered = Locked<[TransferCoordinator]>([])
 
     init(
         transport: FakeTransport = FakeTransport(),
@@ -28,6 +30,12 @@ final class CoordinatorHarness: Sendable {
     ) {
         self.transport = transport
         self.makeStore = makeStore
+    }
+
+    deinit {
+        for coordinator in unregistered.value {
+            coordinator.inbox.finish()
+        }
     }
 
     var dependencies: ClientDependencies {
@@ -42,9 +50,12 @@ final class CoordinatorHarness: Sendable {
         try AmplifyS3Client.test(dependencies: dependencies)
     }
 
-    /// A coordinator for `.test` built outside the registry, which never drains: tests of one coordinator's inputs.
+    /// A coordinator for `.test` on the harness's registry, which has no entry for it, so it never drains by itself:
+    /// tests of one coordinator's inputs. The harness finishes its inbox when it goes, so its pump ends with the test.
     func makeCoordinator(predecessor: InvalidationSignal? = nil) -> TransferCoordinator {
-        TransferCoordinator(scope: .test, environment: environment, predecessor: predecessor, registry: CoordinatorRegistry())
+        let coordinator = TransferCoordinator(scope: .test, environment: environment, predecessor: predecessor, registry: registry)
+        unregistered.update { $0.append(coordinator) }
+        return coordinator
     }
 
     func machine(

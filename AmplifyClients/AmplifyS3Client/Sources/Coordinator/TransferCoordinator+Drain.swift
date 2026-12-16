@@ -35,9 +35,9 @@ extension TransferCoordinator {
             return
         }
         pendingDrain = nil
-        // `nil` if a lease came since: it revived the coordinator, and its release sends a newer drain. `apply` keeps
-        // the newest generation, so a stale drain that comes late never replaces that one.
-        guard let signal = registry?.markInvalidating(scope, generation: generation, coordinator: self) else {
+        // `nil` only if a lease came since: it revived the coordinator, and its release sends a newer drain. `apply`
+        // keeps the newest generation, so a stale drain that comes late never replaces that one.
+        guard let signal = registry.markInvalidating(scope, generation: generation, coordinator: self) else {
             return
         }
         phase = .draining
@@ -61,7 +61,7 @@ extension TransferCoordinator {
         session = .closed
         await predecessor?.wait()
         signal.resolve()
-        registry?.didFinishInvalidating(scope, coordinator: self)
+        registry.didFinishInvalidating(scope, coordinator: self)
         phase = .invalidated
         inbox.finish()
         log("drained.")

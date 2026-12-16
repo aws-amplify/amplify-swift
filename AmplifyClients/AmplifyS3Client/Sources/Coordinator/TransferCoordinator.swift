@@ -56,7 +56,10 @@ actor TransferCoordinator {
     let environment: CoordinatorEnvironment
     /// The signal of the coordinator this one succeeds, which it waits for before it opens a session or its store.
     let predecessor: InvalidationSignal?
-    weak var registry: CoordinatorRegistry?
+    /// Held strongly, so a refused mark only ever means a lease came since. Its entry holds the coordinator in turn,
+    /// until `didFinishInvalidating` at the end of the drain. No lease outlives it: `CoordinatorLease` and
+    /// `ClientLifecycle` hold it too.
+    let registry: CoordinatorRegistry
     let writer: StoreWriter
 
     var phase = Phase.live

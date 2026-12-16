@@ -261,6 +261,41 @@ final class TransferCoordinatorDrainTests: XCTestCase {
         withExtendedLifetime(client) {}
     }
 
+    /// A coordinator holds its registry, so it still drains after the test, the registry's last other owner, lets go of
+    /// it.
+    ///
+    /// - Given: a client on a registry only the test holds, with a running transfer
+    /// - When:
+    ///    - the client is released, so the drain is refused while the transfer runs
+    ///    - the test lets go of the registry, and then the transfer's task completes
+    /// - Then:
+    ///    - the coordinator drains: it is invalidated, and no session is live
+    ///
+    func testACoordinatorDrainsAfterItsRegistryIsLetGo() async throws {
+        let harness = CoordinatorHarness()
+        var registry: CoordinatorRegistry? = CoordinatorRegistry()
+        var client: AmplifyS3Client? = try { () throws -> AmplifyS3Client in
+            var dependencies = harness.dependencies
+            dependencies.registry = try XCTUnwrap(registry)
+            return try AmplifyS3Client.test(dependencies: dependencies)
+        }()
+        let transfer = try XCTUnwrap(client).submit(harness.machine())
+        let coordinator = transfer.coordinator
+        await coordinator.quiesce()
+        client = nil
+        await coordinator.quiesce()
+        XCTAssertEqual(registry?.state(of: .test)?.isInvalidating, false)
+        XCTAssertEqual(registry?.state(of: .test)?.leaseCount, 0)
+
+        registry = nil
+        harness.transport.emit(.completed(transfer.tag(), response(200)))
+        _ = try await transfer.handle.value
+        let drained = await waitFor { await coordinator.phase == .invalidated }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.transport.liveSessionCount, 0)
+        withExtendedLifetime((client, registry)) {}
+    }
+
     /// A drain refused for a paused transfer is decided again when its handle goes.
     ///
     /// - Given: a client with a paused transfer whose handle is alive, which is then released
