@@ -682,6 +682,54 @@ final class LiveTransportTests: XCTestCase {
         XCTAssertEqual(try contents(of: staging), [])
     }
 
+    /// An upload whose file is there but out of the app's reach is refused as unreadable, with the reason underneath;
+    /// a path through a regular file is missing, as a deleted one is.
+    ///
+    /// - Given: a live session, a file in a directory the app may not search, and a path through a regular file
+    /// - When:
+    ///    - it is asked for an upload of each
+    /// - Then:
+    ///    - the first throws `.localFile`, saying the file could not be read, with `EACCES` underneath; the second
+    ///      throws `.localFile`, saying the file is missing; the stub gets no request, and nothing is reported
+    ///
+    func testAnUploadsFileOutOfReachIsRefusedAsUnreadable() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder, answers: false)
+        let url = StubURLProtocol.uniqueURL("photo.jpg")
+        StubURLProtocol.reply(to: url, with: .init())
+        let file = try makeFile(Data("bytes".utf8))
+        let closed = file.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: closed.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: closed.path) }
+        let throughAFile = try makeFile(Data("bytes".utf8)).appendingPathComponent("photo.jpg", isDirectory: false)
+
+        do {
+            _ = try await session.makeTask(for: .upload(put(url), file: file), tag: tag(part: 0))
+            XCTFail("Expected the upload to be refused")
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload could not be read.",
+                suggestion: "Check that the app can read the file, and that its protection lets it be read when the "
+                    + "upload runs, then start the upload again."
+            ))
+            XCTAssertEqual(((error as? S3Error)?.underlyingError as? POSIXError)?.code, .EACCES)
+        }
+        do {
+            _ = try await session.makeTask(for: .upload(put(url), file: throughAFile), tag: tag(part: 0, attempt: 2))
+            XCTFail("Expected the upload to be refused")
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload is missing.",
+                suggestion: "Check that the file exists, then start the upload again."
+            ))
+        }
+
+        XCTAssertEqual(StubURLProtocol.received(at: url).count, 0)
+        XCTAssertEqual(recorder.descriptions, [])
+    }
+
     /// An upload whose file can't be linked is sent from the file itself.
     ///
     /// - Given: a live session whose base directory is a file, so its staging directory can't be made, and a

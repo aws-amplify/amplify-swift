@@ -100,13 +100,24 @@ struct LiveSession: TransferSession {
     }
 
     /// Why an upload of `file` is refused: a background session raises for a missing file, and a local one sends no
-    /// body; URLSession can't send a directory.
+    /// body; URLSession can't send a directory. A file the app can't reach is refused as unreadable, with the reason
+    /// underneath, since it is there.
     static func uploadRefusal(of file: URL) -> S3Error? {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) else {
-            return missingUploadFile
+        var info = stat()
+        let code = file.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else {
+                return ENOENT
+            }
+            return stat(path, &info) == 0 ? 0 : errno
         }
-        return isDirectory.boolValue ? directoryUploadFile : nil
+        switch code {
+        case 0:
+            return info.st_mode & S_IFMT == S_IFDIR ? directoryUploadFile : nil
+        case ENOENT, ENOTDIR:
+            return missingUploadFile
+        default:
+            return unreadableUploadFile(POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO))
+        }
     }
 
     /// `request` with an upload's file replaced by a hard link to it in `staging`, which only the client deletes, at
@@ -151,6 +162,16 @@ struct LiveSession: TransferSession {
         "The local URL is a directory, which can't be uploaded.",
         "Pass the URL of a file, then start the upload again."
     )
+
+    /// The file to upload is there, but the app can't reach it, as `underlying` says.
+    static func unreadableUploadFile(_ underlying: Error) -> S3Error {
+        .localFile(
+            "The file to upload could not be read.",
+            "Check that the app can read the file, and that its protection lets it be read when the upload runs, "
+                + "then start the upload again.",
+            underlying
+        )
+    }
 }
 
 /// A task a `LiveSession` made.
