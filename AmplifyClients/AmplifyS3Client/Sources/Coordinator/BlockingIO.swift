@@ -41,7 +41,8 @@ struct BlockingIO: Sendable {
     }
 
     /// Moves `file` to `destination` as `DownloadDestination.move` does. A file it can't move is deleted, unless the
-    /// move must wait for its protection class: that one changed nothing, and the file stays for the next try.
+    /// move must wait for its protection class: that one changed nothing, and the file stays for the next try. A copy
+    /// to another volume is one step here too, however large, so the queue's other work waits for it.
     ///
     /// - Returns: The size of the moved file, in bytes.
     func moveOrRemove(_ file: URL, to destination: URL) async throws -> Int64 {

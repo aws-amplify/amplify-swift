@@ -117,6 +117,9 @@ enum DownloadDestination {
     /// `destination`, on that volume, then renames the copy over `destination`. So a file there is still replaced in
     /// one step, and a directory there is refused, even one that appears during the copy. A failure deletes only the
     /// copy.
+    ///
+    /// It is one step on the blocking-I/O queue, so a large copy holds up the bucket's other file work until it ends,
+    /// and a cancel can't stop it; a move across volumes is rare enough for that.
     static func copy(_ file: URL, to destination: URL) throws {
         let duplicate = destination.deletingLastPathComponent()
             .appendingPathComponent(".\(UUID().uuidString).download", isDirectory: false)
