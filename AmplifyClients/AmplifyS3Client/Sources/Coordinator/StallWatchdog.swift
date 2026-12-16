@@ -13,9 +13,9 @@ import Foundation
 /// proves nothing. An armed watchdog therefore waits for `interval - window`, then watches the observation window, the
 /// interval's last `window`, which is at most 10 s:
 /// - the end of the waiting part only opens the window;
-/// - the end of the window is a stall if its tick comes at most a second late. While the app runs, the live clock's
-///   sleeps end at most `LiveTransferClock.leeway` late, well inside that, so a later tick means the app was not
-///   running, and it opens another window.
+/// - the end of the window is a stall if its tick comes at most a second late. While the app runs unthrottled, the live
+///   clock's sleeps end within about `LiveTransferClock.leeway`, well inside that, so a later tick means the app was
+///   suspended or throttled, as in App Nap, and it opens another window. So a stall can come late, never early.
 ///
 /// Arming starts a full interval and disarming forgets an open window, so a pause and a resume never leave a short one.
 struct StallWatchdog: Sendable, Equatable {

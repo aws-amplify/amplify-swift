@@ -16,18 +16,19 @@ protocol TransferClock: Sendable {
     /// The wall-clock time, for the dates records carry.
     func date() -> Date
 
-    /// Returns at `deadline` or later, and at once if it has passed. While the process runs, the live clock returns at
-    /// most `LiveTransferClock.leeway` late.
+    /// Returns at `deadline` or later, and at once if it has passed. While the process runs unthrottled, the live clock
+    /// returns within about `LiveTransferClock.leeway`; a throttled process's timers, as in App Nap, can fire later.
     ///
     /// - Throws: `CancellationError` if the calling task is cancelled, before or during the sleep, as `Task.sleep` does.
     func sleep(until deadline: UInt64) async throws
 }
 
 /// The system uptime clock. Each sleep is a one-shot dispatch timer with a fixed leeway, as #4422's stall timer is, so
-/// a tick much later than its deadline means the process wasn't running.
+/// a tick much later than its deadline means the process wasn't running, or was throttled.
 struct LiveTransferClock: TransferClock {
-    /// How late the system may end a sleep to coalesce timers. `Task.sleep` would let it take a tenth of the delay, a
-    /// second for a 10 s window, which is all of `StallWatchdog.lateTolerance`.
+    /// How late each sleep lets the system end it, to coalesce timers. It is a hint, not a bound: the timer isn't
+    /// strict, which would cost power, so a throttled process's timers can fire later. `Task.sleep` would let it take a
+    /// tenth of the delay, a second for a 10 s window, which is all of `StallWatchdog.lateTolerance`.
     static let leeway = DispatchTimeInterval.milliseconds(250)
 
     func now() -> UInt64 {
