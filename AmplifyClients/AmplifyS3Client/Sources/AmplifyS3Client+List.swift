@@ -32,8 +32,8 @@ public extension AmplifyS3Client {
     ///   content type, metadata or version ID. With `.exclude`, `excludedSubpaths` holds the nested prefixes S3
     ///   grouped, in full, such as "photos/2024/", and S3 counts each as one entry against `pageSize`; in a directory
     ///   bucket it also holds the prefixes of multipart uploads in progress, which may hold no object yet. `nextToken`
-    ///   is set when more remain. On 32-bit watchOS (arm64_32), `size` is `nil` for an object of 2 GiB or more, because
-    ///   the SDK reads the size into an `Int`.
+    ///   is set when more remain; an empty continuation token counts as none. On 32-bit watchOS (arm64_32), `size` is
+    ///   `nil` for an object of 2 GiB or more, because the SDK reads the size into an `Int`.
     /// - Throws: `S3Error.validation` for a `pageSize` below 1 or above 2,147,483,647, an empty
     ///   `S3SubpathStrategy.exclude` delimiter, a path that is empty, starts with "/" or is longer than 1,024 bytes in
     ///   UTF-8, a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is
