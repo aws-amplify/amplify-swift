@@ -42,6 +42,9 @@ extension TransferCoordinator {
             transfers[id]?.createdTasks = [:]
             unwanted.forEach { $0.cancel() }
         }
+        if let deadline = transfers[id]?.activeDeadline {
+            armWake(for: deadline)
+        }
         reportProgress(of: id)
     }
 

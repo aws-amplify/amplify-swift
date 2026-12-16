@@ -177,6 +177,48 @@ final class TransferCoordinatorWakeTests: XCTestCase {
         XCTAssertEqual(transfer.handle.snapshot, .inProgress(10))
     }
 
+    /// Progress events scan no deadline, however many transfers there are; the tick scans once for the next deadline.
+    ///
+    /// - Given: 50 uploads with a 60 s stall timeout, running from 0 s, so the wake sleeps until their stall deadlines
+    ///   at 50 s
+    /// - When:
+    ///    - each upload reports progress 20 times, the last at 20 s, and then the clock reaches 50 s
+    /// - Then:
+    ///    - the 1,000 progress events scanned no deadline and left the wake armed for 50 s
+    ///    - at 50 s one tick found nothing due, scanned once, and armed the wake for the new deadlines at 70 s
+    ///
+    func testProgressScansNoDeadlines() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let transfers = (0 ..< 50).map { _ in client.submit(harness.machine(stallTimeout: 60)) }
+        let coordinator = try XCTUnwrap(transfers.first).coordinator
+        await coordinator.quiesce()
+        let scans = await coordinator.wakeScanCount
+        var wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertEqual(wakeDeadline, seconds(50))
+
+        for round in 1 ... 20 {
+            harness.clock.advance(to: seconds(TimeInterval(round)))
+            for transfer in transfers {
+                harness.transport.emit(.progress(transfer.tag(), bytes: Int64(round), total: 100))
+            }
+        }
+        await coordinator.barrier()
+        var scansAfter = await coordinator.wakeScanCount
+        XCTAssertEqual(scansAfter, scans)
+        wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertEqual(wakeDeadline, seconds(50))
+        XCTAssertEqual(transfers.map(\.handle.snapshot), Array(repeating: .inProgress(20), count: 50))
+
+        harness.clock.advance(to: seconds(50))
+        let rearmed = await waitFor { await coordinator.wakeDeadline == seconds(70) }
+        XCTAssertTrue(rearmed)
+        scansAfter = await coordinator.wakeScanCount
+        XCTAssertEqual(scansAfter, scans + 1)
+        let ticks = await coordinator.tickCount
+        XCTAssertEqual(ticks, 1)
+    }
+
     /// A machine that leaves its deadline at or before the `.due` it was given doesn't make the wake fire again and
     /// again; its next event lets the wake fire for that deadline once more.
     ///

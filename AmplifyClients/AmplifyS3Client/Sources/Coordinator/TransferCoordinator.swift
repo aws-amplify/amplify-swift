@@ -19,7 +19,8 @@ import Foundation
 ///   tracks each effect until then. `ensureSession()` is one of those methods: it updates `session` on the actor
 ///   across its await.
 /// - **Writes.** `apply` enqueues each store write on the `StoreWriter`, which applies them in order.
-/// - **Time.** One wake task sleeps until the earliest deadline of any transfer.
+/// - **Time.** One wake task sleeps until the earliest deadline of any transfer. Each step arms it for an earlier one, and
+///   a tick scans every deadline once for the next.
 /// - **Drain.** Once its scope has no lease and nothing else keeps it, the coordinator closes its store and session
 ///   and leaves the registry. That tail runs on the actor in a task of its own, outside the effects map, and
 ///   `quiesce()` doesn't wait for it; see `TransferCoordinator+Drain.swift`.
@@ -70,9 +71,10 @@ actor TransferCoordinator {
     var pendingDrain: UInt64?
     var wake: Wake?
     var lastWakeGeneration: UInt64 = 0
-    /// The ticks applied, and how many of them were stale; tests check them.
+    /// The ticks applied, how many of them were stale, and the scans for the earliest deadline; tests check them.
     var tickCount = 0
     var staleTickCount = 0
+    var wakeScanCount = 0
     var lastWrite: UInt64 = 0
     /// Writes enqueued and not acknowledged yet.
     var pendingWrites = 0
@@ -137,10 +139,9 @@ actor TransferCoordinator {
         settle()
     }
 
-    /// After every input: arms the wake task for the earliest deadline, decides a pending drain again, and lets
-    /// `quiesce` return once nothing is in flight.
+    /// After every input: decides a pending drain again, and lets `quiesce` return once nothing is in flight. It scans no
+    /// deadline: each step arms the wake.
     private func settle() {
-        armWake()
         drainIfIdle()
         guard isSettled, !settledWaiters.isEmpty else {
             return
