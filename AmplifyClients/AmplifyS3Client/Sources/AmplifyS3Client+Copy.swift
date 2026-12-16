@@ -39,10 +39,10 @@ public extension AmplifyS3Client {
     ///   - destination: The key of the copy, or a resolver that builds it from the identity ID.
     ///   - options: The source's and the destination's buckets, when they are not `clientConfiguration.bucket`.
     /// - Returns: The copy, with its key as `path`, and the last-modified date, ETag and version ID S3 returns for it.
-    ///   `eTag` is as S3 sends it, quotes included; a copy is stored in one part, so the copy of a multipart upload has
-    ///   another ETag than its source. `versionID` is `nil` unless the destination bucket has versioning on. S3 returns
-    ///   nothing else about the copy, so `size` and `contentType` are `nil` and `metadata` is empty; `getProperties`
-    ///   reads them.
+    ///   `eTag` is as S3 sends it, quotes included, and always set; a copy is stored in one part, so the copy of a
+    ///   multipart upload has another ETag than its source. `versionID` is `nil` unless the destination bucket has
+    ///   versioning on. S3 returns nothing else about the copy, so `size` and `contentType` are `nil` and `metadata` is
+    ///   empty; `getProperties` reads them.
     /// - Throws: `S3Error.notFound` if the source object or either bucket does not exist; `S3Error.accessDenied` if the
     ///   credentials may not read the source or write the destination, or, for a tagged source, read its tags or tag
     ///   the copy, and also for a missing source when they may not list its bucket; `S3Error.service` for an archived
@@ -52,9 +52,10 @@ public extension AmplifyS3Client {
     ///   whose name or region is not valid; `S3Error.configuration` for a `fromIdentityID` path on a client without an
     ///   identity ID provider, or for a destination region, bucket or `configureClient` endpoint setting that S3's
     ///   endpoint rules refuse, such as a region that is not a valid DNS name; `S3Error.credentials` if the credentials
-    ///   provider or the identity ID provider fails; `S3Error.service` or `S3Error.unknown` for other failures;
-    ///   `CancellationError` if the task is cancelled before the request is sent, or before it fails. A request that
-    ///   succeeds after a cancel returns the item, since S3 made the copy.
+    ///   provider or the identity ID provider fails; `S3Error.unknown` if S3 answers without the copy's ETag, as an
+    ///   empty 200 would: the copy may not have been made, so keep the source; `S3Error.service` or `S3Error.unknown`
+    ///   for other failures; `CancellationError` if the task is cancelled before the request is sent, or before it
+    ///   fails. A request that succeeds after a cancel returns the item, since S3 made the copy.
     @discardableResult
     func copy(source: S3Path, destination: S3Path, options: S3CopyOptions = S3CopyOptions()) async throws -> S3Item {
         let context = core.context
@@ -82,15 +83,23 @@ public extension AmplifyS3Client {
             key: destinationKey,
             metadataDirective: .copy
         )
-        let output = try await core.perform("copy the object") {
-            try await context.client(for: destinationTarget).copyObject(input: input)
+        // Read inside perform, so an answer without the copy's ETag is logged, and after a cancel is the cancel.
+        return try await core.perform("copy the object") {
+            let output = try await context.client(for: destinationTarget).copyObject(input: input)
+            // S3 sends every copy's ETag; the SDK reads an empty body, or any root but Error, as a result without one.
+            guard let result = output.copyObjectResult, let eTag = result.eTag, !eTag.isEmpty else {
+                throw S3Error.unknown(
+                    "S3's copy response has no ETag, so the copy may not have been made.",
+                    S3ErrorMapper.Text.retry
+                )
+            }
+            return S3Item(
+                path: destinationKey,
+                lastModified: result.lastModified,
+                eTag: eTag,
+                versionID: output.versionId
+            )
         }
-        return S3Item(
-            path: destinationKey,
-            lastModified: output.copyObjectResult?.lastModified,
-            eTag: output.copyObjectResult?.eTag,
-            versionID: output.versionId
-        )
     }
 }
 

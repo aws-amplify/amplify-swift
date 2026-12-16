@@ -27,17 +27,19 @@ final class CopyTests: XCTestCase {
     /// The request is one CopyObject into the destination bucket and key, naming the source by its bucket and encoded
     /// key, with the metadata directive COPY, and nothing else.
     ///
-    /// - Given: a client whose S3 calls are scripted, answering CopyObject with an output that has no field set
+    /// - Given: a client whose S3 calls are scripted, answering CopyObject with an output that has only a
+    ///   CopyObjectResult with an ETag and a last-modified date
     /// - When:
     ///    - `copy` is called from "photos/a b.jpg" to "photos/b c.jpg" with the default options
     /// - Then:
     ///    - one CopyObject is sent, for the default bucket and the destination key byte for byte, with the copy source
     ///      "my-app-bucket/photos/a%20b.jpg", the metadata directive COPY, and every other field unset
-    ///    - the item has the destination key as its path and no other value
+    ///    - the item has the destination key as its path, and the result's date and ETag
     ///
     func testCopySendsOneCopyObjectForTheDestinationAndTheEncodedSource() async throws {
         let scripted = ScriptedS3ServiceClient()
-        scripted.once("CopyObject") { (_: CopyObjectInput) in CopyObjectOutput() }
+        let result = S3ClientTypes.CopyObjectResult(eTag: eTag, lastModified: lastModified)
+        scripted.once("CopyObject") { (_: CopyObjectInput) in CopyObjectOutput(copyObjectResult: result) }
         let client = try AmplifyS3Client.test(dependencies: .test(serviceClientOverride: { _ in scripted }))
 
         let item = try await client.copy(source: .fromString("photos/a b.jpg"), destination: .fromString("photos/b c.jpg"))
@@ -58,7 +60,7 @@ final class CopyTests: XCTestCase {
         XCTAssertNil(input.sseCustomerKey)
         XCTAssertNil(input.ssekmsEncryptionContext)
         XCTAssertNil(input.ssekmsKeyId)
-        XCTAssertEqual(item, S3Item(path: "photos/b c.jpg"))
+        XCTAssertEqual(item, S3Item(path: "photos/b c.jpg", lastModified: lastModified, eTag: eTag))
         scripted.assertConsumed()
     }
 
@@ -201,20 +203,19 @@ final class CopyTests: XCTestCase {
     }
 
     /// The item has the destination key, the LastModified and ETag of S3's CopyObjectResult, and the version ID of the
-    /// copy, not of the source; a field S3 does not send, or a date the SDK cannot read, is `nil`.
+    /// copy, not of the source; a version ID S3 does not send, or a date the SDK cannot read, is `nil`.
     ///
     /// - Given: S3 answering the PUT with 200: as its docs show a copy into a versioned bucket, with `x-amz-version-id`,
     ///   the source's `x-amz-copy-source-version-id` and headers the item has no field for, and a CopyObjectResult
-    ///   with LastModified, a quoted ETag and checksums; then with no headers and an empty CopyObjectResult; then with
-    ///   no headers and a CopyObjectResult with an ETag and the LastModified "yesterday"; then, as for a copy from a
-    ///   versioned bucket into an unversioned one, with only the source's `x-amz-copy-source-version-id`, and a
-    ///   CopyObjectResult with LastModified and a quoted ETag
+    ///   with LastModified, a quoted ETag and checksums; then with no headers and a CopyObjectResult with an ETag and
+    ///   the LastModified "yesterday"; then, as for a copy from a versioned bucket into an unversioned one, with only
+    ///   the source's `x-amz-copy-source-version-id`, and a CopyObjectResult with LastModified and a quoted ETag
     /// - When:
     ///    - `copy` is called from "photos/a.jpg" to "photos/b.jpg" for each
     /// - Then:
     ///    - the first item has the destination key, the date, the ETag with its quotes and the copy's version ID; the
-    ///      second has only the key; the third has the key and the ETag, and no date; the fourth has the key, the date
-    ///      and the ETag, and no version ID
+    ///      second has the key and the ETag, and no date; the third has the key, the date and the ETag, and no version
+    ///      ID
     ///
     func testTheItemComesFromTheResponse() async throws {
         let cases: [([String: String], String, S3Item)] = [
@@ -229,7 +230,6 @@ final class CopyTests: XCTestCase {
                     + "</ETag><ChecksumCRC64NVME>3SdV1y6O2ys=</ChecksumCRC64NVME><ChecksumType>FULL_OBJECT</ChecksumType>",
                 S3Item(path: "photos/b.jpg", lastModified: lastModified, eTag: eTag, versionID: "QUpfdndhfd8438MNFDN93jdnJFkdmqnh893")
             ),
-            ([:], "", S3Item(path: "photos/b.jpg")),
             (
                 [:],
                 "<LastModified>yesterday</LastModified><ETag>&quot;9b2cf535f27731c974343645a3985328&quot;</ETag>",
@@ -248,6 +248,75 @@ final class CopyTests: XCTestCase {
             let item = try await client.copy(source: .fromString("photos/a.jpg"), destination: .fromString("photos/b.jpg"))
 
             XCTAssertEqual(item, expected, elements)
+        }
+    }
+
+    /// A 200 without the copy's ETag is a failure, since the copy may not have been made: S3 sends the ETag for every
+    /// copy, and the SDK reads an empty body, or any root but `Error`, as a result with every field `nil`. As any
+    /// failure in `perform`, it is logged, and after a cancel it is the cancel.
+    ///
+    /// - Given: S3 answering the PUT with 200, on a client whose SDK clients never retry: with no body, an empty body,
+    ///   an empty CopyObjectResult, one with only LastModified, one with an empty ETag, and a ListBucketResult; and a
+    ///   sink recording every log line
+    /// - When:
+    ///    - `copy` is called for each, and then again while the answer is held, cancelling the task before letting it
+    ///      go
+    /// - Then:
+    ///    - the first call throws `.unknown` saying S3's copy response has no ETag, so the copy may not have been made,
+    ///      with the suggestion to retry and no status or code, after one request; the cancelled one throws
+    ///      `CancellationError`
+    ///    - they log one debug line each, saying the object could not be copied, the second that the call was
+    ///      cancelled after `.unknown`
+    ///
+    func testAResponseWithoutTheCopysETagThrows() async throws {
+        let sink = RecordingLogSink.shared
+        let listBucketResult = Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>my-app-bucket</Name></ListBucketResult>
+        """.utf8)
+        let responses: [(String, @Sendable (HTTPRequest) async throws -> HTTPResponse)] = [
+            ("no body", S3Responses.respond(status: 200)),
+            ("an empty body", S3Responses.respond(status: 200, body: Data())),
+            ("an empty CopyObjectResult", copyResult("")),
+            ("only LastModified", copyResult("<LastModified>2009-10-12T17:50:30.000Z</LastModified>")),
+            ("an empty ETag", copyResult("<ETag></ETag>")),
+            ("a ListBucketResult", S3Responses.respond(status: 200, body: listBucketResult))
+        ]
+        for (name, respond) in responses {
+            let linesBefore = sink.recorded.count
+            let engine = CapturingHTTPClient(respond: respond)
+            let client = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: engine))
+
+            let error = try await failure { try await client.copy(source: .fromString("a.txt"), destination: .fromString("b.txt")) }
+
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "unknown",
+                description: "S3's copy response has no ETag, so the copy may not have been made.",
+                suggestion: "Retry the operation."
+            ))
+            XCTAssertEqual(engine.requests.count, 1, name)
+            let gate = Gate()
+            let heldEngine = CapturingHTTPClient(respond: { request in
+                await gate.wait()
+                return try await respond(request)
+            })
+            let heldClient = try AmplifyS3Client.test(options: .noRetries, dependencies: .test(engine: heldEngine))
+            let task = Task { try await heldClient.copy(source: .fromString("a.txt"), destination: .fromString("b.txt")) }
+            let sent = await waitUntil { heldEngine.requests.count == 1 }
+            XCTAssertTrue(sent, name)
+            task.cancel()
+            await gate.open()
+            do {
+                let item = try await task.value
+                XCTFail("Expected CancellationError, not \(item), for \(name)")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "\(error), for \(name)")
+            }
+            let lines = sink.recorded.dropFirst(linesBefore).filter { $0.contains("Could not copy the object") }
+            XCTAssertEqual(lines, [
+                "debug AmplifyS3Client: Could not copy the object: unknown.",
+                "debug AmplifyS3Client: Could not copy the object: cancelled, after unknown."
+            ], name)
         }
     }
 
@@ -760,15 +829,16 @@ final class CopyTests: XCTestCase {
     /// - Then:
     ///    - both CopyObjects have the destination key with the identity ID, and the copy source with the identity ID's
     ///      ":" escaped as "%3A"
-    ///    - both items have the destination key as their path, and the provider and each resolver were called twice,
-    ///      once per call
+    ///    - both items have the destination key as their path, with the result's date and ETag, and the provider and
+    ///      each resolver were called twice, once per call
     ///
     func testTwoIdentityPathsAskTheProviderOnce() async throws {
         let identityCalls = Counter()
         let sourceCalls = Counter()
         let destinationCalls = Counter()
         let scripted = ScriptedS3ServiceClient()
-        scripted.always("CopyObject") { (_: CopyObjectInput) in CopyObjectOutput() }
+        let result = S3ClientTypes.CopyObjectResult(eTag: eTag, lastModified: lastModified)
+        scripted.always("CopyObject") { (_: CopyObjectInput) in CopyObjectOutput(copyObjectResult: result) }
         let client = try AmplifyS3Client.test(
             options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
@@ -793,7 +863,7 @@ final class CopyTests: XCTestCase {
         let inputs = scripted.inputs("CopyObject", as: CopyObjectInput.self)
         XCTAssertEqual(inputs.map(\.copySource), [copySource, copySource])
         XCTAssertEqual(inputs.map(\.key), [key, key])
-        XCTAssertEqual(first, S3Item(path: key))
+        XCTAssertEqual(first, S3Item(path: key, lastModified: lastModified, eTag: eTag))
         XCTAssertEqual(second, first)
         XCTAssertEqual(identityCalls.value, 2)
         XCTAssertEqual(sourceCalls.value, 2)
