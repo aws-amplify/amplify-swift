@@ -713,7 +713,8 @@ final class DownloadDataTests: XCTestCase {
     ///
     /// - Given: a download on a manual clock with a jitter of one half
     /// - When:
-    ///    - its first attempt fails without a response, as when the device is offline, and the clock moves 0.25 s on
+    ///    - its first attempt fails without a response, as when the device is offline, and the clock moves 0.375 s on,
+    ///      the first connectivity backoff, half to all of 0.5 s
     ///    - its second attempt completes with the object
     /// - Then:
     ///    - the download succeeds with the second attempt's bytes
@@ -727,7 +728,7 @@ final class DownloadDataTests: XCTestCase {
         await coordinator.quiesce()
 
         harness.transport.emit(.completed(operation.tag(), .failure(URLError(.notConnectedToInternet))))
-        await advance(harness, to: seconds(0.25), untilResumed: operation.tag(2), on: coordinator)
+        await advance(harness, to: seconds(0.375), untilResumed: operation.tag(2), on: coordinator)
         harness.transport.emit(.completed(operation.tag(2), downloaded(file: try files.stage(objectBytes(10)))))
         let result = try await operation.value
 
