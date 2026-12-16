@@ -1278,6 +1278,43 @@ final class DownloadDataResumeTests: XCTestCase {
         XCTAssertEqual(Set(harness.transport.madeTags), [finished.tag(), failed.tag()])
     }
 
+    /// A pause and a resume around a task that had already finished take its result (T7): the download doesn't fetch
+    /// the object again, and the attempt the resume started is cancelled.
+    ///
+    /// - Given: a running download whose task finished without URLSession having reported its completion, on a
+    ///   transport whose responses have `ETag: "etag-1"`
+    /// - When:
+    ///    - it is paused and resumed, which keeps no resume data and starts a second attempt; then the first task's
+    ///      completion comes with the object
+    /// - Then:
+    ///    - the value is the first task's bytes; the second attempt's task was cancelled, and no third was made
+    ///
+    func testAPauseAndResumeAroundAFinishedTaskTakeItsResult() async throws {
+        let harness = CoordinatorHarness(transport: FakeTransport(responseETag: { _ in "\"etag-1\"" }))
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"))
+        await coordinator.quiesce()
+        harness.transport.finishWithoutReporting(operation.tag())
+
+        operation.pause()
+        operation.resume()
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.resumedTags, [operation.tag(1), operation.tag(2)])
+        let headers = ["Content-Length": "10", "ETag": "\"etag-1\""]
+        harness.transport.emit(.completed(operation.tag(1), downloaded(headers: headers, file: try files.stage(objectBytes(10)))))
+        await coordinator.quiesce()
+        guard operation.state == .completed else {
+            return XCTFail("Expected the finished task's result to complete the download, not \(operation.state)")
+        }
+        let result = try await operation.value
+
+        XCTAssertEqual(result.data, objectBytes(10))
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2)])
+        XCTAssertTrue(harness.transport.cancelledTags.contains(operation.tag(2)))
+    }
+
     /// A pause while the staged file is read changes nothing, since reading is the download's last step (T7).
     ///
     /// - Given: a download whose task completed, and whose read waits for the held blocking-I/O queue

@@ -35,7 +35,8 @@ import Foundation
 /// - Resume data the download lets go of, when it is cancelled or released while paused, gets another version's, or
 ///   can't use it, is discarded: the coordinator cancels a task made from it that nothing resumes, and lets it go, so
 ///   URLSession deletes the bytes the data kept.
-/// - A pause that comes after the task finished is a no-op (T7): the download takes its result.
+/// - A pause that comes after the task finished is a no-op (T7): the download takes its result, even once a resume has
+///   started the next attempt, which is then cancelled.
 /// - Its record is never written: a result in memory has no one to go to after a relaunch (D15).
 struct DownloadMachine: TransferMachine {
     enum Phase: Equatable {
@@ -76,7 +77,8 @@ struct DownloadMachine: TransferMachine {
     /// The `ETag` of the version the download is for, from the first paused task's response, until the download starts
     /// over for a changed object. A later attempt must get that version: it is sent as `If-Match`.
     var eTag: String?
-    /// The tag of a task paused without resume data, which may have finished first, until the next attempt.
+    /// The tag of the last task paused without resume data, which may have finished first: its 2xx completion is still
+    /// taken after a resume, and the newer attempt is cancelled.
     var finishing: TaskTag?
     /// Whether the download started again from its first byte because the object changed.
     var hasRestarted = false
@@ -268,7 +270,6 @@ private extension DownloadMachine {
 extension DownloadMachine {
     /// Starts the next attempt: a task from the paused task's resume data, if it kept some, else a presign of the GET.
     mutating func beginAttempt() -> [TransferAction] {
-        finishing = nil
         guard let key else {
             phase = .resolving(paused: false)
             return [.resolveKey(path)]

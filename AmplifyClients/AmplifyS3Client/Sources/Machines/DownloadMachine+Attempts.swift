@@ -132,11 +132,22 @@ private extension DownloadMachine {
             attemptEnded(tag, result, fromResumeData: fromResumeData, context: context)
         case .pausing(tag, _):
             pausedTaskFinished(tag, result)
-        case .paused where finishing == tag:
-            pausedTaskFinished(tag, result)
+        case .paused, .presigning, .starting, .running, .backingOff:
+            finishing == tag ? finishedTaskCompleted(tag, result) : []
         default:
             []
         }
+    }
+
+    /// The completion of a task an earlier pause found finished, which can come after a resume started the next
+    /// attempt: it is taken as `pausedTaskFinished` takes it (T7), and the newer attempt's running task is cancelled.
+    mutating func finishedTaskCompleted(_ tag: TaskTag, _ result: Result<TaskResponse, any Error>) -> [TransferAction] {
+        let newer: TaskTag? = if case .running(let running, _) = phase { running } else { nil }
+        let actions = pausedTaskFinished(tag, result)
+        guard case .reading = phase, let newer else {
+            return actions
+        }
+        return [.cancelTask(newer)] + actions
     }
 
     mutating func attemptEnded(
@@ -264,9 +275,10 @@ private extension DownloadMachine {
             // A resumed response of another version, whose bytes URLSession joined to the kept ones.
             discards = discardResumeData()
         }
+        // Without resume data the task may have finished: its completion is still taken, even after a resume.
+        finishing = data == nil ? tag : nil
         guard resumes else {
             phase = .paused
-            finishing = data == nil ? tag : nil
             return discards
         }
         budget = RetryBudget()

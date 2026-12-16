@@ -368,17 +368,19 @@ final class DownloadMachineTests: XCTestCase {
     }
 
     /// A paused task's own 2xx completion, which comes when the task finished before the pause could cancel it, is
-    /// taken if it is of the pinned version (T7); an error, another version, or a completion of a task an attempt has
-    /// replaced since, is not.
+    /// taken if it is of the pinned version (T7), even after a resume started the next attempt, which is then
+    /// cancelled; an error, or another version, is not.
     ///
     /// - Given: machines whose running task is paused
     /// - When:
     ///    - one gets a 503, then a 200, for the paused task before its pause result; one gets a 200 after a pause
     ///      result without resume data; one, resumed from resume data on `ETag: "etag-1"`, gets a 200 of `"etag-2"`
-    ///      after such a pause result; and one gets a 200 after it was resumed again
+    ///      after such a pause result; and two get a 200 after they were resumed again, while the next attempt
+    ///      presigns, and once its task runs
     /// - Then:
-    ///    - the 503 asks for nothing, and each 200 of the pinned version is read; the 200 of `"etag-2"` asks for nothing
-    ///      and leaves it paused, its resume presigning; the 200 after the resume asks for nothing
+    ///    - the 503 asks for nothing, and each 200 of the pinned version is read; the 200 of `"etag-2"` asks for
+    ///      nothing and leaves it paused, its resume presigning; the 200s after the resume are read, the second after
+    ///      it cancels the next attempt's task
     ///
     func testAPausedTasksOwnResultIsTakenOnlyIfOfThePinnedVersion() {
         let done = TaskResponse(statusCode: 200, headers: ["ETag": "\"etag-1\""], file: URL(fileURLWithPath: "/tmp/done.download"))
@@ -412,7 +414,16 @@ final class DownloadMachineTests: XCTestCase {
         _ = resumedSince.transition(.command(.pause), context: context)
         _ = resumedSince.transition(.taskPaused(tag(1), resumeData: nil, eTag: "\"etag-1\""), context: context)
         XCTAssertEqual(describe(resumedSince.transition(.command(.resume), context: context)), ["presign 2"])
-        XCTAssertEqual(describe(resumedSince.transition(.completed(tag(1), .success(done)), context: context)), [])
+        XCTAssertEqual(describe(resumedSince.transition(.completed(tag(1), .success(done)), context: context)), ["read file 1"])
+        XCTAssertEqual(describe(resumedSince.transition(.presigned(tag(2), url), context: context)), [])
+
+        var runningSince = runningMachine()
+        _ = runningSince.transition(.command(.pause), context: context)
+        _ = runningSince.transition(.command(.resume), context: context)
+        XCTAssertEqual(describe(runningSince.transition(.taskPaused(tag(1), resumeData: nil, eTag: "\"etag-1\""), context: context)), ["presign 2"])
+        _ = runningSince.transition(.presigned(tag(2), url), context: context)
+        XCTAssertEqual(describe(runningSince.transition(.taskCreated(tag(2)), context: context)), ["resume task 2"])
+        XCTAssertEqual(describe(runningSince.transition(.completed(tag(1), .success(done)), context: context)), ["cancel task 2", "read file 1"])
     }
 
     /// The state is waiting until bytes move, and while a retry waits; in progress while a task runs and its file is
