@@ -228,28 +228,36 @@ final class TransferHandleTests: XCTestCase {
     ///    - four updates are stored, each once both consumers have seen the one before, and then the handle finishes
     /// - Then:
     ///    - each consumer saw the waiting snapshot, the four updates and the final snapshot, in order, and its stream
-    ///      ended, leaving no stream on the handle
+    ///      ended; once the test lets go of the handle, it is gone, so no stream kept it, and its control heard of its
+    ///      release once
     ///
     func testTwoConsumersSeeEveryUpdate() async {
-        let handle = TransferHandle<Int>(id: .new(), initial: .waiting, control: RecordingTransferControl())
-        let streams = [startRecording(handle.progress()), startRecording(handle.progress())]
-        var expected: [S3TransferProgress] = [.waiting]
-        for update in [S3TransferProgress.inProgress(10), .inProgress(40), .paused(40), .inProgress(70)] {
-            let seen = await waitUntil { streams.allSatisfy { recorder, _ in recorder.snapshots == expected } }
-            XCTAssertTrue(seen)
-            handle.update(update)
-            expected.append(update)
-        }
-        let seenLast = await waitUntil { streams.allSatisfy { recorder, _ in recorder.snapshots == expected } }
-        XCTAssertTrue(seenLast)
-        handle.finish(.success(1), final: .completed)
+        let control = RecordingTransferControl()
+        let id = TransferID.new()
+        weak var weakHandle: TransferHandle<Int>?
+        do {
+            let handle = TransferHandle<Int>(id: id, initial: .waiting, control: control)
+            weakHandle = handle
+            let streams = [startRecording(handle.progress()), startRecording(handle.progress())]
+            var expected: [S3TransferProgress] = [.waiting]
+            for update in [S3TransferProgress.inProgress(10), .inProgress(40), .paused(40), .inProgress(70)] {
+                let seen = await waitUntil { streams.allSatisfy { recorder, _ in recorder.snapshots == expected } }
+                XCTAssertTrue(seen)
+                handle.update(update)
+                expected.append(update)
+            }
+            let seenLast = await waitUntil { streams.allSatisfy { recorder, _ in recorder.snapshots == expected } }
+            XCTAssertTrue(seenLast)
+            handle.finish(.success(1), final: .completed)
 
-        let ended = await waitForAllToEnd(streams)
-        XCTAssertTrue(ended)
-        for (recorder, _) in streams {
-            XCTAssertEqual(recorder.snapshots, expected + [.completed])
+            let ended = await waitForAllToEnd(streams)
+            XCTAssertTrue(ended)
+            for (recorder, _) in streams {
+                XCTAssertEqual(recorder.snapshots, expected + [.completed])
+            }
         }
-        XCTAssertEqual(handle.subscriberCount, 0)
+        XCTAssertNil(weakHandle)
+        XCTAssertEqual(control.events, [.released(id)])
     }
 
     /// A stream that starts after some updates begins at the latest one.
@@ -284,27 +292,34 @@ final class TransferHandleTests: XCTestCase {
     /// - When:
     ///    - another update is stored, and two new streams are read to their end
     /// - Then:
-    ///    - each stream yields only the final snapshot, the latest snapshot is still the final one, and no stream is
-    ///      kept
+    ///    - each stream yields only the final snapshot, and the latest snapshot is still the final one; once the test
+    ///      lets go of the handle, it is gone, so no stream kept it, and its control heard of its release once
     ///
     func testAStreamAfterTheTerminalStateHoldsOnlyTheFinalSnapshot() async throws {
-        let handle = TransferHandle<Int>(id: .new(), initial: .waiting, control: RecordingTransferControl())
-        handle.update(.inProgress(40))
-        handle.finish(.failure(.cancelled("The transfer was cancelled.", "Start it again.")), final: .cancelled(40))
-        handle.update(.inProgress(90))
+        let control = RecordingTransferControl()
+        let id = TransferID.new()
+        weak var weakHandle: TransferHandle<Int>?
+        do {
+            let handle = TransferHandle<Int>(id: id, initial: .waiting, control: control)
+            weakHandle = handle
+            handle.update(.inProgress(40))
+            handle.finish(.failure(.cancelled("The transfer was cancelled.", "Start it again.")), final: .cancelled(40))
+            handle.update(.inProgress(90))
 
-        for _ in 0 ..< 2 {
-            let snapshots = try await bounded {
-                var snapshots: [S3TransferProgress] = []
-                for await snapshot in handle.progress() {
-                    snapshots.append(snapshot)
+            for _ in 0 ..< 2 {
+                let snapshots = try await bounded {
+                    var snapshots: [S3TransferProgress] = []
+                    for await snapshot in handle.progress() {
+                        snapshots.append(snapshot)
+                    }
+                    return snapshots
                 }
-                return snapshots
+                XCTAssertEqual(snapshots, [.cancelled(40)])
             }
-            XCTAssertEqual(snapshots, [.cancelled(40)])
+            XCTAssertEqual(handle.snapshot, .cancelled(40))
         }
-        XCTAssertEqual(handle.snapshot, .cancelled(40))
-        XCTAssertEqual(handle.subscriberCount, 0)
+        XCTAssertNil(weakHandle)
+        XCTAssertEqual(control.events, [.released(id)])
     }
 
     /// A stream whose consumer goes away leaves the handle, whether its task is cancelled or it is never iterated.
@@ -639,8 +654,8 @@ final class TransferHandleTests: XCTestCase {
     ///    - 1,000 tasks each iterate a new stream, while another task stores 99 rising updates, yielding between them,
     ///      and then finishes the handle; they interleave only on a multi-threaded pool
     /// - Then:
-    ///    - in every stream the bytes never fall, and it ends with the final snapshot, which it gets once; the handle
-    ///      keeps no stream, and once released it tells the control once
+    ///    - every stream ends; in each the bytes never fall, and it ends with the final snapshot, which it gets once;
+    ///      once released, the handle is gone and tells the control once
     ///
     func testAThousandSubscribersEachEndAtTheFinalSnapshot() async {
         let control = RecordingTransferControl()
@@ -698,7 +713,6 @@ final class TransferHandleTests: XCTestCase {
                 snapshots.last != final || snapshots.count(where: { $0.state == .completed }) != 1
             })
             XCTAssertEqual(unfinished, 0)
-            XCTAssertEqual(handle.subscriberCount, 0)
         }
         XCTAssertNil(weakHandle)
         XCTAssertEqual(control.events, [.released(id)])
