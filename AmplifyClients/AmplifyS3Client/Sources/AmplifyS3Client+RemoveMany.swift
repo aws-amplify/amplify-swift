@@ -139,21 +139,22 @@ extension ClientCore {
     }
 
     /// The key as it was sent: S3 echoes keys in XML, whose parser turns a CR or a CRLF into an LF.
-    private static func key(_ key: String?, sent: [String: String]) throws -> String {
+    private static func key(_ key: String?, sent: [[UInt8]: String]) throws -> String {
         guard let key else {
             throw S3Error.unknown("S3's delete response has an entry without a key.", S3ErrorMapper.Text.retry)
         }
-        return sent[key] ?? key
+        return sent[Array(key.utf8)] ?? key
     }
 
-    /// Each sent key by the form XML parsing gives it; a form that two different keys share is left out, since S3's
-    /// answer can't tell them apart.
-    private static func sentKeys(_ keys: ArraySlice<String>) -> [String: String] {
-        var byForm: [String: String] = [:]
-        var shared: Set<String> = []
+    /// Each sent key by the UTF-8 of the form XML parsing gives it, as S3 keys are bytes and String's == ignores
+    /// Unicode normalization; a form two different keys share is left out, since S3's answer can't tell them apart.
+    private static func sentKeys(_ keys: ArraySlice<String>) -> [[UInt8]: String] {
+        var byForm: [[UInt8]: String] = [:]
+        var shared: Set<[UInt8]> = []
         for key in keys {
-            let form = key.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-            if let existing = byForm[form], existing != key {
+            let parsed = key.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            let form = Array(parsed.utf8)
+            if let existing = byForm[form], !existing.utf8.elementsEqual(key.utf8) {
                 shared.insert(form)
             } else {
                 byForm[form] = key

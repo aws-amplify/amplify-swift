@@ -239,6 +239,37 @@ final class RemoveManyTests: XCTestCase {
         XCTAssertEqual(shared.removedItems.map(\.path), ["x\ny", "x\ny"])
     }
 
+    /// Keys that differ only in Unicode normalization are different keys to S3, and each is reported with the bytes it
+    /// was sent with, a carriage return included.
+    ///
+    /// - Given: a client whose HTTP engine answers with a DeleteResult that echoes byte for byte, with raw line ends,
+    ///   as S3 does, "photos/café.jpg" and "dir/café\r.txt" in NFC as removed, and the same two keys in NFD as
+    ///   `AccessDenied`
+    /// - When:
+    ///    - `removeMany` is called for the four keys
+    /// - Then:
+    ///    - the removed items have the NFC keys' bytes and the failures the NFD keys', each exactly as sent
+    ///
+    func testKeysThatDifferOnlyInNormalizationAreReportedAsSent() async throws {
+        let nfc = "photos/caf\u{E9}.jpg"
+        let nfd = "photos/cafe\u{301}.jpg"
+        let nfcCR = "dir/caf\u{E9}\r.txt"
+        let nfdCR = "dir/cafe\u{301}\r.txt"
+        let denied = { (key: String) in
+            "<Error><Key>\(key)</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error>"
+        }
+        let engine = CapturingHTTPClient(respond: deleteResult(
+            "<Deleted><Key>\(nfc)</Key></Deleted><Deleted><Key>\(nfcCR)</Key></Deleted>" + denied(nfd) + denied(nfdCR)
+        ))
+        let client = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+
+        let result = try await client.removeMany(paths: [nfc, nfd, nfcCR, nfdCR].map { .fromString($0) })
+
+        // By bytes: String's and S3Item's == treat the two forms as equal.
+        XCTAssertEqual(result.removedItems.map { Array($0.path.utf8) }, [nfc, nfcCR].map { Array($0.utf8) })
+        XCTAssertEqual(result.failures.map { Array($0.path.utf8) }, [nfd, nfdCR].map { Array($0.utf8) })
+    }
+
     /// An entry without a key cannot be reported, so it is `.unknown`, whether S3 sent it as removed or as an error.
     ///
     /// - Given: a client whose S3 calls are scripted to answer DeleteObjects with a removed entry that has a delete

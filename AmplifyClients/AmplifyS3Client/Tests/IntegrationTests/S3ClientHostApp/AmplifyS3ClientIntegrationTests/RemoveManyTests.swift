@@ -94,6 +94,33 @@ final class RemoveManyTests: XCTestCase {
         await assertNotFound(key, with: client)
     }
 
+    /// Two keys that differ only in Unicode normalization are two objects in S3, and `removeMany` removes both and
+    /// reports each with the bytes it was sent with.
+    ///
+    /// - Given: objects stored with `s3Client.putObject` under a new prefix at "café.txt" in NFC and in NFD
+    /// - When:
+    ///    - `removeMany` is called for both keys
+    /// - Then:
+    ///    - `removedItems` has both keys, byte for byte, and `failures` is empty
+    ///    - `getProperties` for each key then throws `.notFound`
+    ///
+    func testKeysThatDifferOnlyInNormalizationAreBothRemoved() async throws {
+        let client = try makeClient()
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let nfc = prefix + "caf\u{E9}.txt"
+        let nfd = prefix + "cafe\u{301}.txt"
+        try await put(Data("NFC".utf8), at: nfc, with: client)
+        try await put(Data("NFD".utf8), at: nfd, with: client)
+
+        let result = try await client.removeMany(paths: [.fromString(nfc), .fromString(nfd)])
+
+        // By bytes: a Set of Strings would merge the two forms.
+        XCTAssertEqual(Set(result.removedItems.map { Array($0.path.utf8) }), [Array(nfc.utf8), Array(nfd.utf8)])
+        XCTAssertEqual(result.failures, [])
+        await assertNotFound(nfc, with: client)
+        await assertNotFound(nfd, with: client)
+    }
+
     /// A key the guest may not remove comes back in `failures` with S3's `AccessDenied`, and the call still removes
     /// the other keys.
     ///
