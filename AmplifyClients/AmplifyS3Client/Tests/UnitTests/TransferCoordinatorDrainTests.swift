@@ -117,7 +117,7 @@ final class TransferCoordinatorDrainTests: XCTestCase {
     /// - Then:
     ///    - the entry stays C2's, invalidating, while C1's session is live, and C3 waits to open its session
     ///    - once C1's session is invalid, C2 resolves after it, C3 opens its session and its transfer completes; there
-    ///      were never two live sessions, and the entry is C3's
+    ///      were never two live sessions, and once C1 and C2 have finished invalidating the entry is still C3's
     ///
     func testC8ASuccessorThatDrainsFirstKeepsTheNextCoordinatorWaiting() async throws {
         let invalidationGate = Gate()
@@ -155,8 +155,13 @@ final class TransferCoordinatorDrainTests: XCTestCase {
         XCTAssertEqual(harness.transport.openCount, 2)
         XCTAssertEqual(harness.transport.twoLiveViolations, 0)
         XCTAssertEqual(harness.transport.liveSessionCount, 1)
-        let settled = await waitUntil { harness.registry.state(of: .test)?.coordinator === third.coordinator }
-        XCTAssertTrue(settled)
+        let finished = await waitFor {
+            let firstPhase = await first.coordinator.phase
+            let successorPhase = await successor.phase
+            return firstPhase == .invalidated && successorPhase == .invalidated
+        }
+        XCTAssertTrue(finished, "C1 and C2 should finish invalidating")
+        XCTAssertTrue(harness.registry.state(of: .test)?.coordinator === third.coordinator)
         XCTAssertEqual(harness.registry.coordinatorCount, 1)
         withExtendedLifetime((clientB, clientC)) {}
     }
