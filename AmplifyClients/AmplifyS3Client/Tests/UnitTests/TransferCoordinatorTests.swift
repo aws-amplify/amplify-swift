@@ -338,18 +338,27 @@ final class TransferCoordinatorTests: XCTestCase {
     /// An attempt's task starts with the URL the coordinator presigned for it, with the credentials of the client that
     /// submitted the transfer.
     ///
-    /// - Given: a client with static credentials, and a transfer whose machine presigns each attempt
+    /// - Given: two clients with static credentials of their own, the first bound to the scope first, and a transfer
+    ///   whose machine presigns each attempt
     /// - When:
-    ///    - it is submitted
+    ///    - the second client submits it
     /// - Then:
-    ///    - the machine got the URL, then its task; the task's request is a PUT URL for the key on the default bucket's
-    ///      host, signed with the client's access key and valid for 50 minutes
+    ///    - the machine got the URL, then its task; the task's request is a URL for a PUT of the key on the default
+    ///      bucket's host, signed with the second client's access key, not the first's, and valid for 50 minutes
     ///
     func testAnAttemptStartsWithTheURLItsTransferPresigned() async throws {
         let harness = CoordinatorHarness()
-        let client = try harness.makeClient()
+        let first = try AmplifyS3Client.test(
+            dependencies: harness.dependencies,
+            credentialsProvider: TestCredentialsProvider(accessKeyId: "AKIDFIRST")
+        )
+        let client = try AmplifyS3Client.test(dependencies: harness.dependencies)
+        let coordinator = first.coordinator()
         let transfer = client.submit(harness.machine(presigns: true))
+        XCTAssertTrue(transfer.coordinator === coordinator)
         await transfer.coordinator.quiesce()
+        let bound = await coordinator.liveBoundContexts.map(ObjectIdentifier.init)
+        XCTAssertEqual(bound, [ObjectIdentifier(first.core.context), ObjectIdentifier(client.core.context)])
 
         XCTAssertEqual(harness.log.lines(for: transfer.id), ["start", "presigned 1", "created 1"])
         guard case .upload(let request, _)? = harness.transport.madeRequests.first, let url = request.url else {
@@ -359,8 +368,11 @@ final class TransferCoordinatorTests: XCTestCase {
         XCTAssertEqual(components.host, "my-app-bucket.s3.us-east-1.amazonaws.com")
         XCTAssertEqual(components.percentEncodedPath, "/public/test.txt")
         let query = Dictionary((components.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
+        // The SDK's GET presign adds the `Bucket` and `Key` items; a PUT's has neither.
+        XCTAssertNil(query["Bucket"], "\(url)")
+        XCTAssertNil(query["Key"], "\(url)")
         XCTAssertEqual(query["X-Amz-Expires"], "3000")
-        XCTAssertEqual(query["X-Amz-Credential"]?.hasPrefix("AKIDEXAMPLE/"), true)
+        XCTAssertEqual(query["X-Amz-Credential"]?.hasPrefix("AKIDEXAMPLE/"), true, "\(query)")
         XCTAssertNotNil(query["X-Amz-Signature"])
     }
 
