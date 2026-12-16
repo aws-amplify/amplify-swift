@@ -47,14 +47,14 @@ public extension AmplifyS3Client {
     ///   credentials may not read the source or write the destination, or, for a tagged source, read its tags or tag
     ///   the copy, and also for a missing source when they may not list its bucket; `S3Error.service` for an archived
     ///   source, one larger than 5 GiB, or a tagged source copied to a directory bucket; `S3Error.validation` for a
-    ///   source and destination with the same bucket name and key, an empty key or one that starts with "/", a
-    ///   `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is empty or
-    ///   contains whitespace; `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID
-    ///   provider, or for a destination region, bucket or `configureClient` endpoint setting that S3's endpoint rules
-    ///   refuse, such as a region that is not a valid DNS name; `S3Error.credentials` if the credentials provider or
-    ///   the identity ID provider fails; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError`
-    ///   if the task is cancelled before the request is sent, or before it fails. A request that succeeds after a
-    ///   cancel returns the item, since S3 made the copy.
+    ///   source and destination with the same bucket name and key, a key that is empty, starts with "/" or is longer
+    ///   than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket
+    ///   whose name or region is not valid; `S3Error.configuration` for a `fromIdentityID` path on a client without an
+    ///   identity ID provider, or for a destination region, bucket or `configureClient` endpoint setting that S3's
+    ///   endpoint rules refuse, such as a region that is not a valid DNS name; `S3Error.credentials` if the credentials
+    ///   provider or the identity ID provider fails; `S3Error.service` or `S3Error.unknown` for other failures;
+    ///   `CancellationError` if the task is cancelled before the request is sent, or before it fails. A request that
+    ///   succeeds after a cancel returns the item, since S3 made the copy.
     @discardableResult
     func copy(source: S3Path, destination: S3Path, options: S3CopyOptions = S3CopyOptions()) async throws -> S3Item {
         let context = core.context

@@ -576,7 +576,8 @@ final class CopyTests: XCTestCase {
     ///   identity ID provider counts its calls
     /// - When:
     ///    - `copy` is called with an empty path and one that starts with "/", as the source, as the destination, and as
-    ///      both, both ways round; with a `fromOutputs` name that `buckets` does not have, a `fromBucketInfo` bucket
+    ///      both, both ways round; with a path of 1,025 bytes as the source and as the destination; with a `fromOutputs`
+    ///      name that `buckets` does not have, a `fromBucketInfo` bucket
     ///      with an empty name, and one whose name has a space, as either bucket; with a destination bucket with an
     ///      empty region; with both buckets invalid, both ways round, one of them with an empty region; with an empty
     ///      source path and an unknown destination bucket; with identity paths and an unknown destination bucket; and
@@ -614,6 +615,12 @@ final class CopyTests: XCTestCase {
             description: "The path starts with \"/\".",
             suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the "
                 + "key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
+        )
+        let tooLong = S3Path.fromString(String(repeating: "a", count: 1_025))
+        let longPath = ExpectedS3Error(
+            caseName: "validation",
+            description: "The path is 1025 bytes long in UTF-8; S3 keys are at most 1024 bytes.",
+            suggestion: "Use a shorter path."
         )
         let unknownBucket = ExpectedS3Error(
             caseName: "validation",
@@ -655,6 +662,8 @@ final class CopyTests: XCTestCase {
             (file, .fromString("/b.txt"), S3CopyOptions(), leadingSlash),
             (.fromString(""), .fromString("/b.txt"), S3CopyOptions(), emptyPath),
             (.fromString("/a.txt"), .fromString(""), S3CopyOptions(), leadingSlash),
+            (tooLong, file, S3CopyOptions(), longPath),
+            (file, tooLong, S3CopyOptions(), longPath),
             (file, file, S3CopyOptions(sourceBucket: unknownName), unknownBucket),
             (file, file, S3CopyOptions(destinationBucket: unknownName), unknownBucket),
             (file, file, S3CopyOptions(sourceBucket: unnamed), emptyName(asSource)),
