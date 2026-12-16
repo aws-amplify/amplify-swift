@@ -448,8 +448,8 @@ final class RemoveManyTests: XCTestCase {
             (Array(valid.prefix(3)) + [.fromString("/a.txt")], nil, ExpectedS3Error(
                 caseName: "validation",
                 description: "The path starts with \"/\".",
-                suggestion: "Remove the leading \"/\": paths are used as given, so \"/photo.jpg\" and \"photo.jpg\" are "
-                    + "different keys."
+                suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the "
+                    + "key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
             )),
             ([photo, .fromString("photos/a\u{0}b.jpg")], nil, notXML("U+0000")),
             ([photo, .fromString("photos/a\u{1}b.jpg")], nil, notXML("U+0001")),
@@ -494,12 +494,12 @@ final class RemoveManyTests: XCTestCase {
             (nil, ExpectedS3Error(
                 caseName: "configuration",
                 description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-                suggestion: "Pass identityIdProvider when you create the AmplifyS3Client."
+                suggestion: "Set AmplifyS3ClientOptions.identityIDProvider when you create the AmplifyS3Client."
             )),
             (throwing, ExpectedS3Error(
                 caseName: "credentials",
                 description: "The identity ID provider could not provide an identity ID.",
-                suggestion: "Check the identityIdProvider passed to AmplifyS3Client; the underlying error is the one it threw."
+                suggestion: "Check AmplifyS3ClientOptions.identityIDProvider; the underlying error is the one it threw."
             ))
         ]
         for (identityIDProvider, expected) in cases {
