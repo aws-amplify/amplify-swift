@@ -19,10 +19,10 @@ public extension AmplifyS3Client {
     ///
     /// - A pause keeps what URLSession has downloaded, and a resume continues from there with the same URL; what comes
     ///   back is taken only if it is of the version of the object the download first paused on, and holds exactly the
-    ///   bytes asked for. When the download
-    ///   can't continue, for example once the URL has expired, it starts again from its first byte, with a new URL, for
-    ///   that version. If the object has changed, the download starts again for the new version, once; the next time,
-    ///   it fails. A pause that comes after URLSession has finished the download does nothing: it completes.
+    ///   bytes asked for. When the download can't continue, for example once the URL has expired, it starts again from
+    ///   its first byte, with a new URL, for that version. If the object has changed, the download starts again for the
+    ///   new version, once, or takes it when S3 sends it whole on resume; the next time, it fails. A pause that comes
+    ///   after URLSession has finished the download does nothing: it completes.
     /// - A failed attempt is retried up to 3 times, after a backoff, when S3 or the network may let the next one
     ///   succeed, and a resume starts the count again. An expired URL is presigned again at once, which isn't counted
     ///   the first time. A retry after a network failure continues from what URLSession had downloaded, when it kept

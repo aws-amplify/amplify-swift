@@ -272,6 +272,36 @@ final class DownloadMachineTests: XCTestCase {
         }
     }
 
+    /// A resumed 200 of another version without a range is the download's one restart for a changed object, which it
+    /// then pins; a resumed 206 of another version, which joined two versions' bytes, and a 200 for a range are not.
+    ///
+    /// - Given: machines pinned to `ETag: "etag-1"`, whose second task, made from resume data, runs; one of
+    ///   `.closed(0...999)`; and one whose second task is being paused
+    /// - When:
+    ///    - the task completes with 200 and `ETag: "etag-2"`, with 206 and that `ETag`, and, for the ranged machine,
+    ///      with that 200; and the paused task's completion is that 200
+    /// - Then:
+    ///    - the first 200 is read, pinning `"etag-2"` as the one restart; the 206 and the ranged 200 make the third
+    ///      attempt a presign; the paused task's 200 is read too
+    ///
+    func testAResumedWhole200OfAnotherVersionIsTheOneRestart() {
+        let whole = TaskResponse(statusCode: 200, headers: ["ETag": "\"etag-2\""], file: URL(fileURLWithPath: "/tmp/new.download"))
+        let joined = TaskResponse(statusCode: 206, headers: ["ETag": "\"etag-2\""], file: URL(fileURLWithPath: "/tmp/joined.download"))
+        let cases: [(S3ByteRange?, TaskResponse, String)] = [(nil, whole, "read file 2"), (nil, joined, "presign 3"), (.closed(0 ... 999), whole, "presign 3")]
+        for (range, response, expected) in cases {
+            var machine = resumedMachine(range: range)
+
+            XCTAssertEqual(describe(machine.transition(.completed(tag(2), .success(response)), context: context)), [expected], "\(response.statusCode) \(String(describing: range))")
+            XCTAssertEqual(machine.eTag, expected == "read file 2" ? "\"etag-2\"" : "\"etag-1\"")
+            XCTAssertEqual(machine.hasRestarted, expected == "read file 2")
+        }
+
+        var pausing = resumedMachine(range: nil)
+        XCTAssertEqual(describe(pausing.transition(.command(.pause), context: context)), ["pause task 2"])
+        XCTAssertEqual(describe(pausing.transition(.completed(tag(2), .success(whole)), context: context)), ["read file 2"])
+        XCTAssertEqual(pausing.eTag, "\"etag-2\"")
+    }
+
     /// A paused task's own 2xx completion, which comes when the task finished before the pause could cancel it, is
     /// taken if it is of the pinned version (T7); an error, another version, or a completion of a task an attempt has
     /// replaced since, is not.
@@ -451,6 +481,16 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(describe(machine.transition(.resolved(key: "public/photo.jpg"), context: context)), ["presign 1"])
         XCTAssertEqual(describe(machine.transition(.presigned(tag(1), url), context: context)), ["start task 1"])
         XCTAssertEqual(describe(machine.transition(.taskCreated(tag(1)), context: context)), ["resume task 1"])
+        return machine
+    }
+
+    /// A machine of `range` paused on `ETag: "etag-1"` with resume data, whose second task, made from that data, runs.
+    private func resumedMachine(range: S3ByteRange?) -> DownloadMachine {
+        var machine = runningMachine(range: range)
+        _ = machine.transition(.command(.pause), context: context)
+        _ = machine.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["start task 2 from resume data"])
+        XCTAssertEqual(describe(machine.transition(.taskCreated(tag(2)), context: context)), ["resume task 2"])
         return machine
     }
 

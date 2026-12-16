@@ -19,9 +19,10 @@ import Foundation
 ///   download is for. A task being made from resume data is cancelled for its data once made, as a running one is,
 ///   since a plain cancel spends the data it was made from. A resume continues from that data; URLSession asks for the
 ///   rest with `If-Range`, which S3 doesn't document, and joins what comes back to the kept bytes without checking its
-///   `ETag`. So a resumed response of another version is never taken: its result is deleted, a pause of it drops its
-///   resume data, and a ranged one that brings the whole object is cancelled at its first progress. A resumed result
-///   is taken only if its file holds exactly the bytes asked for, as `Content-Range` gives them.
+///   `ETag`. So a resumed response of another version is never taken, except a 200 without a range, which URLSession
+///   writes to a new file: that whole new version is the one restart. Otherwise its result is deleted, a pause of it
+///   drops its resume data, and a ranged one that brings the whole object is cancelled at its first progress. A
+///   resumed result is taken only if its file holds exactly the bytes asked for, as `Content-Range` gives them.
 /// - Without usable resume data the next attempt downloads the range again from its first byte, since a download task
 ///   keeps its bytes only in its resume data, with `If-Match` on the pinned version. A 412 there means the object
 ///   changed: the download starts again from its first byte once, and the next time it fails.

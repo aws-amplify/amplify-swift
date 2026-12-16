@@ -786,6 +786,104 @@ final class DownloadDataResumeTests: XCTestCase {
         }
     }
 
+    /// A resumed download without a range that S3 answers with the whole new version of a changed object takes it as
+    /// its one restart: URLSession writes a 200 to a fresh file, so the file holds only that version.
+    ///
+    /// - Given: a download without a range that has received 500 bytes of 1,000, paused on `ETag: "etag-1"` with
+    ///   resume data, and resumed from it
+    /// - When:
+    ///    - the task from the resume data completes with 200, `ETag: "etag-2"`, a length of 800 and 800 bytes staged
+    /// - Then:
+    ///    - the value is the 800 bytes, with `ETag: "etag-2"`; two tasks were made, and no download was presigned
+    ///      after the resume
+    ///
+    func testAResumedDownloadThatS3AnswersWithTheWholeNewVersionTakesIt() async throws {
+        let harness = CoordinatorHarness(transport: FakeTransport(
+            resumeData: { resumeData("attempt \($0.attempt)") },
+            responseETag: { _ in "\"etag-1\"" }
+        ))
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"))
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(1), bytes: 500, total: 1_000))
+        operation.pause()
+        await coordinator.quiesce()
+        operation.resume()
+        await coordinator.quiesce()
+
+        let headers = ["Content-Length": "800", "ETag": "\"etag-2\""]
+        harness.transport.emit(.completed(operation.tag(2), downloaded(headers: headers, file: try files.stage(objectBytes(800)))))
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2)])
+        XCTAssertEqual(harness.transport.madeRequests.compactMap(\.download).count, 1)
+        guard operation.state == .completed else {
+            return XCTFail("Expected the new version to complete the download, not \(operation.state)")
+        }
+        let result = try await operation.value
+
+        XCTAssertEqual(result.data, objectBytes(800))
+        XCTAssertEqual(result.item.eTag, "\"etag-2\"")
+    }
+
+    /// A whole new version on resume after the download already started over for a changed object isn't taken: the
+    /// object changed again, so the download falls back, and the `If-Match` download's 412 fails it.
+    ///
+    /// - Given: a download whose first pause kept no resume data, whose `If-Match` download got 412, so it started
+    ///   over, and which was then paused on `ETag: "etag-2"` with resume data and resumed from it
+    /// - When:
+    ///    - the task from the resume data completes with 200, `ETag: "etag-3"` and the object staged; the new
+    ///      download, with `If-Match: "etag-2"`, gets 412
+    /// - Then:
+    ///    - the 200's file is deleted, and the download fails with `.service` saying the object changed while it was
+    ///      being downloaded
+    ///
+    func testAResumedWholeNewVersionAfterARestartStillFallsBack() async throws {
+        let harness = CoordinatorHarness(transport: FakeTransport(
+            resumeData: { $0.attempt >= 3 ? resumeData("attempt \($0.attempt)") : nil },
+            responseETag: { "\"etag-\($0.attempt < 3 ? 1 : 2)\"" }
+        ))
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"))
+        await coordinator.quiesce()
+        let xml = S3Responses.errorXML(code: "PreconditionFailed", message: "At least one of the pre-conditions you specified did not hold")
+        operation.pause()
+        await coordinator.quiesce()
+        operation.resume()
+        await coordinator.quiesce()
+        harness.transport.emit(.completed(operation.tag(2), .success(TaskResponse(statusCode: 412, body: xml, file: try files.stage(xml)))))
+        await coordinator.quiesce()
+        operation.pause()
+        await coordinator.quiesce()
+        operation.resume()
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 3"))
+
+        let changed = try files.stage(objectBytes(1_000))
+        harness.transport.emit(.completed(operation.tag(4), downloaded(headers: ["Content-Length": "1000", "ETag": "\"etag-3\""], file: changed)))
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeRequests.last?.download?.value(forHTTPHeaderField: "If-Match"), "\"etag-2\"")
+        harness.transport.emit(.completed(operation.tag(5), .success(TaskResponse(statusCode: 412, body: xml, file: try files.stage(xml)))))
+
+        do {
+            _ = try await operation.value
+            XCTFail("Expected the second change to fail the download")
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "service",
+                description: "The object changed while it was being downloaded. S3 returned HTTP 412 PreconditionFailed.",
+                suggestion: "Start the download again.",
+                statusCode: 412,
+                s3ErrorCode: "PreconditionFailed"
+            ))
+        }
+        await coordinator.blockingIO.flush()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: changed.path))
+    }
+
     /// A task made from resume data whose presigned URL has expired gets a new presign at once.
     ///
     /// - Given: a paused and resumed download, whose second task was made from resume data
