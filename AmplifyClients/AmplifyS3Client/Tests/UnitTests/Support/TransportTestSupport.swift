@@ -272,14 +272,16 @@ func describe(_ event: SessionEvent) -> String {
     }
 }
 
-/// A live session on the stub, for `scope`, whose events `recorder` records; it is invalidated when the test ends.
-/// URLSession on watchOS doesn't load requests through custom `URLProtocol` classes, so a stub can't answer there.
+/// Skips a test that needs the stub to answer: URLSession on watchOS doesn't load requests through custom
+/// `URLProtocol` classes, so a stub can't answer there.
 func skipIfURLProtocolStubsCantAnswer() throws {
     #if os(watchOS)
     throw XCTSkip("URLSession on watchOS doesn't load requests through custom URLProtocol classes.")
     #endif
 }
 
+/// A live session on the stub, for `scope`, whose events `recorder` records; it is invalidated when the test ends.
+///
 /// - Parameter answers: Whether the test needs the stub to answer a request; such a test is skipped on watchOS.
 func openStubSession(
     for test: XCTestCase,
