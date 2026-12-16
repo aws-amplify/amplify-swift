@@ -14,6 +14,12 @@ import Foundation
 import SmithyHTTPAPI
 import XCTest
 
+/// How `getURL`'s 7-day warning starts in the shared sink, which also records other tests' warnings.
+private let urlExpiryWarning = "warn AmplifyS3Client: The URL's expiry is "
+
+/// How the warning for a `defaultURLExpiration` over 7 days starts in the shared sink.
+private let defaultExpiryWarning = "warn AmplifyS3Client: defaultURLExpiration is "
+
 final class GetURLTests: XCTestCase {
 
     /// The default bucket in us-east-1, with a `buckets` entry in ap-south-1.
@@ -88,7 +94,7 @@ final class GetURLTests: XCTestCase {
     ///    - `getURL` is called with no expiry, and with 90.9, 1.999 and 604,800.9 seconds
     /// - Then:
     ///    - the URLs have `X-Amz-Expires` 60, 90, 1 and 604800, each `expiresAt` adds those whole seconds, and none
-    ///      logs a warning: rounded down, the last is not over 7 days
+    ///      logs the 7-day warning: rounded down, the last is not over 7 days
     ///
     func testAFractionalExpirySignsItsWholeSeconds() async throws {
         let sink = RecordingLogSink.shared
@@ -103,7 +109,7 @@ final class GetURLTests: XCTestCase {
             XCTAssertEqual(queryItems(of: result.url)["X-Amz-Expires"], String(Int(seconds)), "\(String(describing: expires))")
             assertExpiresAt(result, seconds: seconds, from: start, to: end)
         }
-        XCTAssertFalse(sink.recorded.dropFirst(linesBefore).contains { $0.hasPrefix("warn AmplifyS3Client:") })
+        XCTAssertFalse(sink.recorded.dropFirst(linesBefore).contains { $0.hasPrefix(urlExpiryWarning) })
     }
 
     /// `expiresAt` counts from the whole second just before signing: after the existence check, and before the
@@ -314,7 +320,7 @@ final class GetURLTests: XCTestCase {
             let result = try await client.getURL(path: .fromString(key), options: S3GetURLOptions(expires: expires))
 
             XCTAssertEqual(queryItems(of: result.url)["X-Amz-Expires"], seconds)
-            XCTAssertEqual(sink.recorded.dropFirst(linesBefore).filter { $0.hasPrefix("warn AmplifyS3Client:") }, [
+            XCTAssertEqual(sink.recorded.dropFirst(linesBefore).filter { $0.hasPrefix(urlExpiryWarning) }, [
                 "warn AmplifyS3Client: The URL's expiry is \(seconds) seconds, but S3 refuses a presigned URL that is "
                     + "valid for more than 604800 seconds (7 days)."
             ])
@@ -399,7 +405,9 @@ final class GetURLTests: XCTestCase {
     ///
     func testADefaultExpiryAboveSevenDaysWarnsWhenTheClientIsCreated() async throws {
         let sink = RecordingLogSink.shared
-        let warnings = { (offset: Int) in sink.recorded.dropFirst(offset).filter { $0.hasPrefix("warn AmplifyS3Client:") } }
+        let warnings = { (offset: Int) in
+            sink.recorded.dropFirst(offset).filter { $0.hasPrefix(defaultExpiryWarning) || $0.hasPrefix(urlExpiryWarning) }
+        }
         let warning = { (seconds: String) in
             "warn AmplifyS3Client: defaultURLExpiration is \(seconds) seconds, but S3 refuses a presigned URL that is "
                 + "valid for more than 604800 seconds (7 days)."
