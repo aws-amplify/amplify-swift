@@ -9,6 +9,7 @@
 import AWSS3
 import Foundation
 import SmithyHTTPAPI
+import SmithyRetriesAPI
 import XCTest
 
 final class RemoveManyTests: XCTestCase {
@@ -206,6 +207,45 @@ final class RemoveManyTests: XCTestCase {
             S3RemoveManyResult.Failure(path: "private/c.jpg", code: "AccessDenied", message: "Access Denied", versionID: nil),
             S3RemoveManyResult.Failure(path: "photos/d.jpg", code: "InternalError", message: internalErrorMessage, versionID: "v1")
         ])
+    }
+
+    /// A batch that the SDK retries gives the version IDs of its last attempt: in a versioned bucket, of the last of
+    /// the markers S3 added, as the doc says.
+    ///
+    /// - Given: a client that retries once with no delay, whose HTTP engine fails the first DeleteObjects with a lost
+    ///   connection, as when S3 acted on it but its answer never came, and answers the second with a DeleteResult that
+    ///   reports "a.txt" as removed with the delete marker "marker-2"
+    /// - When:
+    ///    - `removeMany` is called for "a.txt"
+    /// - Then:
+    ///    - two DeleteObjects are sent, and the removed item has "marker-2" as its version ID
+    ///
+    func testARetriedBatchGivesItsLastMarkersVersionIDs() async throws {
+        let attempts = Counter()
+        let answer = deleteResult(
+            "<Deleted><Key>a.txt</Key><DeleteMarker>true</DeleteMarker>"
+                + "<DeleteMarkerVersionId>marker-2</DeleteMarkerVersionId></Deleted>"
+        )
+        let engine = CapturingHTTPClient(respond: { request in
+            if attempts.increment() == 0 {
+                throw URLError(.networkConnectionLost)
+            }
+            return try await answer(request)
+        })
+        let client = try AmplifyS3Client.test(
+            options: AmplifyS3ClientOptions(configureClient: { configuration in
+                configuration.retryStrategyOptions = RetryStrategyOptions(
+                    backoffStrategy: NoBackoff(),
+                    maxRetriesBase: 1
+                )
+            }),
+            dependencies: .test(engine: engine)
+        )
+
+        let result = try await client.removeMany(paths: [.fromString("a.txt")])
+
+        XCTAssertEqual(engine.requests.map(\.method), [.post, .post])
+        XCTAssertEqual(result, S3RemoveManyResult(removedItems: [S3Item(path: "a.txt", versionID: "marker-2")], failures: []))
     }
 
     /// S3 echoes each key in XML, whose parser turns a CR or a CRLF into an LF, so the result reports the key as sent.
@@ -980,6 +1020,13 @@ final class RemoveManyTests: XCTestCase {
             return error
         }
         throw FixtureError()
+    }
+}
+
+/// A retry backoff with no delay, so retries run at once.
+private struct NoBackoff: RetryBackoffStrategy {
+    func computeNextBackoffDelay(attempt: Int) -> TimeInterval {
+        0
     }
 }
 

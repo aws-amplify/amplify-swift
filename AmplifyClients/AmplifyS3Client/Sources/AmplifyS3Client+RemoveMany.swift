@@ -23,14 +23,17 @@ public extension AmplifyS3Client {
     ///
     /// S3 answers a key that does not exist as it answers one it removed. With versioning, as for `remove`, S3 adds a
     /// delete marker and keeps the object's versions; when versioning is suspended, it also deletes the version whose
-    /// ID is null, if there is one. S3 reads the keys as XML, so a path with a character that XML 1.0 cannot carry,
-    /// such as U+0001, is refused; `remove` sends the key in the URL, and can remove that object. S3's answer echoes
-    /// the keys in XML too, where a CR or a CRLF reads as an LF, so a key that would read the same as a different key
-    /// in its batch, such as "a\r\nb" after "a\nb", starts the next batch, and each key comes back as it was sent. In a
-    /// directory bucket, whose name ends in "--x-s3", or its access point, whose name ends in "--xa-s3", S3 refuses a
-    /// DeleteObjects request with a key that is all whitespace, or has a control character other than a tab, line feed
-    /// or carriage return, and removes none of its keys, so such a path is refused too; `remove` can remove that
-    /// object.
+    /// ID is null, if there is one. With versioning enabled, S3 adds a marker for every key of each request it
+    /// receives, so a batch that the SDK retries after a lost response, or a key passed again, can get more than one,
+    /// and an item's `versionID` is the last one's.
+    ///
+    /// S3 reads the keys as XML, so a path with a character that XML 1.0 cannot carry, such as U+0001, is refused. In a
+    /// directory bucket, whose name ends in "--x-s3", or through its access point, whose name ends in "--xa-s3", so is
+    /// a path that is all whitespace or has a control character other than a tab, line feed or carriage return, since
+    /// S3 refuses a DeleteObjects request with one and removes none of its keys. `remove` sends the key in the URL, and
+    /// can remove such an object. S3's answer echoes the keys in XML too, where a CR or a CRLF reads as an LF, so a key
+    /// that would read the same as a different key in its batch, such as "a\r\nb" after "a\nb", starts the next batch,
+    /// and each key comes back as it was sent.
     ///
     /// Once S3 has answered a batch, the call returns rather than throws, so that no removal S3 reported is lost: a
     /// cancel before a later batch, or a later batch that fails as a whole, ends it with that batch's keys and every
