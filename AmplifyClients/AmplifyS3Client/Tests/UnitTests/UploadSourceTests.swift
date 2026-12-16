@@ -156,6 +156,27 @@ final class UploadSourceTests: XCTestCase {
         close(open(pipe.path, O_WRONLY | O_NONBLOCK))
     }
 
+    /// A file that is gone by the time it is opened is missing, as one gone at its `stat` is, not a file the app can't
+    /// read.
+    ///
+    /// - Given: a URL with nothing there, and a URL under a file, as if the file were a directory
+    /// - When:
+    ///    - each is opened for reading, as the inspection does after its `stat`
+    /// - Then:
+    ///    - each throws `.missing`, which maps to "The file to upload is missing."
+    ///
+    func testAFileGoneBeforeItsOpenIsMissing() throws {
+        let locals = try LocalFiles(for: self)
+        let file = try locals.file("photo.jpg", holding: objectBytes(8))
+
+        for url in [locals.url("missing.jpg"), file.appendingPathComponent("inner.jpg", isDirectory: false)] {
+            XCTAssertThrowsError(try UploadSource.openForReading(url), url.lastPathComponent) { error in
+                XCTAssertEqual(error as? UploadSource.Failure, .missing, "\(error)")
+                XCTAssertEqual(UploadSource.failure(error).errorDescription, "The file to upload is missing.")
+            }
+        }
+    }
+
     /// A file the app can't open for reading fails with the file system's error.
     ///
     /// - Given: a file whose permissions were then made 000

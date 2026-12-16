@@ -156,8 +156,9 @@ enum UploadSource {
     /// Opens `file` for reading and closes it again. Not blocking, so a named pipe that takes the file's place can't
     /// hold the queue.
     ///
-    /// - Throws: The `POSIXError` `open(2)` failed with, such as `EACCES`, or `EPERM` for a file its protection class
-    ///   keeps closed while the device is locked.
+    /// - Throws: `Failure.missing` if nothing is there by then, as for a file deleted since its `stat`; otherwise the
+    ///   `POSIXError` `open(2)` failed with, such as `EACCES`, or `EPERM` for a file its protection class keeps closed
+    ///   while the device is locked.
     static func openForReading(_ file: URL) throws {
         let code = file.withUnsafeFileSystemRepresentation { path -> Int32 in
             guard let path else {
@@ -170,7 +171,12 @@ enum UploadSource {
             close(descriptor)
             return 0
         }
-        guard code == 0 else {
+        switch code {
+        case 0:
+            return
+        case ENOENT, ENOTDIR:
+            throw Failure.missing
+        default:
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
     }
