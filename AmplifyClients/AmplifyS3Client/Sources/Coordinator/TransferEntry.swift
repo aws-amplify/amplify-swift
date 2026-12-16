@@ -50,7 +50,8 @@ struct TransferEntry {
     }
 
     /// Whether it keeps the coordinator from draining: it has a result to deliver, or work left that is running, or
-    /// that its handle can still resume. A paused transfer whose handle is gone waits in the store, if anywhere.
+    /// that its handle can still resume, a handle that a queued command holds included. A paused transfer whose handle
+    /// is gone waits in the store, if anywhere.
     var keepsCoordinator: Bool {
         outcome != nil || machine.progress.state != .paused || handle != nil
     }

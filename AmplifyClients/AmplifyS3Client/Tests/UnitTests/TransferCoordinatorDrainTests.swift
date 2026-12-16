@@ -296,6 +296,66 @@ final class TransferCoordinatorDrainTests: XCTestCase {
         withExtendedLifetime((client, registry)) {}
     }
 
+    /// A cancel that a paused transfer's handle sends as it goes is applied, and its record saved, before the drain.
+    ///
+    /// - Given: a client's persisted transfer, paused, whose handle only a box holds
+    /// - When:
+    ///    - in one step on the coordinator the client is released, the handle sends a cancel, and the box lets go of the
+    ///      handle, so the drain, the cancel and the handle's release reach the inbox in that order
+    /// - Then:
+    ///    - the machine heard the cancel, its record was saved before the store closed, and the coordinator drained
+    ///
+    func testACancelSentAsAPausedTransfersHandleGoesIsSavedBeforeTheDrain() async throws {
+        let store = ScriptedTransferStore()
+        let harness = CoordinatorHarness { _, _ in store }
+        let (coordinator, id, client, handle) = try await submitPausedTransfer(harness)
+        coordinator.inbox.yield(.barrier {
+            client.update { $0 = nil }
+            handle.value?.send(.cancel)
+            handle.update { $0 = nil }
+        })
+
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.log.lines(for: id), ["start", "created 1", "pause", "cancel"])
+        let calls = await store.calls
+        XCTAssertEqual(calls, ["upsert \(id.stringValue) 1", "upsert \(id.stringValue) 2", "close"])
+        XCTAssertEqual(harness.transport.liveSessionCount, 0)
+    }
+
+    /// A resume that a paused transfer's handle sends as it goes runs the transfer before the coordinator drains.
+    ///
+    /// - Given: a client's persisted transfer, paused, whose handle only a box holds
+    /// - When:
+    ///    - in one step on the coordinator the client is released, the handle sends a resume, and the box lets go of the
+    ///      handle
+    ///    - later the resumed attempt's task completes
+    /// - Then:
+    ///    - the resume started a new attempt, which kept the coordinator live until it completed; the coordinator then
+    ///      drained, after the completed record was saved
+    ///
+    func testAResumeSentAsAPausedTransfersHandleGoesRunsBeforeTheDrain() async throws {
+        let store = ScriptedTransferStore()
+        let harness = CoordinatorHarness { _, _ in store }
+        let (coordinator, id, client, handle) = try await submitPausedTransfer(harness)
+        coordinator.inbox.yield(.barrier {
+            client.update { $0 = nil }
+            handle.value?.send(.resume)
+            handle.update { $0 = nil }
+        })
+
+        let resumed = await waitUntil { harness.log.lines(for: id).last == "created 2" }
+        XCTAssertTrue(resumed, "\(harness.log.lines(for: id))")
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.registry.state(of: .test)?.isInvalidating, false)
+        harness.transport.emit(.completed(TaskTag(transfer: id, part: 0, attempt: 2), response(200)))
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.log.lines(for: id), ["start", "created 1", "pause", "resume", "created 2", "completed 2 200"])
+        let calls = await store.calls
+        XCTAssertEqual(calls, ["upsert \(id.stringValue) 1", "upsert \(id.stringValue) 2", "close"])
+    }
+
     /// A drain refused for a paused transfer is decided again when its handle goes.
     ///
     /// - Given: a client with a paused transfer whose handle is alive, which is then released
@@ -476,6 +536,25 @@ final class TransferCoordinatorDrainTests: XCTestCase {
         let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
         XCTAssertTrue(drained)
         withExtendedLifetime(client) {}
+    }
+
+    /// Submits a persisted transfer from a client in a box, keeps its handle only in another box, and pauses it.
+    private func submitPausedTransfer(
+        _ harness: CoordinatorHarness
+    ) async throws -> (TransferCoordinator, TransferID, Locked<AmplifyS3Client?>, Locked<TransferHandle<S3UploadResult>?>) {
+        let client = try Locked<AmplifyS3Client?>(harness.makeClient())
+        let handle = Locked<TransferHandle<S3UploadResult>?>(nil)
+        // Built in a closure, so only the box holds the handle.
+        let (coordinator, id) = try { () throws -> (TransferCoordinator, TransferID) in
+            let transfer = try XCTUnwrap(client.value).submit(harness.machine(persists: true), persisted: true)
+            handle.update { $0 = transfer.handle }
+            return (transfer.coordinator, transfer.id)
+        }()
+        await coordinator.quiesce()
+        handle.value?.send(.pause)
+        await coordinator.quiesce()
+        XCTAssertEqual(handle.value?.snapshot.state, .paused)
+        return (coordinator, id, client, handle)
     }
 
     /// A drained coordinator is released: neither its effects, its wake task, its writer nor its handles keep it.

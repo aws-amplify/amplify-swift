@@ -118,7 +118,7 @@ actor TransferCoordinator {
         case .bind(let context):
             boundContexts.removeAll { $0.context == nil }
             boundContexts.append(BoundContext(context: context))
-        case .command(let id, let command):
+        case .command(let id, let command, _):
             step(.command(command), for: id, now: environment.clock.now())
         case .session(let event):
             apply(event)
@@ -129,8 +129,9 @@ actor TransferCoordinator {
         case .tick(let generation, let now):
             applyTick(generation: generation, now: now)
         case .handleReleased:
-            // The weak slots already show whether a handle is alive, so this only lets `settle` decide a pending drain
-            // again. It never clears a slot, which a newer handle may fill.
+            // The weak slots already show whether a handle is alive, and a command's input holds its handle until it is
+            // applied, so this only lets `settle` decide a pending drain again. It never clears a slot, which a newer
+            // handle may fill.
             break
         case .drain(let generation):
             // `release` yields drains in generation order; keeping the newest also stops one that comes late from

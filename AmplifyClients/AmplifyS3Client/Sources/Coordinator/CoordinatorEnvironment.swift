@@ -30,12 +30,13 @@ extension CoordinatorEnvironment {
 }
 
 /// The control a coordinator's handles send their commands and releases through. It holds only the inbox, so a handle
-/// never keeps its coordinator alive, and yielding never blocks, so a handle may send under its lock.
+/// never keeps its coordinator alive: a queued command holds its handle, not the coordinator. Yielding never blocks, so
+/// a handle may send under its lock.
 struct CoordinatorControl: TransferControl {
     let inbox: AsyncStream<CoordinatorInput>.Continuation
 
-    func send(_ command: TransferCommand, for id: TransferID) {
-        inbox.yield(.command(id, command))
+    func send(_ command: TransferCommand, for id: TransferID, from handle: any AnyObject & Sendable) {
+        inbox.yield(.command(id, command, sender: handle))
     }
 
     func handleReleased(_ id: TransferID) {
