@@ -28,7 +28,7 @@ public extension AmplifyS3Client {
     ///   - paths: The objects' keys, or resolvers that build them from the identity ID.
     ///   - options: The bucket, when it is not `clientConfiguration.bucket`.
     /// - Returns: What S3 reported, batch by batch, each batch's entries in S3's order. `removedItems` has an item for
-    ///   each key S3 reported as removed, with the key as `path` and, as `versionId`, the version ID of the delete
+    ///   each key S3 reported as removed, with the key as `path` and, as `versionID`, the version ID of the delete
     ///   marker S3 added, as `remove` returns it; `nil` without versioning. `failures` has each key S3 did not remove,
     ///   with S3's error code, such as "AccessDenied" for a key the credentials may not remove, and S3's message.
     /// - Throws: `S3Error.validation` for a `fromOutputs` name that `buckets` does not have, a `fromBucketInfo` bucket
@@ -105,14 +105,14 @@ extension ClientCore {
         let sent = Self.sentKeys(keys)
         let removedItems = try (output.deleted ?? []).map { deleted in
             // S3 sets `VersionId` only for a version the request names, and none is named.
-            try S3Item(path: Self.key(deleted.key, sent: sent), versionId: deleted.deleteMarkerVersionId)
+            try S3Item(path: Self.key(deleted.key, sent: sent), versionID: deleted.deleteMarkerVersionId)
         }
         let failures = try (output.errors ?? []).map { error in
             try S3RemoveManyResult.Failure(
                 path: Self.key(error.key, sent: sent),
                 code: error.code,
                 message: error.message,
-                versionId: error.versionId
+                versionID: error.versionId
             )
         }
         return S3RemoveManyResult(removedItems: removedItems, failures: failures)

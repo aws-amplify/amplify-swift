@@ -55,7 +55,7 @@ final class RemoveManyTests: XCTestCase {
         let failed = [keys[0], keys[1_000], keys[2_000]]
         XCTAssertEqual(result.removedItems, keys.filter { !failed.contains($0) }.map { S3Item(path: $0) })
         XCTAssertEqual(result.failures, failed.map {
-            S3RemoveManyResult.Failure(path: $0, code: "AccessDenied", message: "Access Denied", versionId: nil)
+            S3RemoveManyResult.Failure(path: $0, code: "AccessDenied", message: "Access Denied", versionID: nil)
         })
         scripted.assertConsumed()
     }
@@ -75,7 +75,7 @@ final class RemoveManyTests: XCTestCase {
         let credentials = ScriptedCredentialsProvider()
         let engine = CapturingHTTPClient(respond: deleteResult(""))
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -183,12 +183,12 @@ final class RemoveManyTests: XCTestCase {
     ///      code and message and "v1"
     ///
     func testTheResultHasWhatS3ReportedForEachKey() async throws {
-        let markerVersionId = "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo"
+        let markerVersionID = "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo"
         let internalErrorMessage = "We encountered an internal error. Please try again."
         let engine = CapturingHTTPClient(respond: deleteResult("""
         <Deleted><Key>photos/a.jpg</Key></Deleted>
         <Deleted><Key>photos/b.jpg</Key><DeleteMarker>true</DeleteMarker>\
-        <DeleteMarkerVersionId>\(markerVersionId)</DeleteMarkerVersionId></Deleted>
+        <DeleteMarkerVersionId>\(markerVersionID)</DeleteMarkerVersionId></Deleted>
         <Error><Key>private/c.jpg</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error>
         <Error><Key>photos/d.jpg</Key><VersionId>v1</VersionId><Code>InternalError</Code>\
         <Message>\(internalErrorMessage)</Message></Error>
@@ -200,11 +200,11 @@ final class RemoveManyTests: XCTestCase {
 
         XCTAssertEqual(result.removedItems, [
             S3Item(path: "photos/a.jpg"),
-            S3Item(path: "photos/b.jpg", versionId: markerVersionId)
+            S3Item(path: "photos/b.jpg", versionID: markerVersionID)
         ])
         XCTAssertEqual(result.failures, [
-            S3RemoveManyResult.Failure(path: "private/c.jpg", code: "AccessDenied", message: "Access Denied", versionId: nil),
-            S3RemoveManyResult.Failure(path: "photos/d.jpg", code: "InternalError", message: internalErrorMessage, versionId: "v1")
+            S3RemoveManyResult.Failure(path: "private/c.jpg", code: "AccessDenied", message: "Access Denied", versionID: nil),
+            S3RemoveManyResult.Failure(path: "photos/d.jpg", code: "InternalError", message: internalErrorMessage, versionID: "v1")
         ])
     }
 
@@ -416,7 +416,7 @@ final class RemoveManyTests: XCTestCase {
         let engine = CapturingHTTPClient(respond: deleteResult(""))
         let client = try AmplifyS3Client.test(
             configuration: configuration,
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -489,8 +489,8 @@ final class RemoveManyTests: XCTestCase {
     ///    - nothing is sent, and no credentials are resolved
     ///
     func testAnIdentityPathThatCannotBeResolvedSendsNothing() async throws {
-        let throwing: AmplifyS3ClientIdentityIdProvider = { throw FixtureError() }
-        let cases: [(AmplifyS3ClientIdentityIdProvider?, ExpectedS3Error)] = [
+        let throwing: AmplifyS3ClientIdentityIDProvider = { throw FixtureError() }
+        let cases: [(AmplifyS3ClientIdentityIDProvider?, ExpectedS3Error)] = [
             (nil, ExpectedS3Error(
                 caseName: "configuration",
                 description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
@@ -502,11 +502,11 @@ final class RemoveManyTests: XCTestCase {
                 suggestion: "Check the identityIdProvider passed to AmplifyS3Client; the underlying error is the one it threw."
             ))
         ]
-        for (identityIdProvider, expected) in cases {
+        for (identityIDProvider, expected) in cases {
             let credentials = ScriptedCredentialsProvider()
             let engine = CapturingHTTPClient(respond: deleteResult(""))
             let client = try AmplifyS3Client.test(
-                options: AmplifyS3ClientOptions(identityIdProvider: identityIdProvider),
+                options: AmplifyS3ClientOptions(identityIDProvider: identityIDProvider),
                 dependencies: .test(engine: engine),
                 credentialsProvider: credentials
             )
@@ -537,7 +537,7 @@ final class RemoveManyTests: XCTestCase {
         let resolverCalls = Counter()
         let scripted = removingClient()
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),
@@ -576,7 +576,7 @@ final class RemoveManyTests: XCTestCase {
         let credentials = ScriptedCredentialsProvider()
         let engine = CapturingHTTPClient(respond: deleteResult(""))
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identityCalls.increment()
                 return "us-east-1:identity-1"
             }),

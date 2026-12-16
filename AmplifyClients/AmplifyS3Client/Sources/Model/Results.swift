@@ -131,7 +131,7 @@ public struct S3RemoveManyResult: Sendable, Equatable {
     }
 
     /// The keys S3 reported as removed, including those of objects that did not exist. Each item has the key as `path`
-    /// and, in a versioned bucket, the version ID of the delete marker S3 added as `versionId`; its other fields are
+    /// and, in a versioned bucket, the version ID of the delete marker S3 added as `versionID`; its other fields are
     /// `nil`, and `metadata` is empty.
     public let removedItems: [S3Item]
     /// The keys S3 did not remove.
