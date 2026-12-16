@@ -223,7 +223,7 @@ final class SQLiteTransferFile {
             )
             return
         }
-        // NORMAL, WAL's recommended level: an app crash loses no commit; a power loss, those since the last checkpoint.
+        // NORMAL suits WAL: an app crash loses no commit, a power loss or OS crash those since the last checkpoint.
         try connection.execute("PRAGMA synchronous = NORMAL")
     }
 
