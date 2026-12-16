@@ -7,6 +7,7 @@
 
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import Foundation
+import XCTest
 
 /// Records what handles send it, in order.
 ///
@@ -152,7 +153,7 @@ final class ProgressRecorder: @unchecked Sendable {
         return received
     }
 
-    /// Whether the stream has ended.
+    /// Whether `consume` has returned: the stream ended, or its task was cancelled.
     var isFinished: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -173,6 +174,14 @@ final class ProgressRecorder: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Waits for the stream to end, for at most `timeout` seconds, and then for `consumer`, which is cancelled if the
+    /// stream is still open by then; so a stream that never ends fails the test instead of hanging it.
+    ///
+    /// - Returns: Whether the stream ended within the timeout.
+    func waitForEnd(of consumer: Task<Void, Never>, timeout: TimeInterval = 10) async -> Bool {
+        await waitForAllToEnd([(self, consumer)], timeout: timeout)
+    }
+
     private func markEnded() {
         lock.lock()
         ended = true
@@ -185,6 +194,73 @@ final class ProgressRecorder: @unchecked Sendable {
 func startRecording(_ stream: AsyncStream<S3TransferProgress>) -> (ProgressRecorder, Task<Void, Never>) {
     let recorder = ProgressRecorder()
     return (recorder, Task { await recorder.consume(stream) })
+}
+
+/// Waits for every stream to end, for at most `timeout` seconds in all, and then for their consumers, cancelling those
+/// whose stream is still open by then; so a stream that never ends fails the test instead of hanging it.
+///
+/// - Returns: Whether every stream ended within the timeout.
+func waitForAllToEnd(_ streams: [(ProgressRecorder, Task<Void, Never>)], timeout: TimeInterval = 10) async -> Bool {
+    let ended = await waitUntil(timeout: timeout) { streams.allSatisfy { recorder, _ in recorder.isFinished } }
+    for (recorder, consumer) in streams where !recorder.isFinished {
+        consumer.cancel()
+    }
+    for (_, consumer) in streams {
+        await consumer.value
+    }
+    return ended
+}
+
+/// What `body` returns, from a task of its own, or a test failure once `timeout` seconds pass first; the task is then
+/// cancelled, which ends a stream it iterates, and left behind. `swift test` has no per-test timeout, so a waiter that
+/// is never resumed, or a stream that never ends, then fails the test instead of stalling the run. Once `body` returns,
+/// this waits for its task to end, so whatever `body` captured is released by the time this returns.
+func bounded<Value: Sendable>(
+    timeout: TimeInterval = 10,
+    file: StaticString = #filePath,
+    line: UInt = #line,
+    _ body: @escaping @Sendable () async throws -> Value
+) async throws -> Value {
+    let outcome = Outcome<Value>()
+    let task = Task {
+        do {
+            let value = try await body()
+            outcome.set(.success(value))
+        } catch {
+            outcome.set(.failure(error))
+        }
+    }
+    let returned = await waitUntil(timeout: timeout) { outcome.result != nil }
+    guard returned, let result = outcome.result else {
+        task.cancel()
+        XCTFail("Still waiting after \(timeout) s", file: file, line: line)
+        throw TimedOut()
+    }
+    await task.value
+    return try result.get()
+}
+
+/// What `bounded` throws when its body is still running at the timeout.
+struct TimedOut: Error {}
+
+/// The result of one task, for another to read.
+///
+/// - Note: `@unchecked Sendable`: `stored` is only touched while holding `lock`.
+final class Outcome<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Result<Value, Error>?
+
+    var result: Result<Value, Error>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+
+    func set(_ result: Result<Value, Error>) {
+        lock.lock()
+        stored = result
+        lock.unlock()
+    }
 }
 
 /// Runs the action it was armed with once, from whichever thread calls `run` first.

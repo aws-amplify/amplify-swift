@@ -40,9 +40,10 @@ final class S3OperationTests: XCTestCase {
         let result = S3UploadResult(item: S3Item(path: "public/a.jpg", size: 100, eTag: "\"etag\""))
         handle.finish(.success(result), final: .completed)
         XCTAssertEqual(operation.state, .completed)
-        let value = try await operation.value
+        let value = try await bounded { try await operation.value }
         XCTAssertEqual(value, result)
-        await consumer.value
+        let ended = await recorder.waitForEnd(of: consumer)
+        XCTAssertTrue(ended)
         XCTAssertEqual(recorder.snapshots, [.waiting, .inProgress(40), .paused(40), .completed])
     }
 
@@ -130,9 +131,9 @@ final class S3OperationTests: XCTestCase {
         XCTAssertTrue(updated)
         weakHandle?.finish(.success(S3UploadResult(item: S3Item(path: "public/b.jpg"))), final: .completed)
 
-        await consumer.value
+        let ended = await recorder.waitForEnd(of: consumer)
+        XCTAssertTrue(ended)
         XCTAssertEqual(recorder.snapshots, [.waiting, .inProgress(60), .completed])
-        XCTAssertTrue(recorder.isFinished)
         XCTAssertNil(weakHandle)
         XCTAssertEqual(control.events, [.released(id)])
     }
@@ -157,13 +158,16 @@ final class S3OperationTests: XCTestCase {
 
         XCTAssertEqual(operation.state, .failed)
         for _ in 0 ..< 2 {
-            var snapshots: [S3TransferProgress] = []
-            for await snapshot in operation.progress {
-                snapshots.append(snapshot)
+            let snapshots = try? await bounded {
+                var snapshots: [S3TransferProgress] = []
+                for await snapshot in operation.progress {
+                    snapshots.append(snapshot)
+                }
+                return snapshots
             }
             XCTAssertEqual(snapshots, [S3TransferProgress(transferredBytes: 0, totalBytes: nil, state: .failed)])
             do {
-                _ = try await operation.value
+                _ = try await bounded { try await operation.value }
                 XCTFail("Expected an error")
             } catch {
                 assertNotYetImplemented(error, "uploadFile")

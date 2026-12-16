@@ -50,14 +50,15 @@ final class TransferHandleTests: XCTestCase {
         let winner = try XCTUnwrap(winners.first)
         let final = S3TransferProgress(transferredBytes: Int64(winner), totalBytes: 64, state: .completed)
         for waiter in waiters {
-            let value = try await waiter.value
+            let value = try await bounded { try await waiter.value }
             XCTAssertEqual(value, winner)
         }
-        let late = try await handle.value
+        let late = try await bounded { try await handle.value }
         XCTAssertEqual(late, winner)
         XCTAssertEqual(handle.snapshot, final)
-        for (recorder, consumer) in streams {
-            await consumer.value
+        let ended = await waitForAllToEnd(streams)
+        XCTAssertTrue(ended)
+        for (recorder, _) in streams {
             XCTAssertEqual(recorder.snapshots, [.waiting, final])
         }
     }
@@ -108,7 +109,7 @@ final class TransferHandleTests: XCTestCase {
 
         cancelled.cancel()
         do {
-            _ = try await cancelled.value
+            _ = try await bounded { try await cancelled.value }
             XCTFail("Expected CancellationError")
         } catch {
             XCTAssertTrue(error is CancellationError, "\(error)")
@@ -119,7 +120,7 @@ final class TransferHandleTests: XCTestCase {
 
         XCTAssertTrue(handle.finish(.success(7), final: .completed))
         XCTAssertEqual(handle.waiterCount, 0)
-        let value = try await other.value
+        let value = try await bounded { try await other.value }
         XCTAssertEqual(value, 7)
     }
 
@@ -140,7 +141,7 @@ final class TransferHandleTests: XCTestCase {
         XCTAssertTrue(handle.finish(.success(9), final: .completed))
         XCTAssertEqual(handle.waiterCount, 0)
         waiter.cancel()
-        let value = try await waiter.value
+        let value = try await bounded { try await waiter.value }
         XCTAssertEqual(value, 9)
     }
 
@@ -160,7 +161,7 @@ final class TransferHandleTests: XCTestCase {
             return try await handle.value
         }
         do {
-            _ = try await task.value
+            _ = try await bounded { try await task.value }
             XCTFail("Expected CancellationError")
         } catch {
             XCTAssertTrue(error is CancellationError, "\(error)")
@@ -185,10 +186,10 @@ final class TransferHandleTests: XCTestCase {
         failed.finish(.failure(.transfer("The upload stalled.", "Check the connection.")), final: stalled)
 
         for _ in 0 ..< 2 {
-            let value = try await succeeded.value
+            let value = try await bounded { try await succeeded.value }
             XCTAssertEqual(value, 5)
             do {
-                _ = try await failed.value
+                _ = try await bounded { try await failed.value }
                 XCTFail("Expected an error")
             } catch {
                 guard case .transfer(let description, _, _) = error as? S3Error else {
@@ -216,7 +217,7 @@ final class TransferHandleTests: XCTestCase {
             withUnsafeCurrentTask { $0?.cancel() }
             return try await handle.value
         }
-        let value = try await task.value
+        let value = try await bounded { try await task.value }
         XCTAssertEqual(value, 3)
     }
 
@@ -243,10 +244,10 @@ final class TransferHandleTests: XCTestCase {
         XCTAssertTrue(seenLast)
         handle.finish(.success(1), final: .completed)
 
-        for (recorder, consumer) in streams {
-            await consumer.value
+        let ended = await waitForAllToEnd(streams)
+        XCTAssertTrue(ended)
+        for (recorder, _) in streams {
             XCTAssertEqual(recorder.snapshots, expected + [.completed])
-            XCTAssertTrue(recorder.isFinished)
         }
         XCTAssertEqual(handle.subscriberCount, 0)
     }
@@ -257,7 +258,7 @@ final class TransferHandleTests: XCTestCase {
     /// - When:
     ///    - a stream starts, then one more update is stored and the handle finishes
     /// - Then:
-    ///    - the stream yields the second update first, then the new one and the final snapshot
+    ///    - the stream yields the second update first, then the new one and the final snapshot, and ends
     ///
     func testALateSubscriberStartsAtTheLatestSnapshot() async {
         let handle = TransferHandle<Int>(id: .new(), initial: .waiting, control: RecordingTransferControl())
@@ -272,7 +273,8 @@ final class TransferHandleTests: XCTestCase {
         XCTAssertTrue(updated)
         handle.finish(.success(1), final: .completed)
 
-        await consumer.value
+        let ended = await recorder.waitForEnd(of: consumer)
+        XCTAssertTrue(ended)
         XCTAssertEqual(recorder.snapshots, [.inProgress(40), .inProgress(70), .completed])
     }
 
@@ -285,16 +287,19 @@ final class TransferHandleTests: XCTestCase {
     ///    - each stream yields only the final snapshot, the latest snapshot is still the final one, and no stream is
     ///      kept
     ///
-    func testAStreamAfterTheTerminalStateHoldsOnlyTheFinalSnapshot() async {
+    func testAStreamAfterTheTerminalStateHoldsOnlyTheFinalSnapshot() async throws {
         let handle = TransferHandle<Int>(id: .new(), initial: .waiting, control: RecordingTransferControl())
         handle.update(.inProgress(40))
         handle.finish(.failure(.cancelled("The transfer was cancelled.", "Start it again.")), final: .cancelled(40))
         handle.update(.inProgress(90))
 
         for _ in 0 ..< 2 {
-            var snapshots: [S3TransferProgress] = []
-            for await snapshot in handle.progress() {
-                snapshots.append(snapshot)
+            let snapshots = try await bounded {
+                var snapshots: [S3TransferProgress] = []
+                for await snapshot in handle.progress() {
+                    snapshots.append(snapshot)
+                }
+                return snapshots
             }
             XCTAssertEqual(snapshots, [.cancelled(40)])
         }
@@ -481,7 +486,7 @@ final class TransferHandleTests: XCTestCase {
     ///    - the bytes never fall, the last snapshot before the final one is the newer one, and the last is the final
     ///      snapshot
     ///
-    func testASnapshotStoredDuringADeliveryArrivesAfterIt() async {
+    func testASnapshotStoredDuringADeliveryArrivesAfterIt() async throws {
         let hook = OneShot()
         let handle = TransferHandle<Int>(
             id: .new(),
@@ -493,17 +498,21 @@ final class TransferHandleTests: XCTestCase {
             handle?.update(.inProgress(70))
         }
 
-        var snapshots = handle.progress().makeAsyncIterator()
-        var received: [S3TransferProgress] = []
-        if let first = await snapshots.next() {
-            received.append(first)
-        }
-        XCTAssertEqual(handle.snapshot, .inProgress(70))
-        handle.finish(.success(1), final: .completed)
-        while let snapshot = await snapshots.next() {
-            received.append(snapshot)
+        let (received, latest) = try await bounded {
+            var snapshots = handle.progress().makeAsyncIterator()
+            var received: [S3TransferProgress] = []
+            if let first = await snapshots.next() {
+                received.append(first)
+            }
+            let latest = handle.snapshot
+            handle.finish(.success(1), final: .completed)
+            while let snapshot = await snapshots.next() {
+                received.append(snapshot)
+            }
+            return (received, latest)
         }
 
+        XCTAssertEqual(latest, .inProgress(70))
         let bytes = received.dropLast().map(\.transferredBytes)
         XCTAssertEqual(bytes, bytes.sorted())
         XCTAssertEqual(received.dropLast().last, .inProgress(70))
@@ -519,35 +528,39 @@ final class TransferHandleTests: XCTestCase {
     /// - Then:
     ///    - the snapshot read is the third update, and the rest of the stream is just the final snapshot
     ///
-    func testASlowConsumerSkipsToTheNewestSnapshot() async {
+    func testASlowConsumerSkipsToTheNewestSnapshot() async throws {
         let handle = TransferHandle<Int>(id: .new(), initial: .waiting, control: RecordingTransferControl())
-        var snapshots = handle.progress().makeAsyncIterator()
-        for bytes: Int64 in [10, 40, 70] {
-            handle.update(.inProgress(bytes))
-        }
-        let newest = await snapshots.next()
-        XCTAssertEqual(newest, .inProgress(70))
+        let (newest, rest) = try await bounded {
+            var snapshots = handle.progress().makeAsyncIterator()
+            for bytes: Int64 in [10, 40, 70] {
+                handle.update(.inProgress(bytes))
+            }
+            let newest = await snapshots.next()
 
-        handle.update(.inProgress(80))
-        handle.update(.inProgress(90))
-        handle.finish(.success(1), final: .completed)
-        var rest: [S3TransferProgress] = []
-        while let snapshot = await snapshots.next() {
-            rest.append(snapshot)
+            handle.update(.inProgress(80))
+            handle.update(.inProgress(90))
+            handle.finish(.success(1), final: .completed)
+            var rest: [S3TransferProgress] = []
+            while let snapshot = await snapshots.next() {
+                rest.append(snapshot)
+            }
+            return (newest, rest)
         }
+        XCTAssertEqual(newest, .inProgress(70))
         XCTAssertEqual(rest, [.completed])
     }
 
     /// A `finish` while another thread is delivering queues the final snapshot behind that delivery, so the stream
     /// ends only after the snapshot on its way and the final one.
     ///
-    /// - Given: a stream whose first snapshot has been read, on a handle whose delivery hook holds the next two passes
+    /// - Given: a stream whose consumer has read its first snapshot, on a handle whose delivery hook holds the next two
+    ///   passes
     /// - When:
     ///    - a thread stores an update and is held before it delivers it; the handle finishes; and the held passes are
     ///      let go one at a time
     /// - Then:
-    ///    - `finish` returns `true` at once; while the final snapshot's pass is held, the stream's next snapshot is the
-    ///      update; then it gets the final snapshot and ends
+    ///    - `finish` returns `true` at once; while the final snapshot's pass is held, the stream has the update and
+    ///      hasn't ended; then it gets the final snapshot and ends
     ///
     func testAFinishDuringADeliveryQueuesBehindIt() async {
         let hold = DeliveryHold()
@@ -557,9 +570,9 @@ final class TransferHandleTests: XCTestCase {
             control: RecordingTransferControl(),
             willDeliver: { hold.run() }
         )
-        var snapshots = handle.progress().makeAsyncIterator()
-        let first = await snapshots.next()
-        XCTAssertEqual(first, .waiting)
+        let (recorder, consumer) = startRecording(handle.progress())
+        let started = await waitUntil { recorder.snapshots == [.waiting] }
+        XCTAssertTrue(started)
 
         hold.arm(passes: 2)
         // A thread, not a task: it is held while this test runs, also on the strict pool's one thread.
@@ -573,14 +586,14 @@ final class TransferHandleTests: XCTestCase {
         hold.letGo()
         let finalHeld = await waitUntil { hold.heldCount == 2 }
         XCTAssertTrue(finalHeld)
-        let update = await snapshots.next()
-        XCTAssertEqual(update, .inProgress(50))
+        let gotUpdate = await waitUntil { recorder.snapshots == [.waiting, .inProgress(50)] }
+        XCTAssertTrue(gotUpdate)
+        XCTAssertFalse(recorder.isFinished)
 
         hold.letGo()
-        let final = await snapshots.next()
-        XCTAssertEqual(final, .completed)
-        let end = await snapshots.next()
-        XCTAssertNil(end)
+        let ended = await recorder.waitForEnd(of: consumer)
+        XCTAssertTrue(ended)
+        XCTAssertEqual(recorder.snapshots, [.waiting, .inProgress(50), .completed])
     }
 
     /// Updates racing the finish never reach a stream after the final snapshot.
@@ -610,8 +623,9 @@ final class TransferHandleTests: XCTestCase {
             }
         }
 
-        for (recorder, consumer) in streams {
-            await consumer.value
+        let ended = await waitForAllToEnd(streams)
+        XCTAssertTrue(ended)
+        for (recorder, _) in streams {
             XCTAssertEqual(recorder.snapshots.last, .completed)
             XCTAssertEqual(recorder.snapshots.count(where: { $0 == .completed }), 1)
         }
@@ -640,13 +654,15 @@ final class TransferHandleTests: XCTestCase {
                 control: control
             )
             weakHandle = handle
-            let streams = await withTaskGroup(of: [S3TransferProgress]?.self) { group in
+            let ended = Counter()
+            let (streams, allEnded) = await withTaskGroup(of: [S3TransferProgress]?.self) { group in
                 for _ in 0 ..< 1_000 {
                     group.addTask {
                         var snapshots: [S3TransferProgress] = []
                         for await snapshot in handle.progress() {
                             snapshots.append(snapshot)
                         }
+                        ended.increment()
                         return snapshots
                     }
                 }
@@ -658,15 +674,21 @@ final class TransferHandleTests: XCTestCase {
                     handle.finish(.success(1), final: final)
                     return nil
                 }
+                // Cancelling the group ends a stream that never ends by itself, so the group can't hang.
+                let allEnded = await waitUntil { ended.value == 1_000 }
+                if !allEnded {
+                    group.cancelAll()
+                }
                 var streams: [[S3TransferProgress]] = []
                 for await snapshots in group {
                     if let snapshots {
                         streams.append(snapshots)
                     }
                 }
-                return streams
+                return (streams, allEnded)
             }
 
+            XCTAssertTrue(allEnded)
             XCTAssertEqual(streams.count, 1_000)
             let outOfOrder = streams.count(where: { snapshots in
                 snapshots.map(\.transferredBytes) != snapshots.map(\.transferredBytes).sorted()
