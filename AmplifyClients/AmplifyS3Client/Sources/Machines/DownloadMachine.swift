@@ -14,10 +14,11 @@ import Foundation
 ///   range from an offset, when it has one; an attempt from resume data reuses the paused task's URL. The coordinator
 ///   reads the file the download staged into memory on its blocking-I/O queue, then deletes it.
 /// - A pause cancels the task for its resume data, and the first one pins its response's `ETag`: the version the
-///   download is for. A resume continues from that data; URLSession asks for the rest with `If-Range`, which S3 doesn't
-///   document, and joins what comes back to the kept bytes without checking its `ETag`. So a resumed response of
-///   another version is never taken: its result is deleted, a pause of it drops its resume data, and a ranged one that
-///   brings the whole object is cancelled at its first progress.
+///   download is for. A task being made from resume data is cancelled for its data once made, as a running one is,
+///   since a plain cancel spends the data it was made from. A resume continues from that data; URLSession asks for the
+///   rest with `If-Range`, which S3 doesn't document, and joins what comes back to the kept bytes without checking its
+///   `ETag`. So a resumed response of another version is never taken: its result is deleted, a pause of it drops its
+///   resume data, and a ranged one that brings the whole object is cancelled at its first progress.
 /// - Without usable resume data the next attempt downloads the range again from its first byte, since a download task
 ///   keeps its bytes only in its resume data, with `If-Match` on the pinned version. A 412 there means the object
 ///   changed: the download starts again from its first byte once, and the next time it fails.
@@ -38,7 +39,8 @@ struct DownloadMachine: TransferMachine {
         case starting(TaskTag, fromResumeData: Bool)
         case running(TaskTag, fromResumeData: Bool)
         case backingOff(until: UInt64)
-        /// Waiting for the resume data; `resumes` once resumed meanwhile.
+        /// Waiting for the resume data of the running task, or of the task being made from resume data, which is
+        /// cancelled for it once made; `resumes` once resumed meanwhile.
         case pausing(TaskTag, resumes: Bool)
         case paused
         /// Waiting for the staged file's bytes.
@@ -187,9 +189,14 @@ private extension DownloadMachine {
         case .resolving:
             phase = .resolving(paused: true)
             return []
+        case .starting(let tag, fromResumeData: true):
+            // Once made, its task is cancelled for its resume data, as a running one is: a plain cancel would delete
+            // the bytes the data names.
+            phase = .pausing(tag, resumes: false)
+            return []
         case .presigning, .starting, .backingOff:
-            // The task that comes for the attempt isn't resumed, so the coordinator cancels it; resume data that a
-            // task was being made from stays for the next attempt.
+            // A new download's task isn't resumed, so the coordinator cancels it plainly; resume data that a failed
+            // attempt left stays for the next attempt.
             phase = .paused
             return []
         case .running(let tag, _):

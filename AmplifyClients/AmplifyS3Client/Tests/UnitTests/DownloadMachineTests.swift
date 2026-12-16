@@ -43,31 +43,101 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(resumed, data)
     }
 
-    /// Resume data a task was being made from stays for the next attempt when the download is paused before the task
-    /// runs.
+    /// A task being made from resume data when the download is paused is cancelled for its resume data once made, as a
+    /// running one is, since a plain cancel may spend the data it was made from; the resume uses what that cancel gave,
+    /// else the data the task was made from.
     ///
-    /// - Given: a machine whose second attempt is a task being made from resume data
+    /// - Given: machines pinned to `ETag: "etag-1"` whose second attempt is a task being made from resume data
     /// - When:
-    ///    - it is paused, the task is made, which the paused machine doesn't resume, and then it is resumed
+    ///    - each is paused, the task is made, and its cancel for resume data gives "attempt 2" for one and none for the
+    ///      other, with no `ETag`; then each is resumed
     /// - Then:
-    ///    - the third attempt is a task from the same resume data
+    ///    - the pause asks for nothing and shows paused; the task, once made, is paused for its resume data; the pause
+    ///      result asks for nothing and keeps the pin; the resumes make attempt 3 from "attempt 2", and from
+    ///      "attempt 1"
     ///
-    func testResumeDataStaysWhenItsTaskIsPausedBeforeItRuns() {
+    func testATaskMadeFromResumeDataIsPausedForItsResumeData() {
+        for (given, expected) in [(resumeData("attempt 2"), resumeData("attempt 2")), (nil, resumeData("attempt 1"))] {
+            var machine = runningMachine()
+            _ = machine.transition(.command(.pause), context: context)
+            _ = machine.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
+            XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["start task 2 from resume data"])
+
+            XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), [])
+            XCTAssertEqual(machine.progress.state, .paused)
+            XCTAssertEqual(describe(machine.transition(.taskCreated(tag(2)), context: context)), ["pause task 2"])
+            XCTAssertEqual(describe(machine.transition(.taskPaused(tag(2), resumeData: given, eTag: nil), context: context)), [])
+            XCTAssertEqual(machine.eTag, "\"etag-1\"")
+            let actions = machine.transition(.command(.resume), context: context)
+
+            XCTAssertEqual(describe(actions), ["start task 3 from resume data"])
+            guard case .startTask(_, .resumeDownload(let resumed))? = actions.first else {
+                return XCTFail("Expected a task from resume data: \(describe(actions))")
+            }
+            XCTAssertEqual(resumed, expected)
+        }
+    }
+
+    /// A pause and a resume before a task from resume data is made run that task once made, counting failures from none
+    /// again.
+    ///
+    /// - Given: a machine whose second attempt is a task being made from resume data, on a context whose retry jitter
+    ///   is one half
+    /// - When:
+    ///    - it is paused and resumed, then the task is made; the task gets a 503
+    /// - Then:
+    ///    - the resume asks for nothing; the made task is resumed, and the machine is in progress; after the 503 it
+    ///      waits 0.25 s, the first backoff
+    ///
+    func testAPauseAndResumeBeforeATaskFromResumeDataIsMadeRunsIt() throws {
         var machine = runningMachine()
-        let data = resumeData("attempt 1")
         _ = machine.transition(.command(.pause), context: context)
-        _ = machine.transition(.taskPaused(tag(1), resumeData: data, eTag: "\"etag-1\""), context: context)
+        _ = machine.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
         XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["start task 2 from resume data"])
 
-        _ = machine.transition(.command(.pause), context: context)
-        XCTAssertEqual(describe(machine.transition(.taskCreated(tag(2)), context: context)), [])
-        let actions = machine.transition(.command(.resume), context: context)
+        XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), [])
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), [])
+        XCTAssertEqual(describe(machine.transition(.taskCreated(tag(2)), context: context)), ["resume task 2"])
+        XCTAssertEqual(machine.progress.state, .inProgress)
+        let unavailable = TaskResponse(statusCode: 503, file: URL(fileURLWithPath: "/tmp/unavailable.download"))
+        XCTAssertEqual(describe(machine.transition(.completed(tag(2), .success(unavailable)), context: context)), [])
 
-        XCTAssertEqual(describe(actions), ["start task 3 from resume data"])
-        guard case .startTask(_, .resumeDownload(let resumed))? = actions.first else {
-            return XCTFail("Expected a task from resume data: \(describe(actions))")
+        XCTAssertEqual(machine.deadline, seconds(0.25))
+    }
+
+    /// Resume data the session refuses while its task is paused leaves the download paused, without the data: the
+    /// resume downloads the range again; one resumed meanwhile does so at once.
+    ///
+    /// - Given: machines whose second attempt is a task being made from resume data, paused, and for the second one
+    ///   resumed again
+    /// - When:
+    ///    - the session refuses the resume data
+    /// - Then:
+    ///    - the first asks for nothing and stays paused, and its resume presigns attempt 3; the second presigns attempt
+    ///      3 at once
+    ///
+    func testRefusedResumeDataWhilePausingLeavesItPaused() {
+        for resumes in [false, true] {
+            var machine = runningMachine()
+            _ = machine.transition(.command(.pause), context: context)
+            _ = machine.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
+            _ = machine.transition(.command(.resume), context: context)
+            _ = machine.transition(.command(.pause), context: context)
+            if resumes {
+                _ = machine.transition(.command(.resume), context: context)
+            }
+
+            let refused = machine.transition(.taskFailed(tag(2), LiveSession.unreadableResumeData), context: context)
+
+            if resumes {
+                XCTAssertEqual(describe(refused), ["presign 3"])
+            } else {
+                XCTAssertEqual(describe(refused), [])
+                XCTAssertEqual(machine.progress.state, .paused)
+                XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["presign 3"])
+            }
+            XCTAssertNil(machine.resumeData)
         }
-        XCTAssertEqual(resumed, data)
     }
 
     /// Events of an earlier attempt change nothing (T5), each given in the phase that handles its kind, where only the
@@ -78,7 +148,8 @@ final class DownloadMachineTests: XCTestCase {
     /// - When:
     ///    - attempt 1's URL and presign failure arrive while attempt 2 presigns, its task and task failure while
     ///      attempt 2's task is made, its progress and completion while attempt 2 runs, its pause result while attempt 2
-    ///      pauses, and attempt 2's read results while attempt 3's file is read
+    ///      pauses, and attempt 2's read results while attempt 3's file is read; and, for another machine whose
+    ///      attempt 2 is a task from resume data paused before it is made, attempt 1's task and task failure then
     /// - Then:
     ///    - none asks for anything or changes the snapshot, and each current attempt then goes on as if they hadn't come
     ///
@@ -111,6 +182,14 @@ final class DownloadMachineTests: XCTestCase {
         assertIgnored([.fileRead(tag(2), Data([1])), .readFailed(tag(2), FixtureError())], by: &machine)
 
         XCTAssertEqual(describe(machine.transition(.fileRead(tag(3), Data([1, 2])), context: context)), ["finish completed"])
+
+        var resumed = runningMachine()
+        _ = resumed.transition(.command(.pause), context: context)
+        _ = resumed.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
+        XCTAssertEqual(describe(resumed.transition(.command(.resume), context: context)), ["start task 2 from resume data"])
+        XCTAssertEqual(describe(resumed.transition(.command(.pause), context: context)), [])
+        assertIgnored([.taskCreated(tag(1)), .taskFailed(tag(1), FixtureError())], by: &resumed)
+        XCTAssertEqual(describe(resumed.transition(.taskCreated(tag(2)), context: context)), ["pause task 2"])
     }
 
     /// A pause while the staged file is read asks for nothing: reading is the download's last step (T7).

@@ -600,6 +600,61 @@ final class LiveTransportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: staging.downloadFile(for: second)), Data(repeating: 1, count: 50_000) + Data(repeating: 2, count: 50_000))
     }
 
+    /// A task made from resume data that is cancelled for its resume data before it runs gives the data back, and a
+    /// task made from that data continues from the offset.
+    ///
+    /// - Given: a stub that sends half of a 100,000-byte object with validators and holds, then answers a range request
+    ///   with the rest; the download's resume data, from a cancel for it
+    /// - When:
+    ///    - a task is made from that data, and cancelled for its resume data without being resumed; a task is made
+    ///      from what that gives, and resumed
+    /// - Then:
+    ///    - the cancel gives resume data; the last task asks for `Range: bytes=50000-`, and completes with 206 and the
+    ///      whole object staged
+    ///
+    func testATaskFromResumeDataCancelledBeforeItRunsGivesItsDataBack() async throws {
+        let staging = try makeStaging()
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: staging, recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("video.mp4")
+        let paused = try await pausedHalfway(at: url, on: session, recorder: recorder)
+
+        let unrun = try await session.makeTask(for: .resumeDownload(paused), tag: tag(part: 0, attempt: 2))
+        let again = await unrun.cancelProducingResumeData()
+        let last = tag(part: 0, attempt: 3)
+        try await session.makeTask(for: .resumeDownload(try XCTUnwrap(again)), tag: last).resume()
+        await recorder.wait(for: "completed 0.3 206")
+
+        XCTAssertEqual(StubURLProtocol.received(at: url).last?.request.value(forHTTPHeaderField: "Range"), "bytes=50000-")
+        XCTAssertEqual(try Data(contentsOf: staging.downloadFile(for: last)), Data(repeating: 1, count: 50_000) + Data(repeating: 2, count: 50_000))
+    }
+
+    /// A task made from resume data that is cancelled plainly before it runs spends the data once it is let go, as the
+    /// coordinator lets go of a task it cancels: a second task made from the same data starts over from byte 0.
+    ///
+    /// - Given: a stub that sends half of a 100,000-byte object with validators and holds; the download's resume data,
+    ///   from a cancel for it
+    /// - When:
+    ///    - a task is made from that data, cancelled without being resumed, and let go; once its completion comes, a
+    ///      second task is made from the same data, and resumed
+    /// - Then:
+    ///    - the first completes with `NSURLErrorCancelled`, with no resume data; the second asks for no `Range`, so
+    ///      URLSession had lost the paused bytes
+    ///
+    func testATaskFromResumeDataCancelledPlainlyBeforeItRunsSpendsItsData() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("video.mp4")
+        let paused = try await pausedHalfway(at: url, on: session, recorder: recorder)
+
+        try await session.makeTask(for: .resumeDownload(paused), tag: tag(part: 0, attempt: 2)).cancel()
+        await recorder.wait(for: "completed 0.2 error NSURLErrorDomain -999")
+        try await session.makeTask(for: .resumeDownload(paused), tag: tag(part: 0, attempt: 3)).resume()
+        await recorder.wait(for: "completed 0.3 206")
+
+        XCTAssertEqual(StubURLProtocol.received(at: url).map { $0.request.value(forHTTPHeaderField: "Range") }, [nil, nil])
+    }
+
     /// A resumed download that gets an error response reports no progress, and its completion carries S3's error.
     ///
     /// - Given: a stub that sends half of a 100,000-byte object and holds, then answers the range request with 403 and
@@ -888,6 +943,31 @@ final class LiveTransportTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// The resume data of a download of `url` cancelled for it once half of its 100,000 bytes arrived: the stub sends
+    /// that half with validators and holds, then answers a range request with the rest, 206.
+    private func pausedHalfway(at url: URL, on session: LiveSession, recorder: SessionEventRecorder) async throws -> Data {
+        let validators = ["ETag": "\"etag-1\"", "Last-Modified": "Wed, 21 Oct 2026 07:28:00 GMT", "Accept-Ranges": "bytes"]
+        StubURLProtocol.reply(
+            to: url,
+            with: .init(
+                headers: validators.merging(["Content-Length": "100000"]) { $1 },
+                chunks: [Data(repeating: 1, count: 50_000)],
+                holds: true
+            ),
+            .init(
+                status: 206,
+                headers: validators.merging(["Content-Length": "50000", "Content-Range": "bytes 50000-99999/100000"]) { $1 },
+                chunks: [Data(repeating: 2, count: 50_000)]
+            )
+        )
+        let task = try await session.makeTask(for: .download(URLRequest(url: url)), tag: tag(part: 0))
+        task.resume()
+        await recorder.wait(for: "progress 0.1 50000/100000")
+        let resumeData = await task.cancelProducingResumeData()
+        return try XCTUnwrap(resumeData)
+    }
+
 
     private func tag(part: Int, attempt: Int = 1) -> TaskTag {
         TaskTag(transfer: transfer, part: part, attempt: attempt)

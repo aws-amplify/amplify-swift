@@ -707,6 +707,69 @@ final class DownloadDataResumeTests: XCTestCase {
         XCTAssertEqual(operation.state, .inProgress)
     }
 
+    /// A pause while a task is made from resume data cancels that task for its resume data once made, so the next
+    /// resume continues from what it gave.
+    ///
+    /// - Given: a download paused with resume data, on a transport whose tasks give resume data of their own attempt
+    /// - When:
+    ///    - it is resumed and paused back to back, so its second task is made from the resume data while it is paused;
+    ///      later it is resumed
+    /// - Then:
+    ///    - after the pause two tasks were made, the second cancelled for its resume data and not resumed, and the
+    ///      download is paused; the resume makes the third task from the second's resume data
+    ///
+    func testAPauseWhileATaskIsMadeFromResumeDataKeepsItsBytes() async throws {
+        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }))
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"))
+        await coordinator.quiesce()
+        operation.pause()
+        await coordinator.quiesce()
+
+        operation.resume()
+        operation.pause()
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2)])
+        XCTAssertEqual(harness.transport.resumedTags, [operation.tag(1)])
+        XCTAssertEqual(operation.state, .paused)
+        operation.resume()
+        await coordinator.quiesce()
+
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2), operation.tag(3)])
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 2"))
+        XCTAssertEqual(harness.transport.resumedTags, [operation.tag(1), operation.tag(3)])
+    }
+
+    /// A pause and a resume while a task is made from resume data run that task once made, with no other.
+    ///
+    /// - Given: a download paused with resume data, on a transport whose tasks give resume data of their own attempt
+    /// - When:
+    ///    - it is resumed, paused and resumed back to back
+    /// - Then:
+    ///    - two tasks were made and both resumed, the second made from the first's resume data, and the download is in
+    ///      progress
+    ///
+    func testAPauseAndResumeWhileATaskIsMadeFromResumeDataRunsIt() async throws {
+        let harness = CoordinatorHarness(transport: FakeTransport(resumeData: { resumeData("attempt \($0.attempt)") }))
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let operation = client.downloadData(path: .fromString("public/video.mp4"))
+        await coordinator.quiesce()
+        operation.pause()
+        await coordinator.quiesce()
+
+        operation.resume()
+        operation.pause()
+        operation.resume()
+        await coordinator.quiesce()
+
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2)])
+        XCTAssertEqual(harness.transport.resumedTags, [operation.tag(1), operation.tag(2)])
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 1"))
+        XCTAssertEqual(operation.state, .inProgress)
+    }
+
     /// A cancel while a pause waits for its resume data cancels the download, and nothing more starts.
     ///
     /// - Given: a running download, on a transport whose tasks keep resume data

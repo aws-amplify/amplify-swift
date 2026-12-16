@@ -62,26 +62,48 @@ private extension DownloadMachine {
     }
 
     mutating func taskCreated(_ tag: TaskTag) -> [TransferAction] {
-        guard case .starting(tag, let fromResumeData) = phase else {
+        switch phase {
+        case .starting(tag, let fromResumeData):
+            if fromResumeData {
+                resumeData = nil
+            }
+            phase = .running(tag, fromResumeData: fromResumeData)
+            return [.resumeTask(tag)]
+        case .pausing(tag, resumes: false):
+            // Made from resume data and paused meanwhile: cancelled for its resume data, as a running task is.
+            return [.pauseTask(tag)]
+        case .pausing(tag, resumes: true):
+            // Paused and resumed while it was made: the resume runs it, and the count starts again.
+            budget = RetryBudget()
+            resumeData = nil
+            phase = .running(tag, fromResumeData: true)
+            return [.resumeTask(tag)]
+        default:
             return []
         }
-        if fromResumeData {
-            resumeData = nil
-        }
-        phase = .running(tag, fromResumeData: fromResumeData)
-        return [.resumeTask(tag)]
     }
 
     mutating func taskFailed(_ tag: TaskTag, _ error: Error) -> [TransferAction] {
-        guard case .starting(tag, let fromResumeData) = phase else {
+        switch phase {
+        case .starting(tag, fromResumeData: false):
+            return fail(with: error)
+        case .starting(tag, fromResumeData: true):
+            // URLSession can't use the resume data: download the range again.
+            resumeData = nil
+            return beginAttempt()
+        case .pausing(tag, let resumes):
+            // The session refused the resume data, unreadable or closing, while the task was paused: without it, the
+            // resume downloads the range again.
+            resumeData = nil
+            guard resumes else {
+                phase = .paused
+                return []
+            }
+            budget = RetryBudget()
+            return beginAttempt()
+        default:
             return []
         }
-        guard fromResumeData else {
-            return fail(with: error)
-        }
-        // URLSession can't use the resume data: download the range again.
-        resumeData = nil
-        return beginAttempt()
     }
 
     mutating func progressed(_ tag: TaskTag, bytes: Int64, total reported: Int64?) -> [TransferAction] {
@@ -213,7 +235,9 @@ private extension DownloadMachine {
         guard case .pausing(tag, let resumes) = phase else {
             return []
         }
-        resumeData = data
+        // Only a task cancelled before it ran leaves data here, since a task made from resume data clears it once it
+        // runs: a cancel that gives none keeps the data the task was made from.
+        resumeData = data ?? resumeData
         if eTag == nil {
             eTag = paused
         } else if let paused, paused != eTag {
