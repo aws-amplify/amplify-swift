@@ -240,6 +240,53 @@ final class TransferCoordinatorDrainTests: XCTestCase {
         withExtendedLifetime(clientB) {}
     }
 
+    /// A drain that a lease and its release made stale is refused by its generation alone, with no lease left.
+    ///
+    /// - Given: a client whose running transfer refused its drain, at generation 1
+    /// - When:
+    ///    - in one step on the coordinator the transfer's task completes, and a second client leases the scope, submits
+    ///      a transfer and is released, so the completion, the bind, the submit and a drain at generation 3 reach the
+    ///      inbox in that order
+    /// - Then:
+    ///    - the completion's drain decision found no lease, and the stale generation alone kept the coordinator live:
+    ///      the second transfer runs and completes, and then the coordinator drains
+    ///
+    func testAStaleDrainIsRefusedByItsGenerationWithNoLeaseLeft() async throws {
+        let harness = CoordinatorHarness()
+        var clientA: AmplifyS3Client? = try harness.makeClient()
+        let first = try XCTUnwrap(clientA).submit(harness.machine())
+        let coordinator = first.coordinator
+        await coordinator.quiesce()
+        clientA = nil
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.registry.state(of: .test)?.generation, 1)
+
+        let clientB = try Locked<AmplifyS3Client?>(harness.makeClient())
+        let second = Locked<SubmittedTransfer?>(nil)
+        let machine = harness.machine()
+        coordinator.inbox.yield(.barrier {
+            harness.transport.emit(.completed(first.tag(), response(200)))
+            second.update { $0 = clientB.value?.submit(machine) }
+            clientB.update { $0 = nil }
+        })
+        _ = try await first.handle.value
+        let started = await waitUntil { harness.log.lines(for: machine.id).last == "created 1" }
+        XCTAssertTrue(started, "\(harness.log.lines(for: machine.id))")
+        await coordinator.quiesce()
+        let state = try XCTUnwrap(harness.registry.state(of: .test))
+        XCTAssertEqual(state.generation, 3)
+        XCTAssertEqual(state.leaseCount, 0)
+        XCTAssertFalse(state.isInvalidating)
+
+        let transfer = try XCTUnwrap(second.value)
+        harness.transport.emit(.completed(transfer.tag(), response(200)))
+        _ = try await transfer.handle.value
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.transport.liveSessionCount, 0)
+        withExtendedLifetime(clientA) {}
+    }
+
     /// A drain refused for a running transfer is decided again when the transfer ends.
     ///
     /// - Given: a client with a running transfer, which is then released
