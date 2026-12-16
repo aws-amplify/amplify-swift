@@ -55,7 +55,7 @@ final class DownloadedObjectTests: XCTestCase {
         let item = S3Item(key: "public/photo.jpg", downloadResponse: response)
 
         XCTAssertEqual(item.metadata, ["camera-model": "X100", "color": "blue"])
-        XCTAssertEqual(item.versionId, "version-1")
+        XCTAssertEqual(item.versionID, "version-1")
         XCTAssertEqual(item.contentType, "image/jpeg")
     }
 

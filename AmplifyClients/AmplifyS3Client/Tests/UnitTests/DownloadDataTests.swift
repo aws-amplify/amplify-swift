@@ -169,7 +169,7 @@ final class DownloadDataTests: XCTestCase {
             eTag: "\"etag-1\"",
             contentType: "image/jpeg",
             metadata: ["camera": "X100", "color": "blue"],
-            versionId: "version-1"
+            versionID: "version-1"
         ))
         XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 100, totalBytes: 100, state: .completed))
         XCTAssertEqual(files.remaining, [])
@@ -454,7 +454,7 @@ final class DownloadDataTests: XCTestCase {
         let harness = CoordinatorHarness()
         let calls = Locked(0)
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 calls.update { $0 += 1 }
                 return "identity-1"
             }),
@@ -494,7 +494,7 @@ final class DownloadDataTests: XCTestCase {
         let harness = CoordinatorHarness()
         let calls = Locked(0)
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 calls.update { $0 += 1 }
                 return "identity-1"
             }),

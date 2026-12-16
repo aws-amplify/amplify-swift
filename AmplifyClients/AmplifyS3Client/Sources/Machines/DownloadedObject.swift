@@ -19,7 +19,7 @@ extension S3Item {
             eTag: response.header("ETag"),
             contentType: response.header("Content-Type"),
             metadata: response.userMetadata,
-            versionId: response.header("x-amz-version-id")
+            versionID: response.header("x-amz-version-id")
         )
     }
 }

@@ -12,7 +12,7 @@ import XCTest
 extension S3Operation {
     /// The tag of the transfer's `attempt`.
     func tag(_ attempt: Int = 1) -> TaskTag {
-        TaskTag(transfer: TransferID(transferId), part: 0, attempt: attempt)
+        TaskTag(transfer: TransferID(transferID), part: 0, attempt: attempt)
     }
 }
 

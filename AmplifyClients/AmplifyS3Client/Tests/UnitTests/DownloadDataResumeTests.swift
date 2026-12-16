@@ -613,7 +613,7 @@ final class DownloadDataResumeTests: XCTestCase {
         let harness = CoordinatorHarness()
         let gate = Gate()
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 await gate.wait()
                 return "identity-1"
             }),

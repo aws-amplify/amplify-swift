@@ -36,7 +36,7 @@ final class DownloadDataTests: XCTestCase {
         XCTAssertEqual(result.item.path, key)
         XCTAssertEqual(result.item.size, 1_024)
         XCTAssertEqual(result.item.eTag, stored.eTag)
-        XCTAssertEqual(result.item.versionId, stored.versionId)
+        XCTAssertEqual(result.item.versionID, stored.versionId)
         XCTAssertEqual(result.item.contentType, "application/octet-stream")
         XCTAssertEqual(result.item.metadata, ["color": "blue"])
         let lastModified = try XCTUnwrap(result.item.lastModified)
