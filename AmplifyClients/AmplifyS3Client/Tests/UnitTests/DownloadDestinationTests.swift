@@ -480,6 +480,187 @@ final class DownloadDestinationTests: XCTestCase {
         XCTAssertEqual(locals.remaining, ["photo.jpg"])
     }
 
+    // MARK: - A copy refused beside the local file
+
+    /// A copy across volumes that the app may not make beside the local file, as the App Sandbox refuses one beside a
+    /// file the user picked, is made in a scratch directory on that volume, renamed over the local file from there, and
+    /// the scratch directory is deleted.
+    ///
+    /// - Given: a local file holding other bytes; copies refused for permission into its directory, and made anywhere
+    ///   else; and scratch directories made under the test's own directory
+    /// - When:
+    ///    - a staged file is copied there, as a move to another volume does
+    /// - Then:
+    ///    - one scratch directory was asked for, for the local file; the local file has the staged bytes and nothing is
+    ///      beside it; the scratch directory and the staged file are gone
+    ///
+    func testACopyRefusedBesideTheLocalFileIsMadeInTheScratchDirectory() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let local = locals.url("photo.jpg")
+        try Data("old photo".utf8).write(to: local)
+        let scratches = try makeTemporaryDirectory(for: self)
+        var asked: [URL] = []
+        var made: [URL] = []
+
+        try DownloadDestination.copy(
+            staged.stage(objectBytes(64)),
+            to: local,
+            for: download,
+            copyItem: refusingBeside(local),
+            scratchDirectory: { destination in
+                asked.append(destination)
+                let scratch = scratches.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+                made.append(scratch)
+                return scratch
+            }
+        )
+
+        XCTAssertEqual(asked, [local])
+        XCTAssertEqual(try Data(contentsOf: local), objectBytes(64))
+        XCTAssertEqual(locals.remaining, ["photo.jpg"])
+        XCTAssertEqual(made.count, 1)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratches.path), [])
+        XCTAssertEqual(staged.remaining, [])
+    }
+
+    /// A copy refused beside the local file, with no scratch directory to make it in, fails with the refusal and
+    /// changes nothing.
+    ///
+    /// - Given: a local file holding other bytes, copies refused for permission into its directory, and no scratch
+    ///   directory
+    /// - When:
+    ///    - a staged file is copied there
+    /// - Then:
+    ///    - the copy throws the refusal; the local file has its bytes and nothing is beside it, and the staged file is
+    ///      still there, for the blocking-I/O queue to delete
+    ///
+    func testACopyRefusedBesideTheLocalFileWithNoScratchDirectoryFails() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let local = locals.url("photo.jpg")
+        try Data("old photo".utf8).write(to: local)
+        let file = try staged.stage(objectBytes(8))
+
+        XCTAssertThrowsError(try DownloadDestination.copy(
+            file,
+            to: local,
+            for: download,
+            copyItem: refusingBeside(local),
+            scratchDirectory: { _ in nil }
+        )) { error in
+            XCTAssertEqual((error as? CocoaError)?.code, .fileWriteNoPermission, "\(error)")
+        }
+
+        XCTAssertEqual(try Data(contentsOf: local), Data("old photo".utf8))
+        XCTAssertEqual(locals.remaining, ["photo.jpg"])
+        XCTAssertEqual(staged.remaining, [file.lastPathComponent])
+    }
+
+    /// A copy beside the local file that fails for another reason than a refusal, such as a full volume, isn't tried
+    /// anywhere else.
+    ///
+    /// - Given: copies that fail with POSIX's `ENOSPC`, and a scratch directory provider that counts its calls
+    /// - When:
+    ///    - a staged file is copied beside a local file
+    /// - Then:
+    ///    - the copy throws `ENOSPC`, and no scratch directory was asked for
+    ///
+    func testACopyThatFailsForAnotherReasonIsNotTriedElsewhere() throws {
+        let staged = try StagedFiles(for: self)
+        let local = try LocalFiles(for: self).url("photo.jpg")
+        var asked = 0
+
+        XCTAssertThrowsError(try DownloadDestination.copy(
+            staged.stage(objectBytes(8)),
+            to: local,
+            for: download,
+            copyItem: { _, _ in throw POSIXError(.ENOSPC) },
+            scratchDirectory: { _ in
+                asked += 1
+                return nil
+            }
+        )) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .ENOSPC, "\(error)")
+        }
+
+        XCTAssertEqual(asked, 0)
+    }
+
+    /// A copy in the scratch directory that fails deletes the scratch directory, and leaves the local URL as it was.
+    ///
+    /// - Given: a directory, with a file in it, where the local file would go; copies refused for permission into its
+    ///   directory; and a scratch directory under the test's own directory
+    /// - When:
+    ///    - a staged file is copied there
+    /// - Then:
+    ///    - the copy throws `.directory`, as the rename over a directory does; the scratch directory is gone, and the
+    ///      directory at the local URL holds its file
+    ///
+    func testAFailedCopyInTheScratchDirectoryDeletesIt() throws {
+        let staged = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let directory = locals.url("photos")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try Data("kept".utf8).write(to: directory.appendingPathComponent("kept.jpg"))
+        let local = URL(fileURLWithPath: directory.path, isDirectory: false)
+        let scratch = try makeTemporaryDirectory(for: self).appendingPathComponent("scratch", isDirectory: true)
+
+        XCTAssertThrowsError(try DownloadDestination.copy(
+            staged.stage(objectBytes(8)),
+            to: local,
+            for: download,
+            copyItem: refusingBeside(local),
+            scratchDirectory: { _ in
+                try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+                return scratch
+            }
+        )) { error in
+            XCTAssertEqual(error as? DownloadDestination.Failure, .directory, "\(error)")
+        }
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["kept.jpg"])
+        XCTAssertEqual(locals.remaining, ["photos"])
+    }
+
+    /// The scratch directory the client makes for a refused copy is a new directory on the local file's volume, beside
+    /// none of its files.
+    ///
+    /// - Given: a local URL in a directory
+    /// - When:
+    ///    - the client makes a scratch directory for it
+    /// - Then:
+    ///    - it exists, is a directory other than the local file's, and is on the same volume
+    ///
+    func testTheReplacementDirectoryIsOnTheLocalFilesVolume() throws {
+        let local = try LocalFiles(for: self).url("photo.jpg")
+        let directory = local.deletingLastPathComponent()
+
+        let scratch = try XCTUnwrap(DownloadDestination.replacementDirectory(for: local))
+        addTeardownBlock { try? FileManager.default.removeItem(at: scratch) }
+
+        var isDirectory: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: scratch.path, isDirectory: &isDirectory))
+        XCTAssertTrue(isDirectory.boolValue)
+        XCTAssertNotEqual(scratch.standardizedFileURL.path, directory.standardizedFileURL.path)
+        let volumes = try [scratch, directory].map { try XCTUnwrap($0.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier) }
+        XCTAssertTrue(volumes[0].isEqual(volumes[1]))
+    }
+
+    /// Copies the App Sandbox would refuse into `local`'s directory, as beside a file the user picked, with Cocoa's
+    /// no-permission error over `EPERM`; copies anywhere else are made.
+    private func refusingBeside(_ local: URL) -> (URL, URL) throws -> Void {
+        let directory = local.deletingLastPathComponent().standardizedFileURL.path
+        return { source, target in
+            guard target.deletingLastPathComponent().standardizedFileURL.path != directory else {
+                throw CocoaError(.fileWriteNoPermission, userInfo: [NSUnderlyingErrorKey: POSIXError(.EPERM)])
+            }
+            try FileManager.default.copyItem(at: source, to: target)
+        }
+    }
+
     // MARK: - The URL and the errors
 
     /// Only a file URL with an absolute path that isn't a directory's can be a download's local file.

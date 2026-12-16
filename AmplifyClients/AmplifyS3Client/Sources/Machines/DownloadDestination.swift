@@ -126,19 +126,98 @@ enum DownloadDestination {
     /// copy of the transfer left at the copy's name is deleted first, and a failure deletes only the copy; neither
     /// deletes a directory.
     ///
+    /// Where the app may write only `destination` itself, as a sandboxed app may a file the user picked, the copy beside
+    /// it is refused for permission. The copy is then made under the same name in a scratch directory on that volume,
+    /// renamed over `destination` from there, and the directory is deleted, whether or not that worked. The refusal is
+    /// thrown if no scratch directory comes, or if its rename crosses volumes after all; any other failure there as it
+    /// is. A copy beside `destination` that fails for another reason isn't tried elsewhere.
+    ///
     /// It is one step on the blocking-I/O queue, so a large copy holds up the bucket's other file work until it ends,
     /// and a cancel can't stop it; a move across volumes is rare enough for that.
-    static func copy(_ file: URL, to destination: URL, for transfer: TransferID) throws {
+    ///
+    /// - Parameters:
+    ///   - copyItem: Copies a file to a new one: `FileManager`'s copy, unless a test gives its own.
+    ///   - scratchDirectory: A new directory on `destination`'s volume, or `nil`: `replacementDirectory(for:)`, unless a
+    ///     test gives its own.
+    static func copy(
+        _ file: URL,
+        to destination: URL,
+        for transfer: TransferID,
+        copyItem: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) },
+        scratchDirectory: (URL) -> URL? = { replacementDirectory(for: $0) }
+    ) throws {
         let duplicate = crossVolumeCopy(of: transfer, beside: destination)
+        do {
+            try copyAndRename(file, through: duplicate, to: destination, with: copyItem)
+        } catch let refusal where isRefusal(refusal) {
+            guard let scratch = scratchDirectory(destination) else {
+                throw refusal
+            }
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            let inScratch = scratch.appendingPathComponent(duplicate.lastPathComponent, isDirectory: false)
+            do {
+                try copyAndRename(file, through: inScratch, to: destination, with: copyItem)
+            } catch let error as POSIXError where error.code == .EXDEV {
+                throw refusal
+            }
+        }
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    /// Copies `file` to `duplicate`, after deleting a file left there, then renames the copy over `destination`. A
+    /// failure deletes the copy.
+    private static func copyAndRename(
+        _ file: URL,
+        through duplicate: URL,
+        to destination: URL,
+        with copyItem: (URL, URL) throws -> Void
+    ) throws {
         removeFile(at: duplicate)
         do {
-            try FileManager.default.copyItem(at: file, to: duplicate)
+            try copyItem(file, duplicate)
             try renameFile(duplicate, to: destination)
         } catch {
             removeFile(at: duplicate)
             throw error
         }
-        try? FileManager.default.removeItem(at: file)
+    }
+
+    /// Whether `error` refuses a write for permission, as the App Sandbox refuses one outside the app's grants: Cocoa's
+    /// no-permission write error, or POSIX's `EPERM` or `EACCES`, also as the error underneath.
+    static func isRefusal(_ error: Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain, error.code == CocoaError.Code.fileWriteNoPermission.rawValue {
+            return true
+        }
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(EPERM) || error.code == Int(EACCES) {
+            return true
+        }
+        guard let underlying = error.userInfo[NSUnderlyingErrorKey] as? Error else {
+            return false
+        }
+        return isRefusal(underlying)
+    }
+
+    /// A new directory for a copy across volumes refused beside `destination`: `FileManager`'s item replacement
+    /// directory for `destination`'s directory, which on a Mac volume is under its `/.TemporaryItems`, where the App
+    /// Sandbox lets every app write. One on another volume than `destination`'s is deleted, and `nil` returned, as when
+    /// none can be made; when a volume can't be told, the rename from it decides.
+    static func replacementDirectory(for destination: URL) -> URL? {
+        let directory = destination.deletingLastPathComponent()
+        guard let scratch = try? FileManager.default.url(
+            for: .itemReplacementDirectory,
+            in: .userDomainMask,
+            appropriateFor: directory,
+            create: true
+        ) else {
+            return nil
+        }
+        let volumes = [scratch, directory].map { try? $0.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier }
+        if let scratchVolume = volumes[0], let localVolume = volumes[1], !scratchVolume.isEqual(localVolume) {
+            try? FileManager.default.removeItem(at: scratch)
+            return nil
+        }
+        return scratch
     }
 
     /// Where a copy across volumes is made, then renamed over `destination`: `.<transfer ID>.download` beside it, with
