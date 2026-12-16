@@ -125,8 +125,9 @@ struct RetryPolicy: Sendable {
         }
     }
 
-    /// The statuses S3 answers with when it may take the request later; a 429 is throttling.
-    static let transientStatuses: Set<Int> = [500, 502, 503, 504]
+    /// The statuses S3, or a proxy before it, answers with when it may take the request later, as the SDK's retry
+    /// strategy and the error mapper have them; a 429 is throttling.
+    static let transientStatuses: Set<Int> = [408, 500, 502, 503, 504]
 
     /// The codes S3 throttles with. A 503 with another code or none is transient, as the SDK's retry strategy has it.
     static let throttlingCodes: Set<String> = ["SlowDown", "Throttling"]

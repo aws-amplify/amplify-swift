@@ -23,7 +23,7 @@ final class RetryPolicyTests: XCTestCase {
     ///      later on
     ///    - a 429, and the codes `SlowDown` and `Throttling`, are throttling
     ///    - a missing or lost network connection, in the URL or CFNetwork domain, is a connectivity failure
-    ///    - 500, 502, 503, 504, the other transient codes, the other network failures and host lookup failures in any
+    ///    - 408, 500, 502, 503, 504, the other transient codes, the other network failures and host lookup failures in any
     ///      domain, unreadable responses, a disconnected background session and a task the system cancelled are
     ///      transient
     ///    - everything else is permanent: other statuses and codes, -995, -996, file and URL errors, a client error and
@@ -51,6 +51,7 @@ final class RetryPolicyTests: XCTestCase {
             ("403 expired, lowercase", failure(403, "AccessDenied", "request has expired"), permanent),
             ("403 expiry mid-message", failure(403, "AccessDenied", "Presigned Request has expired"), permanent),
             ("429", failure(429), throttled),
+            ("408", failure(408), transient),
             ("500", failure(500), transient),
             ("502", failure(502), transient),
             ("503", failure(503), transient),
@@ -94,6 +95,8 @@ final class RetryPolicyTests: XCTestCase {
             ("authentication required", URLError(.userAuthenticationRequired), permanent),
             ("POSIX connection reset", POSIXError(.ECONNRESET), transient),
             ("POSIX host unreachable", POSIXError(.EHOSTUNREACH), transient),
+            ("POSIX broken pipe", POSIXError(.EPIPE), transient),
+            ("POSIX protocol error", POSIXError(.EPROTO), transient),
             ("POSIX access", POSIXError(.EACCES), permanent),
             ("CFNetwork host not found", NSError(domain: "kCFErrorDomainCFNetwork", code: 1), transient),
             ("CFNetwork host lookup", NSError(domain: "kCFErrorDomainCFNetwork", code: 2), transient),
