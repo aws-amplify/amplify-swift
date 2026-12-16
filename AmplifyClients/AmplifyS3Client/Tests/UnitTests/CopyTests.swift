@@ -421,8 +421,8 @@ final class CopyTests: XCTestCase {
         let leadingSlash = ExpectedS3Error(
             caseName: "validation",
             description: "The path starts with \"/\".",
-            suggestion: "Remove the leading \"/\": paths are used as given, so \"/photo.jpg\" and \"photo.jpg\" are "
-                + "different keys."
+            suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the "
+                + "key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
         )
         let unknownBucket = ExpectedS3Error(
             caseName: "validation",
@@ -431,7 +431,7 @@ final class CopyTests: XCTestCase {
         )
         let emptyName = ExpectedS3Error(
             caseName: "validation",
-            description: "The bucket in S3Bucket.fromBucketInfo has an empty bucket name.",
+            description: "The bucket in S3Bucket.fromBucketInfo has an empty or blank bucket name.",
             suggestion: "Set its S3BucketInfo.bucketName to the bucket's name."
         )
         let spacedName = ExpectedS3Error(
@@ -441,7 +441,7 @@ final class CopyTests: XCTestCase {
         )
         let emptyRegion = ExpectedS3Error(
             caseName: "validation",
-            description: "The bucket \"my-photos\" in S3Bucket.fromBucketInfo has an empty region.",
+            description: "The bucket \"my-photos\" in S3Bucket.fromBucketInfo has an empty or blank region.",
             suggestion: "Set its S3BucketInfo.region to the bucket's region, such as \"us-east-1\"."
         )
         let unnamed = S3Bucket.fromBucketInfo(S3BucketInfo(bucketName: "", region: "eu-west-1"))
@@ -507,18 +507,18 @@ final class CopyTests: XCTestCase {
             (identityPath, .fromString("b.txt"), nil, ExpectedS3Error(
                 caseName: "configuration",
                 description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-                suggestion: "Pass identityIdProvider when you create the AmplifyS3Client."
+                suggestion: "Set AmplifyS3ClientOptions.identityIDProvider when you create the AmplifyS3Client."
             )),
             (.fromString("a.txt"), identityPath, throwing, ExpectedS3Error(
                 caseName: "credentials",
                 description: "The identity ID provider could not provide an identity ID.",
-                suggestion: "Check the identityIdProvider passed to AmplifyS3Client; the underlying error is the one it threw."
+                suggestion: "Check AmplifyS3ClientOptions.identityIDProvider; the underlying error is the one it threw."
             )),
             (identityPath, .fromString("/b.txt"), answering, ExpectedS3Error(
                 caseName: "validation",
                 description: "The path starts with \"/\".",
-                suggestion: "Remove the leading \"/\": paths are used as given, so \"/photo.jpg\" and \"photo.jpg\" are "
-                    + "different keys."
+                suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the "
+                    + "key, remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
             ))
         ]
         for (index, (source, destination, identityIDProvider, expected)) in cases.enumerated() {
