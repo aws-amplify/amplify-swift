@@ -731,6 +731,57 @@ final class DownloadDataTests: XCTestCase {
         XCTAssertEqual(files.remaining, [])
     }
 
+    /// A download that URLSession can't write to the device's storage fails at once with `.localFile`, and isn't
+    /// retried, since a retry would fail the same way.
+    ///
+    /// - Given: two downloads, on a manual clock
+    /// - When:
+    ///    - the first one's task fails with `NSURLErrorCannotWriteToFile`, and the second's with POSIX `ENOSPC`
+    /// - Then:
+    ///    - the first throws `.localFile` saying the downloaded data could not be written, the second `.localFile`
+    ///      saying the device has no free storage left, each with its error underneath; each made one task, and no
+    ///      retry waits
+    ///
+    func testAFileWriteFailureFailsWithLocalFileWithoutARetry() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let cases: [(Error, ExpectedS3Error)] = [
+            (NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotWriteToFile), ExpectedS3Error(
+                caseName: "localFile",
+                description: "The downloaded data could not be written to the device's storage.",
+                suggestion: "Check that the device has free storage, then start the download again."
+            )),
+            (POSIXError(.ENOSPC), ExpectedS3Error(
+                caseName: "localFile",
+                description: "The device has no free storage left.",
+                suggestion: "Free some storage on the device, then start the transfer again."
+            ))
+        ]
+
+        for (failure, expected) in cases {
+            let operation = client.downloadData(path: .fromString("public/video.mp4"))
+            await coordinator.quiesce()
+            harness.transport.emit(.completed(operation.tag(), .failure(failure)))
+            await coordinator.quiesce()
+            XCTAssertEqual(harness.transport.madeTags.filter { $0.transfer == operation.tag().transfer }, [operation.tag()])
+            XCTAssertEqual(harness.clock.deadlines, [])
+            guard operation.state == .failed else {
+                XCTFail("Expected \((failure as NSError).code) to fail the download at once, not \(operation.state)")
+                continue
+            }
+            do {
+                _ = try await operation.value
+                XCTFail("Expected \((failure as NSError).code) to fail the download")
+            } catch {
+                assertS3Error(error, expected)
+                let underlying = (error as? S3Error)?.underlyingError as NSError?
+                XCTAssertEqual(underlying?.domain, (failure as NSError).domain)
+                XCTAssertEqual(underlying?.code, (failure as NSError).code)
+            }
+        }
+    }
+
     /// A 503 is retried after a full-jitter backoff, three times, and the fourth fails the download with the last
     /// attempt's error, with S3's code and, without a body, without one; S3's `SlowDown` is throttling, retried seven
     /// times.

@@ -62,8 +62,9 @@ public extension AmplifyS3Client {
     /// credentials may not read the object, which S3 also answers for a missing object when they may not list the
     /// bucket; `S3Error.service` for other S3 errors, such as a range that starts past the object's end, or S3's 412
     /// `PreconditionFailed` for an object that changed again after the download started over for it;
-    /// `S3Error.localFile` if the downloaded bytes cannot be read into memory; `S3Error.cancelled` after `cancel()`;
-    /// and `S3Error.unknown` for other failures, such as a network failure on the last attempt.
+    /// `S3Error.localFile` if the device has no storage left for the download or its bytes cannot be read into memory;
+    /// `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the
+    /// last attempt.
     func downloadData(path: S3Path, options: S3DownloadDataOptions = S3DownloadDataOptions()) -> S3Operation<S3DownloadDataResult> {
         let context = core.context
         let target: BucketTarget
