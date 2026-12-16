@@ -776,6 +776,60 @@ final class ListTests: XCTestCase {
         XCTAssertEqual(engine.requests.count, 1)
     }
 
+    /// An answer whose page can't be read is a failure of the call, as `perform` treats any failure: it is logged, and
+    /// after a cancel it is the cancel.
+    ///
+    /// - Given: S3 answering with a page that has an object without a key, one with a key that does not URL-decode,
+    ///   and one marked as truncated without a token; and a sink recording every log line
+    /// - When:
+    ///    - `list` is called for each, and then again while the answer is held, cancelling the task before letting it
+    ///      go
+    /// - Then:
+    ///    - the first call throws `.unknown`, and the cancelled one `CancellationError`
+    ///    - they log one debug line each, saying the objects could not be listed, the second that the call was
+    ///      cancelled after `.unknown`
+    ///
+    func testAPageThatCannotBeReadIsLoggedAndIsCancellationErrorAfterACancel() async throws {
+        let sink = RecordingLogSink.shared
+        let pages = [
+            "<IsTruncated>false</IsTruncated><Contents><Size>3</Size></Contents>",
+            "<EncodingType>url</EncodingType><IsTruncated>false</IsTruncated>"
+                + "<Contents><Key>photos/%FF</Key></Contents>",
+            "<IsTruncated>true</IsTruncated><Contents><Key>photos/a.jpg</Key></Contents>"
+        ]
+        for page in pages {
+            let respond = listResponse(page)
+            let linesBefore = sink.recorded.count
+            let client = try AmplifyS3Client.test(dependencies: .test(engine: CapturingHTTPClient(respond: respond)))
+            let error = try await failure { try await client.list(path: .fromString("photos/")) }
+            XCTAssertEqual((error as? S3Error)?.caseName, "unknown", page)
+
+            let gate = Gate()
+            let engine = CapturingHTTPClient(respond: { request in
+                await gate.wait()
+                return try await respond(request)
+            })
+            let heldClient = try AmplifyS3Client.test(dependencies: .test(engine: engine))
+            let task = Task { try await heldClient.list(path: .fromString("photos/")) }
+            let sent = await waitUntil { engine.requests.count == 1 }
+            XCTAssertTrue(sent, page)
+            task.cancel()
+            await gate.open()
+            do {
+                let result = try await task.value
+                XCTFail("Expected CancellationError, not \(result)")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "\(error)")
+            }
+
+            let lines = sink.recorded.dropFirst(linesBefore).filter { $0.contains("Could not list the objects") }
+            XCTAssertEqual(lines, [
+                "debug AmplifyS3Client: Could not list the objects: unknown.",
+                "debug AmplifyS3Client: Could not list the objects: cancelled, after unknown."
+            ], page)
+        }
+    }
+
     // MARK: - Helpers
 
     /// The `.validation` for a page size outside 1 to 2,147,483,647, whose description reads `pageSize`.

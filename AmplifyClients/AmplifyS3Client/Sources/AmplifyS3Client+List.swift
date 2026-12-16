@@ -86,8 +86,9 @@ extension ClientCore {
     ///   - delimiter: Groups nested keys into `excludedSubpaths`; `nil` lists them as items.
     ///   - pageSize: Sent as `max-keys`; `nil` sends none, and S3 returns up to 1,000.
     ///   - token: The previous page's `nextToken`; `nil` reads the first page.
-    /// - Throws: What `perform` throws, and `S3Error.unknown` for an object without a key, or a key or prefix that
-    ///   could not be URL-decoded, or for a page marked as truncated without a continuation token.
+    /// - Throws: What `perform` throws for the call and for reading its answer, which is `S3Error.unknown` for an
+    ///   object without a key, or a key or prefix that could not be URL-decoded, or for a page marked as truncated
+    ///   without a continuation token.
     func listPage(
         prefix: String,
         in target: BucketTarget,
@@ -103,18 +104,27 @@ extension ClientCore {
             maxKeys: pageSize,
             prefix: prefix
         )
-        let output = try await perform("list the objects") {
-            try await context.client(for: target).listObjectsV2(input: input)
+        // Read inside perform, so an answer that can't be read is logged, and after a cancel is the cancel.
+        return try await perform("list the objects") {
+            let output = try await context.client(for: target).listObjectsV2(input: input)
+            return try Self.page(from: output)
         }
+    }
+
+    /// The page `output` holds, its keys and prefixes decoded if S3 says it URL-encoded them.
+    ///
+    /// - Throws: `S3Error.unknown` for an object without a key, or a key or prefix that could not be URL-decoded, or
+    ///   for a page marked as truncated without a continuation token.
+    private static func page(from output: ListObjectsV2Output) throws -> S3ListResult {
         // S3 echoes EncodingType when it encoded the values; an endpoint that ignores the parameter sends them raw.
         let isEncoded = output.encodingType == .url
         let items = try (output.contents ?? []).map { object in
             guard let key = object.key else {
-                throw S3Error.unknown("S3's list response has an object without a key.", Self.checkListEndpoint)
+                throw S3Error.unknown("S3's list response has an object without a key.", checkListEndpoint)
             }
             // The SDK reads Size into an `Int`, so an unreadable value, or 2 GiB or more on arm64_32, is `nil`.
             return try S3Item(
-                path: Self.decoded(key, if: isEncoded),
+                path: decoded(key, if: isEncoded),
                 size: object.size.map(Int64.init),
                 lastModified: object.lastModified,
                 eTag: object.eTag
@@ -122,7 +132,7 @@ extension ClientCore {
         }
         // As in V2, a common prefix without a Prefix is skipped.
         let excludedSubpaths = try (output.commonPrefixes ?? []).compactMap(\.prefix).map {
-            try Self.decoded($0, if: isEncoded)
+            try decoded($0, if: isEncoded)
         }
         // A truncated page without a token would end a paging loop early, as if the listing were complete.
         if output.isTruncated == true, output.nextContinuationToken == nil {
