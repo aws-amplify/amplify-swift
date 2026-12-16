@@ -125,7 +125,7 @@ struct DownloadMachine: TransferMachine {
         case .running, .reading:
             .inProgress
         case .idle, .resolving, .presigning, .starting, .backingOff, .pausing:
-            // No bytes move: it waits for its turn, the identity ID, credentials, a task or its next attempt.
+            // No task is resumed: it waits for its turn, the identity ID, credentials, a task or its next attempt.
             .waiting
         case .finished(let state):
             state

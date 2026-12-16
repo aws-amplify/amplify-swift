@@ -455,8 +455,8 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(describe(runningSince.transition(.completed(tag(1), .success(done)), context: context)), ["cancel task 2", "read file 1"])
     }
 
-    /// The state is waiting until bytes move, and while a retry waits; in progress while a task runs and its file is
-    /// read.
+    /// The state is waiting until a task is resumed, and while a retry waits; in progress while a task runs, before its
+    /// first byte too, and while its file is read.
     ///
     /// - Given: a new machine, on a context whose retry jitter is one half
     /// - When:
@@ -466,7 +466,7 @@ final class DownloadMachineTests: XCTestCase {
     ///    - it is waiting until its task runs, in progress while it runs, waiting until the retry's task runs, and in
     ///      progress while it reads the file
     ///
-    func testTheStateIsWaitingUntilBytesMove() throws {
+    func testTheStateIsWaitingUntilATaskIsResumed() throws {
         var machine = makeMachine()
         XCTAssertEqual(machine.progress.state, .waiting)
         _ = machine.transition(.start, context: context)

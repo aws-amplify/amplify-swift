@@ -37,7 +37,8 @@ public extension AmplifyS3Client {
     ///   out of the fewer bytes S3 sends for one that runs past the object's end, else out of the size S3 sends once it
     ///   sends it: the object's, or for a `.from` range, the rest of the object from its offset; once it has started
     ///   over for a smaller version of the object, out of the bytes counted, which can be more than the result's. Its
-    ///   state is `.waiting` until bytes move, after a resume too, and while a retry waits.
+    ///   state is `.waiting` until its task is resumed, after a resume too, and while a retry waits; then
+    ///   `.inProgress`, even before the first byte arrives or while URLSession holds the GET back.
     ///
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
