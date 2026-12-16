@@ -79,7 +79,7 @@ extension TransferRecord {
             delivered: true,
             contentType: "image/jpeg; name=\"caf\u{E9}\"",
             metadata: ["Author": "Zo\u{EB}", "empty": "", "note": "a \"quoted\"\u{0} value"],
-            serverSideEncryption: .awsKms(keyId: "alias/transfers-key"),
+            serverSideEncryption: .awsKMS(keyID: "alias/transfers-key"),
             useAccelerateEndpoint: true,
             source: home.appendingPathComponent("Documents/photo one.jpg", isDirectory: false),
             destination: URL(fileURLWithPath: "/Volumes/External/photo one.jpg", isDirectory: false),
@@ -89,7 +89,7 @@ extension TransferRecord {
             uploadId: "upload-1",
             partSize: 5_242_880,
             eTag: "\"etag-1\"",
-            versionId: "version-1",
+            versionID: "version-1",
             lastModified: Date(timeIntervalSinceReferenceDate: 785_000_000.25),
             resumeData: Data([0, 1, 2, 255]),
             lastError: StoredError(failure)

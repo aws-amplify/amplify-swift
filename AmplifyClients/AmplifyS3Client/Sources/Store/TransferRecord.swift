@@ -56,7 +56,7 @@ struct TransferRecord: Sendable, Equatable {
     /// Uploads: the uploaded object's. Downloads: the object's, which a resumed download must match.
     var eTag: String?
     /// Uploads: the uploaded object's. Downloads: the object's. Only in a bucket with versioning on.
-    var versionId: String?
+    var versionID: String?
     /// Downloads: the object's `Last-Modified`.
     var lastModified: Date?
     /// Downloads: URLSession's resume data, while paused.

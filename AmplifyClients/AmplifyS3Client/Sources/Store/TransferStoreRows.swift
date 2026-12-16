@@ -27,7 +27,7 @@ enum TransferRows {
         columns.append(("content_type", record.contentType.map(blob)))
         columns.append(("metadata", try json(record.metadata)))
         columns.append(("sse_algorithm", record.serverSideEncryption?.algorithm))
-        columns.append(("sse_kms_key_id", record.serverSideEncryption?.keyId))
+        columns.append(("sse_kms_key_id", record.serverSideEncryption?.keyID))
         columns.append(("accelerate", record.useAccelerateEndpoint))
         columns.append(("source", try record.source.map { try StoredPath.text(for: $0, home: home) }))
         columns.append(("destination", try record.destination.map { try StoredPath.text(for: $0, home: home) }))
@@ -38,7 +38,7 @@ enum TransferRows {
         columns.append(("upload_id", record.uploadId))
         columns.append(("part_size", record.partSize))
         columns.append(("etag", record.eTag))
-        columns.append(("version_id", record.versionId))
+        columns.append(("version_id", record.versionID))
         columns.append(("last_modified", record.lastModified?.timeIntervalSinceReferenceDate))
         columns.append(("resume_data", record.resumeData.map { Blob(bytes: [UInt8]($0)) }))
         columns.append(("last_error", try record.lastError.map(json)))
@@ -65,7 +65,7 @@ enum TransferRows {
         record.contentType = try row.optionalUTF8("content_type")
         record.metadata = try decode([String: String].self, row.required("metadata", as: String.self), column: "metadata")
         record.serverSideEncryption = try row.value("sse_algorithm", as: String.self).map { algorithm in
-            try S3ServerSideEncryption(algorithm: algorithm, keyId: row.value("sse_kms_key_id", as: String.self))
+            try S3ServerSideEncryption(algorithm: algorithm, keyID: row.value("sse_kms_key_id", as: String.self))
         }
         record.useAccelerateEndpoint = try row.flag("accelerate")
         record.source = try row.value("source", as: String.self).map { try StoredPath.url(from: $0, home: home) }
@@ -76,7 +76,7 @@ enum TransferRows {
         record.uploadId = try row.value("upload_id", as: String.self)
         record.partSize = try row.value("part_size", as: Int64.self)
         record.eTag = try row.value("etag", as: String.self)
-        record.versionId = try row.value("version_id", as: String.self)
+        record.versionID = try row.value("version_id", as: String.self)
         record.lastModified = try row.optionalDate("last_modified")
         record.resumeData = try row.value("resume_data", as: Blob.self).map { Data($0.bytes) }
         record.lastError = try row.value("last_error", as: String.self).map { try decode(StoredError.self, $0, column: "last_error") }
