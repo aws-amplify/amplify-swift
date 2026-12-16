@@ -30,16 +30,16 @@ public extension AmplifyS3Client {
     ///   grouped, in full, such as "photos/2024/", and S3 counts each as one entry against `pageSize`. `nextToken` is
     ///   set when more remain, except with a `pageSize` of 0. On 32-bit watchOS (arm64_32), `size` is `nil` for an
     ///   object of 2 GiB or more, because the SDK reads the size into an `Int`.
-    /// - Throws: `S3Error.validation` for a negative `pageSize`, an empty `S3SubpathStrategy.exclude` delimiter, an
-    ///   empty path or one that starts with "/", a `fromOutputs` name that `buckets` does not have, or a
-    ///   `fromBucketInfo` bucket whose name or region is empty or contains whitespace; `S3Error.notFound` if the bucket
-    ///   does not exist; `S3Error.accessDenied` if the credentials may not list the bucket; `S3Error.configuration` for
-    ///   a `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket or
-    ///   `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region that is not a valid DNS
-    ///   name; `S3Error.credentials` if the credentials provider or the identity ID provider fails; `S3Error.unknown`
-    ///   if S3's response has an object without a key, or a key that XML 1.0 cannot carry; `S3Error.service` or
-    ///   `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before the request is sent,
-    ///   or before it fails.
+    /// - Throws: `S3Error.validation` for a negative `pageSize`, an empty `S3SubpathStrategy.exclude` delimiter, a path
+    ///   that is empty, starts with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets`
+    ///   does not have, or a `fromBucketInfo` bucket whose name or region is empty or contains whitespace;
+    ///   `S3Error.notFound` if the bucket does not exist; `S3Error.accessDenied` if the credentials may not list the
+    ///   bucket; `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or
+    ///   for a region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region
+    ///   that is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID provider
+    ///   fails; `S3Error.unknown` if S3's response has an object without a key, or a key that XML 1.0 cannot carry;
+    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before
+    ///   the request is sent, or before it fails.
     func list(path: S3Path, options: S3ListOptions = S3ListOptions()) async throws -> S3ListResult {
         let delimiter = try options.subpathStrategy.delimiter
         try Self.validate(pageSize: options.pageSize)

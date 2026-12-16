@@ -115,20 +115,25 @@ final class PathResolverTests: XCTestCase {
     ///
     /// - Given: a client whose identity ID provider answers "us-east-1:identity-1"
     /// - When:
-    ///    - one resolver resolves the prefixes "photos/", " " and `fromIdentityID { "private/\($0)/" }`, then "", an
-    ///      identity path whose resolver returns "", and "/photos/"
+    ///    - one resolver resolves the prefixes "photos/", " ", `fromIdentityID { "private/\($0)/" }` and 1,023 "a"
+    ///      and a "/", 1,024 bytes; then "", an identity path whose resolver returns "", "/photos/", and 1,024 "a" and
+    ///      a "/", 1,025 bytes
     /// - Then:
-    ///    - the first two are the strings as given, and the third has the identity ID
+    ///    - the first two and the 1,024-byte prefix are the strings as given, and the third has the identity ID
     ///    - both empty ones are `.validation` saying the path is empty: the string's suggests a key prefix such as
     ///      "public/", and the identity path's making its closure return one; both name `s3Client` for the whole bucket
-    ///    - "/photos/" is `.validation` saying it starts with "/"
+    ///    - "/photos/" is `.validation` saying it starts with "/", and the 1,025-byte prefix `.validation` giving its
+    ///      length, since no key that long can match it
     ///
     func testAPrefixIsCheckedAsAKeyIs() async throws {
         var resolver = try makeContext(ScriptedIdentityIDProvider().closure).pathResolver()
         let folder = try await resolver.prefix(for: .fromString("photos/"))
         let space = try await resolver.prefix(for: .fromString(" "))
         let identity = try await resolver.prefix(for: .fromIdentityID { "private/\($0)/" })
+        let longest = String(repeating: "a", count: 1_023) + "/"
+        let longestPrefix = try await resolver.prefix(for: .fromString(longest))
         XCTAssertEqual([folder, space, identity], ["photos/", " ", "private/us-east-1:identity-1/"])
+        XCTAssertEqual(Array(longestPrefix.utf8), Array(longest.utf8))
 
         let emptyPrefix = ExpectedS3Error(
             caseName: "validation",
@@ -144,7 +149,8 @@ final class PathResolverTests: XCTestCase {
         let cases: [(S3Path, ExpectedS3Error)] = [
             (.fromString(""), emptyPrefix),
             (.fromIdentityID { _ in "" }, emptyIdentityPrefix),
-            (.fromString("/photos/"), leadingSlash)
+            (.fromString("/photos/"), leadingSlash),
+            (.fromString(String(repeating: "a", count: 1_024) + "/"), tooLong(1_025))
         ]
         for (path, expected) in cases {
             assertS3Error(try await failure(resolving: path, with: &resolver, asPrefix: true), expected)
