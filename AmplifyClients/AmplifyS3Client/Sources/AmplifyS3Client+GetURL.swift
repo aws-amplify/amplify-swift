@@ -39,7 +39,9 @@ public extension AmplifyS3Client {
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
     ///   - options: The expiry, the bucket when it is not `clientConfiguration.bucket`, the method, the existence
     ///     check, and whether to use S3 Transfer Acceleration instead of the client's `useAccelerateEndpoint`.
-    /// - Returns: The URL, and `expiresAt`: the time just before signing plus the seconds it was signed for.
+    /// - Returns: The URL, and `expiresAt`: the time just before signing, rounded down to the whole second, plus the
+    ///   seconds it was signed for. S3 may accept the URL for longer, by about as long as the credentials provider took
+    ///   to answer.
     /// - Throws: `S3Error.validation` for an expiry below 1 second, above 2^63 seconds or NaN, a key that is empty,
     ///   starts with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not have, or
     ///   a `fromBucketInfo` bucket whose name or region is not valid; `S3Error.configuration` for a `fromIdentityID`
@@ -67,7 +69,8 @@ public extension AmplifyS3Client {
             }
         }
         let accelerate = options.useAccelerateEndpoint ?? context.settings.useAccelerateEndpoint
-        let start = Date()
+        // S3 counts from the whole second the URL is signed in, which is this one or a later one.
+        let start = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         let url = try await core.perform("create the URL") {
             try await context.presigner.url(options.method, key: key, in: target, seconds: seconds, accelerate: accelerate)
         }

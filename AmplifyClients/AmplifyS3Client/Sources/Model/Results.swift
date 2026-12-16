@@ -51,9 +51,11 @@ public struct S3DownloadDataResult: Sendable, Equatable {
 public struct S3GetURLResult: Sendable, Equatable {
     /// The presigned URL.
     public let url: URL
-    /// When the URL expires. S3 counts from the whole second the URL was signed in, so it usually refuses it up to a
-    /// second earlier, and sooner if the credentials that signed it expire first. It refuses a URL valid for more than
-    /// 7 days whatever this says.
+    /// When the URL expires: the time just before it was signed, rounded down to the whole second, plus the seconds it
+    /// was signed for. S3 counts from the whole second the URL was signed in, which is no earlier, so, with the device
+    /// clock right, it accepts the URL until then, and for longer by about as long as the credentials provider took to
+    /// answer. It refuses it sooner if the credentials that signed it expire first, and refuses a URL valid for more
+    /// than 7 days whatever this says.
     public let expiresAt: Date
 
     public init(url: URL, expiresAt: Date) {

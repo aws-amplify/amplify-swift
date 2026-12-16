@@ -32,7 +32,7 @@ final class GetURLTests: XCTestCase {
     /// - Then:
     ///    - the URL is an HTTPS URL for the key on the default bucket's host, with no port, signed with the access key
     ///      for us-east-1 and the `host` header only, with `X-Amz-Expires` 900 and no session token
-    ///    - `expiresAt` is 900 seconds after a time within the call
+    ///    - `expiresAt` is 900 seconds after the start of a second within the call
     ///    - no request is sent
     ///
     func testTheDefaultURLIsValidFor900Seconds() async throws {
@@ -65,8 +65,8 @@ final class GetURLTests: XCTestCase {
     /// - When:
     ///    - `getURL` is called with no expiry, and with 1, 3,600 and 604,800 seconds
     /// - Then:
-    ///    - the URLs have `X-Amz-Expires` 60, 1, 3600 and 604800, and each `expiresAt` is that many seconds after a
-    ///      time within its call
+    ///    - the URLs have `X-Amz-Expires` 60, 1, 3600 and 604800, and each `expiresAt` is that many seconds after the
+    ///      start of a second within its call
     ///
     func testTheExpiryOptionOverridesTheDefault() async throws {
         let client = try AmplifyS3Client.test(options: AmplifyS3ClientOptions(defaultURLExpiration: 60))
@@ -106,19 +106,22 @@ final class GetURLTests: XCTestCase {
         XCTAssertFalse(sink.recorded.dropFirst(linesBefore).contains { $0.hasPrefix("warn AmplifyS3Client:") })
     }
 
-    /// `expiresAt` counts from just before signing: after the existence check, and before the credentials are asked
-    /// for the URL.
+    /// `expiresAt` counts from the whole second just before signing: after the existence check, and before the
+    /// credentials are asked for the URL. So S3, which counts from the second the URL is signed in, accepts the URL for
+    /// longer when the credentials provider is slow to answer.
     ///
-    /// - Given: a client whose HTTP engine holds the HEAD's answer until the test lets it go, and a second client whose
-    ///   credentials provider holds its answer the same way
+    /// - Given: a client whose HTTP engine holds the HEAD's answer until the test lets it go, and a second client, for a
+    ///   bucket with a new name, whose credentials provider holds its answer the same way
     /// - When:
-    ///    - the first presigns a GET with `validateObjectExistence`, and the test notes the time just before it lets
-    ///      the HEAD's answer go
-    ///    - the second presigns a GET, and the test notes the time just before it lets the credentials go
+    ///    - the first presigns a GET with `validateObjectExistence`, and the second a GET
+    ///    - once the HEAD is held and the credentials are asked, and then a new second has begun, the test notes the
+    ///      time and lets both go
     /// - Then:
-    ///    - the first `expiresAt` is at least 900 seconds after its noted time, so it does not count from before the
-    ///      HEAD
-    ///    - the second is at most 900 seconds after its noted time, so it does not count from after signing
+    ///    - the first `expiresAt` is at least 900 seconds after the start of the noted time's second, so it does not
+    ///      count from before the HEAD
+    ///    - the second is at most 900 seconds after the start of the second the credentials were asked in, so it does
+    ///      not count from after signing, and its URL's `X-Amz-Date` plus 900 seconds is later, so S3 accepts it for
+    ///      longer than `expiresAt` says
     ///
     func testExpiresAtCountsFromJustBeforeSigning() async throws {
         let headGate = Gate()
@@ -127,25 +130,51 @@ final class GetURLTests: XCTestCase {
             return try await CapturingHTTPClient.ok()(request)
         })
         let checking = try AmplifyS3Client.test(dependencies: .test(engine: engine))
-        let options = S3GetURLOptions(validateObjectExistence: true)
-        let checked = Task { try await checking.getURL(path: .fromString("a.txt"), options: options) }
-        let sent = await waitUntil { engine.requests.count == 1 }
-        XCTAssertTrue(sent)
-        let headReleased = Date()
-        await headGate.open()
-        let afterTheHead = try await checked.value
-        XCTAssertGreaterThanOrEqual(afterTheHead.expiresAt, headReleased.addingTimeInterval(900))
-
         let credentialsGate = Gate()
         let credentials = ScriptedCredentialsProvider(gate: credentialsGate)
         let signing = try AmplifyS3Client.test(credentialsProvider: credentials)
-        let signed = Task { try await signing.getURL(path: .fromString("a.txt")) }
-        let asked = await waitUntil { credentials.calls == 1 }
-        XCTAssertTrue(asked)
-        let credentialsReleased = Date()
+        let checkingOptions = S3GetURLOptions(validateObjectExistence: true)
+        let signingOptions = S3GetURLOptions(bucket: newBucket())
+        let checked = Task { try await checking.getURL(path: .fromString("a.txt"), options: checkingOptions) }
+        let signed = Task { try await signing.getURL(path: .fromString("a.txt"), options: signingOptions) }
+        let held = await waitUntil { engine.requests.count == 1 && credentials.calls == 1 }
+        XCTAssertTrue(held)
+        let askedSecond = wholeSecond(of: Date())
+        try await sleepIntoTheNextSecond()
+        let released = Date()
+        await headGate.open()
         await credentialsGate.open()
+        let afterTheHead = try await checked.value
         let beforeSigning = try await signed.value
-        XCTAssertLessThanOrEqual(beforeSigning.expiresAt, credentialsReleased.addingTimeInterval(900))
+
+        XCTAssertGreaterThanOrEqual(afterTheHead.expiresAt, wholeSecond(of: released).addingTimeInterval(900))
+        XCTAssertLessThanOrEqual(beforeSigning.expiresAt, askedSecond.addingTimeInterval(900))
+        let signedAt = try XCTUnwrap(signingSecond(of: beforeSigning.url))
+        XCTAssertGreaterThan(signedAt.addingTimeInterval(900), beforeSigning.expiresAt)
+    }
+
+    /// `expiresAt` is a whole second, no later than S3's cutoff: the URL's `X-Amz-Date`, the second it was signed in,
+    /// plus the seconds it was signed for.
+    ///
+    /// - Given: a client, and a bucket with a new name, so no clock correction that the SDK keeps for a host applies
+    /// - When:
+    ///    - `getURL` presigns five GETs, each for 900 seconds
+    /// - Then:
+    ///    - each `expiresAt` is a whole number of seconds since 1970, and no later than its URL's `X-Amz-Date` plus 900
+    ///      seconds, so S3 does not refuse the URL before `expiresAt`
+    ///
+    func testExpiresAtIsAWholeSecondNoLaterThanS3sCutoff() async throws {
+        let client = try AmplifyS3Client.test()
+        let options = S3GetURLOptions(bucket: newBucket())
+
+        for index in 0 ..< 5 {
+            let result = try await client.getURL(path: .fromString("a.txt"), options: options)
+
+            let seconds = result.expiresAt.timeIntervalSince1970
+            XCTAssertEqual(seconds, seconds.rounded(.down), "call \(index)")
+            let signedAt = try XCTUnwrap(signingSecond(of: result.url))
+            XCTAssertLessThanOrEqual(result.expiresAt, signedAt.addingTimeInterval(900), "call \(index)")
+        }
     }
 
     /// An expiry outside 1 to 2^63 seconds is `.validation`, checked before anything else.
@@ -1168,7 +1197,7 @@ final class GetURLTests: XCTestCase {
         throw FixtureError()
     }
 
-    /// Fails unless `expiresAt` is `seconds` after a time from `start` to `end`.
+    /// Fails unless `expiresAt` is `seconds` after a time from `start` to `end`, rounded down to the whole second.
     private func assertExpiresAt(
         _ result: S3GetURLResult,
         seconds: TimeInterval,
@@ -1177,8 +1206,35 @@ final class GetURLTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        XCTAssertGreaterThanOrEqual(result.expiresAt, start.addingTimeInterval(seconds), file: file, line: line)
+        XCTAssertGreaterThanOrEqual(result.expiresAt, wholeSecond(of: start).addingTimeInterval(seconds), file: file, line: line)
         XCTAssertLessThanOrEqual(result.expiresAt, end.addingTimeInterval(seconds), file: file, line: line)
+    }
+
+    /// The start of the second that `date` is in.
+    private func wholeSecond(of date: Date) -> Date {
+        Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
+    }
+
+    /// Returns once a new second has begun.
+    private func sleepIntoTheNextSecond() async throws {
+        let next = wholeSecond(of: Date()).addingTimeInterval(1)
+        while Date() < next {
+            try await Task.sleep(nanoseconds: UInt64(max(next.timeIntervalSinceNow, 0.001) * 1_000_000_000))
+        }
+    }
+
+    /// A `fromBucketInfo` bucket in us-east-1 with a new name, whose host no other test has sent to.
+    private func newBucket() -> S3Bucket {
+        .fromBucketInfo(S3BucketInfo(bucketName: "expiry-\(UUID().uuidString.lowercased())", region: "us-east-1"))
+    }
+
+    /// The URL's `X-Amz-Date`: the whole second, in UTC, that it was signed in.
+    private func signingSecond(of url: URL) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        return queryItems(of: url)["X-Amz-Date"].flatMap(formatter.date(from:))
     }
 
     /// The URL's query items by name, decoded.
