@@ -683,7 +683,8 @@ final class SQLiteTransferStoreTests: XCTestCase {
 
     /// Every kind and state is stored as its own text, which never changes, and loads back as it was.
     ///
-    /// - Given: a store holding an undelivered record of each kind in each state
+    /// - Given: a store holding an undelivered record of each kind in each state, the test's kinds and states being
+    ///   every case the store knows, as the compiler checks them
     /// - When:
     ///    - the rows are read through another connection, and the store is loaded
     /// - Then:
@@ -700,6 +701,8 @@ final class SQLiteTransferStoreTests: XCTestCase {
             (.cancelled, "cancelled")
         ]
         XCTAssertEqual(kinds.map { $0.0 }, TransferKind.allCases)
+        XCTAssertEqual(states.map { $0.0 }, StoredState.allCases.map(\.state))
+        XCTAssertEqual(StoredState.allCases.map { StoredState($0.state) }, StoredState.allCases)
         let store = SQLiteTransferStore(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self), homeDirectory: testHome)
         var written: [TransferRecord] = []
         var texts: [[String?]] = []

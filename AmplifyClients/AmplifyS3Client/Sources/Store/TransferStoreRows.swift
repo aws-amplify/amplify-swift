@@ -253,21 +253,46 @@ struct UnstorablePath: Error, Equatable {}
 extension S3TransferState {
     /// The text the store writes for the state; it never changes.
     var storedName: String {
-        switch self {
-        case .waiting: "waiting"
-        case .inProgress: "inProgress"
-        case .paused: "paused"
-        case .completed: "completed"
-        case .failed: "failed"
-        case .cancelled: "cancelled"
-        }
+        StoredState(self).rawValue
     }
 
     init?(storedName: String) {
-        let states: [S3TransferState] = [.waiting, .inProgress, .paused, .completed, .failed, .cancelled]
-        guard let state = states.first(where: { $0.storedName == storedName }) else {
+        guard let stored = StoredState(rawValue: storedName) else {
             return nil
         }
-        self = state
+        self = stored.state
+    }
+}
+
+/// Each state by the text the store writes for it, which never changes. Both switches are exhaustive, so a new state
+/// can't build without a text, and every text reads back as its state.
+enum StoredState: String, CaseIterable {
+    case waiting
+    case inProgress
+    case paused
+    case completed
+    case failed
+    case cancelled
+
+    init(_ state: S3TransferState) {
+        switch state {
+        case .waiting: self = .waiting
+        case .inProgress: self = .inProgress
+        case .paused: self = .paused
+        case .completed: self = .completed
+        case .failed: self = .failed
+        case .cancelled: self = .cancelled
+        }
+    }
+
+    var state: S3TransferState {
+        switch self {
+        case .waiting: .waiting
+        case .inProgress: .inProgress
+        case .paused: .paused
+        case .completed: .completed
+        case .failed: .failed
+        case .cancelled: .cancelled
+        }
     }
 }
