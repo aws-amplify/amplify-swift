@@ -109,7 +109,7 @@ struct StoredError: Sendable, Equatable, Codable {
     let s3ErrorCode: String?
 
     init(_ error: S3Error) {
-        self.caseName = error.caseName
+        self.caseName = StoredErrorCase(error).rawValue
         self.errorDescription = error.errorDescription
         self.recoverySuggestion = error.recoverySuggestion
         self.statusCode = error.statusCode
@@ -119,22 +119,8 @@ struct StoredError: Sendable, Equatable, Codable {
     /// The error again; an unknown case is `.unknown`.
     var error: S3Error {
         let underlying = statusCode.map { TransferResponseFailure(statusCode: $0, s3ErrorCode: s3ErrorCode) }
-        let make = Self.cases[caseName] ?? S3Error.unknown
-        return make(errorDescription, recoverySuggestion, underlying)
+        return (StoredErrorCase(rawValue: caseName) ?? .unknown).error(errorDescription, recoverySuggestion, underlying)
     }
-
-    private static let cases: [String: @Sendable (String, String, Error?) -> S3Error] = [
-        "accessDenied": S3Error.accessDenied,
-        "credentials": S3Error.credentials,
-        "notFound": S3Error.notFound,
-        "service": S3Error.service,
-        "validation": S3Error.validation,
-        "localFile": S3Error.localFile,
-        "transfer": S3Error.transfer,
-        "cancelled": S3Error.cancelled,
-        "configuration": S3Error.configuration,
-        "unknown": S3Error.unknown
-    ]
 
     // The store writes these keys, so they never change.
     private enum CodingKeys: String, CodingKey {
@@ -143,5 +129,51 @@ struct StoredError: Sendable, Equatable, Codable {
         case recoverySuggestion = "suggestion"
         case statusCode = "status"
         case s3ErrorCode = "code"
+    }
+}
+
+/// Each `S3Error` case by the name the store writes for it, which never changes. Both switches are exhaustive, so a
+/// new case can't build without a name to store it by and a way back.
+enum StoredErrorCase: String, CaseIterable {
+    case accessDenied
+    case credentials
+    case notFound
+    case service
+    case validation
+    case localFile
+    case transfer
+    case cancelled
+    case configuration
+    case unknown
+
+    init(_ error: S3Error) {
+        switch error {
+        case .accessDenied: self = .accessDenied
+        case .credentials: self = .credentials
+        case .notFound: self = .notFound
+        case .service: self = .service
+        case .validation: self = .validation
+        case .localFile: self = .localFile
+        case .transfer: self = .transfer
+        case .cancelled: self = .cancelled
+        case .configuration: self = .configuration
+        case .unknown: self = .unknown
+        }
+    }
+
+    /// An error of this case.
+    func error(_ description: String, _ suggestion: String, _ underlying: Error?) -> S3Error {
+        switch self {
+        case .accessDenied: .accessDenied(description, suggestion, underlying)
+        case .credentials: .credentials(description, suggestion, underlying)
+        case .notFound: .notFound(description, suggestion, underlying)
+        case .service: .service(description, suggestion, underlying)
+        case .validation: .validation(description, suggestion, underlying)
+        case .localFile: .localFile(description, suggestion, underlying)
+        case .transfer: .transfer(description, suggestion, underlying)
+        case .cancelled: .cancelled(description, suggestion, underlying)
+        case .configuration: .configuration(description, suggestion, underlying)
+        case .unknown: .unknown(description, suggestion, underlying)
+        }
     }
 }

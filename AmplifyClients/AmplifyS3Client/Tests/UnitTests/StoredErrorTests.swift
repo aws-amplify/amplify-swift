@@ -12,36 +12,25 @@ final class StoredErrorTests: XCTestCase {
 
     /// Every `S3Error` case comes back from the store with its texts.
     ///
-    /// - Given: an error of each case, with its own description and suggestion
+    /// - Given: an error of each case the store knows, which the compiler checks are every case, each with its own
+    ///   description and suggestion and an error underneath
     /// - When:
     ///    - each is stored and rebuilt
     /// - Then:
-    ///    - each rebuilds to its case, description and suggestion, with no error underneath
+    ///    - each is stored by the name logs give its case, and rebuilds to its case, description and suggestion, with
+    ///      no error underneath
     ///
     func testEveryCaseRoundTrips() {
-        let errors: [S3Error] = [
-            .accessDenied("accessDenied text", "accessDenied fix"),
-            .credentials("credentials text", "credentials fix", FixtureError()),
-            .notFound("notFound text", "notFound fix"),
-            .service("service text", "service fix"),
-            .validation("validation text", "validation fix"),
-            .localFile("localFile text", "localFile fix"),
-            .transfer("transfer text", "transfer fix", FixtureError()),
-            .cancelled("cancelled text", "cancelled fix"),
-            .configuration("configuration text", "configuration fix"),
-            .unknown("unknown text", "unknown fix")
-        ]
-        for error in errors {
+        for stored in StoredErrorCase.allCases {
+            let name = stored.rawValue
+            let error = stored.error("\(name) text", "\(name) fix", FixtureError())
             let rebuilt = StoredError(error).error
-            assertS3Error(
-                rebuilt,
-                ExpectedS3Error(
-                    caseName: error.caseName,
-                    description: "\(error.caseName) text",
-                    suggestion: "\(error.caseName) fix"
-                )
-            )
-            XCTAssertNil(rebuilt.underlyingError, error.caseName)
+
+            XCTAssertEqual(error.caseName, name)
+            XCTAssertEqual(StoredError(error).caseName, name)
+            XCTAssertEqual(StoredErrorCase(rebuilt), stored)
+            assertS3Error(rebuilt, ExpectedS3Error(caseName: name, description: "\(name) text", suggestion: "\(name) fix"))
+            XCTAssertNil(rebuilt.underlyingError, name)
         }
     }
 
