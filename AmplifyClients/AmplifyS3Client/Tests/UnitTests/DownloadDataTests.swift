@@ -987,41 +987,42 @@ final class DownloadDataTests: XCTestCase {
         XCTAssertEqual(files.remaining, [])
     }
 
-    /// A new download whose task can't be made fails with the session's error, and isn't tried again.
+    /// A new download whose task the closing session refused, as when the system invalidates it, is retried after a
+    /// backoff, on the next session.
     ///
-    /// - Given: a download whose task is held while it is made, and whose session is then invalidated, as the system
-    ///   can do
+    /// - Given: a download whose task is held while it is made, on a manual clock with a jitter of one half
     /// - When:
-    ///    - the task is let go
+    ///    - its session is invalidated, as the system can do, and the task is let go; the retry's task then completes
+    ///      with the object
     /// - Then:
-    ///    - the session refused it, and the value throws `.unknown` saying the transfer session closed; no task was
-    ///      made, and no other was asked for
+    ///    - the session refused the task, and the download waits 0.25 s, the first backoff, with no task made; then a
+    ///      second session opens, the second attempt's task is made and resumed there, and the value is the object
     ///
-    func testADownloadWhoseTaskCantBeMadeFails() async throws {
+    func testADownloadWhoseTaskTheClosingSessionRefusedIsRetried() async throws {
         let gate = Gate()
         let harness = CoordinatorHarness(transport: FakeTransport(taskGate: gate))
         let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
         let operation = client.downloadData(path: .fromString("public/photo.jpg"))
         let held = await waitUntil { harness.transport.waitingTaskCount == 1 }
         XCTAssertTrue(held)
 
         harness.transport.sessions.last?.invalidateAndCancel()
         await gate.open()
-
-        do {
-            _ = try await operation.value
-            XCTFail("Expected the session to refuse the task")
-        } catch {
-            assertS3Error(error, ExpectedS3Error(
-                caseName: "unknown",
-                description: "The transfer stopped because this bucket's transfer session closed.",
-                suggestion: "Start the transfer again."
-            ))
+        let armed = await waitUntil { harness.clock.deadlines == [seconds(0.25)] }
+        guard armed else {
+            return XCTFail("The refused task should be retried after 0.25 s: \(harness.clock.deadlines), \(operation.state)")
         }
-        await client.coordinator().quiesce()
         XCTAssertEqual(harness.transport.tasksMadeOnInvalidSessions, 1)
         XCTAssertEqual(harness.transport.madeTags, [])
-        XCTAssertEqual(harness.transport.waitingTaskCount, 0)
+        harness.clock.advance(to: seconds(0.25))
+        let resumed = await waitUntil { harness.transport.resumedTags == [operation.tag(2)] }
+        XCTAssertTrue(resumed, "\(harness.transport.resumedTags)")
+        harness.transport.emit(.completed(operation.tag(2), downloaded(file: try files.stage(objectBytes(10)))))
+        let result = try await operation.value
+
+        XCTAssertEqual(result.data, objectBytes(10))
+        XCTAssertEqual(harness.transport.openCount, 2)
     }
 
     // MARK: - Cancellation

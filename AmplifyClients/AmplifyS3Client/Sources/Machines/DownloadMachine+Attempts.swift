@@ -20,7 +20,7 @@ extension DownloadMachine {
         case .taskCreated(let tag):
             taskCreated(tag)
         case .taskFailed(let tag, let error):
-            taskFailed(tag, error)
+            taskFailed(tag, error, context: context)
         case .progress(let tag, let bytes, let reported):
             progressed(tag, bytes: bytes, total: reported)
         case .completed(let tag, let result):
@@ -84,10 +84,11 @@ private extension DownloadMachine {
         }
     }
 
-    mutating func taskFailed(_ tag: TaskTag, _ error: Error) -> [TransferAction] {
+    mutating func taskFailed(_ tag: TaskTag, _ error: Error, context: TransferMachineContext) -> [TransferAction] {
         switch phase {
         case .starting(tag, fromResumeData: false):
-            return fail(with: error)
+            // A refusal that may pass, as by a session the system closed, is retried; any other fails at once.
+            return failed(error, context: context)
         case .starting(tag, fromResumeData: true):
             // URLSession can't use the resume data: download the range again.
             return discardResumeData() + beginAttempt()

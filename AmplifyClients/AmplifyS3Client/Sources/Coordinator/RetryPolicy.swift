@@ -26,7 +26,9 @@ import Foundation
 ///   while the app was suspended, so its expiry never counts. Of the other expiries the first is free, and a later one
 ///   counts as a transient failure, whose retry presigns again too, so a device clock far behind S3's still fails the
 ///   request.
-/// - A task the system cancelled is transient; the coordinator's own cancellations never reach the policy.
+/// - A task the system cancelled is transient; the coordinator's own cancellations never reach the policy. So is a task
+///   the session refused as it closed, which while transfers run means the system invalidated it: the next attempt
+///   gets a new session.
 /// - A presign whose credentials provider failed, `S3Error.credentials`, is as the provider's error says: transient
 ///   when it is a `CredentialsError` with disposition `.retryWithBackoff`, and nothing under it is read; another error,
 ///   such as a lost network connection a custom provider threw, keeps its class when a retry may help; any other, or
@@ -113,6 +115,9 @@ struct RetryPolicy: Sendable {
         if case .credentials(_, _, let underlying)? = error as? S3Error {
             return classify(credentialsFailure: underlying)
         }
+        if isClosingRefusal(error) {
+            return .transient
+        }
         if let failure = error as? TransferResponseFailure {
             return classify(failure)
         }
@@ -164,6 +169,14 @@ struct RetryPolicy: Sendable {
         default:
             false
         }
+    }
+
+    /// Whether `error` is the session's refusal of a task as it closed, `LiveSession.closing`.
+    static func isClosingRefusal(_ error: Error) -> Bool {
+        guard let error = error as? S3Error, case .unknown = error else {
+            return false
+        }
+        return error.errorDescription == LiveSession.closing.errorDescription
     }
 
     /// A credentials provider's failure, `underlying` the error it threw: its disposition decides for a

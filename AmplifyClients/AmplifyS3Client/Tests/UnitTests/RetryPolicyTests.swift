@@ -25,8 +25,8 @@ final class RetryPolicyTests: XCTestCase {
     ///    - a 429, and the codes `SlowDown` and `Throttling`, are throttling
     ///    - a missing or lost network connection, in the URL or CFNetwork domain, is a connectivity failure
     ///    - 408, 500, 502, 503, 504, the other transient codes, the other network failures and host lookup failures in
-    ///      any domain, unreadable responses, a disconnected background session and a task the system cancelled are
-    ///      transient
+    ///      any domain, unreadable responses, a disconnected background session, a task the system cancelled and a
+    ///      task the closing session refused are transient
     ///    - everything else is permanent: other statuses and codes, -995, -996, file and URL errors, a client error and
     ///      a cancelled caller
     ///
@@ -108,6 +108,8 @@ final class RetryPolicyTests: XCTestCase {
             ("CFNetwork DNS lookup", NSError(domain: "kCFErrorDomainCFNetwork", code: NSURLErrorDNSLookupFailed), transient),
             ("CFNetwork other", NSError(domain: "kCFErrorDomainCFNetwork", code: 310), permanent),
             ("an S3Error", S3Error.credentials("The provider failed.", "Fix it."), permanent),
+            ("a task the closing session refused", LiveSession.closing, transient),
+            ("a draining coordinator's refusal", TransferCoordinator.stoppedTransfers, permanent),
             ("a CancellationError", CancellationError(), permanent),
             ("another error", FixtureError(), permanent)
         ]
