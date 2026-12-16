@@ -22,11 +22,14 @@ public extension AmplifyS3Client {
     ///   only. Once its operation, or a progress stream that outlives it, has the result, it is forgotten; a stream
     ///   gets only the final snapshot. While neither is held it runs on, and its result stays in the store for
     ///   `listTransfers`.
-    /// - A pause cancels the PUT, and a resume sends the whole file again, with a new URL: a PUT that doesn't finish
-    ///   stores nothing. A pause can't stop a PUT that URLSession has finished: the upload shows paused, and is saved
-    ///   as paused, until S3's response is handled, then completes with it, and a PUT a resume started meanwhile is
-    ///   cancelled. A cancel in that time ends the upload as `.cancelled`, and a resume that finds the file changed
-    ///   fails it with `S3Error.localFile`, though S3 has the object.
+    /// - A pause cancels the PUT, and a resume sends the whole file again, with a new URL. A pause can't stop a PUT
+    ///   that URLSession has finished: the upload shows paused, and is saved as paused, until S3's response is handled,
+    ///   then completes with it, and a PUT a resume started meanwhile is cancelled. A cancel in that time ends the
+    ///   upload as `.cancelled`, and a resume that finds the file changed fails it with `S3Error.localFile`, though S3
+    ///   has the object. A cancelled PUT may be stored too, if it reached S3 before the cancel: one a pause or a cancel
+    ///   stops after its last byte leaves the upload paused or cancelled, and a resume then stores the file again, as a
+    ///   second version in a versioned bucket; one a resume started may be stored after the PUT the upload completes
+    ///   with, and is then the current version, while the result has the earlier version ID.
     /// - A failed attempt is retried up to 3 times, after a backoff, when S3 or the network may let the next one
     ///   succeed, and a resume starts the count again. An expired URL is presigned again at once, which isn't counted
     ///   the first time.

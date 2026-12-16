@@ -593,7 +593,8 @@ final class UploadFileTests: XCTestCase {
     }
 
     /// A pause and a resume around a PUT that URLSession has finished still complete the upload with that PUT (T7),
-    /// though its 200 comes once the next attempt runs: that attempt's task is cancelled, so the file goes up once.
+    /// though its 200 comes once the next attempt runs: that attempt's task is cancelled, which stores nothing unless
+    /// its PUT had reached S3 by then.
     ///
     /// - Given: a running upload whose task URLSession has finished without reporting it yet, and a store that records
     ///   its writes

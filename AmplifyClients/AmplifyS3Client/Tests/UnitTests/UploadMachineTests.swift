@@ -280,7 +280,7 @@ final class UploadMachineTests: XCTestCase {
     }
 
     /// A paused task's late 2xx completes the upload whatever attempt a resume has started since (T7): S3 has the
-    /// object, so the file isn't sent again, and the coordinator cancels the newer attempt's task.
+    /// object, so the upload takes it, and the coordinator cancels the newer attempt's task.
     ///
     /// - Given: machines whose first task ran when they were paused, each resumed before that pause was through, with
     ///   attempt 2 checking the file, presigning, being made, running, waiting to retry after a 503, pausing, and
