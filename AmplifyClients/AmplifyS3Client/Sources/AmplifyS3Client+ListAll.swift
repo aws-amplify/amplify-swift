@@ -18,10 +18,8 @@ public extension AmplifyS3Client {
     /// previous page's continuation token; an empty token counts as none. The task is checked for a cancel before
     /// each page. If a page fails, its error is thrown and nothing is returned, not even the pages before it.
     ///
-    /// The whole listing is held in memory; to read a large prefix a page at a time, use `list`. The pages are
-    /// separate requests, so an object written or removed while they run may or may not be listed. As in `list`, a
-    /// page with a key that XML 1.0 cannot carry, such as one with U+0001, cannot be read: every call whose pages hold
-    /// that key throws `S3Error.unknown`, and retrying does not help.
+    /// The whole listing is held in memory; to read a large prefix a page at a time, use `list`. The pages are separate
+    /// requests, so an object written or removed while they run may or may not be listed.
     ///
     /// - Parameters:
     ///   - path: The key prefix, or a resolver that builds it from the identity ID.
@@ -38,10 +36,10 @@ public extension AmplifyS3Client {
     ///   `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket or
     ///   `configureClient` endpoint setting that S3's endpoint rules refuse; `S3Error.credentials` if the credentials
     ///   provider or the identity ID provider fails; `S3Error.unknown` if S3's response has an object without a key, or
-    ///   a key that XML 1.0 cannot carry, or if S3 answers a page with the continuation token it was sent, which would
-    ///   repeat that page forever; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if
-    ///   the task is cancelled before a page's request is sent, or before it fails. A cancel while the last page is in
-    ///   flight returns the listing.
+    ///   a key or prefix that could not be URL-decoded, or if S3 answers a page with the continuation token it was
+    ///   sent, which would repeat that page forever; `S3Error.service` or `S3Error.unknown` for other failures;
+    ///   `CancellationError` if the task is cancelled before a page's request is sent, or before it fails. A cancel
+    ///   while the last page is in flight returns the listing.
     func listAll(path: S3Path, options: S3ListAllOptions = S3ListAllOptions()) async throws -> S3ListAllResult {
         let delimiter = try options.subpathStrategy.delimiter
         let context = core.context
