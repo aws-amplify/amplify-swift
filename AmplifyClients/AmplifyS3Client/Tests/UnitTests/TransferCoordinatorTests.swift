@@ -387,7 +387,8 @@ final class TransferCoordinatorTests: XCTestCase {
             assertS3Error(error, ExpectedS3Error(
                 caseName: "credentials",
                 description: "The credentials provider could not provide credentials.",
-                suggestion: "Check the credentials provider passed to AmplifyS3Client; the underlying error is the one it threw."
+                suggestion: "Check the credentials provider passed to AmplifyS3Client, or the resolver set in configureClient; "
+                    + "the underlying error is the one it threw."
             ))
             XCTAssertTrue((error as? S3Error)?.underlyingError is FixtureError, "\(error)")
         }
