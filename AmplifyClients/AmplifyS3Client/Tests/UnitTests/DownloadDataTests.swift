@@ -238,6 +238,55 @@ final class DownloadDataTests: XCTestCase {
         XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 100, totalBytes: 100, state: .completed))
     }
 
+    /// A new download of a range is taken only if its response holds the range: one from an endpoint that ignores
+    /// `Range` and sends the whole object with a 200 fails with `.service`, and isn't retried; a 200 is the range when
+    /// the range starts at byte 0 and reaches the object's end.
+    ///
+    /// - Given: downloads of bytes 1,000 to 1,999, and of bytes from 0 to the largest offset
+    /// - When:
+    ///    - each one's task completes with 200, a length of 9,000 and the whole object staged
+    /// - Then:
+    ///    - the first throws `.service` saying the response isn't the range asked for, with status 200, after one task,
+    ///      and its staged file is deleted; the second's value is the whole object
+    ///
+    func testARangedDownloadIsTakenOnlyIfItsResponseHoldsTheRange() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let files = try StagedFiles(for: self)
+        let coordinator = client.coordinator()
+        let object = objectBytes(9_000)
+        let ignored = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .closed(1_000 ... 1_999)))
+        let whole = client.downloadData(path: .fromString("public/video.mp4"), options: S3DownloadDataOptions(bytesRange: .closed(0 ... .max)))
+        await coordinator.quiesce()
+
+        let headers = ["Content-Length": "9000", "ETag": "\"etag-1\""]
+        let ignoredFile = try files.stage(object)
+        harness.transport.emit(.completed(ignored.tag(), downloaded(headers: headers, file: ignoredFile)))
+        harness.transport.emit(.completed(whole.tag(), downloaded(headers: headers, file: try files.stage(object))))
+        await coordinator.quiesce()
+
+        guard ignored.state == .failed else {
+            return XCTFail("Expected the whole object to fail the ranged download, not \(ignored.state)")
+        }
+        do {
+            _ = try await ignored.value
+            XCTFail("Expected the whole object to fail the ranged download")
+        } catch {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "service",
+                description: "The response is not the byte range asked for. S3 returned HTTP 200.",
+                suggestion: "Check the endpoint and any HTTP interceptors set in configureClient: S3 answers a range with its "
+                    + "bytes.",
+                statusCode: 200
+            ))
+        }
+        let result = try await whole.value
+        XCTAssertEqual(result.data, object)
+        XCTAssertEqual(harness.transport.madeTags.filter { $0.transfer == ignored.tag().transfer }, [ignored.tag()])
+        await coordinator.blockingIO.flush()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ignoredFile.path))
+    }
+
     // MARK: - Progress
 
     /// A ranged download's progress counts out of the range's size, whatever total URLSession reports.

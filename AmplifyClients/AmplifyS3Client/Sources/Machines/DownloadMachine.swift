@@ -32,7 +32,8 @@ import Foundation
 ///   data, such as a lost connection, continues from it, pinned and checked as a pause's is. An attempt from resume
 ///   data whose failure the policy calls permanent, as when URLSession had lost its file, that gets a 416 for an offset
 ///   past the end of what S3 has now, or whose result doesn't hold the range, falls back to a new download at once,
-///   uncounted.
+///   uncounted. A new download's result that doesn't hold its range, as from an endpoint that ignores `Range`, fails
+///   it with `.service`.
 /// - Resume data the download lets go of, when it is cancelled or released while paused, gets another version's, or
 ///   can't use it, is discarded: the coordinator cancels a task made from it that nothing resumes, and lets it go, so
 ///   URLSession deletes the bytes the data kept.
