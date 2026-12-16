@@ -88,7 +88,8 @@ func isExcludedFromBackup(_ url: URL) throws -> Bool {
     return try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup ?? false
 }
 
-/// Excludes the file at `url` from backup, as the staging directory's files are.
+/// Excludes the file or directory at `url` from backup, as the client does its staging directory; it flags no staged
+/// file of its own, so a test that wants one flagged flags it with this.
 func excludeFromBackup(_ url: URL) throws {
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
