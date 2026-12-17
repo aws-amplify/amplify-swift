@@ -341,6 +341,8 @@ final class UploadDataTests: XCTestCase {
 
         operation.pause()
         await harness.quiesce()
+        // So a removal the pause queued would have run.
+        await harness.coordinator.blockingIO.flush()
         XCTAssertEqual(operation.state, .paused)
         XCTAssertEqual(try Data(contentsOf: staged), bytes)
         operation.resume()
