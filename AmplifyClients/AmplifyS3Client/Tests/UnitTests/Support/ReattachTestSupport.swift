@@ -137,12 +137,15 @@ extension TransferRecord {
 /// memory does.
 actor UnreadableTransferStore: TransferStore {
     private var table = TransferTable()
+    /// How many times its records were asked for.
+    private(set) var loadCount = 0
 
     func open() throws -> TransferStoreMode {
         .persistent
     }
 
     func load() throws -> [StoredTransfer] {
+        loadCount += 1
         throw TransferStoreFailure.read(FixtureError())
     }
 

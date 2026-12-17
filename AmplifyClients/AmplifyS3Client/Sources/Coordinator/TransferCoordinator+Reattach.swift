@@ -7,25 +7,27 @@
 
 import Foundation
 
-/// Reattach (§5.9): the transfers an earlier launch, or an earlier coordinator of the scope, saved go on. It starts,
-/// once, when the session is first needed or `listTransfers` first lists, so a lease that runs nothing drains at once.
+/// Reattach (§5.9): the transfers an earlier launch, or an earlier coordinator of the scope, saved go on. It starts
+/// when the session is first needed or `listTransfers` first lists, so a lease that runs nothing drains at once.
 ///
 /// 1. The writer waits for the predecessor's store to close, opens the store and reads its records, in order with the
-///    writes. A store that keeps its records in memory, because another holder has its file, or that can't be read,
-///    gives nothing to reattach to, and skips the rest.
+///    writes. A store that keeps its records in memory, because another holder has its file, gives nothing to reattach
+///    to, and skips the rest. One that can't be opened or read, as before the device is first unlocked, is read again
+///    at the next `listTransfers` or session opening, and an open session's tasks are then listed again to link them.
 /// 2. `.loaded` rebuilds each unfinished record's machine, with no handle and no client's context, and keeps each
 ///    finished one no handle got for `listTransfers`, up to `undeliveredLimit`; the rest wait in the store for a later
 ///    coordinator. An unfinished one it can't rebuild fails: it is saved failed and undelivered, and kept as a finished
 ///    one is (`failUnrebuilt(_:)`). A delivered one that only waits for its abort is left to startup cleanup. A record
 ///    of a transfer this coordinator took in before is never reattached, though it may have finished since the writer
 ///    read it.
-/// 3. The session's first opening waits for that, lists the session's tasks and links them by tag: each loaded
-///    transfer adopts its latest attempt's task, if the session has it, and starts over, or stays paused, otherwise.
-///    The rest are cancelled: one with no tag, and one whose transfer isn't live or whose attempt isn't current, checked
-///    against the live transfers, so one submitted meanwhile is never cancelled. The session reports the ends of tasks
-///    that finished while the app was gone as soon as it opens, so until the link a loaded transfer's events wait, and
-///    are applied after it, in order. `ensureSession()` returns to no caller before. A later event of a task the
-///    session neither listed nor reported is stale by its `taskIdentifier`, even if a restart repeats its tag.
+/// 3. The session's first opening waits for that, lists the session's tasks and links them by tag: each loaded transfer
+///    adopts its latest attempt's task, if the session has it, and starts over, or stays paused, otherwise. The rest
+///    are cancelled: one with no tag, and one whose transfer isn't live or whose attempt isn't current, checked against
+///    the live transfers, so one submitted meanwhile is never cancelled, nor, in a relink, any live transfer's. The
+///    session reports the ends of tasks that finished while the app was gone as soon as it opens, so until the link a
+///    loaded transfer's events wait, and are applied after it, in order. `ensureSession()` returns to no caller before.
+///    A later event of a task the session neither listed nor reported is stale by its `taskIdentifier`, even if a
+///    restart repeats its tag.
 ///
 /// A loaded transfer takes a client's context the first time an effect of it needs credentials: the first open client
 /// bound to the coordinator, then the first registered for the scope; never a closed or released client's. It keeps
@@ -35,13 +37,13 @@ import Foundation
 extension TransferCoordinator {
     /// How far reattach has come.
     enum Reattach: Equatable {
-        /// Not started: nothing has needed the session or listed yet.
+        /// Not started: nothing has needed the session or listed yet, or the last read of the store failed.
         case idle
         /// The writer is reading the store.
         case loading
-        /// The records are applied; the session's first opening links their tasks.
+        /// The records are applied; the session's next opening links their tasks, or a list relinks an open one's.
         case linking
-        /// Linked, or there was nothing to reattach to.
+        /// Linked, or there was nothing to reattach to: the store keeps its records in memory.
         case done
     }
 
@@ -105,25 +107,36 @@ extension TransferCoordinator {
         writer.load { events.yield(.loaded($0)) }
     }
 
-    /// Applies the store's records (step 2), oldest first; `nil` leaves nothing to reattach to. Past `undeliveredLimit`
-    /// kept results, a finished record stays in the store alone. An unfinished record it can't rebuild fails, and only
-    /// a finished one with no result to give is skipped.
-    func reattach(_ records: [StoredTransfer]?) {
+    /// Applies a read of the store (step 2), oldest first. A memory-only store leaves nothing to reattach to; after one
+    /// that failed, the next read reattaches, sparing the transfers taken in until then. Past `undeliveredLimit` kept
+    /// results, a finished record stays in the store alone. An unfinished record it can't rebuild fails, and only a
+    /// finished one with no result to give is skipped.
+    func reattach(_ loaded: StoreWriter.Loaded) {
         guard reattach == .loading else {
             return
         }
-        let takenIn = takenInBeforeLoad
-        takenInBeforeLoad = []
         defer {
             let waiters = loadWaiters
             loadWaiters = []
             waiters.forEach { $0.resume() }
         }
-        guard let records else {
+        let records: [StoredTransfer]
+        switch loaded {
+        case .records(let read):
+            records = read
+        case .memoryOnly:
             reattach = .done
-            log("has no transfers of earlier launches to resume: its store keeps them in memory, or could not be read.")
+            takenInBeforeLoad = []
+            log("has no transfers of earlier launches to resume: its store keeps them in memory.")
+            return
+        case .unreadable:
+            // The next read may hold the records of the transfers taken in until then, which stay spared.
+            reattach = .idle
+            log("could not read its store, so it reads it again at the next list or session opening.")
             return
         }
+        let takenIn = takenInBeforeLoad
+        takenInBeforeLoad = []
         reattach = .linking
         let target = scope.target
         var skipped = 0
@@ -185,12 +198,14 @@ extension TransferCoordinator {
     }
 
     /// Returns once the store's records are applied and, if the store holds its file, the session's tasks linked
-    /// (steps 1 to 5). A session that fails to open leaves them to link at its next opening.
+    /// (steps 1 to 5), by the session's opening or, for one open before the read, by a relink. A session that fails to
+    /// open leaves them to link at its next opening.
     func finishReattach() async {
         guard await waitForLoad() else {
             return
         }
         _ = try? await ensureSession()
+        await relink()
     }
 
     // MARK: - The session's tasks
@@ -213,8 +228,8 @@ extension TransferCoordinator {
             }
             if awaitingLink.contains(tag.transfer) {
                 listed[tag.transfer, default: []].append((tag, listedTask.task))
-            } else if transfers[tag.transfer]?.has(tag) != true {
-                // Of no live transfer, or of an attempt that isn't current.
+            } else if transfers[tag.transfer] == nil || (relinking == nil && transfers[tag.transfer]?.has(tag) != true) {
+                // Of no live transfer, or of an attempt that isn't current; a relink spares every live transfer's.
                 listedTask.task.cancel()
                 cancelled += 1
             }

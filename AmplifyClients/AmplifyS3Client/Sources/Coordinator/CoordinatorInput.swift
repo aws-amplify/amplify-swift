@@ -14,9 +14,9 @@ enum CoordinatorInput: Sendable {
     /// A client leased the scope, or registered for it while the coordinator runs: credentials for transfers no client
     /// submitted, such as those found after a relaunch.
     case bind(ServiceContext)
-    /// The store's records, read once, when the coordinator's session is first needed or `listTransfers` first lists
-    /// (§5.9); `nil` when there is nothing to reattach to: the store keeps its records in memory, or could not be read.
-    case loaded([StoredTransfer]?)
+    /// A read of the store's records, when the coordinator's session is first needed or `listTransfers` first lists
+    /// (§5.9), and again after a read that failed: the records, or why there are none.
+    case loaded(StoreWriter.Loaded)
     /// The tasks the scope's session listed as it first opened, to link to the loaded transfers, with the names of the
     /// part copies staged then; the opening returns the session to no caller until `applied` runs.
     case listed([SessionTask], partCopies: Set<String>, applied: @Sendable () -> Void)

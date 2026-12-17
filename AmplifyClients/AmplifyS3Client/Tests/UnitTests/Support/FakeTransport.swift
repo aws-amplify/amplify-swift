@@ -30,6 +30,9 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
     private let invalidationGate: Gate?
     /// Holds every `makeTask` until it opens.
     fileprivate let taskGate: Gate?
+    /// Holds each `makeTask` that `holdsMade` picks once its task is made and kept, before it returns, until it opens.
+    fileprivate let madeGate: Gate?
+    fileprivate let holdsMade: @Sendable (TaskTag) -> Bool
     /// Holds every `cancelProducingResumeData` until it opens.
     fileprivate let pauseGate: Gate?
     /// Holds every `allTasks()` until it opens.
@@ -54,6 +57,7 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
     private var resumed: [TaskTag] = []
     private var cancelled: [TaskTag] = []
     private var waiting = 0
+    private var waitingMade = 0
     private var madeOnInvalid = 0
     private var earlier: [FakeTask] = []
     private var listings = 0
@@ -69,6 +73,8 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         openGate: Gate? = nil,
         invalidationGate: Gate? = nil,
         taskGate: Gate? = nil,
+        madeGate: Gate? = nil,
+        holdsMade: @escaping @Sendable (TaskTag) -> Bool = { _ in true },
         pauseGate: Gate? = nil,
         listGate: Gate? = nil,
         earlierTasks: [String?] = [],
@@ -79,6 +85,8 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         self.openGate = openGate
         self.invalidationGate = invalidationGate
         self.taskGate = taskGate
+        self.madeGate = madeGate
+        self.holdsMade = holdsMade
         self.pauseGate = pauseGate
         self.listGate = listGate
         self.earlierTasks = earlierTasks
@@ -218,6 +226,11 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         locked { waiting }
     }
 
+    /// The `makeTask` calls the made gate holds, whose tasks are made.
+    var waitingMadeTaskCount: Int {
+        locked { waitingMade }
+    }
+
     /// The tasks asked of a session that was being invalidated, which URLSession would raise for.
     var tasksMadeOnInvalidSessions: Int {
         locked { madeOnInvalid }
@@ -240,6 +253,10 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
 
     fileprivate func recordWaiting(_ change: Int) {
         locked { waiting += change }
+    }
+
+    fileprivate func recordWaitingMade(_ change: Int) {
+        locked { waitingMade += change }
     }
 
     fileprivate func recordMadeOnInvalidSession() {
@@ -319,6 +336,11 @@ final class FakeSession: TransferSession, @unchecked Sendable {
             throw LiveSession.closing
         }
         transport?.recordMade(task)
+        if let transport, let gate = transport.madeGate, transport.holdsMade(tag) {
+            transport.recordWaitingMade(1)
+            await gate.wait()
+            transport.recordWaitingMade(-1)
+        }
         return task
     }
 

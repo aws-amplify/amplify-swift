@@ -796,14 +796,15 @@ final class ReattachTests: XCTestCase {
     // MARK: - No reattach
 
     /// A store another holder has locked keeps its records in memory, so the coordinator reattaches to nothing: it
-    /// loads nothing, lists no task, cancels none, and lists only this launch's transfers.
+    /// loads nothing, lists no task, cancels none, and lists only this launch's transfers. It reads such a store once.
     ///
     /// - Given: a memory-only store holding an upload's record, and a session with that upload's task and an untagged
     ///   one
     /// - When:
-    ///    - a new upload runs, and the transfers are listed
+    ///    - a new upload runs, and the transfers are listed twice
     /// - Then:
-    ///    - only the new upload is listed; the session listed no task, and neither earlier task was cancelled or resumed
+    ///    - each list has only the new upload; the session listed no task, and neither earlier task was cancelled or
+    ///      resumed; reattach is done, so the second list read nothing again
     ///
     func testAMemoryOnlyStoreSkipsReattach() async throws {
         let store = InMemoryTransferStore(mode: .memoryOnly)
@@ -817,43 +818,177 @@ final class ReattachTests: XCTestCase {
         await client.coordinator().quiesce()
 
         let listed = try await client.listTransfers()
+        let again = try await client.listTransfers()
 
         XCTAssertEqual(listed.map(\.transferID), [operation.transferID])
+        XCTAssertEqual(again.map(\.transferID), [operation.transferID])
         XCTAssertEqual(transport.listingCount, 0)
         XCTAssertEqual(transport.earlierLaunchTasks.map(\.wasCancelled), [false, false])
         XCTAssertEqual(transport.resumedTags, [operation.tag()])
+        let reattach = await client.coordinator().reattach
+        XCTAssertEqual(reattach, .done)
     }
 
     /// A store whose records can't be read fails nothing: it is logged, with no key or path, and the coordinator goes
-    /// on as if memory-only.
+    /// on with this launch's transfers, reading the store again at each list.
     ///
     /// - Given: a store that holds its file but can't read its records, and a session with an earlier task
     /// - When:
-    ///    - a new upload runs, and the transfers are listed
+    ///    - a new upload runs, which opens the session, and the transfers are listed twice
     /// - Then:
-    ///    - only the new upload is listed, and it ran; the session listed no task and cancelled none; the failure was
-    ///      logged
+    ///    - each list has only the new upload, and it ran; the session's opening and each list read the store; the
+    ///      session listed no task and cancelled none; the failure was logged
     ///
     func testAStoreThatCantBeReadSkipsReattach() async throws {
         let logs = RecordingLogSink.shared
         // The sink is the process's, so only this test's lines count.
         let linesBefore = logs.recorded.count
         let transport = FakeTransport(earlierTasks: [earlierTag("upload-1").taskDescription])
-        let harness = CoordinatorHarness(transport: transport) { _, _ in UnreadableTransferStore() }
+        let store = UnreadableTransferStore()
+        let harness = CoordinatorHarness(transport: transport) { _, _ in store }
         let client = try harness.makeClient()
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
         let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
         await client.coordinator().quiesce()
+        let loadsAtOpening = await store.loadCount
 
         let listed = try await client.listTransfers()
+        let loadsAtList = await store.loadCount
+        let again = try await client.listTransfers()
+        let loadsAtSecondList = await store.loadCount
 
         XCTAssertEqual(listed.map(\.transferID), [operation.transferID])
+        XCTAssertEqual(again.map(\.transferID), [operation.transferID])
+        XCTAssertEqual([loadsAtOpening, loadsAtList, loadsAtSecondList], [1, 2, 3])
         XCTAssertEqual(transport.resumedTags, [operation.tag()])
         XCTAssertEqual(transport.listingCount, 0)
         XCTAssertEqual(transport.earlierLaunchTasks.map(\.wasCancelled), [false])
         let logged = logs.recorded.dropFirst(linesBefore).filter { $0.contains("so transfers from earlier launches are not resumed") }
         XCTAssertFalse(logged.isEmpty)
         XCTAssertFalse(logged.contains { $0.contains("/") })
+    }
+
+    /// A store that can't be opened when reattach first reads it, as before the device is first unlocked, is read again
+    /// at the next list, which then has the transfers an earlier launch saved.
+    ///
+    /// - Given: a store that can't be opened yet, holding an earlier launch's paused upload and a completed download no
+    ///   handle got
+    /// - When:
+    ///    - the transfers are listed, the store becomes one that can be opened, and they are listed again
+    /// - Then:
+    ///    - the first list is empty; the second has the upload, paused, and the download, completed with its result
+    ///
+    func testAStoreThatCouldNotBeOpenedIsReadAtTheNextList() async throws {
+        let locked = Locked(true)
+        let harness = try ReattachHarness(for: self, store: RecordingTransferStore(locked: locked))
+        let local = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        let download = TransferRecord.download("download-1", to: harness.locals.url("video.mp4"), created: 1)
+            .finished(.completed, eTag: "\"etag-1\"")
+        await harness.seed([try .upload("upload-1", of: local, state: .paused), download])
+        let client = try harness.makeClient()
+
+        let first = try await client.listTransfers()
+        locked.update { $0 = false }
+        let second = try await client.listTransfers()
+
+        XCTAssertEqual(first.map(\.transferID), [])
+        XCTAssertEqual(second.map(\.transferID), ["upload-1", "download-1"])
+        XCTAssertEqual(try second[0].uploadOperation().state, .paused)
+        let result = try await boundedValue(of: try second[1].downloadOperation())
+        XCTAssertEqual(result.item.eTag, "\"etag-1\"")
+        XCTAssertEqual(result.localURL, harness.locals.url("video.mp4"))
+    }
+
+    /// A store read only once a transfer of this launch has opened the session links the session's tasks at the list,
+    /// which lists them for it: a loaded upload adopts its earlier task, and this launch's transfers keep theirs, one
+    /// whose task the listing saw before the coordinator did included.
+    ///
+    /// - Given: a store that can't be opened yet, holding an upload saved in progress whose attempt 1's task the
+    ///   session still runs, and a new upload that opens the session, without a link, and whose task is made but not
+    ///   yet handed to the coordinator
+    /// - When:
+    ///    - the store becomes one that can be opened, the transfers are listed, the new upload's task is handed over,
+    ///      and both tasks complete
+    /// - Then:
+    ///    - the list has both uploads; the session listed its tasks once, at the list; the earlier upload adopted its
+    ///      task, with none made or cancelled for it, and completes with that task's ETag; the new upload's task, made
+    ///      once, is never cancelled, and the new upload completes with it
+    ///
+    func testAStoreReadAfterTheSessionOpenedLinksTheSessionsTasks() async throws {
+        let id = "upload-1"
+        let locked = Locked(true)
+        let madeGate = Gate()
+        let transport = FakeTransport(madeGate: madeGate, earlierTasks: [earlierTag(id).taskDescription])
+        let harness = try ReattachHarness(for: self, store: RecordingTransferStore(locked: locked), transport: transport)
+        await harness.seed([try .upload(id, of: try harness.locals.file("earlier.jpg", holding: objectBytes(100)))])
+        let client = try harness.makeClient()
+        let later = client.uploadFile(path: .fromString("public/later.jpg"), local: try harness.locals.file("later.jpg", holding: objectBytes(10)))
+        let making = await waitUntil { transport.waitingMadeTaskCount == 1 }
+        XCTAssertTrue(making)
+
+        locked.update { $0 = false }
+        let listed = try await client.listTransfers()
+        await madeGate.open()
+
+        // The same creation date, so in the order the coordinator took them in.
+        XCTAssertEqual(listed.map(\.transferID), [later.transferID, id])
+        XCTAssertEqual(transport.listingCount, 1)
+        XCTAssertEqual(transport.earlierLaunchTasks.map(\.wasCancelled), [false])
+        transport.emit(.completed(earlierTag(id), uploaded(headers: ["ETag": "\"etag-1\""])))
+        let earlier = try await boundedValue(of: try XCTUnwrap(listed.last).uploadOperation())
+        XCTAssertEqual(earlier.item.eTag, "\"etag-1\"")
+        let resumed = await waitUntil { transport.resumedTags.contains(later.tag()) }
+        XCTAssertTrue(resumed)
+        transport.emit(.completed(later.tag(), uploaded(headers: ["ETag": "\"etag-2\""])))
+        let result = try await boundedValue(of: later)
+        XCTAssertEqual(result.item.eTag, "\"etag-2\"")
+        XCTAssertEqual(transport.madeTags, [later.tag()])
+        XCTAssertFalse(transport.cancelledTags.contains(later.tag()))
+    }
+
+    /// A read of the store after one that failed reattaches no transfer this coordinator took in meanwhile, though it
+    /// holds its record: that transfer already ran here.
+    ///
+    /// - Given: a store that can't be opened yet, so a list reads nothing; then, once it can be, a multipart upload
+    ///   whose CreateMultipartUpload S3 refuses with `AccessDenied`, whose first record is saved, but not its failed
+    ///   one, nor the delete after it, as the store can't be opened again by then
+    /// - When:
+    ///    - the store can be opened again, and the transfers are listed
+    /// - Then:
+    ///    - the upload failed once, with `.accessDenied`, and the store still holds its first record; the list doesn't
+    ///      have the upload, and no second CreateMultipartUpload was sent
+    ///
+    func testReadingTheStoreAgainLeavesTransfersTakenInMeanwhileAlone() async throws {
+        let locked = Locked(true)
+        let store = RecordingTransferStore(failing: { record in
+            // The failed record finds the store locked again, and so does the delete that follows it.
+            guard record.state == .failed else {
+                return false
+            }
+            locked.update { $0 = true }
+            return true
+        }, locked: locked)
+        let harness = try ReattachHarness(for: self, store: store)
+        harness.s3.always("CreateMultipartUpload") { (_: CreateMultipartUploadInput) -> CreateMultipartUploadOutput in
+            throw TransferResponseFailure(statusCode: 403, s3ErrorCode: "AccessDenied")
+        }
+        let client = try harness.makeClient()
+        let first = try await client.listTransfers()
+        locked.update { $0 = false }
+        let operation = client.uploadFile(path: .fromString("public/big.jpg"), local: try harness.locals.file("big.jpg", holding: objectBytes(200)))
+        let error = try await uploadFailure(of: operation)
+        await client.coordinator().quiesce()
+
+        locked.update { $0 = false }
+        let listed = try await client.listTransfers()
+        await client.coordinator().quiesce()
+
+        XCTAssertEqual(first.map(\.transferID), [])
+        XCTAssertEqual(error.caseName, "accessDenied")
+        let held = await store.records
+        XCTAssertEqual(held.map(\.record.id.stringValue), [operation.transferID])
+        XCTAssertEqual(listed.map(\.transferID), [])
+        XCTAssertEqual(harness.s3.operations.count(where: { $0 == "CreateMultipartUpload" }), 1)
     }
 
     // MARK: - Coordinators and clients

@@ -16,11 +16,12 @@ import Foundation
 /// and only then resolves its own signal, so that a successor never runs beside a live session or an open store
 /// (probes C1 and C8).
 extension TransferCoordinator {
-    /// Whether anything keeps the coordinator from draining: an effect in flight, its store's records still loading, its
-    /// session opening, or a transfer with a result to deliver, still running, with a live handle, or with a paused task
-    /// whose completion hasn't come. A finished transfer no handle got doesn't: its record stays for a later one.
+    /// Whether anything keeps the coordinator from draining: an effect in flight, its store's records still loading or
+    /// being linked by a relink, its session opening, or a transfer with a result to deliver, still running, with a
+    /// live handle, or with a paused task whose completion hasn't come. A finished transfer no handle got doesn't: its
+    /// record stays for a later one.
     var isRetained: Bool {
-        if !effects.isEmpty || reattach == .loading {
+        if !effects.isEmpty || reattach == .loading || (reattach == .linking && relinking != nil) {
             return true
         }
         if case .opening = session {
@@ -152,15 +153,49 @@ extension TransferCoordinator {
             let links = await self.waitForLoad()
             let session = try await transport.openSession(for: target, staging: staging) { events.yield(.session($0)) }
             if links {
-                let tasks = await session.allTasks()
-                let copies = (try? await blockingIO.run { staging.partCopies() }) ?? []
-                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    if case .terminated = events.yield(.listed(tasks, partCopies: copies, applied: { continuation.resume() })) {
-                        continuation.resume()
-                    }
-                }
+                await Self.listTasks(of: session, staging: staging, on: blockingIO, into: events)
             }
             return session
+        }
+    }
+
+    /// Links the loaded transfers to the session's tasks when the session is open but didn't link them, since it opened
+    /// before the store could be read. The link spares every live transfer's task, which an effect of it may have made
+    /// after the listing began. One relink runs at a time, and the coordinator doesn't drain meanwhile.
+    func relink() async {
+        guard phase == .live, reattach == .linking, case .open(let open) = session else {
+            return
+        }
+        if let relinking {
+            await relinking.value
+            return
+        }
+        let staging = environment.stagingDirectory(scope)
+        let events = inbox
+        let blockingIO = blockingIO
+        let listing = Task(priority: Self.taskPriority) {
+            await Self.listTasks(of: open, staging: staging, on: blockingIO, into: events)
+        }
+        relinking = listing
+        log("relinks the session it opened before it could read its store.")
+        await listing.value
+        relinking = nil
+    }
+
+    /// Lists `session`'s tasks and the part copies staged now, yields them for the link (§5.9, step 5), and returns
+    /// once the link is applied.
+    private nonisolated static func listTasks(
+        of session: any TransferSession,
+        staging: StagingDirectory,
+        on blockingIO: BlockingIO,
+        into events: AsyncStream<CoordinatorInput>.Continuation
+    ) async {
+        let tasks = await session.allTasks()
+        let copies = (try? await blockingIO.run { staging.partCopies() }) ?? []
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            if case .terminated = events.yield(.listed(tasks, partCopies: copies, applied: { continuation.resume() })) {
+                continuation.resume()
+            }
         }
     }
 

@@ -10,8 +10,9 @@ import Foundation
 
 /// A store that keeps its records as `InMemoryTransferStore` does, holding its file, and records every write it is
 /// given, its parts' included, in order, saved or not. It fails the record upserts `failing` picks, as a store whose
-/// disk is full would. Unlike `InMemoryTransferStore`, it can still be read once closed, so a test can read it after its
-/// coordinator has drained.
+/// disk is full would, and while `locked` holds `true` it can't be opened: every call throws, and records nothing, as
+/// a store whose file is protected until the device is first unlocked does. Unlike `InMemoryTransferStore`, it can
+/// still be read once closed, so a test can read it after its coordinator has drained.
 actor RecordingTransferStore: TransferStore {
     enum Write: Equatable {
         case upsert(TransferRecord)
@@ -21,12 +22,14 @@ actor RecordingTransferStore: TransferStore {
 
     private var table = TransferTable()
     private let failing: @Sendable (TransferRecord) -> Bool
+    private let locked: Locked<Bool>?
     private(set) var writes: [Write] = []
     /// How many times its records were read.
     private(set) var loadCount = 0
 
-    init(failing: @escaping @Sendable (TransferRecord) -> Bool = { _ in false }) {
+    init(failing: @escaping @Sendable (TransferRecord) -> Bool = { _ in false }, locked: Locked<Bool>? = nil) {
         self.failing = failing
+        self.locked = locked
     }
 
     /// Holds `records` and their `parts`, as an earlier launch left them, without logging them as writes.
@@ -70,15 +73,18 @@ actor RecordingTransferStore: TransferStore {
     }
 
     func open() throws -> TransferStoreMode {
-        .persistent
+        try checkUnlocked()
+        return .persistent
     }
 
     func load() throws -> [StoredTransfer] {
+        try checkUnlocked()
         loadCount += 1
         return table.load()
     }
 
     func upsert(_ record: TransferRecord) throws -> Bool {
+        try checkUnlocked()
         writes.append(.upsert(record))
         if failing(record) {
             throw TransferStoreFailure.save(FixtureError())
@@ -87,18 +93,27 @@ actor RecordingTransferStore: TransferStore {
     }
 
     func upsert(_ part: PartRecord, revision: Int64) throws -> Bool {
+        try checkUnlocked()
         writes.append(.part(part, revision: revision))
         return table.upsert(part, revision: revision)
     }
 
     func delete(_ id: TransferID) throws -> Int64 {
+        try checkUnlocked()
         writes.append(.delete(id))
         return table.delete(id)
     }
 
     func purgeTombstones() throws -> Int {
-        table.purgeTombstones()
+        try checkUnlocked()
+        return table.purgeTombstones()
     }
 
     func close() {}
+
+    private func checkUnlocked() throws {
+        if locked?.value == true {
+            throw TransferStoreFailure.open(FixtureError())
+        }
+    }
 }

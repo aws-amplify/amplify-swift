@@ -119,6 +119,9 @@ actor TransferCoordinator {
     /// The transfers taken in before the store's records were applied, whose records the load may have read: never
     /// reattached, though one may have finished meanwhile.
     var takenInBeforeLoad: Set<TransferID> = []
+    /// The listing of the session's tasks that links the loaded transfers when the session opened before the store was
+    /// read, while it runs.
+    var relinking: Task<Void, Never>?
     /// The transfers loaded from the store whose earlier launch's tasks aren't linked yet; their session events wait in
     /// `heldEvents`, in order.
     var awaitingLink: Set<TransferID> = []
