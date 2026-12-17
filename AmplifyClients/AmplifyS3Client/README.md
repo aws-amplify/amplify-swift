@@ -286,16 +286,18 @@ try await storage.copy(
 
 | API | What it does |
 |---|---|
-| `getURL(path:options:)` | Presigns a GET or PUT URL, valid for `expires` or `defaultURLExpiration`. Signing sends nothing to S3; with `validateObjectExistence`, a GET URL is signed only after a HeadObject finds the object. The URL stops working when the credentials that signed it expire |
+| `getURL(path:options:)` | Presigns a GET or PUT URL, valid for `expires` or `defaultURLExpiration`, in whole seconds from just before signing. Signing sends nothing to S3; with `validateObjectExistence`, a GET URL is signed only after a HeadObject finds the object. The URL stops working when the credentials that signed it expire. One valid for more than 7 days, which S3 refuses, is signed with a warning. A `.put` URL carries no server-side encryption, and a header that a `configureClient` interceptor adds before signing is signed into the URL, which then works only for a request that sends it |
 | `getProperties(path:options:)` | One HeadObject: the size, last-modified date, ETag, content type, metadata and version ID |
 | `list(path:options:)` | One ListObjectsV2 page of the keys that start with the path. Pass its `nextToken` to read the next |
 | `listAll(path:options:)` | Every page, held in memory |
 | `remove(path:options:)` | One DeleteObject. Removing a key that doesn't exist succeeds |
 | `removeMany(paths:options:)` | DeleteObjects in batches of up to 1,000 keys, with what S3 reported for each key |
-| `copy(source:destination:options:)` | One CopyObject, done by S3, of a source up to 5 GB, keeping its content type and metadata |
+| `copy(source:destination:options:)` | One CopyObject, done by S3, of a source up to 5 GiB, keeping its content type and metadata. A copy onto its source, the same bucket name and key, is refused with `S3Error.validation` |
 
 `list` and `listAll` take a key prefix, used as given: "photos/" lists what is under that folder, and "photos" also
-lists "photos2/a.jpg". An empty prefix is refused; to list a whole bucket, use `s3Client`.
+lists "photos2/a.jpg". An empty prefix is refused. `s3Client` can list a whole bucket, but only one in
+`clientConfiguration.region`, and with credentials that may list it without a prefix, which Amplify's storage access
+rules don't grant (see [Escape hatch and logging](#escape-hatch-and-logging)).
 
 ## Transfers across launches
 
