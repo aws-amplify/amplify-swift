@@ -45,7 +45,8 @@ public extension AmplifyS3Client {
     ///   no longer want before releasing its operation. The bucket's clients with this client's `cacheIdentifier` share
     ///   them, and a client with another, such as another user's, has its own. Another such client that has started a
     ///   transfer, or listed transfers, in the bucket keeps them open until it is closed or released, and one that uses
-    ///   the bucket later shares them, or opens them again.
+    ///   the bucket later shares them, or opens them again. A `handleBackgroundEvents(identifier:)` call for their
+    ///   session keeps them open too, until it returns.
     /// - Calls from several tasks share one close, and each returns once it is done; a call after that returns at once.
     ///
     /// A client released without `close()` lets go in the same way, as it deinitializes: from then on no transfer it
