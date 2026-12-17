@@ -55,19 +55,34 @@ struct StagingDirectory: Sendable, Equatable {
     }
 
     /// Writes the next step of `data`, from `start` bytes into it, to the same place in `transfer`'s data file, and
-    /// returns how many of its bytes the file then holds. The first step, from 0, creates the directory if needed, and
-    /// the file, or empties one there, readable and writable by its owner only. Run it on the blocking-I/O queue. A file
-    /// it can't finish is deleted.
+    /// returns how many of its bytes the file then holds. The first step, from 0, creates the directory if needed, then
+    /// writes nothing if the volume reports less room than `data` needs; otherwise it creates the file, or empties one
+    /// there, readable and writable by its owner only. Run it on the blocking-I/O queue. A file it can't finish is
+    /// deleted.
     ///
-    /// - Parameter stepSize: The most bytes it writes; more than 0, and at most `Int32.max`, the most Darwin writes in
-    ///   one call.
-    /// - Throws: What creating the directory threw, or the `POSIXError` of a write that failed, such as `ENOSPC` for
-    ///   a device with no storage left.
-    func stageData(_ data: Data, for transfer: TransferID, from start: Int, stepSize: Int = Int(UploadSource.copyStepSize)) throws -> Int {
+    /// - Parameters:
+    ///   - stepSize: The most bytes it writes; more than 0, and at most `Int32.max`, the most Darwin writes in
+    ///     one call.
+    ///   - availableCapacity: The room the volume reports for a count of bytes in a directory, or `nil` if it reports
+    ///     none; the first step asks it once.
+    /// - Throws: What creating the directory threw, `POSIXError(.ENOSPC)` if the volume reports less room than `data`
+    ///   needs, or the `POSIXError` of a write that failed, such as `ENOSPC` for a device with no storage left.
+    func stageData(
+        _ data: Data,
+        for transfer: TransferID,
+        from start: Int,
+        stepSize: Int = Int(UploadSource.copyStepSize),
+        availableCapacity: (Int64, URL) -> Int64? = StagingDirectory.availableCapacity(for:in:)
+    ) throws -> Int {
         let file = dataFile(for: transfer)
         do {
             if start == 0 {
                 try create()
+                // A best-effort check, so the write doesn't fill the volume first; a write's ENOSPC stays the backstop.
+                let needed = Int64(data.count)
+                if needed > 0, let available = availableCapacity(needed, url), available < needed {
+                    throw POSIXError(.ENOSPC)
+                }
             }
             let end = start + min(stepSize, data.count - start)
             try Self.write(data, from: start, to: end, into: file)
@@ -81,6 +96,25 @@ struct StagingDirectory: Sendable, Equatable {
             try? FileManager.default.removeItem(at: file)
             throw error
         }
+    }
+
+    /// The room the volume holding `directory` reports for `count` bytes, or `nil` if it reports none: its free bytes,
+    /// or, where those are fewer, the larger of them and the room it would make for an important use by purging, which
+    /// tvOS and watchOS don't report. Each call reads from a new URL, since a URL keeps the resource values it read.
+    static func availableCapacity(for count: Int64, in directory: URL) -> Int64? {
+        let volume = URL(fileURLWithPath: directory.path, isDirectory: true)
+        let free = (try? volume.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity.map(Int64.init)
+        #if os(tvOS) || os(watchOS)
+        return free
+        #else
+        if let free, free >= count {
+            return free
+        }
+        // Only when the device is nearly full: this figure can take longer to compute.
+        let important = (try? volume.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage
+        return [free, important].compactMap { $0 }.max()
+        #endif
     }
 
     /// Moves a finished download's file in, replacing any earlier file of the attempt.

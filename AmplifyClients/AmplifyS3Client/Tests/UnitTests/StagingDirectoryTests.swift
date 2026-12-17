@@ -434,6 +434,79 @@ final class StagingDirectoryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: blocked.url), Data("not a directory".utf8))
     }
 
+    /// The first step refuses bytes the volume reports no room for before it writes any, so they never fill the device
+    /// that the store and the app write to too. It asks the volume once per staging, and a figure it doesn't report
+    /// stages as before.
+    ///
+    /// - Given: a staging directory, and answers for the volume's room that record each ask
+    /// - When:
+    ///    - 100 bytes are staged with an answer of 99 bytes, then of 100, then of none; then 10 bytes in steps of 4,
+    ///      with an answer of none on the first ask and of 0 bytes after
+    /// - Then:
+    ///    - 99 throws POSIX's `ENOSPC`, and the directory, which the step created, holds nothing; 100 and none each
+    ///      stage the 100 bytes in one step; each of those first steps asks once, for 100 bytes in the staging
+    ///      directory; the 10 bytes take 3 steps, which ask once in all, and their file holds them
+    ///
+    func testTheFirstStepRefusesBytesTheVolumeReportsNoRoomFor() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let bytes = objectBytes(100)
+        var asks: [(count: Int64, directory: URL)] = []
+
+        XCTAssertThrowsError(try staging.stageData(bytes, for: tag.transfer, from: 0) { count, directory in
+            asks.append((count, directory))
+            return 99
+        }) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .ENOSPC, "\(error)")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.url.path), [])
+        for answer: Int64? in [100, nil] {
+            let written = try staging.stageData(bytes, for: tag.transfer, from: 0) { count, directory in
+                asks.append((count, directory))
+                return answer
+            }
+            XCTAssertEqual(written, 100, "\(String(describing: answer))")
+            XCTAssertEqual(try Data(contentsOf: staging.dataFile(for: tag.transfer)), bytes)
+        }
+        XCTAssertEqual(asks.map(\.count), [100, 100, 100])
+        XCTAssertEqual(asks.map(\.directory), [staging.url, staging.url, staging.url])
+
+        let small = objectBytes(10)
+        let smallTransfer = TransferID("small")
+        var smallAsks = 0
+        var written = 0
+        var steps = 0
+        repeat {
+            written = try staging.stageData(small, for: smallTransfer, from: written, stepSize: 4) { _, _ in
+                smallAsks += 1
+                return smallAsks == 1 ? nil : 0
+            }
+            steps += 1
+        } while written < small.count
+        XCTAssertEqual(steps, 3)
+        XCTAssertEqual(smallAsks, 1)
+        XCTAssertEqual(try Data(contentsOf: staging.dataFile(for: smallTransfer)), small)
+    }
+
+    /// The volume's room is known on every platform: its free bytes for a count it has room for, and for a count no
+    /// volume has, the larger of those and the room it would make by purging, which tvOS and watchOS don't report.
+    ///
+    /// - Given: a directory that exists
+    /// - When:
+    ///    - the volume's room is read for 1 byte, then for `Int64.max` bytes
+    /// - Then:
+    ///    - both figures are known and more than 0, and the second is less than `Int64.max`
+    ///
+    func testTheVolumesAvailableCapacityIsKnown() throws {
+        let directory = try makeTemporaryDirectory(for: self)
+
+        let room = StagingDirectory.availableCapacity(for: 1, in: directory)
+        let roomForAll = StagingDirectory.availableCapacity(for: .max, in: directory)
+
+        XCTAssertGreaterThan(try XCTUnwrap(room), 0)
+        XCTAssertGreaterThan(try XCTUnwrap(roomForAll), 0)
+        XCTAssertLessThan(try XCTUnwrap(roomForAll), .max)
+    }
+
     /// Stages all of `data` for `transfer` a step at a time, as the coordinator's staging does, and returns how many
     /// steps it took.
     private func stageInSteps(_ data: Data, for transfer: TransferID, in staging: StagingDirectory) throws -> Int {
