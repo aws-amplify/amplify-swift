@@ -7,27 +7,33 @@
 
 import Foundation
 
-/// `uploadData`'s upload of in-memory bytes, as a pure and total `TransferMachine`: it stages them to a file the client
-/// owns, then uploads that file as `uploadFile` does.
+/// `uploadData`'s upload of in-memory bytes, as a pure and total `TransferMachine`: it resolves the key, stages the
+/// bytes to a file the client owns, then uploads that file to that key as `uploadFile` does.
 ///
-/// - The bytes are written first, on the coordinator's blocking-I/O queue, a step at a time, to `<transferID>.data` in
-///   the scope's staging directory. Then an `UploadMachine` of that file, of kind `.uploadData`, gets every event: it
-///   checks the file and routes it by its size and server-side encryption to one PUT or a multipart upload, and its
-///   records name the staged file as their source, so a relaunch can go on from it.
+/// - The key is resolved first, as V2 resolves it, so the identity ID provider is asked once, before any byte is
+///   written, and a key that is not valid writes nothing. The bytes are then written, on the coordinator's blocking-I/O
+///   queue, a step at a time, to `<transferID>.data` in the scope's staging directory. Then an `UploadMachine` of that
+///   file, of kind `.uploadData`, gets every event: it checks the file and routes it by its size and server-side
+///   encryption to one PUT or a multipart upload, and its records name the staged file as their source, so a relaunch
+///   can go on from it.
 /// - Its progress counts out of the bytes' count from the start, before the file is written.
-/// - A pause or a resume while the bytes are written carries over to the upload. A cancel ends it at once, and the write
-///   stops before its next step. A write that fails ends it with `S3Error.localFile`.
-/// - Nothing is saved before the upload knows its key, as for `uploadFile`. The coordinator deletes the staged file once
-///   it has delivered the result (`ownedFile`); a paused upload keeps it.
+/// - A pause or a resume while the key resolves or the bytes are written carries over to the upload. A cancel ends it
+///   at once, and the write stops before its next step. A key that can't be resolved ends it before the write, and a
+///   write that fails ends it with `S3Error.localFile`.
+/// - Nothing is saved before the staged file is inspected, as for `uploadFile`, and the bytes are held until the key is
+///   known. The coordinator deletes the staged file once it has delivered the result (`ownedFile`); a paused upload
+///   keeps it.
 struct UploadDataMachine: TransferMachine {
     enum Phase: Equatable {
         /// Not submitted yet.
         case idle
+        /// Waiting for the key; `paused` once paused meanwhile.
+        case resolving(paused: Bool)
         /// Waiting for the bytes to be written; `paused` once paused meanwhile.
         case staging(paused: Bool)
         /// Handed to `upload`, which gets every event from then on.
         case uploading
-        /// Ended before the bytes were written.
+        /// Ended before the upload of the staged file began.
         case finished(S3TransferState)
     }
 
@@ -40,8 +46,10 @@ struct UploadDataMachine: TransferMachine {
     let multipartUploadPartSize: Int64
     let watchdog: StallWatchdog?
     var phase = Phase.idle
-    /// The bytes, until the start hands them to the write.
+    /// The bytes, until the key is known and the write takes them.
     var data: Data?
+    /// The key, once resolved: the upload of the staged file sends to it.
+    var key: String?
     /// The upload of the staged file, once it is written.
     var upload: UploadMachine?
 
@@ -112,12 +120,12 @@ struct UploadDataMachine: TransferMachine {
 
     private var state: S3TransferState {
         switch phase {
-        case .staging(paused: true):
+        case .resolving(paused: true), .staging(paused: true):
             .paused
         case .finished(let state):
             state
-        case .idle, .staging, .uploading:
-            // No bytes move: they are being written.
+        case .idle, .resolving, .staging, .uploading:
+            // No bytes move: the key resolves, or they are being written.
             .waiting
         }
     }
@@ -135,14 +143,17 @@ struct UploadDataMachine: TransferMachine {
             return start()
         case .command(let command):
             return apply(command)
+        case .resolved(let key):
+            return resolved(key)
+        case .resolveFailed(let error):
+            return resolveFailed(error)
         case .dataStaged(let file):
             return staged(file, context: context)
         case .stageFailed(let error):
             return stageFailed(error)
-        case .fileInspected, .inspectFailed, .resolved, .resolveFailed, .presigned, .presignFailed, .taskCreated,
-             .taskFailed, .progress, .completed, .taskPaused, .fileRead, .readFailed, .fileMoved, .moveFailed, .created,
-             .createFailed, .slotGranted, .partSliced, .sliceFailed, .uploadCompleted, .completeFailed, .objectHeaded,
-             .headFailed, .due:
+        case .fileInspected, .inspectFailed, .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed,
+             .taskPaused, .fileRead, .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted,
+             .partSliced, .sliceFailed, .uploadCompleted, .completeFailed, .objectHeaded, .headFailed, .due:
             // Only the upload of the staged file has these.
             return []
         }
@@ -164,17 +175,21 @@ struct UploadDataMachine: TransferMachine {
 
 private extension UploadDataMachine {
     mutating func start() -> [TransferAction] {
-        guard phase == .idle, let data else {
+        guard phase == .idle else {
             return []
         }
-        phase = .staging(paused: false)
-        // The write holds the bytes from here; the machine lasts as long as the upload.
-        self.data = nil
-        return [.stageData(data)]
+        phase = .resolving(paused: false)
+        return [.resolveKey(path)]
     }
 
     mutating func apply(_ command: TransferCommand) -> [TransferAction] {
         switch (command, phase) {
+        case (.pause, .resolving):
+            phase = .resolving(paused: true)
+            return []
+        case (.resume, .resolving):
+            phase = .resolving(paused: false)
+            return []
         case (.pause, .staging):
             phase = .staging(paused: true)
             return []
@@ -190,15 +205,36 @@ private extension UploadDataMachine {
         }
     }
 
+    /// Writes the bytes once the key is known, paused if the upload was.
+    mutating func resolved(_ key: String) -> [TransferAction] {
+        guard case .resolving(let paused) = phase, let data else {
+            return []
+        }
+        self.key = key
+        phase = .staging(paused: paused)
+        // The write holds the bytes from here; the machine lasts as long as the upload.
+        self.data = nil
+        return [.stageData(data)]
+    }
+
+    /// Ends the upload before anything is written, so with no record to save first (T3).
+    mutating func resolveFailed(_ error: Error) -> [TransferAction] {
+        guard case .resolving = phase else {
+            return []
+        }
+        return finish(.failure(UploadMachine.map(error, of: .uploadData)))
+    }
+
     /// Hands the upload to an `UploadMachine` of the staged file, which starts as `uploadFile`'s does, with its checks,
     /// and is paused if the upload was.
     mutating func staged(_ file: URL, context: TransferMachineContext) -> [TransferAction] {
-        guard case .staging(let paused) = phase else {
+        guard case .staging(let paused) = phase, let key else {
             return []
         }
         var upload = UploadMachine(
             id: id,
-            path: path,
+            // The resolved key, so the provider isn't asked again: its resolve only checks the string.
+            path: .fromString(key),
             local: file,
             request: request,
             kind: .uploadData,
@@ -222,8 +258,10 @@ private extension UploadDataMachine {
         return finish(.failure(Self.stagingFailure(error)))
     }
 
-    /// Ends the upload before its key is known, so with no record to save first (T3).
+    /// Ends the upload before its staged file's upload began, so with no record to save first (T3), and drops the bytes
+    /// if the write hadn't taken them.
     mutating func finish(_ outcome: TransferOutcome) -> [TransferAction] {
+        data = nil
         phase = switch outcome {
         case .success: .finished(.completed)
         case .failure(.cancelled): .finished(.cancelled)

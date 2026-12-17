@@ -17,10 +17,11 @@ extension ClientCore {
     }
 
     /// Starts an upload of `data` as `upload(_:from:options:)` starts one of a file, and returns its operation at once:
-    /// the transfer behind `uploadData`. Its coordinator first writes the bytes to a file of the transfer's own in the
-    /// bucket's staging directory; the upload then sends that file, names it in its records, and deletes it once its
-    /// result is delivered (D15). After the bucket and the stall timeout, a key that needs no identity ID to check and is
-    /// not valid fails the operation before it returns, with no coordinator, so nothing is written.
+    /// the transfer behind `uploadData`. Its coordinator resolves the key, then writes the bytes to a file of the
+    /// transfer's own in the bucket's staging directory; the upload then sends that file to that key, names it in its
+    /// records, and deletes it once its result is delivered (D15). After the bucket and the stall timeout, a key that
+    /// needs no identity ID to check and is not valid fails the operation before it returns, with no coordinator, so
+    /// nothing is written.
     func upload(_ path: S3Path, data: Data, options: S3UploadDataOptions) -> S3Operation<S3UploadResult> {
         upload(path, .data(data), options: S3UploadFileOptions(options))
     }

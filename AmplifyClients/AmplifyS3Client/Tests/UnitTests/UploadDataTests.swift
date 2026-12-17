@@ -256,7 +256,8 @@ final class UploadDataTests: XCTestCase {
     }
 
     /// A write that fails, here in a staging directory the app can't write in, fails the upload with `.localFile`,
-    /// whose texts name no path, with the file system's error underneath. Nothing is saved, resolved or sent.
+    /// whose texts name no path, with the file system's error underneath. Nothing is saved or sent; the key resolved
+    /// before the write.
     ///
     /// - Given: a client whose store records its writes and whose identity ID provider counts its calls, and a staging
     ///   directory with mode `0500`
@@ -265,8 +266,8 @@ final class UploadDataTests: XCTestCase {
     /// - Then:
     ///    - the value throws `.localFile`, saying the data could not be written to the staging directory, suggesting
     ///      to start again, with POSIX's `EACCES` underneath; neither text holds the base directory's path; the final
-    ///      snapshot is 0 of 10 bytes, failed; the provider was never called, no task was made, the store was never
-    ///      written, and the directory holds nothing
+    ///      snapshot is 0 of 10 bytes, failed; the provider was called once, before the write; no task was made, the
+    ///      store was never written, and the directory holds nothing
     ///
     func testAWriteThatFailsFailsWithLocalFile() async throws {
         let store = RecordingTransferStore()
@@ -302,7 +303,7 @@ final class UploadDataTests: XCTestCase {
         XCTAssertFalse(error.errorDescription.contains(harness.baseDirectory.path))
         XCTAssertFalse(error.recoverySuggestion.contains(harness.baseDirectory.path))
         XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 0, totalBytes: 10, state: .failed))
-        XCTAssertEqual(calls.value, 0)
+        XCTAssertEqual(calls.value, 1)
         XCTAssertEqual(harness.transport.madeTags, [])
         let writes = await store.writes
         XCTAssertEqual(writes, [])
@@ -605,6 +606,98 @@ final class UploadDataTests: XCTestCase {
         ))
     }
 
+    /// An identity path whose key is not valid fails before anything is written: the key is resolved, and checked,
+    /// before the bytes are written, so nothing is staged or saved.
+    ///
+    /// - Given: a client whose identity ID provider answers "identity-1" and counts its calls, and a store that records
+    ///   its writes
+    /// - When:
+    ///    - it uploads 10 bytes to an identity path that resolves to an empty key, and 10 to one that resolves to
+    ///      "/identity-1/notes.txt"
+    /// - Then:
+    ///    - the values throw `.validation`, "The path is empty." and "The path starts with \"/\"."; the provider was
+    ///      called twice; no task was made, the store was never written, and the staging directory doesn't exist
+    ///
+    func testAnIdentityPathsKeyThatIsNotValidFailsBeforeAnythingIsWritten() async throws {
+        let store = RecordingTransferStore()
+        let calls = Locked(0)
+        let harness = try MultipartUploadHarness(
+            for: self,
+            options: AmplifyS3ClientOptions(
+                identityIDProvider: {
+                    calls.update { $0 += 1 }
+                    return "identity-1"
+                },
+                multipartUploadThreshold: 100
+            ),
+            store: store
+        )
+        let empty = harness.client.uploadData(path: .fromIdentityID { _ in "" }, data: objectBytes(10))
+        let leading = harness.client.uploadData(path: .fromIdentityID { "/\($0)/notes.txt" }, data: objectBytes(10))
+
+        let errors = try await [uploadFailure(of: empty), uploadFailure(of: leading)]
+        await harness.coordinator.quiesce()
+        await harness.coordinator.blockingIO.flush()
+
+        XCTAssertEqual(errors.map(\.caseName), ["validation", "validation"])
+        XCTAssertEqual(errors.map(\.errorDescription), ["The path is empty.", "The path starts with \"/\"."])
+        XCTAssertEqual(calls.value, 2)
+        await assertNothingWritten(in: harness, store: store)
+    }
+
+    /// An identity path's key resolves before any byte is written, as V2 resolves it, and once: the upload of the
+    /// staged file sends to that key, and saves it, whatever the identity ID provider answers afterwards.
+    ///
+    /// - Given: a client whose threshold is 100 bytes, an identity ID provider that answers "identity-a" and counts its
+    ///   calls, a store that records its writes, and a test that holds the coordinator's blocking-I/O queue
+    /// - When:
+    ///    - 10 bytes are uploaded to `private/<identity ID>/notes.txt`; once the provider has been asked, it answers
+    ///      "identity-b" from then on; the queue is let go and the PUT completes; then the same, from "identity-a",
+    ///      with 150 bytes, whose one part completes
+    /// - Then:
+    ///    - while the queue is held, the provider has been asked once and nothing is staged; the PUT is presigned for
+    ///      `private/identity-a/notes.txt`, and every record and the item have that key; the multipart upload's Create,
+    ///      its records and its item have it too; the provider was asked once for each upload
+    ///
+    func testAnIdentityPathsKeyResolvesBeforeTheBytesAreWritten() async throws {
+        let store = RecordingTransferStore()
+        let identity = Locked("identity-a")
+        let calls = Locked(0)
+        let harness = try MultipartUploadHarness(
+            for: self,
+            options: AmplifyS3ClientOptions(
+                identityIDProvider: {
+                    calls.update { $0 += 1 }
+                    return identity.value
+                },
+                multipartUploadThreshold: 100
+            ),
+            store: store
+        )
+        harness.scriptCreate()
+        harness.scriptComplete()
+        let path = S3Path.fromIdentityID { "private/\($0)/notes.txt" }
+        let key = "private/identity-a/notes.txt"
+
+        let single = try await uploadWhileTheQueueIsHeld(10, to: path, in: harness, asking: identity, calls: calls, upTo: 1)
+        let request = try XCTUnwrap(harness.requests[single.tag()]?.upload?.request)
+        XCTAssertEqual(request.url?.path, "/" + key)
+        harness.transport.emit(.completed(single.tag(), uploaded(headers: ["ETag": "\"etag-1\""])))
+        let singleResult = try await boundedValue(of: single)
+        let multipart = try await uploadWhileTheQueueIsHeld(150, to: path, in: harness, asking: identity, calls: calls, upTo: 2)
+        let create = try XCTUnwrap(harness.s3.inputs("CreateMultipartUpload", as: CreateMultipartUploadInput.self).first)
+        XCTAssertEqual(create.key, key)
+        harness.upload(1, of: multipart)
+        let multipartResult = try await boundedValue(of: multipart)
+        await harness.quiesce()
+
+        XCTAssertEqual([singleResult.item.path, multipartResult.item.path], [key, key])
+        let records = await store.upserts
+        XCTAssertFalse(records.isEmpty)
+        XCTAssertEqual(Set(records.map(\.key)), [key])
+        XCTAssertEqual(calls.value, 2)
+    }
+
     // MARK: - The staged file on every terminal path
 
     /// A failed upload deletes its staged file once its result is delivered.
@@ -630,44 +723,37 @@ final class UploadDataTests: XCTestCase {
         XCTAssertEqual(harness.stagedFiles, [])
     }
 
-    /// An upload that fails once its bytes are written but before its key is known, so with no record, still deletes
-    /// its staged file: an identity path's key is resolved, and checked, only after the write.
+    /// An upload that fails once its bytes are written but before its first record, so with nothing saved, still
+    /// deletes its staged file: a multipart upload's metadata names are checked once the staged file is inspected.
     ///
-    /// - Given: a client whose identity ID provider answers "identity-1" and counts its calls, and a store that records
-    ///   its writes
+    /// - Given: a client whose threshold is 100 bytes, and a store that records its writes
     /// - When:
-    ///    - it uploads 10 bytes to an identity path that resolves to an empty key, and 10 to one that resolves to
-    ///      "/identity-1/notes.txt"
+    ///    - it uploads 150 bytes with the metadata name "camera model", whose space an HTTP header's name can't hold
     /// - Then:
-    ///    - the values throw `.validation`, "The path is empty." and "The path starts with \"/\"."; the provider was
-    ///      called twice; no task was made and the store was never written; the staging directory, which the writes
-    ///      made, is then empty
+    ///    - the value throws the header check's `.validation`; no task was made, no S3 call was made and the store was
+    ///      never written; the staging directory, which the write made, is then empty
     ///
     func testAnUploadThatFailsBeforeItsFirstRecordStillDeletesItsStagedFile() async throws {
         let store = RecordingTransferStore()
-        let calls = Locked(0)
-        let harness = try MultipartUploadHarness(
-            for: self,
-            options: AmplifyS3ClientOptions(
-                identityIDProvider: {
-                    calls.update { $0 += 1 }
-                    return "identity-1"
-                },
-                multipartUploadThreshold: 100
-            ),
-            store: store
+        let harness = try MultipartUploadHarness(for: self, store: store)
+        let operation = harness.client.uploadData(
+            path: .fromString("public/notes.txt"),
+            data: objectBytes(150),
+            options: S3UploadDataOptions(metadata: ["camera model": "X100"])
         )
-        let empty = harness.client.uploadData(path: .fromIdentityID { _ in "" }, data: objectBytes(10))
-        let leading = harness.client.uploadData(path: .fromIdentityID { "/\($0)/notes.txt" }, data: objectBytes(10))
 
-        let errors = try await [uploadFailure(of: empty), uploadFailure(of: leading)]
+        let error = try await uploadFailure(of: operation)
         await harness.coordinator.quiesce()
         await harness.coordinator.blockingIO.flush()
 
-        XCTAssertEqual(errors.map(\.caseName), ["validation", "validation"])
-        XCTAssertEqual(errors.map(\.errorDescription), ["The path is empty.", "The path starts with \"/\"."])
-        XCTAssertEqual(calls.value, 2)
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "validation",
+            description: "A metadata name has the character U+0020, which an HTTP header's name can't hold, and a "
+                + "multipart upload sends its metadata as headers.",
+            suggestion: "Use metadata names of ASCII letters, digits and hyphens, such as \"camera-model\"."
+        ))
         XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(harness.s3.operations, [])
         let writes = await store.writes
         XCTAssertEqual(writes, [])
         XCTAssertTrue(FileManager.default.fileExists(atPath: harness.staging.url.path))
@@ -785,7 +871,9 @@ final class UploadDataTests: XCTestCase {
             _ = held.wait(timeout: .now() + 10)
         }
         let operation = harness.client.uploadData(path: .fromString("public/notes.txt"), data: objectBytes(64))
-        await coordinator.barrier()
+        // Once the key has resolved and the write waits.
+        let writing = await waitFor { await coordinator.wantsStaging(for: TransferID(operation.transferID)) }
+        XCTAssertTrue(writing)
 
         operation.cancel()
         let error = try await uploadFailure(of: operation)
@@ -960,6 +1048,34 @@ private extension UploadDataTests {
         let writes = await store.writes
         XCTAssertEqual(writes, [], file: file, line: line)
         XCTAssertFalse(FileManager.default.fileExists(atPath: harness.staging.url.path), file: file, line: line)
+    }
+
+    /// Uploads `count` bytes to `path` while the coordinator's blocking-I/O queue is held, with `identity` answering
+    /// "identity-a"; fails unless the provider has been asked `asked` times in all meanwhile and nothing of the upload
+    /// is staged. Then `identity` answers "identity-b", the queue goes, and the coordinator settles.
+    func uploadWhileTheQueueIsHeld(
+        _ count: Int,
+        to path: S3Path,
+        in harness: MultipartUploadHarness,
+        asking identity: Locked<String>,
+        calls: Locked<Int>,
+        upTo asked: Int,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws -> S3Operation<S3UploadResult> {
+        identity.update { $0 = "identity-a" }
+        let held = DispatchSemaphore(value: 0)
+        harness.coordinator.blockingIO.queue.async {
+            _ = held.wait(timeout: .now() + 10)
+        }
+        let operation = harness.client.uploadData(path: path, data: objectBytes(count))
+        let resolved = await waitUntil(timeout: 5) { calls.value == asked }
+        XCTAssertTrue(resolved, "The provider wasn't asked while the write waited", file: file, line: line)
+        XCTAssertEqual(harness.stagedFiles.filter { $0.hasPrefix(operation.transferID) }, [], file: file, line: line)
+        identity.update { $0 = "identity-b" }
+        held.signal()
+        await harness.coordinator.quiesce()
+        return operation
     }
 
     /// What `key(for:)` throws for `path` on a resolver of `harness.client`'s; fails the test if it returns a key.
