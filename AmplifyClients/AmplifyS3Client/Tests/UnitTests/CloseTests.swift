@@ -460,6 +460,50 @@ final class CloseTests: XCTestCase {
         withExtendedLifetime(second) {}
     }
 
+    /// An `uploadData` started before `close()` uploads to the key its path resolved to as it started, even if the
+    /// identity ID provider answers another identity after `close()`.
+    ///
+    /// - Given: a client whose identity ID provider answers "identity-a" and counts its calls, and whose blocking-I/O
+    ///   queue is held, so that an `uploadData` of 10 bytes to `private/<identity ID>/notes.txt` has asked the
+    ///   provider but not written its bytes
+    /// - When:
+    ///    - the client is closed, the provider then answers "identity-b", the queue is let go, and S3 answers the PUT
+    /// - Then:
+    ///    - the PUT is for `private/identity-a/notes.txt`, the upload completes with that path, and the provider was
+    ///      asked once
+    ///
+    func testAnUploadDataStartedBeforeCloseKeepsItsKey() async throws {
+        let identity = Locked("identity-a")
+        let calls = Locked(0)
+        let harness = try MultipartUploadHarness(
+            for: self,
+            options: AmplifyS3ClientOptions(identityIDProvider: {
+                calls.update { $0 += 1 }
+                return identity.value
+            })
+        )
+        let coordinator = harness.coordinator
+        let held = DispatchSemaphore(value: 0)
+        coordinator.blockingIO.queue.async {
+            _ = held.wait(timeout: .now() + 10)
+        }
+        let operation = harness.client.uploadData(path: .fromIdentityID { "private/\($0)/notes.txt" }, data: objectBytes(10))
+        let asked = await waitUntil(timeout: 5) { calls.value == 1 }
+        XCTAssertTrue(asked, "The provider wasn't asked while the write waited")
+
+        await harness.client.close()
+        identity.update { $0 = "identity-b" }
+        held.signal()
+        await coordinator.quiesce()
+        let request = try XCTUnwrap(harness.requests[operation.tag()]?.upload?.request)
+        harness.transport.emit(.completed(operation.tag(), uploaded(headers: ["ETag": "\"etag\""])))
+        let result = try await boundedValue(of: operation)
+
+        XCTAssertEqual(request.url?.path, "/private/identity-a/notes.txt")
+        XCTAssertEqual(result.item.path, "private/identity-a/notes.txt")
+        XCTAssertEqual(calls.value, 1)
+    }
+
     /// Closing one client of a bucket leaves another client's lease and transfers alone, and the coordinator stays live
     /// until the last of them is closed.
     ///
