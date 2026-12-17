@@ -96,9 +96,9 @@ public extension AmplifyS3Client {
     /// - Returns: The transfer's operation. Its `value` is the object as the upload made it: its key as `path`, the
     ///   file's size when the upload started, the ETag, quotes included, and the version ID from S3's response to the
     ///   PUT or to CompleteMultipartUpload, or from the HeadObject that checked a Complete's `NoSuchUpload`, and the
-    ///   content type and the metadata as sent. Its `lastModified` is `nil`, since S3's response to the PUT or the
-    ///   Complete has none. `getProperties` reads the object as S3 stores it: with its date, and the metadata names in
-    ///   lowercase.
+    ///   content type as sent and the metadata as given. Its `lastModified` is `nil`, since S3's response to the PUT or
+    ///   the Complete has none. `getProperties` reads the object as S3 stores it: with its date, the metadata names in
+    ///   lowercase, and the values without leading or trailing spaces.
     ///
     /// Errors, including validation errors, arrive through the returned operation's `value`. The bucket is checked
     /// first, then the stall timeout, and one that is not valid fails the operation before it returns. `local` is
