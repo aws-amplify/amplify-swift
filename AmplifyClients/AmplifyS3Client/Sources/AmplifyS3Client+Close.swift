@@ -15,12 +15,14 @@ public extension AmplifyS3Client {
     /// - After `close()`, every request API, `listTransfers` included, throws `S3Error.configuration`, "This
     ///   AmplifyS3Client is closed.", before it checks anything else, and sends nothing. Every transfer API returns an
     ///   operation that has already failed with it, and starts nothing. `s3Client` is not closed, and keeps working.
-    /// - A call that started before `close()` runs to its end, and so does a transfer: it runs on with this client's
-    ///   credentials provider and identity ID provider, which it calls as it needs to, for example to presign a retry
-    ///   or a part, and its operation keeps working, `pause()`, `resume()` and `cancel()` included. To stop the
-    ///   transfers, cancel their operations before calling `close()`. A cancelled multipart upload still sends
-    ///   AbortMultipartUpload after its `value` throws, signed with this client's credentials provider, retries
-    ///   included, and `close()` doesn't wait for it.
+    /// - A call that has started running when `close()` is called runs to its end, and so does a transfer: it runs on
+    ///   with this client's credentials provider and identity ID provider, which it calls as it needs to, for example
+    ///   to presign a retry or a part, and its operation keeps working, `pause()`, `resume()` and `cancel()` included.
+    ///   A call made at about the same time, as from a task that hasn't run yet, either does the same or fails with the
+    ///   closed error: each call checks the client once, as it starts running. To stop the transfers, cancel their
+    ///   operations before calling `close()`. A cancelled multipart upload still sends AbortMultipartUpload after its
+    ///   `value` throws, signed with this client's credentials provider, retries included, and `close()` doesn't wait
+    ///   for it.
     /// - It returns once the client has let go, without waiting for a request or a transfer to end, or for a bucket's
     ///   store and session to close. They close once no client uses them and none of the bucket's transfers is running,
     ///   has a result to deliver or a multipart upload to abort, or is paused while its operation, or one of its
