@@ -138,7 +138,8 @@ extension MultipartUploadMachine {
 
 extension MultipartUploadMachine.Phase {
     /// "idle", "resolving", "resolving paused", "creating", "creating paused", "uploading", "paused", "completing",
-    /// "completing cancelled", "aborting for the Create", "aborting", or the finished state's stored name.
+    /// "completing cancelled", "completing backoff", "aborting for the Create", "aborting", or the finished state's
+    /// stored name.
     var name: String {
         switch self {
         case .idle:
@@ -153,6 +154,8 @@ extension MultipartUploadMachine.Phase {
             "paused"
         case .completing(let cancelRequested):
             cancelRequested ? "completing cancelled" : "completing"
+        case .completingBackoff:
+            "completing backoff"
         case .aborting(let awaitingCreate):
             awaitingCreate ? "aborting for the Create" : "aborting"
         case .finished(let state):

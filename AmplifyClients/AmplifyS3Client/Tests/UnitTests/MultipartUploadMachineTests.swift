@@ -760,6 +760,145 @@ final class MultipartUploadMachineTests: XCTestCase {
         XCTAssertEqual(failed.progress.state, .cancelled)
     }
 
+    // MARK: - The Complete's failures
+
+    /// A Complete that fails for a network drop is sent again, from a budget of its own, after a backoff of half to all
+    /// of its bound; meanwhile the upload waits with every byte counted, and nothing is aborted.
+    ///
+    /// - Given: an upload of two parts, completing
+    /// - When:
+    ///    - the Complete fails with `NSURLErrorNotConnectedToInternet` at 0 s; the upload is due at 0.3 s and at
+    ///      0.375 s; the next Complete fails the same way; the upload is due at 1.125 s, and the Complete returns
+    /// - Then:
+    ///    - the failure asks for nothing: the Complete waits until 0.375 s, and the upload shows every byte, waiting;
+    ///      at 0.3 s nothing is asked, and at 0.375 s the Complete is sent again with the same request, in progress;
+    ///      the second failure waits 0.75 s, until 1.125 s, when it is sent once more; its result persists a completed
+    ///      record and finishes with the object; no abort is asked for, and the Complete's budget counts two failures
+    ///
+    func testACompleteThatFailsForANetworkDropIsSentAgain() throws {
+        var machine = MultipartFixture.machine(parts: 2)
+        machine.create()
+        machine.uploadEveryPart()
+        let total = 2 * MultipartFixture.partSize
+        let offline = S3ErrorMapper.map(URLError(.notConnectedToInternet), action: completeAction)
+
+        XCTAssertEqual(describe(machine.give([.completeFailed(offline)])), [])
+        XCTAssertEqual(machine.phase, .completingBackoff(until: seconds(0.375)))
+        XCTAssertEqual(machine.deadline, seconds(0.375))
+        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: total, totalBytes: total, state: .waiting))
+        XCTAssertEqual(describe(machine.give([.due], at: 0.3)), [])
+        let again = machine.give([.due], at: 0.375)
+
+        XCTAssertEqual(describe(again), ["complete 1,2"])
+        guard case .completeUpload(let request)? = again.first else {
+            return XCTFail("Expected a Complete: \(describe(again))")
+        }
+        XCTAssertEqual(request, Machine.CompleteRequest(
+            key: MultipartFixture.key,
+            target: MultipartFixture.target,
+            uploadId: MultipartFixture.uploadId,
+            parts: [Machine.CompletedPart(number: 1, eTag: "\"etag-1\""), Machine.CompletedPart(number: 2, eTag: "\"etag-2\"")]
+        ))
+        XCTAssertEqual(machine.progress.state, .inProgress)
+        XCTAssertNil(machine.deadline)
+        XCTAssertEqual(describe(machine.give([.completeFailed(offline)], at: 0.375)), [])
+        XCTAssertEqual(machine.deadline, seconds(1.125))
+        XCTAssertEqual(describe(machine.give([.due], at: 1.125)), ["complete 1,2"])
+        let made = machine.give([.uploadCompleted(eTag: "\"etag-object-2\"", versionID: "version-1")], at: 1.2)
+        XCTAssertEqual(describe(made), ["persist completed", "finish completed"])
+        XCTAssertEqual(machine.completeBudget.failures, 2)
+    }
+
+    /// A Complete is sent at most ten times while it fails for a reason that may pass, each retry after half to all of
+    /// a bound that doubles up to 20 s; the tenth failure fails the upload and aborts it. A failure that won't pass
+    /// fails it at once.
+    ///
+    /// - Given: three uploads of two parts, completing
+    /// - When:
+    ///    - the first's Complete gets S3's 503 `SlowDown` ten times, each sent again once its backoff is over; the
+    ///      second's gets 400 `InvalidPart`, and the third's 403 `AccessDenied`
+    /// - Then:
+    ///    - the first nine ask for nothing and wait 0.375, 0.75, 1.5, 3, 6, 12, 15, 15 and 15 s, each followed by the
+    ///      Complete again; the tenth persists a failed record, aborts `mpu-1` and finishes with `.service`, 503 and
+    ///      `SlowDown`; the 400 and the 403 each do that on their first failure, with `.service` and `.accessDenied`
+    ///
+    func testACompleteIsSentAtMostTenTimes() throws {
+        var machine = MultipartFixture.machine(parts: 2)
+        machine.create()
+        machine.uploadEveryPart()
+        let slowDown = S3ErrorMapper.map(TransferResponseFailure(statusCode: 503, s3ErrorCode: "SlowDown"), action: completeAction)
+        var now: UInt64 = 0
+        var waits: [TimeInterval] = []
+        for attempt in 1 ... 9 {
+            XCTAssertEqual(describe(machine.transition(.completeFailed(slowDown), context: context(at: now))), [], "\(attempt)")
+            let until = try XCTUnwrap(machine.deadline, "\(attempt)")
+            waits.append(TimeInterval(until - now) / 1_000_000_000)
+            now = until
+            XCTAssertEqual(describe(machine.transition(.due, context: context(at: now))), ["complete 1,2"], "\(attempt)")
+        }
+        let last = machine.transition(.completeFailed(slowDown), context: context(at: now))
+
+        XCTAssertEqual(waits, [0.375, 0.75, 1.5, 3, 6, 12, 15, 15, 15])
+        XCTAssertEqual(describe(last), ["persist failed", "abort mpu-1", "finish service"])
+        let error = try XCTUnwrap(finishedError(last))
+        XCTAssertEqual(error.statusCode, 503)
+        XCTAssertEqual(error.s3ErrorCode, "SlowDown")
+        for (status, code, caseName) in [(400, "InvalidPart", "service"), (403, "AccessDenied", "accessDenied")] {
+            var refused = MultipartFixture.machine(parts: 2)
+            refused.create()
+            refused.uploadEveryPart()
+            let failure = TransferResponseFailure(statusCode: status, s3ErrorCode: code, message: "Refused.")
+
+            let actions = refused.give([.completeFailed(S3ErrorMapper.map(failure, action: completeAction))])
+
+            XCTAssertEqual(describe(actions), ["persist failed", "abort mpu-1", "finish \(caseName)"], code)
+            XCTAssertEqual(try XCTUnwrap(finishedError(actions)).s3ErrorCode, code)
+        }
+    }
+
+    /// While the Complete waits to be sent again, a pause and a resume are no-ops (T7), and a cancel ends the upload at
+    /// once, since no Complete is in flight. A cancel while a Complete is in flight lets it decide, so a failure then
+    /// cancels the upload, with no backoff.
+    ///
+    /// - Given: an upload of two parts whose Complete failed with `NSURLErrorNotConnectedToInternet` at 0 s, and one
+    ///   whose Complete is in flight
+    /// - When:
+    ///    - the first, afresh, is paused at 0.1 s and resumed at 0.2 s, then due at 0.375 s; or cancelled at 0.1 s,
+    ///      then due at 0.375 s; the second is cancelled, and its Complete then fails the same way
+    /// - Then:
+    ///    - the pause and the resume ask for nothing, and the upload keeps waiting until 0.375 s, when the Complete is
+    ///      sent again; the cancel persists a cancelled record with `mpu-1`, aborts it and finishes cancelled, and the
+    ///      later `.due` asks for nothing; the second's failure persists a cancelled record, aborts `mpu-1` and
+    ///      finishes cancelled, counting nothing in the Complete's budget
+    ///
+    func testAPauseOrCancelWhileTheCompleteWaitsToBeSentAgain() throws {
+        var inFlight = MultipartFixture.machine(parts: 2)
+        inFlight.create()
+        inFlight.uploadEveryPart()
+        var waiting = inFlight
+        let offline = S3ErrorMapper.map(URLError(.notConnectedToInternet), action: completeAction)
+        waiting.give([.completeFailed(offline)])
+
+        var paused = waiting
+        XCTAssertEqual(describe(paused.give([.command(.pause)], at: 0.1)), [])
+        XCTAssertEqual(paused.progress.state, .waiting)
+        XCTAssertEqual(describe(paused.give([.command(.resume)], at: 0.2)), [])
+        XCTAssertEqual(paused.phase, .completingBackoff(until: seconds(0.375)))
+        XCTAssertEqual(describe(paused.give([.due], at: 0.375)), ["complete 1,2"])
+
+        var cancelled = waiting
+        let cancel = cancelled.give([.command(.cancel)], at: 0.1)
+        XCTAssertEqual(describe(cancel), ["persist cancelled", "abort mpu-1", "finish cancelled"])
+        XCTAssertEqual(try XCTUnwrap(records(cancel).first).uploadId, MultipartFixture.uploadId)
+        XCTAssertEqual(describe(cancelled.give([.due], at: 0.375)), [])
+        XCTAssertEqual(cancelled.progress.state, .cancelled)
+
+        inFlight.give([.command(.cancel)])
+        let failed = inFlight.give([.completeFailed(offline)])
+        XCTAssertEqual(describe(failed), ["persist cancelled", "abort mpu-1", "finish cancelled"])
+        XCTAssertEqual(inFlight.completeBudget, RetryBudget())
+    }
+
     // MARK: - Pause and resume
 
     /// A pause stops the running parts' tasks, drops the copies of the parts whose tasks don't run yet, and lets a copy
@@ -1288,5 +1427,15 @@ final class MultipartUploadMachineTests: XCTestCase {
             PartRecord(transferID: MultipartFixture.id, number: 1, size: 5 * mebibyte, eTag: "\"etag-1\""),
             PartRecord(transferID: MultipartFixture.id, number: 2, size: mebibyte, eTag: "\"etag-2\"")
         ])
+    }
+
+    // MARK: - Helpers
+
+    /// The action phrase the Complete's effect maps its errors with.
+    private let completeAction = "complete the multipart upload"
+
+    /// The context at `now` on the clock, in nanoseconds, with a jitter of one half.
+    private func context(at now: UInt64) -> TransferMachineContext {
+        TransferMachineContext(now: now, date: Date(timeIntervalSinceReferenceDate: 0), retryPolicy: RetryPolicy(random: { 0.5 }))
     }
 }

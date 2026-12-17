@@ -17,7 +17,7 @@ final class MultipartUploadMachineTableTests: XCTestCase {
 
     /// One of each kind of event, for the uploading fixture's parts: part 2's stopped task, part 4's running one, part
     /// 5's task being made, part 6's URL being presigned and part 7 being copied. A command, a Create result, a part's
-    /// completion and `.due` each come more than one way.
+    /// completion, a Complete's failure and `.due` each come more than one way.
     private let events: [(name: String, event: Machine.Event)] = [
         ("start", .start),
         ("pause", .command(.pause)),
@@ -45,14 +45,18 @@ final class MultipartUploadMachineTableTests: XCTestCase {
         ("stopped cancelled", .completed(MultipartFixture.tag(2), .failure(URLError(.cancelled)))),
         ("uploadCompleted", .uploadCompleted(eTag: "\"etag-object-8\"", versionID: "version-1")),
         ("completeFailed", .completeFailed(S3Error.service("S3 returned HTTP 400 InvalidPart.", "Retry the operation."))),
+        ("completeFailed 503", .completeSlowDown),
         ("due", .due),
         ("due at 0.25 s", .due),
+        ("due at 0.375 s", .due),
         ("due at 30 s", .due)
     ]
 
-    /// When an event is given, in seconds on the clock, if not at 0 s: part 3's backoff ends at 0.25 s, and the stopped
-    /// tasks' time is up at 30 s.
-    private let times: [String: TimeInterval] = ["resume at 30 s": 30, "due at 0.25 s": 0.25, "due at 30 s": 30]
+    /// When an event is given, in seconds on the clock, if not at 0 s: part 3's backoff ends at 0.25 s, a Complete's at
+    /// 0.375 s, and the stopped tasks' time is up at 30 s.
+    private let times: [String: TimeInterval] = [
+        "resume at 30 s": 30, "due at 0.25 s": 0.25, "due at 0.375 s": 0.375, "due at 30 s": 30
+    ]
 
     /// The cells that change something, by fixture, then by event.
     private let cells: [String: [String: Cell]] = [
@@ -132,6 +136,7 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             "stopped completed": ("uploading", ["persist part 2", "remove part-2.1"]),
             "stopped cancelled": ("uploading", ["remove part-2.1"]),
             "due at 0.25 s": ("uploading", []),
+            "due at 0.375 s": ("uploading", []),
             "due at 30 s": ("uploading", ["remove part-2.1"])
         ],
         "paused": [
@@ -154,14 +159,24 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             "created elsewhere": ("completing", ["abort mpu-2"]),
             "partSliced": ("completing", ["remove part-7.1"]),
             "uploadCompleted": ("completed", ["persist completed", "finish completed"]),
-            "completeFailed": ("failed", ["persist failed", "abort mpu-1", "finish service"])
+            "completeFailed": ("failed", ["persist failed", "abort mpu-1", "finish service"]),
+            "completeFailed 503": ("completing backoff", [])
         ],
         "completing cancelled": [
             "created again": ("completing cancelled", ["abort mpu-3"]),
             "created elsewhere": ("completing cancelled", ["abort mpu-2"]),
             "partSliced": ("completing cancelled", ["remove part-7.1"]),
             "uploadCompleted": ("completed", ["persist completed", "finish completed"]),
-            "completeFailed": ("cancelled", ["persist cancelled", "abort mpu-1", "finish cancelled"])
+            "completeFailed": ("cancelled", ["persist cancelled", "abort mpu-1", "finish cancelled"]),
+            "completeFailed 503": ("cancelled", ["persist cancelled", "abort mpu-1", "finish cancelled"])
+        ],
+        "completing backoff": [
+            "cancel": ("cancelled", ["persist cancelled", "abort mpu-1", "finish cancelled"]),
+            "created again": ("completing backoff", ["abort mpu-3"]),
+            "created elsewhere": ("completing backoff", ["abort mpu-2"]),
+            "partSliced": ("completing backoff", ["remove part-7.1"]),
+            "due at 0.375 s": ("completing", ["complete 1,2,3,4,5,6,7,8"]),
+            "due at 30 s": ("completing", ["complete 1,2,3,4,5,6,7,8"])
         ],
         "aborting for the Create": [
             "created": ("cancelled", ["persist cancelled", "abort mpu-1", "finish cancelled"]),
@@ -203,8 +218,8 @@ final class MultipartUploadMachineTableTests: XCTestCase {
 
     /// The phases with an upload answer every kind of event as the table says.
     ///
-    /// - Given: a machine uploading with a part in each state, one paused while it was, one completing, and one
-    ///   cancelled while completing
+    /// - Given: a machine uploading with a part in each state, one paused while it was, one completing, one cancelled
+    ///   while completing, and one whose Complete waits to be sent again
     /// - When:
     ///    - each, afresh, is given each kind of event
     /// - Then:
@@ -224,7 +239,7 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             .slicing(tag(7, 1)),
             .pending
         ])
-        assertTable(["uploading", "paused", "completing", "completing cancelled"])
+        assertTable(["uploading", "paused", "completing", "completing cancelled", "completing backoff"])
     }
 
     /// The aborting phases answer every kind of event as the table says.
@@ -308,7 +323,7 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             (key: MultipartFixture.key, uploadId: "mpu-3"),
             (key: "public/other.mov", uploadId: "mpu-2")
         ]
-        let withUpload = ["uploading", "paused", "completing", "completing cancelled", "aborting"]
+        let withUpload = ["uploading", "paused", "completing", "completing cancelled", "completing backoff", "aborting"]
         for name in ["creating", "creating paused", "aborting for the Create"] {
             for result in results {
                 var machine = fixture(name)
@@ -396,6 +411,9 @@ final class MultipartUploadMachineTableTests: XCTestCase {
         case "completing cancelled":
             machine = fixture("completing")
             machine.give([.command(.cancel)])
+        case "completing backoff":
+            machine = fixture("completing")
+            machine.give([.completeSlowDown])
         case "aborting for the Create":
             machine.give([.start, .resolved(key: MultipartFixture.key), .command(.cancel)])
         case "aborting":
@@ -430,5 +448,15 @@ final class MultipartUploadMachineTableTests: XCTestCase {
         machine.give([.slotGranted, .partSliced(MultipartFixture.tag(5), MultipartFixture.file(5)), .presigned(MultipartFixture.tag(5), MultipartFixture.url(5))])
         machine.give([.slotGranted, .partSliced(MultipartFixture.tag(6), MultipartFixture.file(6)), .slotGranted])
         return machine
+    }
+}
+
+private extension MultipartUploadMachine.Event {
+    /// A Complete's 503 `SlowDown`, as the Complete's effect maps it.
+    static var completeSlowDown: Self {
+        .completeFailed(S3ErrorMapper.map(
+            TransferResponseFailure(statusCode: 503, s3ErrorCode: "SlowDown"),
+            action: "complete the multipart upload"
+        ))
     }
 }

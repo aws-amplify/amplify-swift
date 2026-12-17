@@ -21,6 +21,38 @@ extension MultipartUploadMachine {
         return [.completeUpload(request)]
     }
 
+    /// Ends the upload with the object: its ETag and version ID from CompleteMultipartUpload's output, the rest from
+    /// the request.
+    mutating func uploadCompleted(eTag: String?, versionID: String?) -> [Action] {
+        guard case .completing = phase, let key else {
+            return []
+        }
+        transferred = max(transferred, attributes.size)
+        let item = S3Item(
+            path: key,
+            size: attributes.size,
+            eTag: eTag,
+            contentType: request.contentType,
+            metadata: request.metadata,
+            versionID: versionID
+        )
+        self.item = item
+        return finish(.success(.upload(S3UploadResult(item: item))))
+    }
+
+    /// A failure that may pass sends the Complete again after a backoff, unless a cancel came meanwhile; any other, or
+    /// the last, ends the upload with it, or cancels it.
+    mutating func completeFailed(_ error: Error, context: TransferMachineContext) -> [Action] {
+        guard case .completing(let cancelRequested) = phase else {
+            return []
+        }
+        if !cancelRequested, case .retry(let delay) = context.retryPolicy.completeDecision(after: error, budget: &completeBudget) {
+            phase = .completingBackoff(until: context.now.adding(saturating: delay.nanoseconds))
+            return []
+        }
+        return finish(.failure(cancelRequested ? Self.cancelled : UploadMachine.map(error)))
+    }
+
     /// Ends the upload with `error`. It takes the stopped tasks whose time is up as ended, and stops the running parts'
     /// tasks; once each has reported its end, or run out of time, the upload is aborted (T6). The record is saved with
     /// the outcome at once, so that a relaunch meanwhile aborts the upload instead of resuming it.
