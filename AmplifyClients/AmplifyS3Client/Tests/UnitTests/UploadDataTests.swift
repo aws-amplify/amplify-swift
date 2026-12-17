@@ -283,6 +283,36 @@ final class UploadDataTests: XCTestCase {
         withExtendedLifetime(handle) {}
     }
 
+    /// A staged file that comes back to a transfer that has ended, as when a cancel lands during the write's last
+    /// step, is deleted, since nothing takes it.
+    ///
+    /// - Given: a transfer that was cancelled before its bytes were staged, and a file of 10 bytes in its data file's
+    ///   place
+    /// - When:
+    ///    - the staging's result comes back with that file
+    /// - Then:
+    ///    - once the blocking-I/O queue has run, the file is gone and the staging directory is empty
+    ///
+    func testAStagedFileThatComesBackToAnEndedTransferIsDeleted() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        let coordinator = harness.coordinator
+        let machine = StagingMachine(id: .new(), wanted: 0) { _ in }
+        let handle = await submit(machine, to: harness)
+        coordinator.inbox.yield(.command(machine.id, .cancel, sender: handle))
+        await harness.quiesce()
+        let file = harness.staging.dataFile(for: machine.id)
+        try FileManager.default.createDirectory(at: harness.staging.url, withIntermediateDirectories: true)
+        try objectBytes(10).write(to: file)
+
+        coordinator.inbox.yield(.effect(EffectResult(id: EffectID(rawValue: .max), outcome: .dataStaged(machine.id, file))))
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(harness.stagedFiles, [])
+        withExtendedLifetime(handle) {}
+    }
+
     /// A write that fails, here in a staging directory the app can't write in, fails the upload with `.localFile`,
     /// whose texts name no path, with the file system's error underneath. Nothing is saved or sent; the key resolved
     /// before the write.
