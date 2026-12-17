@@ -84,8 +84,8 @@ struct MultipartUploadMachine: Sendable {
     let kind: TransferKind
     /// `nil` if 10,000 parts of 5 GiB can't hold the file.
     let plan: PartPlan?
-    // Its state, which only its own handlers change, here and in its `+Parts`, `+Ending`, `+Confirm` and `+Reattach`
-    // files.
+    // Its state, which only its own handlers change, here and in its `+Parts`, `+Ending`, `+Confirm`, `+Deadline` and
+    // `+Reattach` files.
     var phase = Phase.idle
     /// The resolved key, once known.
     var key: String?
@@ -134,22 +134,6 @@ struct MultipartUploadMachine: Sendable {
     /// The bytes S3 has, and those the running parts have sent, never fewer than before (T9), of the file's size.
     var progress: S3TransferProgress {
         S3TransferProgress(transferredBytes: transferred, totalBytes: attributes.size, state: state)
-    }
-
-    /// While parts upload, or ListParts runs unpaused, the earliest of the watchdog's deadline, a backoff's end and a
-    /// stopped task's bound; while paused or aborting, the stopped tasks' bounds (T6); while the Complete waits to be
-    /// sent again, its backoff's end.
-    var deadline: UInt64? {
-        switch phase {
-        case .uploading, .reconciling(paused: false):
-            [watchdog?.deadline, parts.deadline].compactMap { $0 }.min()
-        case .paused, .aborting(awaitingCreate: false):
-            parts.deadline
-        case .completingBackoff(let until):
-            until
-        case .idle, .resolving, .creating, .completing, .confirming, .aborting, .finished, .reattaching, .reconciling:
-            nil
-        }
     }
 
     /// How many of the coordinator's part slots the upload holds: one per part from its slot until it stops, or its
@@ -385,27 +369,6 @@ private extension MultipartUploadMachine {
             // No upload was made, so none is aborted.
             return finish(.failure(ending ?? Self.cancelled))
         default:
-            return []
-        }
-    }
-
-    mutating func due(_ context: TransferMachineContext) -> [Action] {
-        switch phase {
-        case .uploading, .reconciling(paused: false):
-            if watchdog?.check(now: context.now) == true, let interval = watchdog?.interval {
-                return end(with: .stalled(after: TimeInterval(interval) / 1_000_000_000), context)
-            }
-            wakeBackoffs(context)
-            return expireStops(context)
-        case .paused:
-            // So that a stopped task that never reports its end doesn't hold its part slot while paused.
-            return expireStops(context)
-        case .aborting(awaitingCreate: false):
-            let expired = expireStops(context)
-            return parts.isStopping ? expired : expired + finish(.failure(ending ?? Self.cancelled))
-        case .completingBackoff(let until):
-            return context.now >= until ? complete() : []
-        case .idle, .resolving, .creating, .completing, .confirming, .aborting, .finished, .reattaching, .reconciling:
             return []
         }
     }
