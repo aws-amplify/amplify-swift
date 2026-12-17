@@ -55,8 +55,10 @@ public extension AmplifyS3Client {
     ///   once as a finished one: for example, a multipart upload saved with a part size this version would plan
     ///   otherwise, an upload saved without its file's size, modification date or inode number, or a download saved
     ///   without its local file. A multipart upload's ID stays in the store until its upload is aborted.
-    /// - The store is the process's: if another process has it open, as a second copy of a Mac app may, or it can't be
-    ///   read, only this launch's transfers are listed.
+    /// - The store is the process's: if another process has it open, as a second copy of a Mac app may, only this
+    ///   launch's transfers are listed. If it can't be read, as before the device is first unlocked after a restart,
+    ///   only this launch's are listed too, and the next call reads it again; an earlier launch's transfer whose task
+    ///   ended while one of this launch's transfers ran then starts its attempt again.
     ///
     /// An earlier launch's transfers go on once this launch first calls `listTransfers`, or starts a transfer, for their
     /// bucket, so call it at launch for each bucket the app transfers in, and handle the finished transfers it returns.
