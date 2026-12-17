@@ -1533,7 +1533,7 @@ final class MultipartUploadMachineTests: XCTestCase {
     /// The stall watchdog is armed only while a part's task runs: from its start and on each part's progress, gone
     /// between parts and while paused; its window's end is a stall, which fails the upload and aborts it.
     ///
-    /// - Given: an upload of three parts with a 60 s stall timeout
+    /// - Given: an upload of three parts with a 60 s stall timeout, each part's task sending a byte as it starts
     /// - When:
     ///    - part 1 runs from 0 s, reports progress at 10 s, and S3 takes it at 20 s; part 2 runs from 30 s; the upload is
     ///      paused at 40 s, part 2's task ends at 41 s, and it is resumed at 50 s; part 2 runs again from 60 s; it is
@@ -1549,13 +1549,13 @@ final class MultipartUploadMachineTests: XCTestCase {
         machine.create()
         machine.give([.slotGranted, .partSliced(MultipartFixture.tag(1), MultipartFixture.file(1)), .presigned(MultipartFixture.tag(1), MultipartFixture.url(1))])
         XCTAssertNil(machine.deadline)
-        machine.give([.taskCreated(MultipartFixture.tag(1))], at: 0)
+        machine.give([.taskCreated(MultipartFixture.tag(1)), .progress(MultipartFixture.tag(1), bytes: 1, total: nil)], at: 0)
         XCTAssertEqual(machine.deadline, seconds(50))
         machine.give([.progress(MultipartFixture.tag(1), bytes: mebibyte, total: nil)], at: 10)
         XCTAssertEqual(machine.deadline, seconds(60))
         machine.give([.completed(MultipartFixture.tag(1), MultipartFixture.uploaded(1))], at: 20)
         XCTAssertNil(machine.deadline)
-        machine.run(2, at: 30)
+        machine.runSending(2, at: 30)
         XCTAssertEqual(machine.deadline, seconds(80))
 
         machine.give([.command(.pause)], at: 40)
@@ -1563,7 +1563,7 @@ final class MultipartUploadMachineTests: XCTestCase {
         machine.give([.completed(MultipartFixture.tag(2), .failure(URLError(.cancelled)))], at: 41)
         machine.give([.command(.resume)], at: 50)
         XCTAssertNil(machine.deadline)
-        machine.run(2, attempt: 2, at: 60)
+        machine.runSending(2, attempt: 2, at: 60)
         XCTAssertEqual(machine.deadline, seconds(110))
 
         XCTAssertEqual(describe(machine.give([.due], at: 110)), [])
@@ -1580,7 +1580,8 @@ final class MultipartUploadMachineTests: XCTestCase {
     /// The watchdog is disarmed when the only running part's attempt fails, while the part waits out its backoff or
     /// its URL is presigned again, so no stall is found while no task runs.
     ///
-    /// - Given: an upload of two parts with a 60 s stall timeout, whose part 1 runs from 0 s
+    /// - Given: an upload of two parts with a 60 s stall timeout, whose part 1 runs from 0 s, each of its tasks
+    ///   sending a byte as it starts
     /// - When:
     ///    - part 1 gets a 503 at 10 s, and is due at 10.25 s; its next attempt runs from 20 s and gets S3's 403 "Request
     ///      has expired" at 30 s; the new URL's task runs from 40 s
@@ -1591,7 +1592,7 @@ final class MultipartUploadMachineTests: XCTestCase {
     func testTheWatchdogIsDisarmedWhileTheOnlyPartWaitsToRetry() {
         var machine = MultipartFixture.machine(parts: 2, watchdog: StallWatchdog(timeout: 60))
         machine.create()
-        machine.run(1)
+        machine.runSending(1)
         XCTAssertEqual(machine.deadline, seconds(50))
 
         machine.give([.completed(MultipartFixture.tag(1), uploadFailed(503, code: "SlowDown", message: "Slow down."))], at: 10)
@@ -1600,12 +1601,13 @@ final class MultipartUploadMachineTests: XCTestCase {
         machine.give([.due], at: 10.25)
         XCTAssertNil(machine.deadline)
 
-        machine.run(1, attempt: 2, at: 20)
+        machine.runSending(1, attempt: 2, at: 20)
         XCTAssertEqual(machine.deadline, seconds(70))
         let expired = uploadFailed(403, code: "AccessDenied", message: "Request has expired")
         XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(1, 2), expired)], at: 30)), ["presign 1.3"])
         XCTAssertNil(machine.deadline)
         machine.give([.presigned(MultipartFixture.tag(1, 3), MultipartFixture.url(1)), .taskCreated(MultipartFixture.tag(1, 3))], at: 40)
+        machine.give([.progress(MultipartFixture.tag(1, 3), bytes: 1, total: nil)], at: 40)
         XCTAssertEqual(machine.deadline, seconds(90))
     }
 
@@ -1613,7 +1615,8 @@ final class MultipartUploadMachineTests: XCTestCase {
     /// request timeout then bounds the wait for S3's responses. A part still sending keeps it armed, and a report below
     /// a part's size, as for a body sent again, arms it again.
     ///
-    /// - Given: an upload of three parts with a 60 s stall timeout, whose parts 1 and 2 run from 0 s
+    /// - Given: an upload of three parts with a 60 s stall timeout, whose parts 1 and 2 run from 0 s, each part's task
+    ///   sending a byte as it starts
     /// - When:
     ///    - part 1 reports its whole 5 MiB at 10 s, and part 2 1 MiB at 20 s and its whole 5 MiB at 30 s; it is due at
     ///      200 s; S3 takes part 1 at 210 s; part 2 reports 2 MiB at 220 s, then its whole body again at 230 s; S3 takes
@@ -1627,8 +1630,8 @@ final class MultipartUploadMachineTests: XCTestCase {
     func testTheWatchdogStopsOnceEveryRunningPartsBodyIsSent() {
         var machine = MultipartFixture.machine(parts: 3, watchdog: StallWatchdog(timeout: 60))
         machine.create()
-        machine.run(1)
-        machine.run(2)
+        machine.runSending(1)
+        machine.runSending(2)
         let size = MultipartFixture.partSize
 
         machine.give([.progress(MultipartFixture.tag(1), bytes: size, total: size)], at: 10)
@@ -1647,14 +1650,15 @@ final class MultipartUploadMachineTests: XCTestCase {
         machine.give([.progress(MultipartFixture.tag(2), bytes: size, total: size)], at: 230)
         XCTAssertNil(machine.deadline)
         machine.give([.completed(MultipartFixture.tag(2), MultipartFixture.uploaded(2))], at: 240)
-        machine.run(3, at: 250)
+        machine.runSending(3, at: 250)
         XCTAssertEqual(machine.deadline, seconds(300))
     }
 
     /// While parts run, the deadline is the earliest of the watchdog's and the parts' own: a part's failure leaves the
     /// watchdog armed for the others, and a part's completion starts its interval again.
     ///
-    /// - Given: an upload of three parts with a 60 s stall timeout, all running from 0 s
+    /// - Given: an upload of three parts with a 60 s stall timeout, all running from 0 s, each part's task sending a
+    ///   byte as it starts
     /// - When:
     ///    - part 1 gets a 503 at 1 s and part 2 at 1.1 s; each is due at its backoff's end, and both run again from
     ///      10 s; S3 takes part 3 at 20 s
@@ -1666,7 +1670,7 @@ final class MultipartUploadMachineTests: XCTestCase {
         var machine = MultipartFixture.machine(parts: 3, watchdog: StallWatchdog(timeout: 60))
         machine.create()
         for part in 1 ... 3 {
-            machine.run(part)
+            machine.runSending(part)
         }
         let slowDown = uploadFailed(503, code: "SlowDown", message: "Slow down.")
 
@@ -1678,8 +1682,8 @@ final class MultipartUploadMachineTests: XCTestCase {
         machine.give([.due], at: 1.35)
         XCTAssertEqual(machine.deadline, seconds(50))
 
-        machine.run(1, attempt: 2, at: 10)
-        machine.run(2, attempt: 2, at: 10)
+        machine.runSending(1, attempt: 2, at: 10)
+        machine.runSending(2, attempt: 2, at: 10)
         XCTAssertEqual(machine.deadline, seconds(60))
         machine.give([.completed(MultipartFixture.tag(3), MultipartFixture.uploaded(3))], at: 20)
         XCTAssertEqual(machine.deadline, seconds(70))
@@ -1689,7 +1693,7 @@ final class MultipartUploadMachineTests: XCTestCase {
     /// for the stall's own stop, and its deadline is later than the `.due`.
     ///
     /// - Given: an upload of three parts with a 20 s stall timeout, whose part 1 ran and was paused and resumed at 0 s,
-    ///   its task not yet ended, and whose part 2 runs from 10 s
+    ///   its task not yet ended, and whose part 2 runs from 10 s, each part's task sending a byte as it starts
     /// - When:
     ///    - it is due at 20 s and at 30 s
     /// - Then:
@@ -1699,9 +1703,9 @@ final class MultipartUploadMachineTests: XCTestCase {
     func testAStallAlsoEndsAStopWhoseTimeIsUp() {
         var machine = MultipartFixture.machine(parts: 3, watchdog: StallWatchdog(timeout: 20))
         machine.create()
-        machine.run(1)
+        machine.runSending(1)
         machine.give([.command(.pause), .command(.resume)])
-        machine.run(2, at: 10)
+        machine.runSending(2, at: 10)
         XCTAssertEqual(machine.deadline, seconds(20))
 
         XCTAssertEqual(describe(machine.give([.due], at: 20)), [])

@@ -172,6 +172,12 @@ extension MultipartUploadMachine {
         ], at: time)
     }
 
+    /// Runs part `part`'s current attempt as `run` does, then gives its task's first progress report, of one byte.
+    mutating func runSending(_ part: Int, attempt: Int = 1, at time: TimeInterval = 0) {
+        run(part, attempt: attempt, at: time)
+        give([.progress(MultipartFixture.tag(part, attempt), bytes: 1, total: parts[part]?.size)], at: time)
+    }
+
     /// Runs every part to S3 in turn, so the upload is completing; with `hexETags`, each part's ETag is
     /// `MultipartFixture.hexETag(part)`, as S3's are.
     mutating func uploadEveryPart(at time: TimeInterval = 0, hexETags: Bool = false) {
