@@ -96,8 +96,9 @@ enum TransferStoreLookup {
 
     /// A read-only connection to the store at `file` that creates no file and changes no store data.
     ///
-    /// SQLite reads a store in WAL mode through its `-wal` and `-shm` files, and a read-only connection fails without
-    /// them or, in older versions, creates them. So a store is read through them, beside any live writer, only if both
+    /// SQLite reads a store in WAL mode through its `-wal` and `-shm` files. Without them, what a read-only connection
+    /// does depends on the SQLite: upstream SQLite creates both in a writable directory, as an older system SQLite may,
+    /// and macOS 26's (3.51) fails the open. So a store is read through them, beside any live writer, only if both
     /// exist, as they do for a store open elsewhere, left by a killed app, or closed by an SQLite that keeps its WAL
     /// files, as macOS 26's does. One not in WAL mode with neither, as a coordinator's first open leaves it until it
     /// turns WAL on, is read with SQLite's locks: a writer's exclusive lock fails the read once `busyTimeout` has
