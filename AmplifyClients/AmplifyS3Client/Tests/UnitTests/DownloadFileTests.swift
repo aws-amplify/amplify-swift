@@ -162,6 +162,52 @@ final class DownloadFileTests: XCTestCase {
         }
     }
 
+    /// A download to a file runs on the coordinator of its client's `cacheIdentifier` and is saved in that scope's own
+    /// store file, apart from a client of the same bucket with none.
+    ///
+    /// - Given: two clients of `my-app-bucket` on one registry, one with the `cacheIdentifier` "user-a" and one with
+    ///   none, whose stores are SQLite stores in one temporary directory
+    /// - When:
+    ///    - each downloads an object to a local file
+    /// - Then:
+    ///    - the registry has a coordinator for the bucket's shared scope and one for its "user-a" scope, and each holds
+    ///      only its own client's download; the two scopes' store files differ, and each store holds only its own
+    ///      download's record
+    ///
+    func testEachCacheIdentifierRunsAndSavesOnItsOwnScope() async throws {
+        let base = try makeTemporaryDirectory(for: self)
+        let made = Locked<[TransferScope: SQLiteTransferStore]>([:])
+        let harness = CoordinatorHarness { scope, _ in
+            let store = SQLiteTransferStore(scope: scope, baseDirectory: base, homeDirectory: testHome)
+            made.update { $0[scope] = store }
+            return store
+        }
+        let shared = try harness.makeClient()
+        let user = try AmplifyS3Client.test(options: AmplifyS3ClientOptions(cacheIdentifier: "user-a"), dependencies: harness.dependencies)
+        let userScope = TransferScope(bucket: "my-app-bucket", region: "us-east-1", cacheIdentifier: "user-a")
+        let locals = try LocalFiles(for: self)
+
+        let sharedDownload = shared.downloadFile(path: .fromString("public/photo.jpg"), local: locals.url("shared.jpg"))
+        let userDownload = user.downloadFile(path: .fromString("private/user-a/photo.jpg"), local: locals.url("user.jpg"))
+
+        XCTAssertEqual(harness.registry.coordinatorCount, 2)
+        for (scope, operation) in [(TransferScope.test, sharedDownload), (userScope, userDownload)] {
+            let coordinator = try XCTUnwrap(harness.registry.state(of: scope)?.coordinator, "\(scope)")
+            await coordinator.quiesce()
+            let held = await Set(coordinator.transfers.keys)
+            XCTAssertEqual(held, [TransferID(operation.transferID)], "\(scope)")
+            let store = try XCTUnwrap(made.value[scope], "\(scope)")
+            _ = try await store.open()
+            let saved = try await store.load()
+            XCTAssertEqual(saved.map(\.record.id), [TransferID(operation.transferID)], "\(scope)")
+        }
+        let files = [TransferScope.test, userScope].map { TransferStoreLocation(scope: $0, baseDirectory: base).storeFile }
+        XCTAssertNotEqual(files[0], files[1])
+        for file in files {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), file.lastPathComponent)
+        }
+    }
+
     /// A file already at the local URL is replaced by the download.
     ///
     /// - Given: a local file holding other bytes, and a running download to it
