@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+@_spi(AmplifyExperimental) import AmplifyFoundation
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
 import XCTest
@@ -554,6 +555,47 @@ final class UploadDataTests: XCTestCase {
         XCTAssertEqual(error.errorDescription, "The upload made no progress for 20 seconds, so it was stopped.")
         XCTAssertEqual((error.underlyingError as? TransferFailure)?.reason, .stall)
         XCTAssertEqual(harness.transport.cancelledTags, [operation.tag()])
+        XCTAssertEqual(harness.stagedFiles, [])
+    }
+
+    /// A presign whose credentials provider fails for a reason that may pass is retried after a backoff, as
+    /// `uploadFile`'s is, and the staged bytes stay for the next attempt.
+    ///
+    /// - Given: a client whose credentials provider throws `CredentialsError.unknown` once, then succeeds, on a manual
+    ///   clock with a jitter of one half
+    /// - When:
+    ///    - it uploads 10 bytes
+    /// - Then:
+    ///    - no task is made and the upload waits until 0.25 s, the first backoff, with its staged file holding the
+    ///      bytes; then it presigns again and its task, a PUT of the staged file, completes with 200; the provider was
+    ///      asked twice, and the staged file is gone once the result is delivered
+    ///
+    func testAPresignWhoseCredentialsFailForAPassingReasonKeepsTheStagedBytes() async throws {
+        let credentials = ScriptedCredentialsProvider([CredentialsError.unknown("The refresh failed.", "Retry later.")])
+        let harness = try MultipartUploadHarness(for: self, credentialsProvider: credentials)
+        let operation = harness.client.uploadData(path: .fromString("public/notes.txt"), data: objectBytes(10))
+        let armed = await waitUntil { harness.clock.deadlines == [seconds(0.25)] }
+        guard armed else {
+            operation.cancel()
+            return XCTFail("The retry should wait until 0.25 s: \(harness.clock.deadlines), \(operation.state)")
+        }
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(operation.state, .waiting)
+        await harness.coordinator.blockingIO.flush()
+        let staged = harness.staging.dataFile(for: TransferID(operation.transferID))
+        XCTAssertEqual(try Data(contentsOf: staged), objectBytes(10))
+
+        harness.clock.advance(to: seconds(0.25))
+        let resumed = await waitUntil { harness.transport.resumedTags == [operation.tag(2)] }
+        XCTAssertTrue(resumed, "\(harness.transport.resumedTags)")
+        XCTAssertEqual(harness.requests[operation.tag(2)]?.upload?.file, staged)
+        harness.transport.emit(.completed(operation.tag(2), uploaded(headers: ["ETag": "\"etag-1\""])))
+        let result = try await boundedValue(of: operation)
+        await harness.quiesce()
+        await harness.coordinator.blockingIO.flush()
+
+        XCTAssertEqual(result.item.eTag, "\"etag-1\"")
+        XCTAssertEqual(credentials.calls, 2)
         XCTAssertEqual(harness.stagedFiles, [])
     }
 
