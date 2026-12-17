@@ -35,7 +35,7 @@ carries on while the app is suspended, and after the system ends the app, and th
 |---|---|
 | Stage | Beta, for feedback |
 | API | Behind `@_spi(AmplifyExperimental)`. Any release may change or remove it |
-| Platforms | iOS 15, macOS 12, tvOS 15, watchOS 9 and visionOS 1, or later. Transfers run in a background `URLSession` on iOS, tvOS and watchOS, and in a default one on macOS and visionOS. The unit tests run on all five platforms, and the integration tests against S3 on iOS and tvOS. What happens when the system ends and relaunches the app can't be tested automatically, and hasn't been checked on a device yet: check it in your app with [Testing background transfers on a device](#testing-background-transfers-on-a-device) |
+| Platforms | iOS 15, macOS 12, tvOS 15, watchOS 9 and visionOS 1, or later. Transfers run in a background `URLSession` on iOS, Mac Catalyst included, tvOS and watchOS, and in a default one on macOS and visionOS. The unit tests run on all five platforms, and the integration tests against S3 on iOS and tvOS. What happens when the system ends and relaunches the app can't be tested automatically, and hasn't been checked on a device yet: check it in your app with [Testing background transfers on a device](#testing-background-transfers-on-a-device) |
 | Configuration | The `storage` section of a Gen 2 `amplify_outputs.json`, or a configuration built in code. A Gen 1 `amplifyconfiguration.json` is refused with `S3Error.configuration` |
 | App extensions | The request APIs work in an app extension. The transfer APIs and `listTransfers` fail there with `S3Error.configuration`. A watch app's WatchKit extension isn't counted as one |
 | Amplify categories | Independent of `Amplify.Storage`: the Storage plugin doesn't use this client, and the two share no transfers and no background session |
@@ -858,38 +858,52 @@ restart.
   `AmplifyCognitoClient` sessions, that can be another user's client, and `listTransfers` returns every user's
   transfers in the bucket. When a user signs out, cancel that user's transfers, picked by their paths (see
   [Signing a user out](#signing-a-user-out)); a transfer under a path that users share can't be told apart.
-- **A launch before the device's first unlock after a restart can't read the transfer store,** so it resumes no
-  transfer of an earlier launch, and handles no background events for them. If its clients list a bucket's transfers
-  or start one there then, the process keeps not reading the bucket's store after the unlock, until they are closed
-  or released and the bucket's transfers have ended, and a transfer started there meanwhile makes the earlier
-  launch's transfers lose their tasks and start their attempts again once the store is read. On iOS, an app that may
-  launch then can wait for the first unlock before it lists or starts transfers: at launch, it can try to read a file
-  it wrote with `completeUntilFirstUserAuthentication` protection, as the client's files are, and wait for
-  `protectedDataDidBecomeAvailableNotification` only if that read fails. `UIApplication.shared.isProtectedDataAvailable`
+- **A launch before the device's first unlock after a restart can't read the transfer store,** so until the unlock it
+  resumes no transfer of an earlier launch, and handles no background events for them; the next `listTransfers` call
+  or background event after the unlock reads the store. A transfer started in the bucket before then isn't saved, and
+  runs in memory only, and an earlier launch's transfer whose task ends meanwhile starts its attempt again once the
+  store is read. On iOS, an app that may launch then can wait for the first unlock before it starts transfers, and list
+  them again once it comes: at launch, it adds an observer for `protectedDataDidBecomeAvailableNotification`, then
+  reads a file it wrote with `completeUntilFirstUserAuthentication` protection, as the client's files are, and waits
+  only if the read fails with `NSFileReadNoPermissionError`. A file that doesn't exist yet, as at the first launch, is
+  written then, and the app waits only if that write is refused too. `UIApplication.shared.isProtectedDataAvailable`
   can't tell: it is also `false` whenever the device is locked after the first unlock, when the store can be read, so
-  waiting on it would hold back the launch-time `listTransfers` in a background relaunch on a locked device, and leave
-  a bucket reached only through `S3Bucket.fromBucketInfo` with no client to sign its transfers' requests until the
-  device is unlocked.
+  waiting on it would hold back transfers in a background relaunch on a locked device.
 - **`close()` doesn't wait** for a cancelled multipart upload's abort, or for a request in flight.
 - **Every upload with server-side encryption is a multipart upload,** since a presigned PUT can't carry it. At or below
   `multipartUploadThreshold` it is one part: three requests instead of one, a staged copy of the file, and a multipart
   ETag.
 - **Metadata**: a multipart upload sends a value with text other than printable ASCII as an RFC 2047 encoded word,
-  which S3 decodes, and one PUT sends it as it is. ASCII is the portable choice.
+  which S3 decodes, and one PUT sends it as it is. S3 counts an encoded value at its encoded size against its 2 KB
+  limit, so the same metadata can fit one PUT and fail a multipart upload with `S3Error.validation`. ASCII is the
+  portable choice.
 - **A file reached through a security-scoped URL**, as from a document picker, is saved by path only, not as a
   bookmark. After a relaunch, its transfer goes on only if the app can reach the file again; otherwise it fails with
   `S3Error.localFile` when the client next reads the file.
+- **A file in the app's bundle** has another path and inode once the app is updated, so a resumable upload of one
+  fails with `S3Error.localFile` after an update: copy the file into the app's container before uploading it.
 - **`downloadData`** holds the whole object in memory.
-- **`copy`** copies a source of up to 5 GB.
-- **On 32-bit watchOS** (arm64_32), an object of 2 GiB or more has a `size` of 0 from `getProperties`, and `nil` from
-  `list` and `listAll`, since the SDK reads the size into an `Int`.
-- **A Mac app opened twice**: only one process holds a bucket's store. The other keeps its transfers in memory, so they
-  don't survive it, and it doesn't clean the store up.
+- **A download into a directory with `complete` protection** that ends while the device is locked stays `.inProgress`,
+  its bytes in the client's staged file, and moves within 10 seconds of the app running with the device unlocked; if
+  the app is killed meanwhile, it starts over.
+- **`copy`** copies a source of up to 5 GiB (5,368,709,120 bytes), in one CopyObject; a larger one needs UploadPartCopy
+  through `s3Client`. It sends no encryption header, so a destination bucket whose policy requires one refuses every
+  copy with `S3Error.accessDenied`; CopyObject through `s3Client` can send the encryption fields.
+- **With the device clock more than 15 minutes off,** `getProperties`, and `getURL` with `validateObjectExistence`,
+  throw `S3Error.accessDenied`: a HEAD's error has no code that the SDK can correct its clock from. They work again
+  once another call to the bucket, such as `list`, has corrected it, or once the clock is set right.
+- **On 32-bit watchOS** (arm64_32), an object of 2 GiB or more has a `size` of `nil` from `list` and `listAll`, since
+  the SDK reads the size into an `Int`.
+- **A macOS app opened twice**: only one process holds a bucket's store. The other keeps its transfers in memory, so
+  they don't survive it, nor its clients of the bucket once those are closed and its transfers there have ended, and
+  it doesn't clean the store up. On Mac Catalyst, which uses a background session as iOS does, the second copy's
+  transfers in a bucket the first copy is using fail with `S3Error.configuration`, since the first holds the bucket's
+  session.
 - **Background relaunch isn't checked on an iPhone or Apple Watch yet.** The unit tests run it against a fake
   URLSession. Still to be checked on a device: that a background session's tasks keep, after the system ends the
   app, the descriptions the client matches them to their transfers by; the order in which the system calls the app
   and the session; a restart before the first unlock; and, on an Apple Watch, how long a URL session background task
   may run, against the call's 20 seconds.
-- **Not yet checked on an Apple TV device.** tvOS may not let an app write to Application Support, where the store
-  and the staging directory are, though the simulator does. Without the store, transfers don't survive the app;
-  without the staging directory, transfers that stage a file, such as downloads, fail with `S3Error.localFile`.
+- **On tvOS the store and the staging directory are in Caches,** since tvOS keeps only purgeable local data: the system
+  can purge them between launches, and with them the saved transfers and staged files. This isn't checked on an
+  Apple TV device yet.
