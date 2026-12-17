@@ -27,9 +27,10 @@ public extension AmplifyS3Client {
     /// - A paused transfer whose operation and progress streams the app has released doesn't keep the bucket's store
     ///   and session open. Before iOS 15.4, macOS 12.3 and tvOS 15.4, one with a progress stream that was dropped or
     ///   broken out of still keeps them open until it ends, since that stream stays attached as if its consumer still
-    ///   read it; `listTransfers` returns it, to resume or cancel. Once they close, it waits in the store, and a client
-    ///   of the bucket created later lists it with `listTransfers` and resumes it with its own credentials. To keep one
-    ///   user's transfers from the next, cancel them before calling `close()`.
+    ///   read it; `listTransfers` returns it, to resume or cancel. Once they close, it waits in the store: the next
+    ///   client of the bucket to call `listTransfers` lists it, whenever that client was created, and it then runs with
+    ///   the credentials and SDK configuration of the client `listTransfers` describes, which may be another of the
+    ///   bucket's clients. To keep one user's transfers from the next, cancel them before calling `close()`.
     /// - It returns once the client has let go, without waiting for a request or a transfer to end, or for a bucket's
     ///   store and session to close. They close once no client uses them and none of the bucket's transfers is running,
     ///   has a result to deliver or a multipart upload to abort, or is paused while its operation, or one of its

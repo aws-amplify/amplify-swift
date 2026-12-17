@@ -46,9 +46,10 @@ public extension AmplifyS3Client {
     /// - A transfer found in the store takes, the first time it needs credentials, those of the first open client of
     ///   the bucket bound to its transfers in this launch, one that used the bucket or was created while its transfers
     ///   ran, else of the first open client created for the bucket; never a closed or released client's. Until there is
-    ///   one, its requests wait. It keeps them for its later requests, retries and abort, even once that client is
-    ///   closed, and an upload takes that client's `progressStallTimeout`, since its own isn't saved. An upload that
-    ///   goes on with its earlier task takes them as soon as there is such a client, so that timeout watches the task.
+    ///   one, its requests wait. It keeps them, and that client's SDK configuration from `configureClient`, such as its
+    ///   endpoint settings, for its later requests, retries and abort, even once that client is closed, and an upload
+    ///   takes that client's `progressStallTimeout`, since its own isn't saved. An upload that goes on with its earlier
+    ///   task takes them as soon as there is such a client, so that timeout watches the task.
     /// - An upload found in the store whose local file, or `uploadData`'s staged copy, is missing, or has another size
     ///   or modification date than when the upload started, fails with `S3Error.localFile` when it next reads the file.
     /// - A transfer found in the store that this client can't go on from fails with `S3Error.transfer`, and is listed
@@ -63,8 +64,9 @@ public extension AmplifyS3Client {
     ///
     /// An earlier launch's transfers go on once this launch first calls `listTransfers`, or starts a transfer, for their
     /// bucket, so call it at launch for each bucket the app transfers in, and handle the finished transfers it returns.
-    /// A client of the bucket created later also lists the transfers a closed client left, and can resume them: to keep
-    /// one user's transfers from the next, cancel them before closing the client.
+    /// Once a closed client's transfers wait in the store, the next client of the bucket to list lists them, whenever
+    /// it was created, and can resume them, with the credentials described above: to keep one user's transfers from the
+    /// next, cancel them before closing the client.
     ///
     /// - Parameter options: The bucket, when it is not `clientConfiguration.bucket`.
     /// - Returns: The transfers, each with its kind and operation, its object key as `path`, its bucket and region, its
