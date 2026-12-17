@@ -300,7 +300,7 @@ final class StagingDirectoryTests: XCTestCase {
     ///    - 100 bytes are staged for a transfer, then 10 others for the same transfer
     /// - Then:
     ///    - each takes one step, which returns its count; the directory now exists, is excluded from backup and holds
-    ///      only `<transferId>.data`, which holds the 10 bytes, with mode `0600`
+    ///      only `<transferID>.data`, which holds the 10 bytes, with mode `0600`
     ///
     func testATransfersBytesAreStagedInAFileOfItsOwn() throws {
         let base = try makeTemporaryDirectory(for: self).appendingPathComponent("amplify-s3", isDirectory: true)

@@ -10,7 +10,7 @@ import Foundation
 /// `uploadData`'s upload of in-memory bytes, as a pure and total `TransferMachine`: it stages them to a file the client
 /// owns, then uploads that file as `uploadFile` does.
 ///
-/// - The bytes are written first, on the coordinator's blocking-I/O queue, a step at a time, to `<transferId>.data` in
+/// - The bytes are written first, on the coordinator's blocking-I/O queue, a step at a time, to `<transferID>.data` in
 ///   the scope's staging directory. Then an `UploadMachine` of that file, of kind `.uploadData`, gets every event: it
 ///   checks the file and routes it by its size and server-side encryption to one PUT or a multipart upload, and its
 ///   records name the staged file as their source, so a relaunch can go on from it.

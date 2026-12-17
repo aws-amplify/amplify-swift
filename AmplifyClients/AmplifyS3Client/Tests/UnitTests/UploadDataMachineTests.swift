@@ -385,7 +385,7 @@ final class UploadDataMachineTests: XCTestCase {
             .slotGranted,
             .partSliced(first, staged),
             .sliceFailed(first, FixtureError()),
-            .uploadCompleted(eTag: "\"etag-1\"", versionId: nil),
+            .uploadCompleted(eTag: "\"etag-1\"", versionID: nil),
             .completeFailed(FixtureError()),
             .objectHeaded(MultipartFixture.object(parts: 1, size: 100)),
             .headFailed(FixtureError()),

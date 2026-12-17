@@ -25,7 +25,7 @@ final class UploadDataTests: XCTestCase {
     /// - When:
     ///    - it uploads them to `public/notes.txt` as `text/plain`, and the PUT's task completes with an `ETag`
     /// - Then:
-    ///    - the one task is a PUT, with `Content-Type: text/plain`, of `<transferId>.data` in the scope's staging
+    ///    - the one task is a PUT, with `Content-Type: text/plain`, of `<transferID>.data` in the scope's staging
     ///      directory, which holds the bytes; the item has the key, 100 bytes, the `ETag` and the content type; once
     ///      the result is delivered the staging directory is empty, and no S3 call was made
     ///
@@ -40,8 +40,8 @@ final class UploadDataTests: XCTestCase {
         )
         await harness.coordinator.quiesce()
 
-        let staged = harness.staging.dataFile(for: TransferID(operation.transferId))
-        XCTAssertEqual(staged.lastPathComponent, "\(operation.transferId).data")
+        let staged = harness.staging.dataFile(for: TransferID(operation.transferID))
+        XCTAssertEqual(staged.lastPathComponent, "\(operation.transferID).data")
         XCTAssertEqual(harness.stagedFiles, [staged.lastPathComponent])
         XCTAssertEqual(try Data(contentsOf: staged), bytes)
         XCTAssertEqual(harness.transport.madeTags, [operation.tag()])
@@ -82,7 +82,7 @@ final class UploadDataTests: XCTestCase {
         let operation = harness.client.uploadData(path: .fromString("public/video.mov"), data: bytes)
         await harness.coordinator.quiesce()
 
-        let staged = harness.staging.dataFile(for: TransferID(operation.transferId))
+        let staged = harness.staging.dataFile(for: TransferID(operation.transferID))
         let first = try XCTUnwrap(harness.requests[operation.partTag(1)]?.upload?.file)
         let second = try XCTUnwrap(harness.requests[operation.partTag(2)]?.upload?.file)
         XCTAssertEqual(try Data(contentsOf: first), bytes.prefix(5 * mebibyte))
@@ -181,7 +181,7 @@ final class UploadDataTests: XCTestCase {
         held.signal()
         await coordinator.quiesce()
 
-        let staged = harness.staging.dataFile(for: TransferID(operation.transferId))
+        let staged = harness.staging.dataFile(for: TransferID(operation.transferID))
         XCTAssertEqual(try Data(contentsOf: staged), bytes)
         XCTAssertEqual(harness.requests[operation.tag()]?.upload?.file, staged)
         XCTAssertEqual(harness.transport.resumedTags, [operation.tag()])
@@ -274,7 +274,7 @@ final class UploadDataTests: XCTestCase {
         let harness = try MultipartUploadHarness(
             for: self,
             options: AmplifyS3ClientOptions(
-                identityIdProvider: {
+                identityIDProvider: {
                     calls.update { $0 += 1 }
                     return "identity-1"
                 },
@@ -335,7 +335,7 @@ final class UploadDataTests: XCTestCase {
             options: S3UploadDataOptions(metadata: ["camera": "X100"], contentType: "text/plain")
         )
         await harness.coordinator.quiesce()
-        let staged = harness.staging.dataFile(for: TransferID(operation.transferId))
+        let staged = harness.staging.dataFile(for: TransferID(operation.transferID))
         let attributes = try UploadSource.inspect(staged)
 
         operation.pause()
@@ -445,7 +445,7 @@ final class UploadDataTests: XCTestCase {
             let (request, file) = try XCTUnwrap(harness.requests[operation.tag()]?.upload, host)
             XCTAssertEqual(request.url?.host, host)
             let staging = StagingDirectory(scope: scope, baseDirectory: harness.baseDirectory)
-            XCTAssertEqual(file, staging.dataFile(for: TransferID(operation.transferId)), host)
+            XCTAssertEqual(file, staging.dataFile(for: TransferID(operation.transferID)), host)
             let count = await harness.client.coordinator(for: scope).transferCount
             XCTAssertEqual(count, 1, host)
         }
@@ -510,7 +510,7 @@ final class UploadDataTests: XCTestCase {
         let harness = try MultipartUploadHarness(for: self)
         let operation = harness.client.uploadData(path: .fromString("public/denied.txt"), data: objectBytes(10))
         await harness.coordinator.quiesce()
-        XCTAssertEqual(harness.stagedFiles, ["\(operation.transferId).data"])
+        XCTAssertEqual(harness.stagedFiles, ["\(operation.transferID).data"])
 
         harness.transport.emit(.completed(operation.tag(), uploadFailed(403, code: "AccessDenied", message: "Access Denied")))
         let error = try await uploadFailure(of: operation)
@@ -567,7 +567,7 @@ final class UploadDataTests: XCTestCase {
         await harness.quiesce()
         XCTAssertEqual(operation.state, .paused)
 
-        try FileManager.default.removeItem(at: harness.staging.dataFile(for: TransferID(operation.transferId)))
+        try FileManager.default.removeItem(at: harness.staging.dataFile(for: TransferID(operation.transferID)))
         operation.resume()
 
         assertS3Error(try await uploadFailure(of: operation), ExpectedS3Error(
@@ -692,7 +692,7 @@ final class UploadDataTests: XCTestCase {
         let operation = harness.client.uploadData(path: .fromString("public/notes.txt"), data: objectBytes(10))
         let held = await waitUntil { harness.transport.waitingTaskCount == 1 }
         XCTAssertTrue(held)
-        let staged = harness.staging.dataFile(for: TransferID(operation.transferId))
+        let staged = harness.staging.dataFile(for: TransferID(operation.transferID))
 
         operation.cancel()
         let error = try await uploadFailure(of: operation)
@@ -754,7 +754,7 @@ final class UploadDataTests: XCTestCase {
         let harness = try MultipartUploadHarness(for: self, store: store)
         let operation = harness.client.uploadData(path: .fromString("public/notes.txt"), data: objectBytes(100))
         await harness.coordinator.quiesce()
-        XCTAssertEqual(harness.stagedFiles, ["\(operation.transferId).data"])
+        XCTAssertEqual(harness.stagedFiles, ["\(operation.transferID).data"])
 
         harness.transport.emit(.completed(operation.tag(), uploaded(headers: ["ETag": "\"etag-1\""])))
         let result = try await boundedValue(of: operation)
@@ -783,7 +783,7 @@ final class UploadDataTests: XCTestCase {
         let store = RecordingTransferStore()
         let harness = try MultipartUploadHarness(for: self, store: store)
         var operation: S3Operation<S3UploadResult>? = harness.client.uploadData(path: .fromString("public/notes.txt"), data: objectBytes(10))
-        let id = try TransferID(XCTUnwrap(operation).transferId)
+        let id = try TransferID(XCTUnwrap(operation).transferID)
         let tag = try XCTUnwrap(operation).tag()
         await harness.coordinator.quiesce()
 

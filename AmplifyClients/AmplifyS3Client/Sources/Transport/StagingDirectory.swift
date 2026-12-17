@@ -49,7 +49,7 @@ struct StagingDirectory: Sendable, Equatable {
         file.standardizedFileURL.deletingLastPathComponent().path == url.standardizedFileURL.path
     }
 
-    /// Where an `uploadData` transfer's bytes are staged, for the whole transfer: `<transferId>.data`.
+    /// Where an `uploadData` transfer's bytes are staged, for the whole transfer: `<transferID>.data`.
     func dataFile(for transfer: TransferID) -> URL {
         url.appendingPathComponent("\(Self.fileName(of: transfer)).data", isDirectory: false)
     }
