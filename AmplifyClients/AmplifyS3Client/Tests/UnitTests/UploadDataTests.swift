@@ -564,10 +564,10 @@ final class UploadDataTests: XCTestCase {
     }
 
     /// `uploadData`'s own stall timeout wins over the client's, as `uploadFile`'s does: a PUT of its staged file that
-    /// sends nothing for that long fails with `.transfer`, reason `.stall`, and the staged file goes.
+    /// has sent bytes, then nothing for that long, fails with `.transfer`, reason `.stall`, and the staged file goes.
     ///
     /// - Given: a client with a 60 s stall timeout, and an upload of 10 bytes with a stall timeout of 20 s, whose PUT
-    ///   runs from 0 s
+    ///   runs from 0 s and reports its first 4 bytes sent then
     /// - When:
     ///    - the clock reaches 10 s, where the watchdog's window opens, then 20 s
     /// - Then:
@@ -582,6 +582,8 @@ final class UploadDataTests: XCTestCase {
             data: objectBytes(10),
             options: S3UploadDataOptions(progressStallTimeout: .seconds(20))
         )
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(), bytes: 4, total: 10))
         await coordinator.quiesce()
         let wakeDeadline = await coordinator.wakeDeadline
         XCTAssertEqual(wakeDeadline, seconds(10))
