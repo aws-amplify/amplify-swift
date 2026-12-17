@@ -320,7 +320,9 @@ extension TransferCoordinator {
     /// then settles the record: see `closeRecord(of:)`. A handle got the result only if the transfer's `S3Operation` was
     /// alive then: a progress stream can hold the handle without it, and can't read the result. The file goes only now,
     /// once the terminal record is saved (T3), so a relaunch never finds an unfinished record whose file is gone, and
-    /// only once no task is being made from it.
+    /// only once no task is being made from it. It goes only if the last record the transfer wrote is terminal, or it
+    /// wrote none: if a drain dropped the terminal write, as for a command applied while the coordinator drains, the
+    /// file stays with the unfinished record that names it, for the next coordinator.
     private func deliver(_ id: TransferID) {
         guard let entry = transfers[id], let outcome = entry.outcome, entry.deliveredToHandle == nil else {
             return
@@ -329,7 +331,8 @@ extension TransferCoordinator {
         let hasOperation = entry.operation != nil
         let took = entry.handle?.deliver(outcome, final: entry.machine.progress) ?? false
         transfers[id]?.deliveredToHandle = took && hasOperation
-        if let file = entry.machine.ownedFile {
+        // A drain drops the terminal write, and the store's unfinished record still names the file (T3).
+        if let file = entry.machine.ownedFile, entry.record?.isTerminal ?? (entry.revision == 0) {
             removeFile(file)
         }
         closeRecord(of: id)

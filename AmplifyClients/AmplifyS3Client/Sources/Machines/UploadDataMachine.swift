@@ -22,7 +22,7 @@ import Foundation
 ///   write that fails ends it with `S3Error.localFile`.
 /// - Nothing is saved before the staged file is inspected, as for `uploadFile`, and the bytes are held until the key is
 ///   known. The coordinator deletes the staged file once it has delivered the result (`ownedFile`); a paused upload
-///   keeps it.
+///   keeps it, and so does one whose terminal record a drain dropped.
 struct UploadDataMachine: TransferMachine {
     enum Phase: Equatable {
         /// Not submitted yet.

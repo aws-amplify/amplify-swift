@@ -1018,6 +1018,67 @@ final class UploadDataTests: XCTestCase {
         let count = await harness.coordinator.transferCount
         XCTAssertEqual(count, 0)
     }
+
+    /// A paused upload that ends while its coordinator drains keeps its staged file: the drain drops the terminal
+    /// record, so the store keeps the paused record that names the file, and the next client can resume the upload
+    /// from it (T3). A paused upload the drain leaves as it is keeps its file too.
+    ///
+    /// - Given: a client the test releases, a store that records its writes, a session whose invalidation waits for the
+    ///   test, and an upload of 10 bytes to `public/notes.txt` whose PUT ran and which was paused, its paused record
+    ///   saved
+    /// - When:
+    ///    - its operation is released, then its client, so the coordinator drains; then the upload is resumed, or
+    ///      cancelled, or neither; then the session's invalidation is let through
+    /// - Then:
+    ///    - after a resume or a cancel the coordinator holds no transfer; the coordinator drains and leaves the
+    ///      registry; the staged file still holds the 10 bytes; the store was written only the waiting and paused
+    ///      records, and holds the paused `uploadData` record, whose source is the staged file; only the first PUT's
+    ///      task was made
+    ///
+    func testAPausedUploadEndedWhileItsCoordinatorDrainsKeepsItsStagedFile() async throws {
+        for command: TransferCommand? in [.resume, .cancel, nil] {
+            let name = command.map { "\($0)" } ?? "no command"
+            let gate = Gate()
+            let store = RecordingTransferStore()
+            let harness = try MultipartUploadHarness(for: self, transport: FakeTransport(invalidationGate: gate), store: store)
+            var client: AmplifyS3Client? = try harness.makeReleasableClient()
+            var operation = client?.uploadData(path: .fromString("public/notes.txt"), data: objectBytes(10))
+            // Only through this client, whose release then drains the coordinator.
+            let coordinator = try XCTUnwrap(client).coordinator()
+            let id = try TransferID(XCTUnwrap(operation).transferID)
+            let tag = try XCTUnwrap(operation).tag()
+            await coordinator.quiesce()
+            operation?.pause()
+            await coordinator.quiesce()
+            await coordinator.quiesce()
+            let paused = await store.log
+            XCTAssertEqual(paused, ["upsert 1 waiting", "upsert 2 paused"], name)
+
+            operation = nil
+            client = nil
+            if let command {
+                coordinator.control.send(command, for: id, from: CommandSender())
+                let ended = await waitFor { await coordinator.transferCount == 0 }
+                XCTAssertTrue(ended, name)
+            }
+            await gate.open()
+            let drained = await waitUntil { harness.coordinators.registry.coordinatorCount == 0 }
+            XCTAssertTrue(drained, name)
+            await coordinator.blockingIO.flush()
+
+            let staged = harness.staging.dataFile(for: id)
+            XCTAssertEqual(try? Data(contentsOf: staged), objectBytes(10), name)
+            let log = await store.log
+            XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused"], name)
+            let left = try await store.load()
+            XCTAssertEqual(left.count, 1, name)
+            let record = try XCTUnwrap(left.first?.record, name)
+            XCTAssertEqual(record.state, .paused, name)
+            XCTAssertEqual(record.kind, .uploadData, name)
+            XCTAssertEqual(record.source, staged, name)
+            XCTAssertEqual(harness.transport.madeTags, [tag], name)
+        }
+    }
 }
 
 private extension UploadDataTests {
@@ -1090,6 +1151,22 @@ private extension UploadDataTests {
         }
     }
 }
+
+private extension MultipartUploadHarness {
+    /// A client on the harness's registry, transport, clock, store, base directory and scripted S3, built as `client`
+    /// is, which the test can release. A test that uses it leaves `coordinator` and `quiesce()` alone: they lease a
+    /// coordinator for `client`, which would then never drain.
+    func makeReleasableClient(options: AmplifyS3ClientOptions = .uploads(threshold: 100)) throws -> AmplifyS3Client {
+        var dependencies = coordinators.dependencies
+        dependencies.baseDirectory = baseDirectory
+        let s3 = s3
+        dependencies.serviceClientOverride = { _ in s3 }
+        return try AmplifyS3Client.test(options: options, dependencies: dependencies)
+    }
+}
+
+/// A sender for a command the test sends as the app's handle would.
+private final class CommandSender: Sendable {}
 
 private extension TransferCoordinator {
     /// Notes tasks being made from `file`, as `.startTask` does for each upload task.

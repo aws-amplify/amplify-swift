@@ -30,8 +30,8 @@ protocol TransferMachine: Sendable {
     var deadline: UInt64? { get }
 
     /// A file the transfer holds that no effect will take, which the coordinator deletes once it has delivered the
-    /// result, whatever it is: a download's staged file while its move waits for the device to be unlocked, or
-    /// `uploadData`'s staged bytes; `nil` for none.
+    /// result, whatever it is, unless the store still holds an unfinished record of the transfer: a download's staged
+    /// file while its move waits for the device to be unlocked, or `uploadData`'s staged bytes; `nil` for none.
     var ownedFile: URL? { get }
 
     /// How many of the coordinator's part slots it holds; only a multipart upload holds any.
