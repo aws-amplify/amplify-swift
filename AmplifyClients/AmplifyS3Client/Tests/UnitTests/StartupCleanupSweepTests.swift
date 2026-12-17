@@ -14,10 +14,10 @@ import XCTest
 /// touches no other bucket's directory.
 final class StartupCleanupSweepTests: XCTestCase {
 
-    /// The sweep keeps the staged files of the live transfers and of the results kept for `listTransfers`, a record
-    /// reattach can't resume among them once it fails, and deletes every other entry: the files of no transfer, those
-    /// of a record the coordinator neither runs nor keeps, as one that only waits for its abort, and entries whose names
-    /// aren't a staged file's.
+    /// The sweep keeps the staged files of the live transfers, and deletes every other entry: the files of no transfer,
+    /// those an earlier launch left of a result kept for `listTransfers`, which needs none, as one reattach can't
+    /// resume, those of a record the coordinator neither runs nor keeps, as one that only waits for its abort, and
+    /// entries whose names aren't a staged file's.
     ///
     /// - Given: a store holding a paused upload, a completed upload no handle got, a delivered cancelled multipart
     ///   upload whose abort S3 fails, and an `uploadData` upload the coordinator can't resume, its record having lost
@@ -28,8 +28,7 @@ final class StartupCleanupSweepTests: XCTestCase {
     /// - When:
     ///    - the coordinator reattaches and cleans up
     /// - Then:
-    ///    - only the first two transfers' files and the `uploadData` upload's copy of its data and response, kept with
-    ///      its failed result, are left
+    ///    - only the paused upload's files are left
     ///
     func testTheSweepDeletesOnlyWhatNoTransferNeeds() async throws {
         let harness = try ReattachHarness(for: self)
@@ -45,10 +44,10 @@ final class StartupCleanupSweepTests: XCTestCase {
             unresumable
         ])
         harness.s3.failsEveryAbort()
-        let kept = ["paused.0.1.response", "paused.0.1.upload", "finished.0.1.response", "unresumable.data", "unresumable.0.1.response"]
+        let kept = ["paused.0.1.response", "paused.0.1.upload"]
         let deleted = [
-            "aborting.1.1.part", "aborting.1.1.upload", "ghost.1.1.part", "ghost.data", "ghost.0.2.download", "ghost.0.1.upload", "notes.txt",
-            ".DS_Store", "ghost.1.part"
+            "finished.0.1.response", "aborting.1.1.part", "aborting.1.1.upload", "unresumable.data", "unresumable.0.1.response", "ghost.1.1.part",
+            "ghost.data", "ghost.0.2.download", "ghost.0.1.upload", "notes.txt", ".DS_Store", "ghost.1.part"
         ]
         for name in kept + deleted where name != "unresumable.data" {
             try stage(name, in: harness.staging)

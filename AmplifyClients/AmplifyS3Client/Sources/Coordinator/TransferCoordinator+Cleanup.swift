@@ -38,9 +38,10 @@ import Foundation
 ///      and no part's adopted task still runs. One whose Complete or HeadObject is in flight is left to it.
 ///   4. The scope's staging directory, and no other, is listed on the blocking-I/O queue, and its lock is checked once
 ///      the listing is through: while another coordinator holds it, as one of another process may, nothing is deleted.
-///      Otherwise each entry is deleted but the files of the transfers that are live or kept in `undelivered`, checked
-///      once the listing is through, so a transfer submitted meanwhile keeps its file, and the files a task being made
-///      sends. An entry whose name isn't a staged file's is deleted too.
+///      Otherwise each entry is deleted but the files of the transfers that are live, checked once the listing is
+///      through, so a transfer submitted meanwhile keeps its file, and the files a task being made sends. A result kept
+///      in `undelivered` needs none: its own file went as it was delivered. An entry whose name isn't a staged file's
+///      is deleted too.
 /// - Its logs give counts only. A store write that fails is the writer's to log; it fails nothing.
 ///
 /// A memory-only store and an app extension's coordinator skip it, as they skip reattach, and a store that can't be
@@ -325,7 +326,7 @@ extension TransferCoordinator {
         let sending = Set(startingUploadFiles.values.map(\.lastPathComponent))
         var deleted = 0
         for name in names where !sending.contains(name) {
-            if let id = StagingDirectory.transfer(ofFileNamed: name), transfers[id] != nil || undelivered[id] != nil {
+            if let id = StagingDirectory.transfer(ofFileNamed: name), transfers[id] != nil {
                 continue
             }
             blockingIO.remove(staging.url.appendingPathComponent(name, isDirectory: false))
