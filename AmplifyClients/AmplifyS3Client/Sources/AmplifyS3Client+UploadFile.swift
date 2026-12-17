@@ -52,8 +52,10 @@ public extension AmplifyS3Client {
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
     ///   - local: The file to upload: a file URL with an absolute path. URLSession reads the file again for each
     ///     attempt, so it must stay there, unchanged and readable, until the upload ends; keep a security-scoped URL's
-    ///     access until then. Each attempt after the first checks it first, and the upload fails if another file is
-    ///     there, or it has another size or modification date than when the upload started.
+    ///     access until then. Each attempt sends it through a hard link the client makes as the attempt starts, so
+    ///     deleting it doesn't stop an attempt that has started, and its storage is freed once that attempt ends; a file
+    ///     on another volume is sent as it is. Each attempt after the first checks it first, and the upload fails if
+    ///     another file is there, or it has another size or modification date than when the upload started.
     ///   - options: The metadata, without the `x-amz-meta-` prefix, sent as given: ASCII is the portable choice, since
     ///     S3 may return other text RFC 2047-encoded. The bucket, when it is not `clientConfiguration.bucket`; the
     ///     content type, `application/octet-stream` when `nil`; whether to use S3 Transfer Acceleration instead of the
