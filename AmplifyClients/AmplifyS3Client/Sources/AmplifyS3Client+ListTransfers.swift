@@ -36,11 +36,12 @@ public extension AmplifyS3Client {
     ///   first byte; a download asks for its bytes again from the first, with `If-Match` on the version it was pinned
     ///   to if it was paused before, and otherwise for the object as it is now; and a multipart upload sends the parts
     ///   S3 doesn't have. Any other task of the session is cancelled.
-    /// - A paused transfer stays paused until its operation's `resume()`, but a paused upload whose file is missing or
-    ///   changed fails, as below, and a paused multipart upload of an earlier launch is still checked, as the next item
-    ///   says: it completes if S3 has every part, and if S3 no longer has the upload, it completes or fails as the
-    ///   HeadObject decides. A paused upload, or a paused download saved without resume data, whose earlier task
-    ///   finished before the pause could stop it completes with that task's result, as within a launch.
+    /// - A paused transfer stays paused until its operation's `resume()`, but a paused upload whose file changed, or
+    ///   whose `uploadData` copy is missing, fails, as below, and a paused multipart upload of an earlier launch is
+    ///   still checked, as the next item says: it completes if S3 has every part, and if S3 no longer has the upload,
+    ///   it completes or fails as the HeadObject decides. A paused upload, or a paused download saved without resume
+    ///   data, whose earlier task finished before the pause could stop it completes with that task's result, as within
+    ///   a launch.
     /// - A multipart upload of an earlier launch is first checked against S3 with ListParts, which needs
     ///   `s3:ListMultipartUploadParts`. A ListParts that fails for a reason that may pass, such as a lost network
     ///   connection, is sent again after a backoff, and then every 10 to 20 seconds, until S3 answers, so the upload
@@ -61,21 +62,24 @@ public extension AmplifyS3Client {
     ///   client, so that timeout watches the task once it has started sending, before the relaunch or since.
     /// - An upload found in the store whose local file, or `uploadData`'s staged copy, is missing, is another file, or
     ///   has another size or modification date than when the upload started, fails with `S3Error.localFile`, paused or
-    ///   not: as the store is cleaned up, below, or when it next reads the file, if that comes first. But a multipart
-    ///   upload that S3 has every part of, as the check with ListParts above finds, completes, unless a part's earlier
-    ///   task still runs once both checks are through, and one S3 no longer has completes or fails as the HeadObject
-    ///   decides: neither reads the file again. A file the app can't reach then, as one in a folder it may not search,
-    ///   fails the upload only when it reads the file; one the device's lock keeps closed is still checked, since the
-    ///   check doesn't open it.
+    ///   not: as the store is cleaned up, below, or when it next reads the file, if that comes first. A paused
+    ///   `uploadFile` upload whose file is missing stays paused, though, as one on a drive that isn't connected may
+    ///   come back: `resume()` fails it, and aborts its multipart upload, if the file is still missing then. But a
+    ///   multipart upload that S3 has every part of, as the check with ListParts above finds, completes, unless a
+    ///   part's earlier task still runs once both checks are through, and one S3 no longer has completes or fails as
+    ///   the HeadObject decides: neither reads the file again. A file the app can't reach then, as one in a folder it
+    ///   may not search, fails the upload only when it reads the file; one the device's lock keeps closed is still
+    ///   checked, since the check doesn't open it.
     /// - A transfer found in the store that this client can't go on from fails with `S3Error.transfer`, and is listed
     ///   once as a finished one: for example, a multipart upload saved with a part size this version would plan
     ///   otherwise, an upload saved without its file's size, modification date or inode number, or a download saved
     ///   without its local file. A multipart upload's upload is aborted as the store is cleaned up, below, and its ID
     ///   stays in the store until the abort clears.
-    /// - A transfer found in the store that isn't paused, has no task left to go on with, and was last saved more than 7
-    ///   days before fails with `S3Error.transfer` instead of starting again. A transfer is saved as it starts, pauses,
-    ///   resumes, starts again after a restart, and ends. A paused transfer, one whose task still runs, and a multipart
-    ///   upload S3 gave an upload ID, which the check with ListParts above decides, are never failed for their age.
+    /// - A transfer found in the store that isn't paused, has no task left to go on with, and was last saved more than
+    ///   7 days before fails with `S3Error.transfer` instead of starting again. A transfer is saved as it starts,
+    ///   pauses, resumes, starts again after a restart, and ends. A paused transfer, one whose task still runs, and a
+    ///   multipart upload S3 gave an upload ID, which the check with ListParts above decides, are never failed for
+    ///   their age.
     /// - Once the tasks are matched and there is a client whose credentials a transfer found in the store would take,
     ///   as above, the store is cleaned up, once each time it is read. AbortMultipartUpload is sent, at most 4 at a
     ///   time, for each failed or cancelled multipart upload whose record the store held as it was read, which needs

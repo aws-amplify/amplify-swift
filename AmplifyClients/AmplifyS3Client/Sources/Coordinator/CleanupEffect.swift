@@ -40,10 +40,14 @@ struct CheckedSource: Sendable {
     let kind: TransferKind
     let file: URL
     let attributes: UploadSource.Attributes
+    /// Whether a missing file is left to the upload's `resume()`: a paused `uploadFile` upload's, as one on a drive not
+    /// connected now or one iCloud evicted, may come back.
+    let waitsForResume: Bool
 
-    /// The upload's `S3Error.localFile` if its file is missing, is no regular file, or has other attributes than the
-    /// record's, with the texts the upload's own check gives; `nil` if it has them, or can't be reached now, which the
-    /// upload's own check then meets as it reads the file. Run it on the blocking-I/O queue.
+    /// The upload's `S3Error.localFile` if its file is missing, but for one that `waitsForResume`, is no regular file,
+    /// or has other attributes than the record's, with the texts the upload's own check gives; `nil` if it has them, or
+    /// can't be reached now, which the upload's own check then meets as it reads the file. Run it on the blocking-I/O
+    /// queue.
     func check() -> SourceFailure? {
         let failure: UploadSource.Failure
         do {
@@ -52,6 +56,9 @@ struct CheckedSource: Sendable {
             }
             failure = .changed
         } catch let found as UploadSource.Failure {
+            if found == .missing, waitsForResume {
+                return nil
+            }
             failure = found
         } catch {
             return nil

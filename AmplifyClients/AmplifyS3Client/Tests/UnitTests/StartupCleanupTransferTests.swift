@@ -417,28 +417,29 @@ final class StartupCleanupTransferTests: XCTestCase {
 
     // MARK: - Uploads whose local file is missing or changed
 
-    /// An upload whose local file changed or went missing fails with `.localFile` as the store is cleaned up, paused ones
-    /// included, without waiting for a resume; a multipart upload is aborted, its record keeping its upload ID until
-    /// the abort clears.
+    /// An upload whose local file changed fails with `.localFile` as the store is cleaned up, paused ones included,
+    /// without waiting for a resume; a multipart upload is aborted, its record keeping its upload ID until the abort
+    /// clears.
     ///
     /// - Given: a single-part upload saved paused whose file has grown since, and a multipart upload saved paused with
-    ///   its upload ID `mpu-1` whose file is gone, whose ListParts S3 answers with no part and whose abort S3 confirms
+    ///   its upload ID `mpu-1` whose file has a new modification date since, whose ListParts S3 answers with no part
+    ///   and whose abort S3 confirms
     /// - When:
     ///    - the coordinator reattaches and cleans up, and then the transfers are listed
     /// - Then:
-    ///    - the first fails naming a changed file, and the second a missing one; no task was made; S3 got the abort of
-    ///      `mpu-1`; the multipart upload's record is saved failed with `mpu-1`, then without it
+    ///    - both fail naming a changed file; no task was made; S3 got the abort of `mpu-1`; the multipart upload's
+    ///      record is saved failed with `mpu-1`, then without it
     ///
-    func testAPausedUploadWhoseFileChangedOrIsMissingFails() async throws {
+    func testAPausedUploadWhoseFileChangedFails() async throws {
         let harness = try ReattachHarness(for: self)
-        let changed = try harness.locals.file("photo.jpg", holding: objectBytes(100))
-        let missing = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        let photo = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        let video = try harness.locals.file("video.mov", size: 2 * partSize + 100)
         await harness.seed([
-            try TransferRecord.upload("upload-1", of: changed, state: .paused, created: 1),
-            try TransferRecord.upload("upload-2", of: missing, state: .paused, partSize: partSize, uploadId: "mpu-1", created: 2)
+            try TransferRecord.upload("upload-1", of: photo, state: .paused, created: 1),
+            try TransferRecord.upload("upload-2", of: video, state: .paused, partSize: partSize, uploadId: "mpu-1", created: 2)
         ])
-        try objectBytes(120).write(to: changed)
-        try FileManager.default.removeItem(at: missing)
+        try objectBytes(120).write(to: photo)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_000)], ofItemAtPath: video.path)
         harness.s3.always("ListParts") { (_: ListPartsInput) in ListPartsOutput(isTruncated: false, parts: []) }
         harness.s3.abortsEveryUpload()
         let client = try harness.makeClient()
@@ -449,21 +450,122 @@ final class StartupCleanupTransferTests: XCTestCase {
         let listed = try await client.listTransfers()
 
         XCTAssertEqual(listed.map(\.transferID), ["upload-1", "upload-2"])
-        assertS3Error(try await uploadFailure(of: listed[0].uploadOperation()), ExpectedS3Error(
+        let changed = ExpectedS3Error(
             caseName: "localFile",
             description: "The file to upload changed after the upload started.",
             suggestion: "Start the upload again once nothing is writing to the file."
-        ))
-        assertS3Error(try await uploadFailure(of: listed[1].uploadOperation()), ExpectedS3Error(
-            caseName: "localFile",
-            description: "The file to upload is missing.",
-            suggestion: "Check that the file exists, then start the upload again."
-        ))
+        )
+        assertS3Error(try await uploadFailure(of: listed[0].uploadOperation()), changed)
+        assertS3Error(try await uploadFailure(of: listed[1].uploadOperation()), changed)
         XCTAssertEqual(harness.transport.madeTags, [])
         XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1"])
         let multipart = await harness.store.upserts.filter { $0.id == TransferID("upload-2") }
         XCTAssertEqual(multipart.map(\.state), [.failed, .failed])
         XCTAssertEqual(multipart.map(\.uploadId), ["mpu-1", nil])
+    }
+
+    /// A paused `uploadFile` upload whose file is missing, as one on a drive that isn't connected, or one iCloud
+    /// evicted, isn't failed as the store is cleaned up: it stays paused with its parts, and once its file is back, its
+    /// resume goes on.
+    ///
+    /// - Given: a multipart upload of three parts saved paused with its upload ID `mpu-1` and part 1 stored, whose file
+    ///   was moved away since, keeping its size and date, as an ejected drive's; S3 lists part 1 and confirms the
+    ///   Complete
+    /// - When:
+    ///    - the transfers are listed, and the coordinator settles; then the file is moved back, the upload resumed, and
+    ///      parts 2 and 3's tasks complete
+    /// - Then:
+    ///    - it is listed paused, having made no task; S3 got only ListParts, and the store no write; after the resume,
+    ///      it makes parts 2 and 3's tasks and completes with the Complete's ETag; no abort was sent
+    ///
+    func testAPausedUploadWhoseFileIsMissingWaitsForItsResume() async throws {
+        let id = "upload-1"
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        await harness.seed(
+            [try TransferRecord.upload(id, of: local, state: .paused, partSize: partSize, uploadId: "mpu-1")],
+            parts: [part(id, 1)]
+        )
+        let away = local.deletingLastPathComponent().appendingPathComponent("video.away", isDirectory: false)
+        try FileManager.default.moveItem(at: local, to: away)
+        let parts = s3Parts([1])
+        harness.s3.always("ListParts") { (_: ListPartsInput) in ListPartsOutput(isTruncated: false, parts: parts) }
+        harness.s3.always("CompleteMultipartUpload") { (input: CompleteMultipartUploadInput) in
+            CompleteMultipartUploadOutput(bucket: input.bucket, eTag: "\"etag-mpu\"", key: input.key)
+        }
+        let client = try harness.makeClient()
+
+        let listed = try await client.listTransfers()
+        await client.coordinator().quiesce()
+
+        let operation = try XCTUnwrap(listed.first).uploadOperation()
+        XCTAssertEqual(operation.state, .paused)
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(harness.s3.operations, ["ListParts"])
+        let writes = await harness.store.writes
+        XCTAssertEqual(writes, [])
+        try FileManager.default.moveItem(at: away, to: local)
+        operation.resume()
+        await client.coordinator().quiesce()
+        XCTAssertEqual(Set(harness.transport.madeTags), [earlierTag(id, part: 2), earlierTag(id, part: 3)])
+        harness.transport.emit(.completed(earlierTag(id, part: 2), MultipartFixture.uploaded(2)))
+        harness.transport.emit(.completed(earlierTag(id, part: 3), MultipartFixture.uploaded(3)))
+        let result = try await boundedValue(of: operation)
+        XCTAssertEqual(result.item.eTag, "\"etag-mpu\"")
+        XCTAssertFalse(harness.s3.operations.contains("AbortMultipartUpload"))
+        harness.s3.assertConsumed()
+    }
+
+    /// A paused upload whose file is still missing when it is resumed fails then, with `.localFile`, and only then is a
+    /// multipart upload's abort sent.
+    ///
+    /// - Given: a single-part upload and a multipart upload, with its upload ID `mpu-2` and part 1 stored, saved
+    ///   paused, whose files are gone since; S3 lists the multipart upload's part 1 and confirms its abort
+    /// - When:
+    ///    - the transfers are listed, and the coordinator settles; then both are resumed
+    /// - Then:
+    ///    - both are listed paused, the store got no write, and S3 no abort; after the resume, each fails naming a
+    ///      missing file, no task was made, and S3 then got the abort of `mpu-2`
+    ///
+    func testAPausedUploadWhoseFileIsStillMissingAtItsResumeFails() async throws {
+        let harness = try ReattachHarness(for: self)
+        let photo = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        let video = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        await harness.seed(
+            [
+                try TransferRecord.upload("upload-1", of: photo, state: .paused, created: 1),
+                try TransferRecord.upload("upload-2", of: video, state: .paused, partSize: partSize, uploadId: "mpu-2", created: 2)
+            ],
+            parts: [part("upload-2", 1)]
+        )
+        try FileManager.default.removeItem(at: photo)
+        try FileManager.default.removeItem(at: video)
+        let parts = s3Parts([1])
+        harness.s3.always("ListParts") { (_: ListPartsInput) in ListPartsOutput(isTruncated: false, parts: parts) }
+        harness.s3.abortsEveryUpload()
+        let client = try harness.makeClient()
+
+        let listed = try await client.listTransfers()
+        await client.coordinator().quiesce()
+
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1", "upload-2"])
+        let operations = try listed.map { try $0.uploadOperation() }
+        XCTAssertEqual(operations.map(\.state), [.paused, .paused])
+        let writes = await harness.store.writes
+        XCTAssertEqual(writes, [])
+        XCTAssertEqual(harness.s3.abortedUploadIds, [])
+        operations.forEach { $0.resume() }
+        let missing = ExpectedS3Error(
+            caseName: "localFile",
+            description: "The file to upload is missing.",
+            suggestion: "Check that the file exists, then start the upload again."
+        )
+        for operation in operations {
+            assertS3Error(try await uploadFailure(of: operation), missing)
+        }
+        await client.coordinator().quiesce()
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-2"])
     }
 
     /// A running upload whose file changed fails, and the task it adopted is cancelled.
@@ -604,7 +706,9 @@ final class StartupCleanupTransferTests: XCTestCase {
     }
 
     /// An `uploadData` upload found in the store whose staged copy of its data is missing or changed fails with the
-    /// texts of the client's copy, which the app never had, as its own check would: not those of an app's file.
+    /// texts of the client's copy, which the app never had, as its own check would: not those of an app's file. A
+    /// missing copy fails even while paused, since the client's own copy can't come back, as an app's file on a drive
+    /// that isn't connected may.
     ///
     /// - Given: two `uploadData` uploads saved paused, one whose staged copy is gone since, and one whose copy has grown
     /// - When:

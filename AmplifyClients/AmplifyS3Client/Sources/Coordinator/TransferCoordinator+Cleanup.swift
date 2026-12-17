@@ -9,10 +9,10 @@ import Foundation
 
 /// Startup cleanup (§5.9): once per coordinator, what earlier launches, or earlier coordinators of the scope, left in a
 /// store that holds its file. It never fails, for its age, a transfer that is paused, runs a task or has an upload ID:
-/// ListParts, HeadObject and the file check decide such an upload (Q18). It fails one for its file only if the file is
-/// missing or changed, and never a multipart upload that ListParts finds S3 has every part of, or, if ListParts fails,
-/// whose every part's ETag is stored, unless a part's adopted task still runs once ListParts has answered and the file
-/// check has failed.
+/// ListParts, HeadObject and the file check decide such an upload (Q18). It fails one for its file only if the file
+/// changed, or is missing and the upload isn't a paused `uploadFile` one, which its resume checks again, and never a
+/// multipart upload that ListParts finds S3 has every part of, or, if ListParts fails, whose every part's ETag is
+/// stored, unless a part's adopted task still runs once ListParts has answered and the file check has failed.
 ///
 /// - **At the link.** A loaded transfer that isn't paused, has no upload ID, adopts no task and was last written more
 ///   than `staleAge` ago fails with `S3Error.transfer` instead of starting over. It has no upload in S3, so nothing is
@@ -29,10 +29,11 @@ import Foundation
 ///      `listTransfers` no longer returns it.
 ///   3. Each loaded upload's local file, a paused one's included, is checked on the blocking-I/O queue: an upload whose
 ///      file is missing, is another file, or has another size or modification date than its record, fails with
-///      `S3Error.localFile`, as its own check would when it next read the file. A multipart upload whose ListParts is
-///      in flight waits for its answer: one S3 no longer has is left to HeadObject, and any other completes, which
-///      needs no file, if S3 lists every part, or, if ListParts fails, every part's ETag is stored, and no part's
-///      adopted task still runs. One whose Complete or HeadObject is in flight is left to it.
+///      `S3Error.localFile`, as its own check would when it next read the file. A paused `uploadFile` upload whose file
+///      is missing stays paused: its resume fails it if the file is still missing then. A multipart upload whose
+///      ListParts is in flight waits for its answer: one S3 no longer has is left to HeadObject, and any other
+///      completes, which needs no file, if S3 lists every part, or, if ListParts fails, every part's ETag is stored,
+///      and no part's adopted task still runs. One whose Complete or HeadObject is in flight is left to it.
 ///   4. The scope's staging directory, and no other, is listed on the blocking-I/O queue, and its lock is checked once
 ///      the listing is through: while another coordinator holds it, as one of another process may, nothing is deleted.
 ///      Otherwise each entry is deleted but the files of the transfers that are live or kept in `undelivered`, checked
@@ -277,7 +278,8 @@ extension TransferCoordinator {
             return nil
         }
         let attributes = UploadSource.Attributes(size: size, modificationDate: modified, inode: inode)
-        return CheckedSource(transfer: id, kind: record.kind, file: file, attributes: attributes)
+        let waitsForResume = record.state == .paused && record.kind == .uploadFile
+        return CheckedSource(transfer: id, kind: record.kind, file: file, attributes: attributes, waitsForResume: waitsForResume)
     }
 
     // MARK: - The file work's results
