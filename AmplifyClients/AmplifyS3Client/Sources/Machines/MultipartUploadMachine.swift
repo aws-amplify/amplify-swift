@@ -383,14 +383,4 @@ private extension MultipartUploadMachine {
             return []
         }
     }
-
-    func createRequest(for key: String) -> CreateRequest {
-        CreateRequest(
-            key: key,
-            target: request.target,
-            contentType: request.contentType,
-            metadata: request.metadata,
-            serverSideEncryption: request.serverSideEncryption
-        )
-    }
 }

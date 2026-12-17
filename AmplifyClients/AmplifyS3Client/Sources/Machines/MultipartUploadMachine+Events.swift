@@ -165,4 +165,15 @@ extension MultipartUploadMachine {
         let size: Int64?
         let lastModified: Date?
     }
+
+    /// The upload's CreateMultipartUpload, for `key`.
+    func createRequest(for key: String) -> CreateRequest {
+        CreateRequest(
+            key: key,
+            target: request.target,
+            contentType: request.contentType,
+            metadata: request.metadata,
+            serverSideEncryption: request.serverSideEncryption
+        )
+    }
 }
