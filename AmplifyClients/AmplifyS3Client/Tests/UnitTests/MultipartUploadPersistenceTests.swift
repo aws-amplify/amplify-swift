@@ -237,7 +237,7 @@ final class MultipartUploadPersistenceTests: XCTestCase {
 
         let denied = uploadFailed(403, code: "AccessDenied", message: "Access Denied")
         harness.transport.emit(.completed(TaskTag(transfer: id, part: 1, attempt: 1), denied))
-        await harness.coordinator.quiesce()
+        await harness.quiesce()
 
         let log = await store.log
         XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 waiting", "upsert 3 failed", "upsert 4 failed", "upsert 5 failed"])
