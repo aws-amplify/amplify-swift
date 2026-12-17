@@ -927,8 +927,9 @@ final class ReattachTests: XCTestCase {
 
         XCTAssertEqual(first.map(\.transferID), [])
         XCTAssertEqual(second.map(\.transferID), ["upload-1", "download-1"])
-        XCTAssertEqual(try second[0].uploadOperation().state, .paused)
-        let result = try await boundedValue(of: try second[1].downloadOperation())
+        XCTAssertEqual(try XCTUnwrap(second.first { $0.transferID == "upload-1" }).uploadOperation().state, .paused)
+        let finished = try XCTUnwrap(second.first { $0.transferID == "download-1" })
+        let result = try await boundedValue(of: try finished.downloadOperation())
         XCTAssertEqual(result.item.eTag, "\"etag-1\"")
         XCTAssertEqual(result.localURL, harness.locals.url("video.mp4"))
     }
@@ -980,22 +981,24 @@ final class ReattachTests: XCTestCase {
         XCTAssertFalse(transport.cancelledTags.contains(later.tag()))
     }
 
-    /// A read of the store after one that failed reattaches no transfer this coordinator took in meanwhile, though it
-    /// holds its record: that transfer already ran here.
+    /// A read of the store after one that failed reattaches no transfer this coordinator took in before it, though it
+    /// holds its record: that transfer already ran here. That goes for one taken in before the failed read, as for one
+    /// taken in after it.
     ///
-    /// - Given: a store that can't be opened yet, so a list reads nothing; then, once it can be, a multipart upload
-    ///   whose CreateMultipartUpload S3 refuses with `AccessDenied`, whose first record is saved, but not its failed
-    ///   one, nor the delete after it, as the store can't be opened again by then
+    /// - Given: two multipart uploads whose CreateMultipartUpload S3 refuses with `AccessDenied`, each of which saves
+    ///   its first record but not its failed one, nor the delete after it, as the store can't be opened by then; the
+    ///   first runs before a list, which can't read the store, and the second after it, once the store can be opened
+    ///   again
     /// - When:
     ///    - the store can be opened again, and the transfers are listed
     /// - Then:
-    ///    - the upload failed once, with `.accessDenied`, and the store still holds its first record; the list doesn't
-    ///      have the upload, and no second CreateMultipartUpload was sent
+    ///    - each upload failed once, with `.accessDenied`, and the store still holds both first records; neither list
+    ///      has an upload, and no CreateMultipartUpload was sent again
     ///
     func testReadingTheStoreAgainLeavesTransfersTakenInMeanwhileAlone() async throws {
-        let locked = Locked(true)
+        let locked = Locked(false)
         let store = RecordingTransferStore(failing: { record in
-            // The failed record finds the store locked again, and so does the delete that follows it.
+            // The failed record finds the store locked, and so does the delete that follows it.
             guard record.state == .failed else {
                 return false
             }
@@ -1007,22 +1010,26 @@ final class ReattachTests: XCTestCase {
             throw TransferResponseFailure(statusCode: 403, s3ErrorCode: "AccessDenied")
         }
         let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let before = client.uploadFile(path: .fromString("public/before.jpg"), local: try harness.locals.file("before.jpg", holding: objectBytes(200)))
+        let beforeError = try await uploadFailure(of: before)
+        await coordinator.quiesce()
         let first = try await client.listTransfers()
         locked.update { $0 = false }
-        let operation = client.uploadFile(path: .fromString("public/big.jpg"), local: try harness.locals.file("big.jpg", holding: objectBytes(200)))
-        let error = try await uploadFailure(of: operation)
-        await client.coordinator().quiesce()
+        let after = client.uploadFile(path: .fromString("public/after.jpg"), local: try harness.locals.file("after.jpg", holding: objectBytes(200)))
+        let afterError = try await uploadFailure(of: after)
+        await coordinator.quiesce()
 
         locked.update { $0 = false }
         let listed = try await client.listTransfers()
-        await client.coordinator().quiesce()
+        await coordinator.quiesce()
 
-        XCTAssertEqual(first.map(\.transferID), [])
-        XCTAssertEqual(error.caseName, "accessDenied")
+        XCTAssertEqual([beforeError.caseName, afterError.caseName], ["accessDenied", "accessDenied"])
         let held = await store.records
-        XCTAssertEqual(held.map(\.record.id.stringValue), [operation.transferID])
+        XCTAssertEqual(Set(held.map(\.record.id.stringValue)), [before.transferID, after.transferID])
+        XCTAssertEqual(first.map(\.transferID), [])
         XCTAssertEqual(listed.map(\.transferID), [])
-        XCTAssertEqual(harness.s3.operations.count(where: { $0 == "CreateMultipartUpload" }), 1)
+        XCTAssertEqual(harness.s3.operations.count(where: { $0 == "CreateMultipartUpload" }), 2)
     }
 
     // MARK: - Coordinators and clients
