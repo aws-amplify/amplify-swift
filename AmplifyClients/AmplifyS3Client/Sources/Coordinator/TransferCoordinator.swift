@@ -91,6 +91,11 @@ actor TransferCoordinator {
     var wakeScanCount = 0
     /// The copy steps `wantsCopy(for:)` let run; tests wait on it for copies to reach the blocking-I/O queue.
     var wantedCopySteps = 0
+    /// The transfers that may want or hold a part slot: `step` adds one whose machine does, and the slot pass drops one
+    /// that is gone or finished, so the pass after every input visits only these.
+    var partSlotUsers: Set<TransferID> = []
+    /// The transfers the slot pass visited; tests check it.
+    var partSlotVisits = 0
     var lastWrite: UInt64 = 0
     /// Writes enqueued and not acknowledged yet.
     var pendingWrites = 0

@@ -10,7 +10,8 @@ import Foundation
 /// What the coordinator does for multipart uploads beyond what every transfer gets.
 ///
 /// - **Part slots.** One cap, `partSlotLimit`, holds across the coordinator's multipart uploads: a part holds a slot
-///   from its copy until its task ends, and `settle` grants the free ones after every input.
+///   from its copy until its task ends, and `settle` grants the free ones after every input, visiting only the uploads
+///   that may want or hold one (`partSlotUsers`).
 /// - **Stopped tasks.** A task the machine stops still reports its end to it, whatever it is (T6).
 /// - **Part files.** A part's copy is staged in the scope's staging directory; one whose task is being made is removed
 ///   only once the task is made or refused.
@@ -120,6 +121,7 @@ extension TransferCoordinator {
         guard phase == .live else {
             return
         }
+        partSlotUsers = partSlotUsers.filter { transfers[$0].map { $0.outcome == nil } ?? false }
         while partSlotsHeld < Self.partSlotLimit, let id = nextPartSlotHolder() {
             let held = transfers[id]?.machine.partSlots ?? 0
             step(.slotGranted, for: id, now: environment.clock.now())
@@ -133,12 +135,21 @@ extension TransferCoordinator {
 
     /// The part slots the coordinator's unfinished uploads hold, a paused one's included.
     var partSlotsHeld: Int {
-        transfers.values.reduce(0) { $0 + ($1.outcome == nil ? $1.machine.partSlots : 0) }
+        partSlotUsers.reduce(0) { held, id in
+            guard let entry = transfers[id], entry.outcome == nil else {
+                return held
+            }
+            return held + entry.machine.partSlots
+        }
     }
 
     private func nextPartSlotHolder() -> TransferID? {
         var next: (order: (slots: Int, sequence: UInt64), id: TransferID)?
-        for entry in transfers.values where entry.outcome == nil && entry.machine.wantsPartSlot {
+        for id in partSlotUsers {
+            partSlotVisits += 1
+            guard let entry = transfers[id], entry.outcome == nil, entry.machine.wantsPartSlot else {
+                continue
+            }
             let order = (slots: entry.machine.partSlots, sequence: entry.sequence)
             if next.map({ order < $0.order }) ?? true {
                 next = (order, entry.id)

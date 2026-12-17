@@ -48,6 +48,10 @@ extension TransferCoordinator {
         if let entry = transfers[id], !entry.stoppingTasks.isEmpty {
             transfers[id]?.stoppingTasks = entry.stoppingTasks.filter { entry.machine.awaitsStop(of: $0) }
         }
+        // From its machine's state, not its kind: a multipart upload is an UploadMachine too.
+        if let machine = transfers[id]?.machine, machine.wantsPartSlot || machine.partSlots > 0 {
+            partSlotUsers.insert(id)
+        }
         // A task just made that the machine didn't resume is unwanted.
         if let unwanted = transfers[id]?.createdTasks.values, !unwanted.isEmpty {
             transfers[id]?.createdTasks = [:]

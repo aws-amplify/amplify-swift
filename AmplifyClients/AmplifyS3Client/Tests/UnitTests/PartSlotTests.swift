@@ -192,6 +192,54 @@ final class PartSlotTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    /// After every input the coordinator grants its free part slots, and that pass visits only the uploads that may
+    /// want or hold a slot, not every transfer: a one-PUT upload never joins it.
+    ///
+    /// - Given: an upload A of two parts, whose two tasks run, and 100 uploads of 10 bytes, each one PUT, whose tasks
+    ///   run
+    /// - When:
+    ///    - each PUT's task reports progress, 100 inputs
+    /// - Then:
+    ///    - the slot pass visited one transfer for each input, A, which still holds two slots and wants none
+    ///
+    func testTheSlotPassVisitsOnlyTheUploadsThatUseSlots() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        harness.scriptCreate()
+        harness.scriptAbort()
+        let multipart = harness.client.uploadFile(path: .fromString("public/a.mov"), local: try harness.locals.file("a.mov", size: 5 * mebibyte + 1))
+        await harness.coordinator.quiesce()
+        XCTAssertEqual(Set(harness.transport.madeTags), [multipart.partTag(1), multipart.partTag(2)])
+        let small = try harness.locals.file("small.txt", holding: objectBytes(10))
+        let puts = (0 ..< 100).map { index in
+            harness.client.uploadFile(path: .fromString("public/small-\(index).txt"), local: small)
+        }
+        await harness.coordinator.quiesce()
+        XCTAssertEqual(harness.transport.madeTags.count, 102)
+        let before = await harness.coordinator.partSlotVisits
+
+        for operation in puts {
+            let tag = TaskTag(transfer: TransferID(operation.transferID), part: 0, attempt: 1)
+            harness.transport.emit(.progress(tag, bytes: 5, total: 10))
+        }
+        await harness.coordinator.quiesce()
+
+        // A once for each input: the 100 reports, and the barriers `quiesce()` yields. Every transfer would be 10,100.
+        let visited = await harness.coordinator.partSlotVisits - before
+        XCTAssertGreaterThanOrEqual(visited, 100)
+        XCTAssertLessThanOrEqual(visited, 105)
+        let held = await harness.coordinator.partSlotsHeld
+        XCTAssertEqual(held, 2)
+        multipart.cancel()
+        puts.forEach { $0.cancel() }
+        _ = try await uploadFailure(of: multipart)
+        for operation in puts {
+            _ = try await uploadFailure(of: operation)
+        }
+        await harness.coordinator.quiesce()
+        XCTAssertEqual(harness.abortedUploads, ["mpu-1"])
+        harness.s3.assertConsumed()
+    }
+
     /// A pause drops a part's copy in flight, so its slot goes to another upload at once, before the copy comes back;
     /// the copy is deleted when it does, and the resume copies the part again.
     ///
