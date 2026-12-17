@@ -475,8 +475,13 @@ What `handleBackgroundEvents(identifier:)` does:
 - With an open client of the bucket, it also waits for the store's cleanup, if that runs then: its aborts, the records
   it saves or removes, its check of uploads' files and its listing of the staged files, but not the deletion of those
   that no transfer needs, which may come after it returns.
-- It stops waiting 20 seconds after it reaches the bucket's transfers, or once its task is cancelled, so the completion
-  handler runs even if the session never reports the end of the events.
+- It stops waiting 20 seconds after the call, or once its task is cancelled, and returns once the records changed by
+  then are saved, so the completion handler runs even if the session never reports the end of the events.
+- A report from the 20 seconds before the call goes to one call, which then waits only for the work it started. A
+  second call with that identifier waits for the next report, up to its 20 seconds, so call it once per identifier per
+  wake.
+- Each call waits for its own session's report, and calls with one identifier that are waiting when its report comes
+  all return once the work is done.
 - A transfer that needs credentials, as a multipart upload does to presign its next part, waits for an open client of
   its bucket, and the call doesn't wait for one: without a client, it can return before the upload's next parts
   start. **Create the app's clients at launch,** in `application(_:didFinishLaunchingWithOptions:)`, in
@@ -484,12 +489,12 @@ What `handleBackgroundEvents(identifier:)` does:
   bucket the app reaches only through `S3Bucket.fromBucketInfo`, also call `listTransfers(options:)` for it at launch.
 - If the bucket's store is out of reach, since it couldn't be read, as before the device's first unlock after a
   restart, or another process holds it, the call leaves the session closed, so that the session's events wait until
-  the store is read, later in this launch or at a later one. The store is read once while the bucket is in use, as
-  [above](#transfers-across-launches), so that lasts, even once the store can be read, until every client that has
-  started a transfer in the bucket or listed its transfers is closed or released, and the bucket's transfers have
-  ended; with no such client or transfer, it ends as the call returns. A transfer started in the bucket meanwhile
-  opens the session: the call then handles the events, but the earlier launch's transfers lose their events and
-  tasks, and start again once the store is read.
+  the store is read. A store that couldn't be read is read again by the next call for the bucket, or its next
+  `listTransfers` call: once it can be read, as after the first unlock, the call opens the session and handles the
+  events. One that another process holds stays out of reach until this process's clients and transfers in the bucket
+  are done, as [above](#transfers-across-launches). A transfer started in the bucket meanwhile opens the session: the
+  call then handles the events, and the earlier launch's transfers are matched to their tasks once the store is read,
+  but one whose task ended before that starts its attempt again.
 - It returns `false` at once for an identifier that isn't an `AmplifyS3Client` session's, or whose bucket no client or
   transfer in the process has and whose transfer store is missing or can't be read, and always on macOS and visionOS,
   whose default sessions get no such events. It also returns `false` if the session can't open, and while the store
