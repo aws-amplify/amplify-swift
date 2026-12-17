@@ -526,13 +526,15 @@ final class ListTransfersTests: XCTestCase {
         XCTAssertEqual(photoTransfers.map(\.bucket), [photos])
     }
 
-    /// An app extension runs no transfer, so it lists none: `listTransfers` throws `.configuration`.
+    /// An app extension runs no transfer, so it lists none: `listTransfers` throws `.configuration`, which tells it to
+    /// list them from the containing app.
     ///
     /// - Given: a client whose process's main bundle is an `.appex`, whose stores are counted
     /// - When:
     ///    - the transfers are listed
     /// - Then:
-    ///    - it throws `.configuration`, naming the limitation; no store was built and no session opened
+    ///    - it throws `.configuration`, naming the limitation, and suggesting the containing app list the transfers; no
+    ///      store was built and no session opened
     ///
     func testAnAppExtensionListsNoTransfers() async throws {
         let storesMade = Locked(0)
@@ -551,7 +553,7 @@ final class ListTransfersTests: XCTestCase {
             assertS3Error(error, ExpectedS3Error(
                 caseName: "configuration",
                 description: "This process is an app extension, and AmplifyS3Client does not support transfers from app extensions.",
-                suggestion: "Start the transfer from the containing app."
+                suggestion: "List the bucket's transfers from the containing app."
             ))
         }
         XCTAssertEqual(storesMade.value, 0)

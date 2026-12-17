@@ -37,13 +37,20 @@ extension TransferCoordinator {
     /// and those it ran together, so an app that never lists them doesn't fill its memory with them.
     static let undeliveredLimit = 1_000
 
+    /// What `listTransfers` throws in an app extension, which runs no transfer: the transfer APIs' refusal, with its
+    /// own suggestion, since the extension started no transfer.
+    static let appExtensionList = S3Error.configuration(
+        "This process is an app extension, and AmplifyS3Client does not support transfers from app extensions.",
+        "List the bucket's transfers from the containing app."
+    )
+
     /// The scope's persisted transfers, oldest first, once reattach is through.
     ///
-    /// - Throws: `appExtensionTransfers` in an app extension, which runs no transfer; `CancellationError` if the
+    /// - Throws: `appExtensionList` in an app extension, which runs no transfer; `CancellationError` if the
     ///   calling task is cancelled before the transfers are listed, which then stay for the next call.
     nonisolated func listTransfers() async throws -> [S3Transfer] {
         guard !environment.bundle.isAppExtension else {
-            throw Self.appExtensionTransfers
+            throw Self.appExtensionList
         }
         await finishReattach()
         // A cancelled caller hands out no finished transfer, which only one list gets.
