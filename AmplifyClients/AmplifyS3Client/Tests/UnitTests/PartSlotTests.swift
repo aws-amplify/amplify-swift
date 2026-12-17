@@ -142,6 +142,54 @@ final class PartSlotTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    /// A paused upload's stopped tasks that never report their ends free their slots once their 30 s run out (T6), so
+    /// another upload's parts don't wait for as long as the pause lasts.
+    ///
+    /// - Given: an upload A of four parts, whose four tasks run and have finished without reporting it, and an upload
+    ///   B of two parts waiting for a slot
+    /// - When:
+    ///    - A is paused, so its stopped tasks report nothing; then the clock reaches 30 s
+    /// - Then:
+    ///    - after the pause, B started no part and the wake waits for 30 s; then A holds no slot and stays paused, and
+    ///      B's two parts run; both uploads are aborted once cancelled
+    ///
+    func testAPausedUploadsStopsThatNeverEndFreeTheirSlotsAt30Seconds() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        harness.scriptCreatePerKey()
+        harness.scriptAbort()
+        let first = harness.client.uploadFile(path: .fromString("public/a.mov"), local: try harness.locals.file("a.mov", size: 15 * mebibyte + 1))
+        await harness.coordinator.quiesce()
+        let second = harness.client.uploadFile(path: .fromString("public/b.mov"), local: try harness.locals.file("b.mov", size: 5 * mebibyte + 1))
+        await harness.coordinator.quiesce()
+        XCTAssertEqual(Set(harness.transport.madeTags), Set((1 ... 4).map { first.partTag($0) }))
+        for part in 1 ... 4 {
+            harness.transport.finishWithoutReporting(first.partTag(part))
+        }
+
+        first.pause()
+        await harness.quiesce()
+        XCTAssertEqual(first.state, .paused)
+        XCTAssertEqual(harness.madeTags(of: second), [])
+        let armed = await waitUntil { harness.clock.deadlines == [seconds(30)] }
+        XCTAssertTrue(armed, "\(harness.clock.deadlines)")
+        harness.clock.advance(to: seconds(30))
+        let started = await waitUntil { harness.madeTags(of: second).count == 2 }
+        XCTAssertTrue(started)
+        await harness.quiesce()
+
+        XCTAssertEqual(Set(harness.madeTags(of: second)), [second.partTag(1), second.partTag(2)])
+        let slots = await harness.coordinator.partSlots(of: first)
+        XCTAssertEqual(slots, 0)
+        XCTAssertEqual(first.state, .paused)
+        first.cancel()
+        second.cancel()
+        _ = try await uploadFailure(of: first)
+        _ = try await uploadFailure(of: second)
+        await harness.coordinator.quiesce()
+        XCTAssertEqual(Set(harness.abortedUploads), ["mpu-a.mov", "mpu-b.mov"])
+        harness.s3.assertConsumed()
+    }
+
     /// A pause drops a part's copy in flight, so its slot goes to another upload at once, before the copy comes back;
     /// the copy is deleted when it does, and the resume copies the part again.
     ///

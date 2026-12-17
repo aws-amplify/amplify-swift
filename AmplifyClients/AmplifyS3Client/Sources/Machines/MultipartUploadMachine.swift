@@ -23,8 +23,9 @@ import Foundation
 ///   backoff that a pause doesn't stop and a cancel ends. One that S3 answers with `NoSuchUpload` may have completed
 ///   with its answer lost, so HeadObject decides, and nothing is aborted (`+Confirm`).
 /// - A pause stops the running parts' tasks; one whose task finished first keeps its ETag. It drops the copies in
-///   flight too, which stop before their next step, so a paused upload holds only its stopped tasks' slots. Once S3
-///   has every part, the upload completes, and a pause is then a no-op (T7).
+///   flight too, which stop before their next step, so a paused upload holds only its stopped tasks' slots, each until
+///   the task reports its end or for 30 s (T6). Once S3 has every part, the upload completes, and a pause is then a
+///   no-op (T7).
 /// - A cancel, a stall or a failure stops the running parts' tasks too, and the upload is aborted once each has
 ///   reported its end, or after 30 s (T6); the coordinator sees the abort through (T4). A cancel while the Create is in
 ///   flight waits for its result: a Create result outside `creating` becomes an abort (T8). A cancel while completing
@@ -43,8 +44,8 @@ struct MultipartUploadMachine: Sendable {
         case creating(paused: Bool)
         /// Uploading its parts, each as its state says.
         case uploading
-        /// No part starts until a resume; meanwhile the stopped tasks report their ends, and the copies the pause
-        /// dropped come back stale. Before the Create if there's no `uploadId`.
+        /// No part starts until a resume; meanwhile the stopped tasks report their ends, or are taken as ended after
+        /// 30 s (T6), and the copies the pause dropped come back stale. Before the Create if there's no `uploadId`.
         case paused
         /// Waiting for CompleteMultipartUpload; `cancelRequested` once cancelled meanwhile, which a failed Complete
         /// then ends the upload with, so a failure that may pass sends it again only when there was none.
@@ -120,17 +121,16 @@ struct MultipartUploadMachine: Sendable {
     }
 
     /// While parts upload, the earliest of the watchdog's deadline, a backoff's end and a stopped task's bound; while
-    /// aborting, the stopped tasks' bounds; while the Complete waits to be sent again, its backoff's end. A paused
-    /// machine's is `nil`.
+    /// paused or aborting, the stopped tasks' bounds (T6); while the Complete waits to be sent again, its backoff's end.
     var deadline: UInt64? {
         switch phase {
         case .uploading:
             [watchdog?.deadline, parts.deadline].compactMap { $0 }.min()
-        case .aborting(awaitingCreate: false):
+        case .paused, .aborting(awaitingCreate: false):
             parts.deadline
         case .completingBackoff(let until):
             until
-        case .idle, .resolving, .creating, .paused, .completing, .confirming, .aborting, .finished:
+        case .idle, .resolving, .creating, .completing, .confirming, .aborting, .finished:
             nil
         }
     }
@@ -375,12 +375,15 @@ private extension MultipartUploadMachine {
             }
             wakeBackoffs(context)
             return expireStops(context)
+        case .paused:
+            // So that a stopped task that never reports its end doesn't hold its part slot while paused.
+            return expireStops(context)
         case .aborting(awaitingCreate: false):
             let expired = expireStops(context)
             return parts.isStopping ? expired : expired + finish(.failure(ending ?? Self.cancelled))
         case .completingBackoff(let until):
             return context.now >= until ? complete() : []
-        case .idle, .resolving, .creating, .paused, .completing, .confirming, .aborting, .finished:
+        case .idle, .resolving, .creating, .completing, .confirming, .aborting, .finished:
             return []
         }
     }

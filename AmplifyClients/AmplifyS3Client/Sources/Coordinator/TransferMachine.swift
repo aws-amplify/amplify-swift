@@ -17,8 +17,9 @@ import Foundation
 /// - every attempt has a new tag, which its presign and its task carry: a retry, a presign again or a resume starts the
 ///   next attempt (T5);
 /// - progress is cumulative and never decreases (T9);
-/// - after `.due`, `deadline` is `nil` or later than `context.now`, and a paused machine's is `nil`. The coordinator
-///   arms the wake for no deadline left at or before the `.due` it last gave, until the machine's next event.
+/// - after `.due`, `deadline` is `nil` or later than `context.now`, and a paused machine's is `nil`, but for a
+///   multipart upload's stopped tasks' bounds (T6). The coordinator arms the wake for no deadline left at or before the
+///   `.due` it last gave, until the machine's next event.
 /// - a multipart upload starts a part only with a part slot, which the coordinator grants with `.slotGranted` while
 ///   its uploads hold fewer than its cap; a machine that wants one starts a part with it.
 protocol TransferMachine: Sendable {

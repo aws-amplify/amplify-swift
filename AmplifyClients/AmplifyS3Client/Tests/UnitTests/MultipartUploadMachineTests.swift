@@ -1330,10 +1330,10 @@ final class MultipartUploadMachineTests: XCTestCase {
     /// - When:
     ///    - it is paused; part 3's copy comes back, and part 1's stopped task ends; it is resumed and given three slots
     /// - Then:
-    ///    - the pause asks to persist a paused record, stop task 1 and delete part 2's copy, and it shows paused with
-    ///      no deadline, holding only part 1's slot and wanting none; part 3's dropped copy comes back stale and is
-    ///      deleted; part 1's end deletes its copy; the resume asks to persist a waiting record; the slots copy parts
-    ///      1, 2 and 3 as attempt 2; 1 MiB stays counted
+    ///    - the pause asks to persist a paused record, stop task 1 and delete part 2's copy, and it shows paused, due
+    ///      at 30 s for part 1's stopped task, holding only its slot and wanting none; part 3's dropped copy comes back
+    ///      stale and is deleted; part 1's end deletes its copy; the resume asks to persist a waiting record; the slots
+    ///      copy parts 1, 2 and 3 as attempt 2; 1 MiB stays counted
     ///
     func testAPauseStopsThePartsAndAResumeStartsThemAgain() {
         var machine = MultipartFixture.machine(parts: 3)
@@ -1344,7 +1344,7 @@ final class MultipartUploadMachineTests: XCTestCase {
 
         XCTAssertEqual(describe(machine.give([.command(.pause)])), ["persist paused", "stop task 1.1", "remove part-2.1"])
         XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: mebibyte, totalBytes: 15 * mebibyte, state: .paused))
-        XCTAssertNil(machine.deadline)
+        XCTAssertEqual(machine.deadline, seconds(30))
         XCTAssertEqual(machine.partSlots, 1)
         XCTAssertFalse(machine.wantsPartSlot)
         XCTAssertEqual(describe(machine.give([.partSliced(MultipartFixture.tag(3), MultipartFixture.file(3))])), ["remove part-3.1"])
@@ -1488,6 +1488,33 @@ final class MultipartUploadMachineTests: XCTestCase {
         }
     }
 
+    /// A paused upload takes a stopped task that doesn't report its end as ended once its 30 s run out, as an uploading
+    /// or aborting one does (T6), so the part's slot isn't held for as long as the pause lasts.
+    ///
+    /// - Given: an upload of two parts, part 1 running, paused at 0 s
+    /// - When:
+    ///    - it is due at 30 s, its stopped task not having reported its end; it is resumed and given a slot
+    /// - Then:
+    ///    - paused, its deadline is 30 s and it holds part 1's slot; at 30 s it deletes part 1's copy, holds no slot,
+    ///      has no deadline and stays paused; the resume's slot copies part 1 again, as attempt 2
+    ///
+    func testAPausedUploadTakesAStopAsEndedAt30Seconds() {
+        var machine = MultipartFixture.machine(parts: 2)
+        machine.create()
+        machine.run(1)
+        machine.give([.command(.pause)])
+        XCTAssertEqual(machine.deadline, seconds(30))
+        XCTAssertEqual(machine.partSlots, 1)
+
+        XCTAssertEqual(describe(machine.give([.due], at: 30)), ["remove part-1.1"])
+        XCTAssertEqual(machine.parts[1]?.state, .pending)
+        XCTAssertEqual(machine.partSlots, 0)
+        XCTAssertNil(machine.deadline)
+        XCTAssertEqual(machine.phase, .paused)
+        XCTAssertEqual(describe(machine.give([.command(.resume)], at: 31)), ["persist waiting"])
+        XCTAssertEqual(describe(machine.give([.slotGranted], at: 31)), ["slice 1.2"])
+    }
+
     /// A part whose task finished before a pause could stop it keeps the ETag S3 gave it, and isn't sent again.
     ///
     /// - Given: an upload of two parts, both running
@@ -1553,10 +1580,10 @@ final class MultipartUploadMachineTests: XCTestCase {
     ///      paused at 40 s, part 2's task ends at 41 s, and it is resumed at 50 s; part 2 runs again from 60 s; it is
     ///      due at 110 s and 120 s; then part 2's stopped task ends
     /// - Then:
-    ///    - there is no deadline until part 1 runs; then 50 s, then 60 s; none once S3 has part 1, then 80 s; none while
-    ///      paused or before part 2 runs again; then 110 s; at 110 s the window opens until 120 s; at 120 s the upload
-    ///      fails: it persists a failed record and stops task 2.2; its end aborts `mpu-1` and finishes with `.transfer`,
-    ///      reason `.stall`, naming 60 seconds
+    ///    - there is no deadline until part 1 runs; then 50 s, then 60 s; none once S3 has part 1, then 80 s; while
+    ///      paused, the watchdog's none, leaving part 2's stop bound, 70 s; none before part 2 runs again; then 110 s;
+    ///      at 110 s the window opens until 120 s; at 120 s the upload fails: it persists a failed record and stops
+    ///      task 2.2; its end aborts `mpu-1` and finishes with `.transfer`, reason `.stall`, naming 60 seconds
     ///
     func testTheWatchdogIsArmedOnlyWhileAPartRuns() throws {
         var machine = MultipartFixture.machine(parts: 3, watchdog: StallWatchdog(timeout: 60))
@@ -1573,7 +1600,8 @@ final class MultipartUploadMachineTests: XCTestCase {
         XCTAssertEqual(machine.deadline, seconds(80))
 
         machine.give([.command(.pause)], at: 40)
-        XCTAssertNil(machine.deadline)
+        XCTAssertNil(machine.watchdog?.deadline)
+        XCTAssertEqual(machine.deadline, seconds(70))
         machine.give([.completed(MultipartFixture.tag(2), .failure(URLError(.cancelled)))], at: 41)
         machine.give([.command(.resume)], at: 50)
         XCTAssertNil(machine.deadline)
