@@ -270,7 +270,9 @@ The operation's controls return at once and apply in call order:
   cancelled and, on `resume()`, sent again from the first byte, though a PUT stopped after its last byte may already
   be stored, and a versioned bucket then keeps both copies; a multipart upload keeps the parts S3 has.
 - `cancel()`: `value` throws `S3Error.cancelled`, unless the transfer finishes first.
-- Cancelling a task that awaits `value` makes only that task throw `CancellationError`; the transfer goes on.
+- Cancelling a task that awaits `value` makes only that task throw `CancellationError`; the transfer goes on, unless it
+  is a `downloadData` that nothing else holds, as in `try await storage.downloadData(path: path).value`: it is then
+  cancelled with that task, since nothing could get its result.
 
 A failed attempt is retried after a backoff when S3 or the network may let the next one succeed: up to 3 times, up to
 7 when S3 asks for fewer requests, and up to 9, over 45 to 90 seconds, when the device has no network connection or
