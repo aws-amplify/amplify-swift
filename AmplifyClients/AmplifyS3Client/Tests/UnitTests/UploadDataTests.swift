@@ -111,6 +111,49 @@ final class UploadDataTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    /// The client's part size reaches a multipart upload of the staged file, as it reaches `uploadFile`'s.
+    ///
+    /// - Given: a client whose threshold is 100 bytes and whose part size is 6 MiB, a store that records its writes,
+    ///   and 12 MiB of data in a pattern whose period divides no mebibyte
+    /// - When:
+    ///    - it uploads them, and both parts' tasks complete
+    /// - Then:
+    ///    - part 1's copy holds the first 6 MiB and part 2's the last 6 MiB; the Complete names parts 1 and 2; every
+    ///      record has the 6 MiB part size; the item has every byte
+    ///
+    func testTheClientsPartSizeReachesTheParts() async throws {
+        let store = RecordingTransferStore()
+        let partSize = 6 * mebibyte
+        let harness = try MultipartUploadHarness(
+            for: self,
+            options: AmplifyS3ClientOptions(multipartUploadThreshold: 100, multipartUploadPartSize: Int64(partSize)),
+            store: store
+        )
+        harness.scriptCreate()
+        harness.scriptComplete()
+        let bytes = offsetPattern(2 * partSize)
+
+        let operation = harness.client.uploadData(path: .fromString("public/video.mov"), data: bytes)
+        await harness.coordinator.quiesce()
+
+        let first = try XCTUnwrap(harness.requests[operation.partTag(1)]?.upload?.file)
+        let second = try XCTUnwrap(harness.requests[operation.partTag(2)]?.upload?.file)
+        XCTAssertEqual(try Data(contentsOf: first), bytes.prefix(partSize))
+        XCTAssertEqual(try Data(contentsOf: second), bytes.suffix(partSize))
+        harness.upload(1, of: operation)
+        harness.upload(2, of: operation)
+        let result = try await boundedValue(of: operation)
+        await harness.quiesce()
+
+        let complete = try XCTUnwrap(harness.s3.inputs("CompleteMultipartUpload", as: CompleteMultipartUploadInput.self).first)
+        XCTAssertEqual(complete.multipartUpload?.parts?.map(\.partNumber), [1, 2])
+        let records = await store.upserts
+        XCTAssertFalse(records.isEmpty)
+        XCTAssertEqual(Set(records.map(\.partSize)), [Int64(partSize)])
+        XCTAssertEqual(result.item.size, Int64(bytes.count))
+        harness.s3.assertConsumed()
+    }
+
     /// Data with server-side encryption is a multipart upload whatever its size: at or below the threshold, one part of
     /// the staged file (D19's one-part route).
     ///
