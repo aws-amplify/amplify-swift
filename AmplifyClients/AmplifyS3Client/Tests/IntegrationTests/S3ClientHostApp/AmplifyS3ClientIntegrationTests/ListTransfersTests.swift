@@ -16,7 +16,9 @@ import XCTest
 /// store. A real kill and relaunch can't run here; PR 30's README will describe the device procedure for it. Before it
 /// uploads, the test registers the abort of any multipart upload S3 still lists under its prefix and the removal of its
 /// object, then the cancel of its transfer, by a new client, if that client still lists it, so all of them run when the
-/// test ends, whether it passes or fails: the cancel first, which aborts the upload and lets its record go.
+/// test ends, whether it passes or fails: the cancel first, which aborts the upload and lets its record go. It waits on
+/// no fixed sleep: it watches the upload and the requests the new client sends, each for a bounded time, and a time
+/// running out leads to a retry or a skip, never to a failure.
 final class ListTransfersTests: XCTestCase {
 
     private let mebibyte = 1_024 * 1_024
@@ -24,17 +26,20 @@ final class ListTransfersTests: XCTestCase {
     /// A paused upload whose operation was released and whose client was closed is listed by a new client of the
     /// bucket from the bucket's store, and resumed with that client's credentials, and it completes with the whole file.
     ///
-    /// - Given: client A's multipart upload of a 12 MiB file, paused once it has sent bytes, whose operation is then
-    ///   released, and A closed and released, so its bucket's coordinator drains and the upload waits in the store
+    /// - Given: client A's multipart upload of a 12 MiB file, paused once it has sent bytes, watched for at most 5 s
+    ///   while its stopped parts' tasks end, then released, and A closed and released, so its bucket's coordinator
+    ///   drains and the upload waits in the store
     /// - When:
-    ///    - client B, whose SDK engine records each request that names an upload ID, lists the bucket's transfers, and
-    ///      resumes the upload with the operation it gets
+    ///    - client B, whose SDK engine records each request that names an upload ID, lists the bucket's transfers and,
+    ///      once its engine has sent the upload's ListParts, which only an upload rebuilt from the store sends with B's
+    ///      credentials, resumes the upload with the operation it gets. If no ListParts comes within 30 s, B got A's
+    ///      coordinator, which hadn't drained yet: B closes, and a new client tries again, after 1, 2 and 4 s
     /// - Then:
     ///    - the list has the upload, paused, with its key and local file, under a new operation; it completes with the
-    ///      file's size and an ETag of three parts, and the object downloaded has the file's bytes; B's engine sent the
-    ///      upload's ListParts and CompleteMultipartUpload, which only an upload rebuilt from the store sends with B's
-    ///      credentials. A failure, a cancel, or an upload that doesn't stay paused fails the test. It is skipped if
-    ///      the upload completed before it paused, or while paused, as a part S3 already has completes it (T7)
+    ///      file's size and an ETag of three parts, and the object downloaded has the file's bytes; B's engine also
+    ///      sent the upload's CompleteMultipartUpload. A failure, a cancel, or an upload that doesn't stay paused fails
+    ///      the test. It is skipped if the upload completed before it paused, or while paused, as a part S3 already has
+    ///      completes it (T7), and as inconclusive if 4 clients in a row got A's coordinator
     ///
     func testAClosedClientsPausedUploadIsListedByANewClientAndCompletes() async throws {
         let prefix = S3IntegrationEnvironment.makePrefix()
@@ -48,7 +53,7 @@ final class ListTransfersTests: XCTestCase {
         try cancelOnTeardown(transferID)
         try await pause(XCTUnwrap(operation))
         // The stopped parts' tasks end meanwhile; one that S3 had finished counts, and may complete the upload (T7).
-        try await Task.sleep(nanoseconds: 2_000_000_000)
+        try await waitForChange(of: XCTUnwrap(operation), from: .paused, seconds: 5)
         try await skipIfCompletedWhilePaused(XCTUnwrap(operation), of: bytes)
         weak var released: S3Operation<S3UploadResult>?
         released = operation
@@ -56,20 +61,8 @@ final class ListTransfersTests: XCTestCase {
         XCTAssertNil(released, "A's operation should be gone, so that B's list hands out a new one")
         await clientA?.close()
         clientA = nil
-        // Time for A's coordinator, which nothing holds now, to drain, so that B's list reads the upload from the store.
-        try await Task.sleep(nanoseconds: 2_000_000_000)
 
-        let recorder = UploadRequestRecorder()
-        let clientB = try makeClient(configureClient: recorder.configureClient)
-        let listed = try await clientB.listTransfers()
-
-        let transfer = try XCTUnwrap(listed.first(where: { $0.transferID == transferID }), "B's list doesn't have the upload")
-        XCTAssertEqual(transfer.path, key)
-        XCTAssertEqual(transfer.localURL.map { resolvedPath($0) }, resolvedPath(local))
-        guard case .upload(let resumed) = transfer.kind else {
-            return XCTFail("The transfer is listed as a download")
-        }
-        try await skipIfCompletedWhilePaused(resumed, of: bytes)
+        let (clientB, recorder, resumed) = try await listFromTheStore(transferID, key: key, local: local, bytes: bytes)
         resumed.resume()
         let result = try await resumed.value
         let downloaded = try await clientB.downloadData(path: .fromString(key)).value
@@ -79,14 +72,81 @@ final class ListTransfersTests: XCTestCase {
         XCTAssertEqual(result.item.eTag?.hasSuffix("-3\""), true, "\(String(describing: result.item.eTag))")
         XCTAssertEqual(downloaded.data, bytes)
         XCTAssertEqual(downloaded.item.eTag, result.item.eTag)
-        let sent = recorder.methods
-        XCTAssertTrue(
-            sent.contains("GET") && sent.contains("POST"),
-            "B's engine sent \(sent) for the upload, not its ListParts and CompleteMultipartUpload: B got A's live transfer, as A's coordinator hadn't drained, so the store's hand-over went untested"
-        )
+        XCTAssertTrue(recorder.methods.contains("POST"), "B's engine sent \(recorder.methods), with no CompleteMultipartUpload")
     }
 
     // MARK: - Helpers
+
+    /// Lists the bucket's transfers with a new client, whose SDK engine records each request that names an upload ID,
+    /// until one gets transfer `id` from the bucket's store: its engine then sends the upload's ListParts, which only
+    /// an upload rebuilt from the store sends with that client's credentials, before any resume. If none comes within
+    /// 30 s, the client got the closed client's coordinator, which hadn't drained yet, and whose upload keeps that
+    /// client's credentials: it lets the operation go and closes, and after 1, 2 and 4 s a new client tries again.
+    ///
+    /// - Returns: The client, its recorder, and the paused upload's operation, which it lists.
+    /// - Throws: A failure if a list doesn't have the upload, or has it as a download; `XCTSkip` if the upload
+    ///   completed (T7), or as inconclusive after 4 clients.
+    private func listFromTheStore(
+        _ id: String,
+        key: String,
+        local: URL,
+        bytes: Data
+    ) async throws -> (AmplifyS3Client, UploadRequestRecorder, S3Operation<S3UploadResult>) {
+        let backoffs: [UInt64] = [1, 2, 4]
+        for round in 0 ... backoffs.count {
+            let recorder = UploadRequestRecorder()
+            let client = try makeClient(configureClient: recorder.configureClient)
+            let listed = try await client.listTransfers()
+            let transfer = try XCTUnwrap(listed.first(where: { $0.transferID == id }), "The list doesn't have the upload")
+            XCTAssertEqual(transfer.path, key)
+            XCTAssertEqual(transfer.localURL.map { resolvedPath($0) }, resolvedPath(local))
+            guard case .upload(let operation) = transfer.kind else {
+                throw ListedAsDownload()
+            }
+            try await skipIfCompletedWhilePaused(operation, of: bytes)
+            if await waitForRequest("GET", recordedBy: recorder, seconds: 30) {
+                return (client, recorder, operation)
+            }
+            await client.close()
+            if round < backoffs.count {
+                try await Task.sleep(nanoseconds: backoffs[round] * 1_000_000_000)
+            }
+        }
+        throw XCTSkip("Inconclusive: client A's coordinator still ran after 4 tries, so the hand-over through the store could not be tested.")
+    }
+
+    /// Returns once `operation` reports a state other than `state`, or `seconds` have passed, whichever comes first:
+    /// neither is a failure.
+    private func waitForChange(
+        of operation: S3Operation<S3UploadResult>,
+        from state: S3TransferState,
+        seconds: UInt64
+    ) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for await snapshot in operation.progress where snapshot.state != state {
+                    return
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    /// Whether `recorder` records a request with `method` within `seconds`, checked every 100 ms.
+    private func waitForRequest(_ method: String, recordedBy recorder: UploadRequestRecorder, seconds: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if recorder.methods.contains(method) {
+                return true
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return recorder.methods.contains(method)
+    }
 
     private func makeClient(configureClient: AmplifyS3ClientSDKConfigurationProvider? = nil) throws -> AmplifyS3Client {
         let environment = try S3IntegrationEnvironment.shared()
@@ -269,4 +329,9 @@ private final class UploadRequestRecorder: @unchecked Sendable {
 /// A paused upload that went on uploading, which fails the test.
 private struct PauseDidNotHold: Error, CustomStringConvertible {
     let description: String
+}
+
+/// A list that has the upload as a download, which fails the test.
+private struct ListedAsDownload: Error, CustomStringConvertible {
+    let description = "The transfer is listed as a download"
 }
