@@ -206,11 +206,20 @@ print(downloaded.localURL)
 The transfer APIs return an `S3Operation` at once and never throw: every error, a validation error included, comes
 through its `value`. Any number of tasks can await `value`, and each access to `progress` is a new stream: the latest
 snapshot, then the updates, ending after the last one. A slow consumer skips to the newest snapshot, but always gets
-the last one.
+the last one. A stream doesn't carry the result: keep the operation to read `value`. Before iOS and tvOS 15.4 and macOS
+12.3, a stream that is dropped or broken out of stays attached until its transfer ends, as if its consumer still read
+it, and so keeps a paused transfer's transfer store and URLSession open: there, a loop lets go of its stream only if
+its task is cancelled while, or before, the loop waits for a snapshot.
 
 - `uploadFile(path:local:options:)` sends a file with one PUT when it is at most `multipartUploadThreshold` bytes, and
-  as a multipart upload when it is larger, or has `serverSideEncryption`. URLSession reads the file again for each
-  attempt, so it must stay where it is, unchanged and readable, until the upload ends.
+  as a multipart upload when it is larger, or has `serverSideEncryption`. A PUT sends a hard link to the file that the
+  client makes in its staging directory, so deleting or replacing the file doesn't stop an attempt in flight, unless the
+  file is on another volume, where it is sent from its own path; a multipart upload sends a copy of each part. Each
+  later attempt, and each part, reads the file again, so it must stay where it is, unchanged and readable, until the
+  upload ends; otherwise the upload fails with `S3Error.localFile`. An upload that may run while the device is locked,
+  as in the background, needs a file that can be read then, as with `completeUntilFirstUserAuthentication` protection:
+  with `complete` protection, it fails with `S3Error.localFile` once it reads the file while the device is locked, as
+  for its next part.
 - `uploadData(path:data:options:)` first writes the data to a file of the client's, then uploads that file as
   `uploadFile` does.
 - `downloadFile(path:local:options:)` writes the object, or a byte range of it, to `local` once every byte has
@@ -218,12 +227,16 @@ the last one.
 - `downloadData(path:options:)` returns the bytes in memory. It isn't saved, so it doesn't survive the app, and it is
   cancelled once nothing holds its operation or one of its progress streams. Before iOS and tvOS 15.4 and macOS 12.3,
   a progress stream that is dropped or broken out of keeps it running to the end: call `cancel()` before letting go
-  of the operation, or cancel the task that iterates the stream. For a large object, use `downloadFile`.
+  of the operation. For a large object, use `downloadFile`.
+
+Both downloads return the object's bytes as S3 stores them, not decoded for a `Content-Encoding` such as gzip, as the
+Storage plugin's downloads are.
 
 The operation's controls return at once and apply in call order:
 
 - `pause()`: a download keeps what it has, and continues from there on `resume()` when it can. An upload's PUT is
-  cancelled and, on `resume()`, sent again from the first byte; a multipart upload keeps the parts S3 has.
+  cancelled and, on `resume()`, sent again from the first byte, though a PUT stopped after its last byte may already
+  be stored, and a versioned bucket then keeps both copies; a multipart upload keeps the parts S3 has.
 - `cancel()`: `value` throws `S3Error.cancelled`, unless the transfer finishes first.
 - Cancelling a task that awaits `value` makes only that task throw `CancellationError`; the transfer goes on.
 
