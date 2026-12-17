@@ -172,7 +172,9 @@ final class CloseTests: XCTestCase {
     ///   local file of 10 bytes
     /// - When:
     ///    - `uploadFile`, `uploadData` of 10 bytes, `downloadFile` to the local file and `downloadData` of bytes 0 to 9
-    ///      are called with a `fromIdentityID` path, once with the default bucket and once with one `buckets` lacks
+    ///      are called with a `fromIdentityID` path, once with the default bucket and once with one `buckets` lacks;
+    ///      the uploads with a `progressStallTimeout` of `.seconds(0)`, which they would refuse, and `uploadData` once
+    ///      more with an empty key, which it would refuse before writing
     /// - Then:
     ///    - each operation is `.failed`, its value throws the closed error, and its progress is one failed snapshot at
     ///      0 bytes, of 10 for `uploadData` and of no total for the others, as for a bucket that is not valid; its
@@ -196,16 +198,21 @@ final class CloseTests: XCTestCase {
         let path = S3Path.fromIdentityID { "private/\($0)/photo.jpg" }
 
         for bucket in [nil, S3Bucket.fromOutputs(name: "missing")] {
+            // The closed check comes before the stall timeout's, and before uploadData's key check.
+            let fileOptions = S3UploadFileOptions(bucket: bucket, progressStallTimeout: .seconds(0))
+            let dataOptions = S3UploadDataOptions(bucket: bucket, progressStallTimeout: .seconds(0))
             await assertFailedClosed(
-                client.uploadFile(path: path, local: local, options: S3UploadFileOptions(bucket: bucket)),
+                client.uploadFile(path: path, local: local, options: fileOptions),
                 "uploadFile",
                 totalBytes: nil
             )
-            await assertFailedClosed(
-                client.uploadData(path: path, data: objectBytes(10), options: S3UploadDataOptions(bucket: bucket)),
-                "uploadData",
-                totalBytes: 10
-            )
+            for key in [path, S3Path.fromString("")] {
+                await assertFailedClosed(
+                    client.uploadData(path: key, data: objectBytes(10), options: dataOptions),
+                    "uploadData",
+                    totalBytes: 10
+                )
+            }
             await assertFailedClosed(
                 client.downloadFile(path: path, local: local, options: S3DownloadFileOptions(bucket: bucket)),
                 "downloadFile",
