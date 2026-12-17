@@ -44,72 +44,37 @@ public extension AmplifyS3Client {
         await bucketInfo(forBackgroundSessionIdentifier: identifier, dependencies: .live)
     }
 
-    /// Handles the events the system delivers to one of the app's `AmplifyS3Client` background `URLSession`s, after it
-    /// relaunches or wakes the app for them, and returns once they are handled.
+    /// Handles the events the system delivers to an `AmplifyS3Client` background `URLSession` after it relaunches or
+    /// wakes the app, and returns once they and the work they started are handled, or the wait ends.
     ///
-    /// Call it from `application(_:handleEventsForBackgroundURLSession:completionHandler:)`, then call the completion
-    /// handler. On watchOS, call it with a `WKURLSessionRefreshBackgroundTask`'s `sessionIdentifier`, then mark the
-    /// task completed.
+    /// Call it from `application(_:handleEventsForBackgroundURLSession:completionHandler:)`, or on watchOS with a
+    /// `WKURLSessionRefreshBackgroundTask`'s `sessionIdentifier`, for each identifier
+    /// `isBackgroundSessionIdentifier(_:)` accepts, and hand the others to their owners. Then, unless it returns
+    /// `.unrecognized`, call the completion handler, or complete the task: an identifier it doesn't recognize isn't the
+    /// client's, so its events and completion handler go to their owner. Call it once per identifier per wake.
     ///
     /// ```swift
-    /// func application(
-    ///     _ application: UIApplication,
-    ///     handleEventsForBackgroundURLSession identifier: String,
-    ///     completionHandler: @escaping () -> Void
-    /// ) {
-    ///     Task {
-    ///         _ = await AmplifyS3Client.handleBackgroundEvents(identifier: identifier)
-    ///         completionHandler()
-    ///     }
+    /// guard AmplifyS3Client.isBackgroundSessionIdentifier(identifier) else {
+    ///     // Another session's: hand it, and the completion handler, to its owner.
+    ///     return
+    /// }
+    /// Task {
+    ///     await AmplifyS3Client.handleBackgroundEvents(identifier: identifier)
+    ///     completionHandler()
     /// }
     /// ```
     ///
-    /// - It needs no client, since the system may relaunch the app before the app creates one. It finds the bucket the
-    ///   identifier names as `bucketInfo(forBackgroundSessionIdentifier:)` does: from a client or transfer of the bucket
-    ///   in the process, else from the bucket's transfer store. It then reads that store, creating it if it is missing,
-    ///   as the bucket's first transfer would, and opens the bucket's transfer session, which the system delivers the
-    ///   events to, unless the store is out of reach, as below. The transfers saved in the store go on, or end, as
-    ///   `listTransfers(options:)` describes. One that needs credentials, for example to presign its next part, waits
-    ///   for an open client of its bucket, created before the call or after it: one whose configuration names the
-    ///   bucket, as its default bucket or in `buckets`, or one that has started a transfer in the bucket or called
-    ///   `listTransfers(options:)` for it. So create the app's clients at launch, and call `listTransfers(options:)` at
-    ///   launch for a bucket the app reaches only through `S3Bucket.fromBucketInfo`.
-    /// - If the bucket's transfers in the process found its store out of reach as they first read it, since it couldn't
-    ///   be read, as before the device's first unlock after a restart, or another process holds its file, the call
-    ///   leaves the session closed, so that the session's events wait until the store is read, later in this launch or
-    ///   at a later one. That lasts, even once the store can be read, until every client that has started a transfer in
-    ///   the bucket or listed its transfers is closed or released, and the bucket's transfers have ended; with no such
-    ///   client or transfer, it ends as the call returns. A transfer started in the bucket meanwhile opens the session:
-    ///   the call then handles the events, but the earlier launch's transfers, which this launch couldn't read, lose
-    ///   their events and tasks, and start again once the store is read.
-    /// - It returns once the session reports that the system has delivered every event, and the work those events
-    ///   started is done: a finished download is moved to its file, a multipart upload's next parts are started, a
-    ///   request that failed in a way worth retrying, such as with S3's 503 `SlowDown`, is sent again once its backoff
-    ///   ends, if that is before the call stops waiting, and their records are saved. A multipart upload's part whose
-    ///   backoff ends while other parts hold every part slot isn't waited for: it waits for a slot, and those parts'
-    ///   requests are in the session. With an open client of the bucket, the call also waits for the store's cleanup
-    ///   that `listTransfers(options:)` describes, if it runs then: its aborts, the records it saves or removes, its
-    ///   check of uploads' files and its listing of the client's staged files, but not the deletion of those no
-    ///   transfer needs, which may come after the call returns. Work that needs credentials while no client of the
-    ///   bucket is open isn't waited for.
-    /// - If the session reported the end of the events in the 20 seconds before the call, as it can while the app
-    ///   runs, one call takes that report and waits only for that work; another call with the identifier waits for the
-    ///   session's next report, up to the bound below.
-    /// - It stops waiting 20 seconds after it reaches the bucket's transfers, or once its task is cancelled, as
-    ///   SwiftUI's `backgroundTask(_:action:)` cancels its action when the time runs out, so that the completion
-    ///   handler runs even if the session never reports the end of the events.
-    /// - Calls with different identifiers each wait for their own session. Calls with one identifier that have reached
-    ///   the bucket's transfers when its session reports the end of the events all return once their work is done.
+    /// - It needs no client, since the system can relaunch the app before one exists. Transfers that need credentials
+    ///   wait for a client of their bucket, so create the app's clients at launch.
+    /// - It stops waiting 20 seconds after it starts, or when its task is cancelled, then returns once the records
+    ///   changed by then are saved. On watchOS, whose background task may have less time, cancel it from the task's
+    ///   `expirationHandler`.
+    /// - See the README's "Background events" for a watchOS sample, what it waits for, and for a transfer store that
+    ///   can't be read yet.
     ///
     /// - Parameter identifier: The background session's identifier.
-    /// - Returns: `.unrecognized` at once if `identifier` isn't an `AmplifyS3Client` session's, which is
-    ///   `com.amazonaws.amplify.storage.` followed by 16 lowercase hex characters, and always on macOS and visionOS,
-    ///   whose transfers run on a default session, which gets no such events. `.deferred` at once, as
-    ///   `bucketInfo(forBackgroundSessionIdentifier:)` returns `nil`, if no client or transfer in the process has its
-    ///   bucket and the bucket's store is missing or can't be read now; `.deferred` also if the session can't open, and
-    ///   while the bucket's store is out of reach, as above, unless a transfer in the bucket has opened its session or
-    ///   is opening it. Otherwise `.handled`, also when it stopped waiting at 20 seconds or because its task was
-    ///   cancelled.
+    /// - Returns: What it did with the events: `.handled`; `.deferred` if `identifier` is an `AmplifyS3Client`
+    ///   session's whose events wait for a later call or launch; `.unrecognized` if it isn't one.
     @discardableResult
     static func handleBackgroundEvents(identifier: String) async -> S3BackgroundEventsResult {
         await handleBackgroundEvents(identifier: identifier, dependencies: .live)
