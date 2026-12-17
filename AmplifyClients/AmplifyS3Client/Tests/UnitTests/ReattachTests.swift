@@ -396,33 +396,42 @@ final class ReattachTests: XCTestCase {
     /// before it sends anything again.
     ///
     /// - Given: uploads saved in progress with no task left: one of a file that has grown since, one of a file that is
-    ///   gone, and one of `uploadData`'s staged copy, which is gone
+    ///   gone, one of `uploadData`'s staged copy, which is gone, and one of a file that another file of its size and
+    ///   modification date has replaced
     /// - When:
     ///    - the transfers are listed
     /// - Then:
-    ///    - each fails with `.localFile`, naming a changed file, a missing file, and the client's missing copy of the
-    ///      data; no task was made
+    ///    - each fails with `.localFile`, naming a changed file, a missing file, the client's missing copy of the data,
+    ///      and a changed file; no task was made
     ///
     func testAnUploadWhoseFileChangedOrIsMissingFailsWithLocalFile() async throws {
         let harness = try ReattachHarness(for: self)
         let changed = try harness.locals.file("changed.jpg", holding: objectBytes(100))
         let missing = try harness.locals.file("missing.jpg", holding: objectBytes(100))
         let staged = try harness.locals.file("staged.data", holding: objectBytes(100))
+        let replaced = try harness.locals.file("replaced.jpg", holding: objectBytes(100))
+        let replacement = try harness.locals.file("replaced.jpg.new", holding: objectBytes(100))
+        let modified = Date(timeIntervalSince1970: 1_800_000_000)
+        for url in [replaced, replacement] {
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        }
         let records = try [
             TransferRecord.upload("upload-1", of: changed, created: 1),
             TransferRecord.upload("upload-2", of: missing, created: 2),
-            TransferRecord.upload("upload-3", of: staged, kind: .uploadData, created: 3)
+            TransferRecord.upload("upload-3", of: staged, kind: .uploadData, created: 3),
+            TransferRecord.upload("upload-4", of: replaced, created: 4)
         ]
         try objectBytes(120).write(to: changed)
         try FileManager.default.removeItem(at: missing)
         try FileManager.default.removeItem(at: staged)
+        XCTAssertEqual(rename(replacement.path, replaced.path), 0, "\(errno)")
         await harness.seed(records)
         let client = try harness.makeClient()
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferID), ["upload-1", "upload-2", "upload-3"])
-        XCTAssertEqual(listed.map(\.localURL), [changed, missing, nil])
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1", "upload-2", "upload-3", "upload-4"])
+        XCTAssertEqual(listed.map(\.localURL), [changed, missing, nil, replaced])
         let expected = [
             ExpectedS3Error(
                 caseName: "localFile",
@@ -438,6 +447,11 @@ final class ReattachTests: XCTestCase {
                 caseName: "localFile",
                 description: "The client's copy of the data to upload is missing.",
                 suggestion: "Start the upload again."
+            ),
+            ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload changed after the upload started.",
+                suggestion: "Start the upload again once nothing is writing to the file."
             )
         ]
         for (transfer, expectedError) in zip(listed, expected) {

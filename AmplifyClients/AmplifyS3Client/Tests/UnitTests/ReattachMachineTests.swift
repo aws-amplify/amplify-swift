@@ -114,6 +114,28 @@ final class ReattachMachineTests: XCTestCase {
         XCTAssertEqual(error.errorDescription, "The file to upload changed after the upload started.")
     }
 
+    /// A file of the record's size and modification date but another inode number is another file put in its place:
+    /// the upload fails with `.localFile` before it sends anything.
+    ///
+    /// - Given: a rebuilt upload checking its file, linked with no task, whose record has inode 1
+    /// - When:
+    ///    - its file is found at 100 bytes, modified 7 s after the reference date, with inode 2
+    /// - Then:
+    ///    - it saves itself failed and finishes with `.localFile`, naming a changed file
+    ///
+    func testAFileOfAnotherInodeNumberFailsTheUpload() throws {
+        var machine = try rebuiltUpload()
+        _ = machine.transition(.linked(linked()), context: context)
+
+        let actions = machine.transition(.fileInspected(attributes(size: 100, modified: 7, inode: 2)), context: context)
+
+        XCTAssertEqual(describe(actions), ["persist failed", "finish localFile"])
+        guard case .finish(.failure(let error))? = actions.last else {
+            return XCTFail("Expected a failure: \(describe(actions))")
+        }
+        XCTAssertEqual(error.errorDescription, "The file to upload changed after the upload started.")
+    }
+
     /// An upload saved paused adopts nothing and stays paused; a resume checks its file first, then starts past the
     /// attempts seen.
     ///
