@@ -738,21 +738,23 @@ API's documentation says when.
 
 | Case | When |
 |---|---|
-| `.accessDenied` | S3 refused the request: HTTP 401, a 403 other than for an archived object, or a code such as `ExpiredToken` that rejects its credentials |
-| `.credentials` | The credentials provider or the identity ID provider failed; the error underneath is the one it threw |
+| `.accessDenied` | S3 refused the request: HTTP 401, a 403 other than for an archived object, or a code such as `ExpiredToken` that rejects its credentials. A HEAD's error has no body, so a HEAD whose credentials S3 refuses with 400, as for an expired session token, is `.service` |
+| `.credentials` | The credentials provider, a resolver set in `configureClient` or the identity ID provider failed, or returned credentials with an empty access key ID or secret, or an identity ID that is empty or blank, or has a "/" or a control character; the error underneath is the one it threw, if any |
 | `.notFound` | HTTP 404: no such key, bucket or multipart upload |
 | `.service` | Any other S3 or HTTP error, such as a server error, a redirect or an archived object |
 | `.validation` | An invalid input: a configuration value, an option, a path, a local URL, a bucket reference or a byte range |
 | `.localFile` | A local file is missing, unreadable or unwritable, or an upload's source changed |
-| `.transfer` | A transfer stalled, a transfer found in the store had not run for more than 7 days, a paused download's resume data couldn't be read, or the transfer store failed |
+| `.transfer` | A transfer stalled, or a transfer found in the store had not run for more than 7 days or could not be resumed. A transfer store that can't be read or written fails no transfer: the transfer runs on in memory |
 | `.cancelled` | `S3Operation.cancel()` stopped the transfer |
 | `.configuration` | Invalid set-up: an `amplify_outputs` file that can't be loaded, an SDK client that can't be configured, endpoint rules, no identity ID provider, a closed client, an app extension, or a background session that another process holds |
 | `.unknown` | Any other failure, including a request that got no HTTP response, such as a network failure on the last attempt |
 
 `statusCode` and `s3ErrorCode` give S3's HTTP status and error code, such as `NoSuchKey` or `SlowDown`, for
 `.accessDenied`, `.notFound` and `.service`, and are `nil` for the other cases. A description names S3's status and
-code, but never S3's message, which can hold the key or the identity ID. The original error stays as
-`underlyingError`.
+code, but never S3's message, nor the message of an SDK or endpoint-rules error, which can hold the key or the
+identity ID. The original error stays as `underlyingError`, except in an error read back from the transfer store, as a
+finished transfer of an earlier launch's is, which keeps only its case and texts; a URL loading failure stays there
+without the request's URL.
 
 ## Escape hatch and logging
 
