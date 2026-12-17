@@ -362,6 +362,52 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(harness.transport.madeTags, [operation.tag()])
     }
 
+    /// A cancel of a paused download discards the resume data its pause kept, so URLSession deletes those bytes, and
+    /// saves its cancelled record without it.
+    ///
+    /// - Given: a store that records its writes, and a transport whose tasks keep resume data and whose responses have
+    ///   `ETag: "etag-1"`
+    /// - When:
+    ///    - a download to a local file receives 500 bytes, is paused, then cancelled
+    /// - Then:
+    ///    - the last task made is one of attempt 0 from the pause's resume data, cancelled and never resumed; the store
+    ///      got the paused records, then the cancelled one, without resume data, and the delete; `value` throws
+    ///      `.cancelled`
+    ///
+    func testACancelledPausedDownloadDiscardsItsResumeData() async throws {
+        let store = RecordingTransferStore()
+        let harness = CoordinatorHarness(transport: FakeTransport(
+            resumeData: { resumeData("attempt \($0.attempt)") },
+            responseETag: { _ in "\"etag-1\"" }
+        )) { _, _ in store }
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let operation = client.downloadFile(path: .fromString("public/video.mp4"), local: try LocalFiles(for: self).url("video.mp4"))
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(), bytes: 500, total: 1_000))
+        operation.pause()
+        await coordinator.quiesce()
+
+        operation.cancel()
+        do {
+            _ = try await operation.value
+            XCTFail("Expected the download to be cancelled")
+        } catch {
+            XCTAssertEqual((error as? S3Error)?.caseName, "cancelled")
+        }
+        await coordinator.quiesce()
+
+        let discard = operation.tag(0)
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag(), discard])
+        XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 1"))
+        XCTAssertTrue(harness.transport.cancelledTags.contains(discard))
+        XCTAssertFalse(harness.transport.resumedTags.contains(discard))
+        let log = await store.log
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 paused", "upsert 4 cancelled", "delete"])
+        let upserts = await store.upserts
+        XCTAssertEqual(upserts.map(\.resumeData), [nil, nil, resumeData("attempt 1"), nil])
+    }
+
     /// A result that only a progress stream gets, once the stream has outlived its operation, doesn't count as
     /// delivered: the stream holds the transfer's handle but can't read the result, so the record is kept for
     /// `listTransfers`.
