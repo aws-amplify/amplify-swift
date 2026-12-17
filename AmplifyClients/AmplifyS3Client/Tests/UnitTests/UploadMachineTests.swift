@@ -892,12 +892,12 @@ final class UploadMachineTests: XCTestCase {
 
     // MARK: - The records
 
-    /// Its records hold what a relaunch needs: the key, the local file with its size and modification date, the content
-    /// type, the metadata and acceleration, and no part size; the completed one adds the object's `ETag` and version
-    /// ID, and a failed one its error.
+    /// Its records hold what a relaunch needs: the key, the local file with its size, modification date and inode
+    /// number, the content type, the metadata and acceleration, and no part size; the completed one adds the object's
+    /// `ETag` and version ID, and a failed one its error.
     ///
-    /// - Given: a machine uploading `/tmp/photo.jpg` of 100 bytes, modified 7 s after the reference date, as
-    ///   `image/jpeg` with the metadata `camera: X100`, accelerated; and one whose upload fails with 403
+    /// - Given: a machine uploading `/tmp/photo.jpg` of 100 bytes, modified 7 s after the reference date, with inode
+    ///   number 42, as `image/jpeg` with the metadata `camera: X100`, accelerated; and one whose upload fails with 403
     /// - When:
     ///    - the first runs to completion, with `ETag: "etag-1"` and `x-amz-version-id: version-1`
     /// - Then:
@@ -907,7 +907,7 @@ final class UploadMachineTests: XCTestCase {
     func testItsRecordsHoldWhatARelaunchNeeds() throws {
         var machine = makeMachine(metadata: ["camera": "X100"], accelerate: true)
         _ = machine.transition(.start, context: context)
-        _ = machine.transition(.fileInspected(attributes(size: 100, modified: 7)), context: context)
+        _ = machine.transition(.fileInspected(attributes(size: 100, modified: 7, inode: 42)), context: context)
         let waiting = try XCTUnwrap(records(machine.transition(.resolved(key: "public/photo.jpg"), context: context)).first)
         _ = machine.transition(.presigned(tag(1), url), context: context)
         _ = machine.transition(.taskCreated(tag(1)), context: context)
@@ -921,6 +921,7 @@ final class UploadMachineTests: XCTestCase {
             XCTAssertEqual(record.source, local)
             XCTAssertEqual(record.size, 100)
             XCTAssertEqual(record.sourceModificationDate, Date(timeIntervalSinceReferenceDate: 7))
+            XCTAssertEqual(record.sourceInode, 42)
             XCTAssertEqual(record.contentType, "image/jpeg")
             XCTAssertEqual(record.metadata, ["camera": "X100"])
             XCTAssertTrue(record.useAccelerateEndpoint)

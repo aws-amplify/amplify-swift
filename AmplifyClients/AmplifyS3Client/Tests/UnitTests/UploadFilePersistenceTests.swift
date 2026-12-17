@@ -24,8 +24,9 @@ final class UploadFilePersistenceTests: XCTestCase {
     /// - Then:
     ///    - the store was written, in order: the new record, waiting, at revision 1; the paused one at 2; the resumed
     ///      one, waiting, at 3; the completed one, with the object's `ETag` and version ID, at 4; and then the delete.
-    ///      Every record is an `uploadFile` of the key from the local file, with its size and modification date, the
-    ///      content type and the metadata, no part size, created at 5 s and not delivered; the store then holds nothing
+    ///      Every record is an `uploadFile` of the key from the local file, with its size, modification date and inode
+    ///      number, the content type and the metadata, no part size, created at 5 s and not delivered; the store then
+    ///      holds nothing
     ///
     func testTheRecordIsWrittenAsTheUploadGoesThenDeleted() async throws {
         let store = RecordingTransferStore()
@@ -34,6 +35,7 @@ final class UploadFilePersistenceTests: XCTestCase {
         let local = try LocalFiles(for: self).file("video.mp4", holding: objectBytes(1_000))
         let modified = Date(timeIntervalSince1970: 1_800_000_000)
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: local.path)
+        let inspected = try UploadSource.inspect(local)
         let coordinator = client.coordinator()
         harness.clock.advance(to: seconds(5))
         let operation = client.uploadFile(
@@ -66,6 +68,7 @@ final class UploadFilePersistenceTests: XCTestCase {
             XCTAssertEqual(record.source, local)
             XCTAssertEqual(record.size, 1_000)
             XCTAssertEqual(record.sourceModificationDate, modified)
+            XCTAssertEqual(record.sourceInode, inspected.inode)
             XCTAssertEqual(record.contentType, "video/mp4")
             XCTAssertEqual(record.metadata, ["camera": "X100"])
             XCTAssertFalse(record.useAccelerateEndpoint)
@@ -87,9 +90,9 @@ final class UploadFilePersistenceTests: XCTestCase {
     /// - When:
     ///    - an accelerated upload of it to `public/photo.jpg`, with the metadata `city: Zürich`, starts and is paused
     /// - Then:
-    ///    - the store holds one record: a paused `uploadFile` at revision 2, with the key, the local file, its size and
-    ///      modification date, the default content type, the metadata with its non-ASCII value and acceleration, not
-    ///      delivered
+    ///    - the store holds one record: a paused `uploadFile` at revision 2, with the key, the local file, its size,
+    ///      modification date and inode number, the default content type, the metadata with its non-ASCII value and
+    ///      acceleration, not delivered
     ///
     func testAPausedUploadsRecordKeepsWhatARelaunchNeeds() async throws {
         let base = try makeTemporaryDirectory(for: self)
@@ -127,6 +130,7 @@ final class UploadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(record.source?.path, local.path)
         XCTAssertEqual(record.size, 100)
         XCTAssertEqual(record.sourceModificationDate, inspected.modificationDate)
+        XCTAssertEqual(record.sourceInode, inspected.inode)
         XCTAssertEqual(record.contentType, "application/octet-stream")
         XCTAssertEqual(record.metadata, ["city": "Zürich"])
         XCTAssertTrue(record.useAccelerateEndpoint)
