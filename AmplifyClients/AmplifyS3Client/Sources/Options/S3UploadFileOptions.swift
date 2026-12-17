@@ -27,9 +27,10 @@ public struct S3UploadFileOptions: Sendable, Equatable {
     /// Overrides the client's `useAccelerateEndpoint`; `nil` inherits it.
     public let useAccelerateEndpoint: Bool?
     /// Server-side encryption; `nil` uses the bucket's default. It is sent on CreateMultipartUpload, since a presigned
-    /// PUT can't carry it, so an upload with it is a multipart upload: of one part, at or below the threshold. With
-    /// SSE-KMS and a customer managed key, the credentials then need `kms:GenerateDataKey` and `kms:Decrypt` on the
-    /// key, and a key ID that is empty or isn't printable ASCII fails the upload with `S3Error.validation`.
+    /// PUT can't carry it, so an upload with it is a multipart upload: of one part, at or below the threshold, and its
+    /// object's ETag is a multipart one, such as `"…-1"`, not the file's MD5. With SSE-KMS and a customer managed key,
+    /// the credentials then need `kms:GenerateDataKey` and `kms:Decrypt` on the key, and a key ID that is empty or
+    /// isn't printable ASCII fails the upload with `S3Error.validation`.
     public let serverSideEncryption: S3ServerSideEncryption?
     /// Overrides the client's `progressStallTimeout` for this upload; `nil` uses the client's, and `.disabled` turns it
     /// off. As there, `.seconds(_:)` must be finite and greater than 0. It counts from the request's first bytes sent,
