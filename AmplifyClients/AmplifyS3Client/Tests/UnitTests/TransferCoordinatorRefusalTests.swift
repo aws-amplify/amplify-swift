@@ -140,7 +140,7 @@ final class TransferCoordinatorRefusalTests: XCTestCase {
     ///    - both are submitted
     /// - Then:
     ///    - each handle has its machine's first result; no effect was started, and only the first transfer's record was
-    ///      written
+    ///      written, then deleted once its handle had the result
     ///
     func testWhatAMachineAsksForAfterItsFinishIsDropped() async throws {
         let store = ScriptedTransferStore()
@@ -180,7 +180,7 @@ final class TransferCoordinatorRefusalTests: XCTestCase {
         let effects = await coordinator.lastEffectID
         XCTAssertEqual(effects, 0)
         let calls = await store.calls
-        XCTAssertEqual(calls, ["upsert \(finishedTwice.id.stringValue) 1"])
+        XCTAssertEqual(calls, ["upsert \(finishedTwice.id.stringValue) 1", "delete \(finishedTwice.id.stringValue)"])
         let transfers = await coordinator.transferCount
         XCTAssertEqual(transfers, 0)
     }
