@@ -166,7 +166,7 @@ final class ReattachCredentialsTests: XCTestCase {
         let opening = await coordinator.wakeDeadline
         XCTAssertEqual(opening, seconds(50))
         harness.coordinators.clock.advance(to: seconds(50))
-        let windowOpened = await waitFor(timeout: 2) { await coordinator.wakeDeadline == seconds(60) }
+        let windowOpened = await waitFor { await coordinator.wakeDeadline == seconds(60) }
         XCTAssertTrue(windowOpened)
         harness.coordinators.clock.advance(to: seconds(60))
 
@@ -206,7 +206,7 @@ final class ReattachCredentialsTests: XCTestCase {
         let opening = await coordinator.wakeDeadline
         XCTAssertEqual(opening, seconds(55))
         clock.advance(to: seconds(55))
-        let windowOpened = await waitFor(timeout: 2) { await coordinator.wakeDeadline == seconds(65) }
+        let windowOpened = await waitFor { await coordinator.wakeDeadline == seconds(65) }
         XCTAssertTrue(windowOpened)
         clock.advance(to: seconds(65))
 
