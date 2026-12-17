@@ -184,6 +184,7 @@ extension TransferCoordinator {
     /// while the work isn't done.
     private func wait(_ id: UInt64, at stage: BackgroundEventsStage, until deadline: UInt64) async -> BackgroundEventsWaitEnd {
         if stage == .settling, isWorkDone(before: deadline) {
+            log("handled its session's background events and the work they started.")
             return .released
         }
         guard !Task.isCancelled else {
@@ -224,6 +225,7 @@ extension TransferCoordinator {
         guard backgroundEventsWaiters.contains(where: { $0.stage == .events }) else {
             if !backgroundEventsWaiters.contains(where: { $0.stage == .opening }) {
                 registry.keepFinishedBackgroundEvents(of: scope, at: environment.clock.continuousNow())
+                log("its session's background events ended with no call waiting; the report is kept for the next call.")
             }
             return
         }
@@ -279,10 +281,14 @@ extension TransferCoordinator {
     }
 
     private static func cancelledWait(at stage: BackgroundEventsStage) -> String {
-        guard stage != .opening else {
-            return "stopped waiting while it still read its store or opened its session: the call was cancelled."
+        switch stage {
+        case .opening:
+            "stopped waiting while it still read its store or opened its session: the call was cancelled."
+        case .events:
+            "stopped waiting for its session's background events: the call was cancelled."
+        case .settling:
+            "stopped waiting for the work its session's background events started: the call was cancelled."
         }
-        return "stopped waiting for its session's background events: the call was cancelled."
     }
 
     // MARK: - For tests

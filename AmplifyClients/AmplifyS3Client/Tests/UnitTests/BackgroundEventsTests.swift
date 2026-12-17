@@ -79,6 +79,38 @@ final class BackgroundEventsTests: XCTestCase {
         withExtendedLifetime(client) {}
     }
 
+    /// The log has a line for a report kept with no call waiting, and for a call that takes it and finds the work its
+    /// events started done.
+    ///
+    /// - Given: a client that listed the bucket's transfers, so its coordinator's session is open
+    /// - When:
+    ///    - the session reports the end of its background events, with no call waiting; then a call handles them
+    /// - Then:
+    ///    - the report is kept, with a line saying so; the call takes it and returns `.handled` at once, with a line
+    ///      saying it handled the events and their work
+    ///
+    func testTheLogSaysAReportWasKeptAndTheCallThatTookItHandledTheWork() async throws {
+        let logs = RecordingLogSink.shared
+        let keptLine = "\(TransferScope.test.hash16) its session's background events ended with no call waiting"
+        let handledLine = "\(TransferScope.test.hash16) handled its session's background events and the work they started"
+        let harness = try ReattachHarness(for: self)
+        let client = try harness.makeClient()
+        _ = try await client.listTransfers()
+        let coordinator = client.coordinator()
+        let keptBefore = logs.recorded.count(where: { $0.contains(keptLine) })
+        let handledBefore = logs.recorded.count(where: { $0.contains(handledLine) })
+
+        harness.transport.emit(.finishedBackgroundEvents)
+        await coordinator.barrier()
+        XCTAssertEqual(harness.registry.keptFinishedBackgroundEvents(of: .test), 0)
+        XCTAssertEqual(logs.recorded.count(where: { $0.contains(keptLine) }), keptBefore + 1)
+        let handled = await BackgroundEventsCall(with: harness.dependencies).value()
+
+        XCTAssertEqual(handled, .handled)
+        XCTAssertEqual(logs.recorded.count(where: { $0.contains(handledLine) }), handledBefore + 1)
+        withExtendedLifetime(client) {}
+    }
+
     /// After a relaunch the session reports the events it kept, and then their end, as it opens, before it lists its
     /// tasks: the call returns once the tasks are linked, and the events before the end have reached their transfer,
     /// whose record is saved by then.
@@ -677,6 +709,46 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertTrue(state.coordinator === coordinator)
         XCTAssertEqual(state.leaseCount, 0)
         XCTAssertFalse(state.isInvalidating)
+    }
+
+    /// Cancelling a call that waits for the work its session's events started ends that wait at once, and the log names
+    /// the work, not the events, which had ended.
+    ///
+    /// - Given: a client of the bucket, created before the call, and a multipart upload of three parts saved in
+    ///   progress, with part 1 stored, whose ListParts the test holds
+    /// - When:
+    ///    - a call handles the events; once it waits, the session reports their end; once the call waits for the
+    ///      work, its task is cancelled
+    /// - Then:
+    ///    - the call returns `.handled` at once, with ListParts still in flight; the log has a line for a cancelled
+    ///      wait for the work, and none for a cancelled wait for the events
+    ///
+    func testCancellingACallThatWaitsForTheWorkLogsTheWork() async throws {
+        let logs = RecordingLogSink.shared
+        let workLine = "\(TransferScope.test.hash16) stopped waiting for the work its session's background events started"
+        let eventsLine = "\(TransferScope.test.hash16) stopped waiting for its session's background events: the call was cancelled"
+        let harness = try ReattachHarness(for: self)
+        let listGate = try await seedUploadWhoseListPartsWaits(in: harness)
+        let client = try harness.makeClient()
+        let workBefore = logs.recorded.count(where: { $0.contains(workLine) })
+        let eventsBefore = logs.recorded.count(where: { $0.contains(eventsLine) })
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        let coordinator = try XCTUnwrap(waiting)
+        harness.transport.emit(.finishedBackgroundEvents)
+        let settling = await waitFor { await coordinator.settlingWaiterCount == 1 }
+        XCTAssertTrue(settling)
+        call.cancel()
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, .handled)
+        let inFlight = await coordinator.effectCount
+        XCTAssertGreaterThan(inFlight, 0)
+        XCTAssertEqual(logs.recorded.count(where: { $0.contains(workLine) }), workBefore + 1)
+        XCTAssertEqual(logs.recorded.count(where: { $0.contains(eventsLine) }), eventsBefore)
+        await listGate.open()
+        withExtendedLifetime(client) {}
     }
 
     /// The wake task a waiting call arms runs at the coordinator's priority, whatever the priority of the app's task
