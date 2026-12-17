@@ -351,8 +351,8 @@ final class MultipartUploadTests: XCTestCase {
     /// - When:
     ///    - each is uploaded with `.aes256`, and its part completes
     /// - Then:
-    ///    - each upload made one task, part 1's, with a copy of all of its file's bytes, the 9 MiB copied in two steps,
-    ///      and the Complete names part 1; the records have the part size 5 GiB and `AES256`
+    ///    - each upload made one task, part 1's, with a copy of all of its file's bytes, the 9 MiB more than one copy
+    ///      step, and the Complete names part 1; the records have the part size 5 GiB and `AES256`
     ///
     func testAnUploadWithEncryptionAtOrBelowTheThresholdIsOnePart() async throws {
         let store = RecordingTransferStore()
