@@ -209,11 +209,11 @@ final class TransferCoordinatorTests: XCTestCase {
     ///    - the transfer is submitted, cancelled and then paused, and later the predecessor finishes
     /// - Then:
     ///    - the machine saw the start and the cancel, not the pause; until the predecessor finishes the handle has no
-    ///      result and the store nothing; afterwards the handle has the cancellation, with a cancelled final snapshot,
-    ///      and by then the store holds the cancelled record, at the second revision
+    ///      result and the store nothing; afterwards the handle has the cancellation, with a cancelled final snapshot;
+    ///      the store saved the cancelled record at the second revision, then deleted it once the handle had it
     ///
     func testATerminalResultReachesItsHandleOnlyAfterItsRecordIsSaved() async throws {
-        let store = InMemoryTransferStore(mode: .persistent)
+        let store = RecordingTransferStore()
         let harness = CoordinatorHarness { _, _ in store }
         let context = try harness.makeClient().core.context
         let predecessor = InvalidationSignal()
@@ -237,10 +237,11 @@ final class TransferCoordinatorTests: XCTestCase {
             XCTAssertEqual((error as? S3Error)?.caseName, "cancelled")
         }
         XCTAssertEqual(handle.snapshot, .cancelled(0))
-        let after = try await store.load()
-        XCTAssertEqual(after.map(\.record.state), [.cancelled])
-        XCTAssertEqual(after.first?.record.revision, 2)
         await coordinator.quiesce()
+        let log = await store.log
+        XCTAssertEqual(log, ["upsert 1 inProgress", "upsert 2 cancelled", "delete"])
+        let after = try await store.load()
+        XCTAssertTrue(after.isEmpty)
         XCTAssertEqual(harness.transport.cancelledTags, [TaskTag(transfer: machine.id, part: 0, attempt: 1)])
     }
 
@@ -562,26 +563,30 @@ final class TransferCoordinatorTests: XCTestCase {
     /// - When:
     ///    - it writes its record on start, and again when it is cancelled at 7 s
     /// - Then:
-    ///    - the first record was created and updated at 5 s; the second was created at 5 s and updated at 7 s
+    ///    - the first record was created and updated at 5 s; the second was created at 5 s and updated at 7 s; then the
+    ///      record was deleted, once the handle had the result
     ///
     func testEveryRecordWriteCarriesItsTransfersDates() async throws {
-        let store = InMemoryTransferStore(mode: .persistent)
+        let store = RecordingTransferStore()
         let harness = CoordinatorHarness { _, _ in store }
         let client = try harness.makeClient()
         harness.clock.advance(to: seconds(5))
         let transfer = client.submit(harness.machine(persists: true), persisted: true)
         await transfer.coordinator.quiesce()
-        var saved = try await store.load()
+        let saved = try await store.load()
         XCTAssertEqual(saved.map(\.record.createdAt), [Date(timeIntervalSinceReferenceDate: 5)])
         XCTAssertEqual(saved.map(\.record.updatedAt), [Date(timeIntervalSinceReferenceDate: 5)])
 
         harness.clock.advance(to: seconds(7))
         transfer.handle.send(.cancel)
         await transfer.coordinator.quiesce()
-        saved = try await store.load()
-        XCTAssertEqual(saved.map(\.record.state), [.cancelled])
-        XCTAssertEqual(saved.map(\.record.createdAt), [Date(timeIntervalSinceReferenceDate: 5)])
-        XCTAssertEqual(saved.map(\.record.updatedAt), [Date(timeIntervalSinceReferenceDate: 7)])
+        // The handle had the result, so the record is deleted; the writes before it carry the dates.
+        let log = await store.log
+        XCTAssertEqual(log, ["upsert 1 inProgress", "upsert 2 cancelled", "delete"])
+        let upserts = await store.upserts
+        XCTAssertEqual(upserts.map(\.state), [.inProgress, .cancelled])
+        XCTAssertEqual(upserts.map(\.createdAt), [Date(timeIntervalSinceReferenceDate: 5), Date(timeIntervalSinceReferenceDate: 5)])
+        XCTAssertEqual(upserts.map(\.updatedAt), [Date(timeIntervalSinceReferenceDate: 5), Date(timeIntervalSinceReferenceDate: 7)])
     }
 
     /// A coordinator's pump and store writer run at its own priority, whatever the priority of the call that built it.

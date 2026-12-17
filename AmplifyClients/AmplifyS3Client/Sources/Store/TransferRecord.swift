@@ -38,8 +38,7 @@ struct TransferRecord: Sendable, Equatable {
     var serverSideEncryption: S3ServerSideEncryption?
     /// Every kind: whether the transfer goes through S3 Transfer Acceleration's endpoint.
     var useAccelerateEndpoint = false
-    /// Uploads: the file to read; for `uploadData`, the client's staged copy. Downloads: the finished download, once
-    /// staged.
+    /// Uploads: the file to read; for `uploadData`, the client's staged copy. Downloads don't use it.
     var source: URL?
     /// Downloads: the file to write.
     var destination: URL?

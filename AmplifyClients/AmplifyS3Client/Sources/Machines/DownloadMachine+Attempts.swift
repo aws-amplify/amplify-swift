@@ -27,12 +27,26 @@ extension DownloadMachine {
             completed(tag, result, context: context)
         case .taskPaused(let tag, let resumeData, let eTag):
             taskPaused(tag, resumeData, eTag: eTag)
+        case .fileRead, .readFailed, .fileMoved, .moveFailed:
+            fileEvent(event, context: context)
+        default:
+            // `transition` handles the rest.
+            []
+        }
+    }
+
+    /// The result of reading or moving the staged file.
+    private mutating func fileEvent(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction] {
+        switch event {
         case .fileRead(let tag, let data):
             fileRead(tag, data)
         case .readFailed(let tag, let error):
             readFailed(tag, error)
+        case .fileMoved(let tag, let size):
+            fileMoved(tag, size: size)
+        case .moveFailed(let tag, let error):
+            moveFailed(tag, error, context: context)
         default:
-            // `transition` handles the rest.
             []
         }
     }
@@ -94,14 +108,14 @@ private extension DownloadMachine {
             return discardResumeData() + beginAttempt()
         case .pausing(tag, let resumes):
             // The session refused the resume data, unreadable or closing, while the task was paused: without it, the
-            // resume downloads the range again.
+            // resume downloads the range again. The record is saved again, without the data.
             let discards = discardResumeData()
             guard resumes else {
                 phase = .paused
-                return discards
+                return discards + persist()
             }
             budget = RetryBudget()
-            return discards + beginAttempt()
+            return discards + beginAttemptAndPersist()
         default:
             return []
         }
@@ -148,7 +162,7 @@ private extension DownloadMachine {
     mutating func finishedTaskCompleted(_ tag: TaskTag, _ result: Result<TaskResponse, any Error>) -> [TransferAction] {
         let newer: TaskTag? = if case .running(let running, _) = phase { running } else { nil }
         let actions = pausedTaskFinished(tag, result)
-        guard case .reading = phase, let newer else {
+        guard let newer, phase == .reading(tag) || phase == .moving(tag) else {
             return actions
         }
         return [.cancelTask(newer)] + actions
@@ -175,7 +189,7 @@ private extension DownloadMachine {
                 // coordinator deletes it; a new download with `If-Match` lets S3 say whether the object changed.
                 return beginAttempt()
             }
-            return read(response, of: tag)
+            return take(response, of: tag)
         case .success(let response):
             let failure = TransferResponseFailure(statusCode: response.statusCode, header: response.header, body: response.body)
             if failure.statusCode == 412, eTag != nil {
@@ -187,19 +201,32 @@ private extension DownloadMachine {
             }
             return failed(failure, context: context)
         case .failure(let failure):
-            let resumable = failure as? ResumableDownloadFailure
-            let error = resumable?.error ?? failure
-            if fromResumeData, RetryPolicy.classify(error) == .permanent {
-                // The resume data was unusable, as when URLSession had lost its file (-1002 locally, -3003 in the
-                // background): download it again at once, uncounted.
-                return (resumable.map { [discarding($0.resumeData)] } ?? []) + beginAttempt()
-            }
-            var discards: [TransferAction] = []
-            if let resumable {
-                discards = keepResumeData(of: resumable)
-            }
-            return discards + failed(error, context: context)
+            return attemptFailed(failure, fromResumeData: fromResumeData, context: context)
         }
+    }
+
+    /// A running task's failure, retried as `RetryPolicy` says from the resume data URLSession left in it, if any; a
+    /// task from resume data that couldn't use it downloads again at once, uncounted.
+    mutating func attemptFailed(_ failure: any Error, fromResumeData: Bool, context: TransferMachineContext) -> [TransferAction] {
+        let resumable = failure as? ResumableDownloadFailure
+        let error = resumable?.error ?? failure
+        if fromResumeData, RetryPolicy.classify(error) == .permanent {
+            // The resume data was unusable, as when URLSession had lost its file (-1002 locally, -3003 in the
+            // background): download it again at once, uncounted.
+            return (resumable.map { [discarding($0.resumeData)] } ?? []) + beginAttempt()
+        }
+        let pinned = eTag
+        var discards: [TransferAction] = []
+        if let resumable {
+            discards = keepResumeData(of: resumable)
+        }
+        let next = failed(error, context: context)
+        let finished = if case .finished = phase { true } else { false }
+        guard eTag != pinned, !finished else {
+            return discards + next
+        }
+        // Saved with the version this failure pinned, so a relaunch during the backoff asks S3 for that version.
+        return discards + persist() + next
     }
 
     /// Keeps the resume data URLSession left in a failed task's error for the retry, pinned as a pause's is: a
@@ -223,7 +250,7 @@ private extension DownloadMachine {
               response.holdsBytes(of: range), eTag == nil || response.header("ETag") == eTag || restarts(with: response) else {
             return []
         }
-        return read(response, of: tag)
+        return take(response, of: tag)
     }
 
     /// Whether `response`, of another version than the pinned one, is taken as the download's one restart for a changed
@@ -238,24 +265,33 @@ private extension DownloadMachine {
         return true
     }
 
-    mutating func read(_ response: TaskResponse, of tag: TaskTag) -> [TransferAction] {
+    /// Takes the file `response` staged: reads it into memory, or moves it to the local file.
+    mutating func take(_ response: TaskResponse, of tag: TaskTag) -> [TransferAction] {
         guard let file = response.file, let key else {
             return finish(.failure(StagingDirectory.missingDownload))
         }
         item = S3Item(key: key, downloadResponse: response)
-        phase = .reading(tag)
-        return [.readFile(tag, file)]
+        switch destination {
+        case .memory:
+            phase = .reading(tag)
+            return [.readFile(tag, file)]
+        case .file(let local):
+            phase = .moving(tag)
+            movingFile = file
+            return [.moveFile(tag, file, destination: local)]
+        }
     }
 
     /// S3 refused `If-Match` on the pinned version: the object changed. The first time the download starts again from
-    /// its first byte, without `If-Match`, uncounted; the next time it fails with S3's 412.
+    /// its first byte, without `If-Match`, uncounted, and saves its record without the pin, so a relaunch doesn't check
+    /// the new version's download against the old one; the next time it fails with S3's 412.
     mutating func objectChanged(_ failure: TransferResponseFailure) -> [TransferAction] {
         guard !hasRestarted else {
             return fail(with: failure)
         }
         hasRestarted = true
         eTag = nil
-        return beginAttempt()
+        return beginAttemptAndPersist()
     }
 
     mutating func failed(_ error: Error, context: TransferMachineContext) -> [TransferAction] {
@@ -292,10 +328,11 @@ private extension DownloadMachine {
         finishing = data == nil ? tag : nil
         guard resumes else {
             phase = .paused
-            return discards
+            // Saved with the resume data and the pinned `ETag`, so a relaunch can resume from them.
+            return discards + persist()
         }
         budget = RetryBudget()
-        return discards + beginAttempt()
+        return discards + beginAttemptAndPersist()
     }
 
     mutating func fileRead(_ tag: TaskTag, _ data: Data) -> [TransferAction] {
@@ -314,38 +351,27 @@ private extension DownloadMachine {
         }
         return finish(.failure(Self.unreadable(error)))
     }
-}
 
-// MARK: - Errors
-
-extension DownloadMachine {
-    static let cancelled = S3Error.cancelled("The download was cancelled.", "Start the download again.")
-
-    static func negativeRange(_ range: S3ByteRange) -> S3Error {
-        .validation(
-            "bytesRange starts at byte \(range.lowerBound); it must start at byte 0 or later.",
-            "Pass offsets that count from 0, such as .closed(0...1_023) for the first KiB, or .from(1_024) for the rest of "
-                + "the object after it."
-        )
+    mutating func fileMoved(_ tag: TaskTag, size: Int64) -> [TransferAction] {
+        guard phase == .moving(tag), let item, case .file(let local) = destination else {
+            return []
+        }
+        transferred = max(transferred, size)
+        // The file's size, unless a version the download started over from counted more (T9).
+        total = transferred
+        return finish(.success(.download(S3DownloadResult(item: item, localURL: local))))
     }
 
-    /// A new download's response that isn't the range asked for, as from an endpoint that ignores `Range` and sends the
-    /// whole object with a 200.
-    static func notTheRange(_ response: TaskResponse) -> S3Error {
-        .service(
-            "The response is not the byte range asked for. S3 returned HTTP \(response.statusCode).",
-            "Check the endpoint and any HTTP interceptors set in configureClient: S3 answers a range with its bytes.",
-            TransferResponseFailure(statusCode: response.statusCode, header: response.header, body: nil)
-        )
-    }
-
-    /// A staged download that couldn't be read, as when the object is too large for memory: starting again could fail
-    /// the same way, so the suggestion names `downloadFile`.
-    static func unreadable(_ error: Error) -> S3Error {
-        .localFile(
-            "The downloaded object could not be read into memory.",
-            "Start the download again; for a large object, use downloadFile instead.",
-            error
-        )
+    /// A move that must wait for the file's protection class changed nothing, and is tried again in 10 s, the download
+    /// staying in progress; any other failure ends the download.
+    mutating func moveFailed(_ tag: TaskTag, _ error: Error, context: TransferMachineContext) -> [TransferAction] {
+        guard phase == .moving(tag) else {
+            return []
+        }
+        if error as? DownloadDestination.Failure == .protectionUnavailable {
+            moveRetryAt = context.now.adding(saturating: Self.protectionRetryDelay)
+            return []
+        }
+        return finish(.failure(DownloadDestination.failure(error)))
     }
 }

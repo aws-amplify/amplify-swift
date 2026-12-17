@@ -8,7 +8,8 @@
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import XCTest
 
-/// The coordinator's blocking-I/O queue: work runs there, off the caller's thread, and reads delete what they read.
+/// The coordinator's blocking-I/O queue: work runs there, off the caller's thread, reads delete what they read, and
+/// moves delete what they can't move.
 final class BlockingIOTests: XCTestCase {
 
     /// Work runs on the queue, not on the thread of the task that awaits it.
@@ -77,6 +78,66 @@ final class BlockingIOTests: XCTestCase {
         XCTAssertEqual(data, bytes)
         let fileBacked = data.withUnsafeBytes { buffer in buffer.baseAddress.flatMap(Self.isFileBacked) }
         XCTAssertEqual(fileBacked, true)
+    }
+
+    /// A move puts its file at the destination on the queue, and a file it can't move is deleted.
+    ///
+    /// - Given: two staged files, a destination in an existing directory and one in a directory that doesn't exist
+    /// - When:
+    ///    - the first is moved to the first destination, and the second to the second
+    /// - Then:
+    ///    - the first move gives the file's size and the destination has its bytes; the second throws
+    ///      `.missingDirectory`, and both staged files are gone
+    ///
+    func testMoveOrRemoveDeletesAFileItCantMove() async throws {
+        let io = BlockingIO(label: "com.amazonaws.amplify.storage.test.io")
+        let files = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let moved = try files.stage(objectBytes(100))
+        let unmovable = try files.stage(objectBytes(10))
+
+        let size = try await io.moveOrRemove(moved, to: locals.url("photo.jpg"), for: TransferID("download-1"))
+        do {
+            _ = try await io.moveOrRemove(unmovable, to: locals.directory.appendingPathComponent("missing/photo.jpg"), for: TransferID("download-2"))
+            XCTFail("Expected the move to fail")
+        } catch {
+            XCTAssertEqual(error as? DownloadDestination.Failure, .missingDirectory)
+        }
+
+        XCTAssertEqual(size, 100)
+        XCTAssertEqual(try Data(contentsOf: locals.url("photo.jpg")), objectBytes(100))
+        XCTAssertEqual(files.remaining, [])
+        XCTAssertEqual(locals.remaining, ["photo.jpg"])
+    }
+
+    /// A move that must wait for its protection class keeps the staged file, which it didn't change, for the next try.
+    ///
+    /// - Given: a blocking-I/O queue whose moves can't set a class, a local directory reported as `complete`, and a
+    ///   staged file reported as `completeUntilFirstUserAuthentication`
+    /// - When:
+    ///    - the staged file is moved, or removed
+    /// - Then:
+    ///    - it throws `.protectionUnavailable`, the staged file is still there, and nothing is at the local URL
+    ///
+    func testAMoveThatMustWaitForProtectionKeepsTheStagedFile() async throws {
+        let io = BlockingIO(
+            label: "com.amazonaws.amplify.storage.test.io",
+            protection: .refusing(directoryClass: .complete, fileClass: .completeUntilFirstUserAuthentication)
+        )
+        let files = try StagedFiles(for: self)
+        let locals = try LocalFiles(for: self)
+        let staged = try files.stage(objectBytes(10))
+
+        do {
+            _ = try await io.moveOrRemove(staged, to: locals.url("photo.jpg"), for: TransferID("download-1"))
+            XCTFail("Expected the move to wait")
+        } catch {
+            XCTAssertEqual(error as? DownloadDestination.Failure, .protectionUnavailable)
+        }
+
+        XCTAssertEqual(files.remaining, [staged.lastPathComponent])
+        XCTAssertEqual(try Data(contentsOf: staged), objectBytes(10))
+        XCTAssertEqual(locals.remaining, [])
     }
 
     // MARK: - Helpers

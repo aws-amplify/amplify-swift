@@ -16,7 +16,9 @@ struct TransferEntry {
     let context: ServiceContext
     /// Its handle. Once the app lets go of it, a persisted transfer runs on unobserved, and one that isn't is cancelled.
     weak var handle: (any TransferHandleRef)?
-    /// The `S3Operation` around the handle, which `listTransfers` returns while it lives.
+    /// The `S3Operation` around the handle, which `listTransfers` returns while it lives. A result counts as delivered,
+    /// so a handle got it, only if this is alive when the handle takes it: a progress stream can hold the handle without
+    /// it.
     weak var operation: (any AnyObject & Sendable)?
     let isPersisted: Bool
     /// When it was submitted: every record write carries it as `createdAt`.
@@ -51,11 +53,12 @@ struct TransferEntry {
         self.reported = request.machine.progress
     }
 
-    /// Whether it keeps the coordinator from draining: it has a result to deliver, or work left that is running, or
-    /// that its handle can still resume, a handle that a queued command holds included. A paused transfer whose handle
-    /// is gone waits in the store, if anywhere.
+    /// Whether it keeps the coordinator from draining: it has a result to deliver, work left that is running or that
+    /// its handle can still resume, a handle that a queued command holds included, or a task paused for its resume
+    /// data whose completion hasn't come, which may be a 2xx it takes (T7). Otherwise a paused transfer whose handle is
+    /// gone waits in the store, if anywhere.
     var keepsCoordinator: Bool {
-        outcome != nil || machine.progress.state != .paused || handle != nil
+        outcome != nil || machine.progress.state != .paused || handle != nil || !pausedTasks.isEmpty
     }
 
     /// Records that `tag`'s attempt got its URL at `date`, and forgets the URLs of the part's older attempts.

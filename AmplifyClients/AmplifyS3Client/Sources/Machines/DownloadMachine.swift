@@ -7,14 +7,15 @@
 
 import Foundation
 
-/// A download into memory, `downloadData`'s transfer, as a pure and total `TransferMachine`.
+/// A download, `downloadData`'s into memory or `downloadFile`'s to a local file, as a pure and total `TransferMachine`.
 ///
 /// - Its path resolves once, with the identity ID provider of the client that submitted it.
 /// - A new download presigns a GET of the key, with `Range: bytes=L-U` for a closed range or `Range: bytes=N-` for a
 ///   range from an offset, when it has one; an attempt from resume data reuses the paused task's URL. The URL signs
 ///   `response-content-encoding=identity`, so S3 answers `Content-Encoding: identity` and URLSession leaves the body
-///   as stored, which a range of an object stored with a `Content-Encoding` such as gzip needs. The coordinator reads
-///   the file the download staged into memory on its blocking-I/O queue, then deletes it.
+///   as stored, which a range of an object stored with a `Content-Encoding` such as gzip needs. On the coordinator's
+///   blocking-I/O queue, the file the download staged is read into memory and deleted, or moved to the local file,
+///   replacing a file there.
 /// - A pause cancels the task for its resume data, and the first one pins its response's `ETag`: the version the
 ///   download is for; resume data with no version to pin, as when the task had no response yet, isn't kept. A task
 ///   being made from resume data is cancelled for its data once made, as a running one is, since a plain cancel spends
@@ -38,9 +39,23 @@ import Foundation
 ///   can't use it, is discarded: the coordinator cancels a task made from it that nothing resumes, and lets it go, so
 ///   URLSession deletes the bytes the data kept.
 /// - A pause that comes after the task finished is a no-op (T7): the download takes its result, even once a resume has
-///   started the next attempt, which is then cancelled.
-/// - Its record is never written: a result in memory has no one to go to after a relaunch (D15).
+///   started the next attempt, which is then cancelled. So is a pause while the staged file is read or moved, the last
+///   step; a cancel then wins over a read, but not over a move, which changes the app's file. A move that can't yet
+///   give the file its directory's protection class changes nothing, and is tried again every 10 s; a cancel wins
+///   while it waits.
+/// - Only a download to a local file is persisted (D15): its record is written once its key is known, then when it
+///   pauses, at once and again with the resume data and the pinned `ETag`, when it resumes, when a failure first pins
+///   its version, when it starts again for a changed object, without the pin, and when it ends, before its handle gets
+///   the result (T3). A result in memory has no one to go to after a relaunch.
 struct DownloadMachine: TransferMachine {
+    /// Where a finished download goes.
+    enum Destination: Equatable {
+        /// Into memory, for `downloadData`; never persisted.
+        case memory
+        /// To this local file, for `downloadFile`; persisted.
+        case file(URL)
+    }
+
     enum Phase: Equatable {
         /// Not submitted yet.
         case idle
@@ -57,17 +72,23 @@ struct DownloadMachine: TransferMachine {
         case paused
         /// Waiting for the staged file's bytes.
         case reading(TaskTag)
+        /// Waiting for the staged file to be moved to the local file, or, while `moveRetryAt` is set, to move it again.
+        case moving(TaskTag)
         case finished(S3TransferState)
     }
 
     /// The fixed phrase the error mapper's texts and logs use, after "could not".
     static let action = "download the object"
 
+    /// How long a move that must wait for the device to be unlocked waits before it is tried again: 10 seconds.
+    static let protectionRetryDelay: UInt64 = 10_000_000_000
+
     let id: TransferID
     let path: S3Path
     let target: BucketTarget
     let accelerate: Bool
     let range: S3ByteRange?
+    let destination: Destination
     // Its state, which only its own handlers change, here and in `DownloadMachine+Attempts.swift`.
     var phase = Phase.idle
     /// The resolved key, once known.
@@ -84,17 +105,29 @@ struct DownloadMachine: TransferMachine {
     var finishing: TaskTag?
     /// Whether the download started again from its first byte because the object changed.
     var hasRestarted = false
-    /// The object, from the response whose file is being read.
+    /// The object, from the response whose file is being read or moved.
     var item: S3Item?
+    /// The staged file being moved to the local file.
+    var movingFile: URL?
+    /// When a move that must wait for the device to be unlocked is tried again; `nil` while none waits.
+    var moveRetryAt: UInt64?
     var transferred: Int64 = 0
     var total: Int64?
 
-    init(id: TransferID = .new(), path: S3Path, target: BucketTarget, accelerate: Bool, range: S3ByteRange?) {
+    init(
+        id: TransferID = .new(),
+        path: S3Path,
+        target: BucketTarget,
+        accelerate: Bool,
+        range: S3ByteRange?,
+        destination: Destination = .memory
+    ) {
         self.id = id
         self.path = path
         self.target = target
         self.accelerate = accelerate
         self.range = range
+        self.destination = destination
         // A closed range has its size from the start; a range from an offset, like no range, waits for S3's.
         self.total = range?.size
     }
@@ -108,10 +141,19 @@ struct DownloadMachine: TransferMachine {
     }
 
     var deadline: UInt64? {
-        guard case .backingOff(let until) = phase else {
-            return nil
+        switch phase {
+        case .backingOff(let until):
+            until
+        case .moving:
+            moveRetryAt
+        default:
+            nil
         }
-        return until
+    }
+
+    /// The staged file while its move waits to be tried again, which nothing else then holds.
+    var ownedFile: URL? {
+        moveRetryAt == nil ? nil : movingFile
     }
 
     var currentTag: TaskTag {
@@ -122,7 +164,7 @@ struct DownloadMachine: TransferMachine {
         switch phase {
         case .resolving(paused: true), .pausing(_, resumes: false), .paused:
             .paused
-        case .running, .reading:
+        case .running, .reading, .moving:
             .inProgress
         case .idle, .resolving, .presigning, .starting, .backingOff, .pausing:
             // No task is resumed: it waits for its turn, the identity ID, credentials, a task or its next attempt.
@@ -148,21 +190,9 @@ struct DownloadMachine: TransferMachine {
         case .due:
             return due(context)
         case .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed, .taskPaused, .fileRead,
-             .readFailed:
+             .readFailed, .fileMoved, .moveFailed:
             return attemptEvent(event, context: context)
         }
-    }
-
-    /// The most bytes a task made from resume data may report for the range: a closed range's size, or for one from an
-    /// offset the total its earlier response gave, if any; more means S3 sent the whole object. `nil` without a range.
-    var resumedRangeLimit: Int64? {
-        guard let range else {
-            return nil
-        }
-        if case .from = range {
-            return total
-        }
-        return range.size
     }
 
     /// `error` as an `S3Error`; the mapper passes an `S3Error` through.
@@ -182,6 +212,9 @@ private extension DownloadMachine {
         if let range, range.lowerBound < 0 {
             return finish(.failure(Self.negativeRange(range)))
         }
+        if case .file(let local) = destination, let invalid = DownloadDestination.validate(local) {
+            return finish(.failure(invalid))
+        }
         phase = .resolving(paused: false)
         return [.resolveKey(path)]
     }
@@ -189,12 +222,16 @@ private extension DownloadMachine {
     mutating func apply(_ command: TransferCommand) -> [TransferAction] {
         switch command {
         case .pause:
-            pause()
+            return pause()
         case .resume:
-            resume()
+            return resume()
         case .cancel:
-            // The coordinator cancels the transfer's tasks, and a file being read is deleted once read.
-            finish(.failure(Self.cancelled))
+            if case .moving = phase, moveRetryAt == nil {
+                // A move changes the app's file, which a cancel couldn't undo: the download ends as the move does.
+                return []
+            }
+            // The coordinator cancels its tasks; a file being read is deleted once read, a waiting move's at delivery.
+            return finish(.failure(Self.cancelled))
         }
     }
 
@@ -205,22 +242,24 @@ private extension DownloadMachine {
             return []
         case .starting(let tag, fromResumeData: true):
             // Once made, its task is cancelled for its resume data, as a running one is: a plain cancel would delete
-            // the bytes the data names.
+            // the bytes the data names. Saved paused now, as a running one is.
             phase = .pausing(tag, resumes: false)
-            return []
+            return persist()
         case .presigning, .starting, .backingOff:
             // A new download's task isn't resumed, so the coordinator cancels it plainly; resume data that a failed
             // attempt left stays for the next attempt.
             phase = .paused
-            return []
+            return persist()
         case .running(let tag, _):
+            // Saved paused now, so a relaunch before the resume data comes doesn't run it, and again with that data.
             phase = .pausing(tag, resumes: false)
-            return [.pauseTask(tag)]
-        case .pausing(let tag, _):
+            return persist() + [.pauseTask(tag)]
+        case .pausing(let tag, let resumes):
+            // A resume meanwhile saved it waiting.
             phase = .pausing(tag, resumes: false)
-            return []
-        case .idle, .paused, .reading, .finished:
-            // Reading is the download's last step, which a pause doesn't stop (T7).
+            return resumes ? persist() : []
+        case .idle, .paused, .reading, .moving, .finished:
+            // Reading or moving the file is the download's last step, which a pause doesn't stop (T7).
             return []
         }
     }
@@ -230,13 +269,14 @@ private extension DownloadMachine {
         case .resolving(paused: true):
             phase = .resolving(paused: false)
             return []
-        case .pausing(let tag, _):
+        case .pausing(let tag, let resumes):
+            // Saved waiting now, and again once the resume data starts the next attempt.
             phase = .pausing(tag, resumes: true)
-            return []
+            return resumes ? [] : persist()
         case .paused:
             budget = RetryBudget()
-            return beginAttempt()
-        case .idle, .resolving, .presigning, .starting, .running, .backingOff, .reading, .finished:
+            return beginAttemptAndPersist()
+        case .idle, .resolving, .presigning, .starting, .running, .backingOff, .reading, .moving, .finished:
             return []
         }
     }
@@ -245,12 +285,13 @@ private extension DownloadMachine {
         guard case .resolving(let paused) = phase else {
             return []
         }
+        // The key is known, so the first record can be written.
         self.key = key
         guard !paused else {
             phase = .paused
-            return []
+            return persist()
         }
-        return beginAttempt()
+        return beginAttemptAndPersist()
     }
 
     mutating func resolveFailed(_ error: Error) -> [TransferAction] {
@@ -261,10 +302,19 @@ private extension DownloadMachine {
     }
 
     mutating func due(_ context: TransferMachineContext) -> [TransferAction] {
-        guard case .backingOff(let until) = phase, context.now >= until else {
+        switch phase {
+        case .backingOff(let until) where context.now >= until:
+            return beginAttempt()
+        case .moving(let tag):
+            guard let retryAt = moveRetryAt, context.now >= retryAt, let file = movingFile,
+                  case .file(let local) = destination else {
+                return []
+            }
+            moveRetryAt = nil
+            return [.moveFile(tag, file, destination: local)]
+        default:
             return []
         }
-        return beginAttempt()
     }
 }
 
@@ -293,11 +343,16 @@ extension DownloadMachine {
         finish(.failure(Self.map(error)))
     }
 
+    /// Ends the download, after saving its terminal record, so its handle gets the outcome only once that is saved (T3).
     mutating func finish(_ outcome: TransferOutcome) -> [TransferAction] {
         let state: S3TransferState = switch outcome {
         case .success: .completed
         case .failure(.cancelled): .cancelled
         case .failure: .failed
+        }
+        let error: S3Error? = switch outcome {
+        case .success: nil
+        case .failure(let error): error
         }
         var discards: [TransferAction] = []
         switch phase {
@@ -308,7 +363,7 @@ extension DownloadMachine {
             discards = discardResumeData()
         }
         phase = .finished(state)
-        return discards + [.finish(outcome)]
+        return discards + persist(error: error) + [.finish(outcome)]
     }
 
     /// A task made from `data` that nothing resumes: the coordinator cancels it and lets it go, so URLSession deletes
@@ -321,33 +376,5 @@ extension DownloadMachine {
     mutating func discardResumeData() -> [TransferAction] {
         defer { resumeData = nil }
         return resumeData.map { [discarding($0)] } ?? []
-    }
-}
-
-extension S3ByteRange {
-    /// The first byte asked for.
-    var lowerBound: Int64 {
-        switch self {
-        case .closed(let range): range.lowerBound
-        case .from(let offset): offset
-        }
-    }
-
-    /// The bytes a closed range holds, at most `Int64.max`; `nil` for a range from an offset, whose size only S3's
-    /// response gives, and for one that starts below 0.
-    var size: Int64? {
-        guard case .closed(let range) = self, range.lowerBound >= 0 else {
-            return nil
-        }
-        let (size, overflow) = (range.upperBound - range.lowerBound).addingReportingOverflow(1)
-        return overflow ? .max : size
-    }
-
-    /// The `Range` header's value: `bytes=L-U`, or `bytes=N-`.
-    var headerValue: String {
-        switch self {
-        case .closed(let range): "bytes=\(range.lowerBound)-\(range.upperBound)"
-        case .from(let offset): "bytes=\(offset)-"
-        }
     }
 }

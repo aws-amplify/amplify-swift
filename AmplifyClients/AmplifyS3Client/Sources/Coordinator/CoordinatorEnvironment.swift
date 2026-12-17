@@ -18,6 +18,8 @@ struct CoordinatorEnvironment: Sendable {
     let stagingDirectory: @Sendable (TransferScope) -> StagingDirectory
     /// The process's main bundle; in an app extension, no session opens.
     let bundle: BundleFacts
+    /// How a download's move reads and sets protection classes, on the coordinator's blocking-I/O queue.
+    var fileProtection = DownloadDestination.ProtectionClasses.system
 }
 
 extension CoordinatorEnvironment {
@@ -32,7 +34,8 @@ extension CoordinatorEnvironment {
             stagingDirectory: {
                 StagingDirectory(scope: $0, baseDirectory: baseDirectory ?? TransferStoreLocation.defaultBaseDirectory)
             },
-            bundle: dependencies.bundle
+            bundle: dependencies.bundle,
+            fileProtection: dependencies.fileProtection
         )
     }
 }

@@ -47,7 +47,8 @@ extension ClientDependencies {
         clock: any TransferClock = ManualTransferClock(),
         random: @escaping @Sendable () -> Double = { 0.5 },
         makeStore: @escaping @Sendable (TransferScope, URL) -> any TransferStore = { _, _ in InMemoryTransferStore() },
-        bundle: BundleFacts = .app
+        bundle: BundleFacts = .app,
+        fileProtection: DownloadDestination.ProtectionClasses = .system
     ) -> ClientDependencies {
         var dependencies = ClientDependencies.live
         dependencies.registry = registry
@@ -60,6 +61,7 @@ extension ClientDependencies {
         dependencies.random = random
         dependencies.makeStore = makeStore
         dependencies.bundle = bundle
+        dependencies.fileProtection = fileProtection
         return dependencies
     }
 

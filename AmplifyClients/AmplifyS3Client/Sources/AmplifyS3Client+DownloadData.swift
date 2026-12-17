@@ -68,32 +68,12 @@ public extension AmplifyS3Client {
     /// bytes cannot be read into memory; `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other
     /// failures, such as a network failure on the last attempt.
     func downloadData(path: S3Path, options: S3DownloadDataOptions = S3DownloadDataOptions()) -> S3Operation<S3DownloadDataResult> {
-        let context = core.context
-        let target: BucketTarget
-        do {
-            target = try context.target(for: options.bucket)
-        } catch {
-            return S3Operation(failedWith: DownloadMachine.map(error))
-        }
-        let machine = DownloadMachine(
-            path: path,
-            target: target,
-            accelerate: options.useAccelerateEndpoint ?? context.settings.useAccelerateEndpoint,
-            range: options.bytesRange
+        core.download(
+            path,
+            bucket: options.bucket,
+            useAccelerateEndpoint: options.useAccelerateEndpoint,
+            range: options.bytesRange,
+            to: .memory
         )
-        return core.withCoordinator(for: context.scope(of: target)) { coordinator in
-            let handle = TransferHandle<S3DownloadDataResult>(id: machine.id, initial: machine.progress, control: coordinator.control)
-            let operation = S3Operation(handle: handle)
-            let request = TransferRequest(
-                id: machine.id,
-                machine: machine,
-                handle: handle,
-                operation: operation,
-                context: context,
-                isPersisted: false
-            )
-            coordinator.inbox.yield(.submit(request))
-            return operation
-        }
     }
 }

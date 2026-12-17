@@ -140,7 +140,7 @@ final class TransferCoordinatorRefusalTests: XCTestCase {
     ///    - both are submitted
     /// - Then:
     ///    - each handle has its machine's first result; no effect was started, and only the first transfer's record was
-    ///      written
+    ///      written, and it stays, since no `S3Operation` took the result
     ///
     func testWhatAMachineAsksForAfterItsFinishIsDropped() async throws {
         let store = ScriptedTransferStore()

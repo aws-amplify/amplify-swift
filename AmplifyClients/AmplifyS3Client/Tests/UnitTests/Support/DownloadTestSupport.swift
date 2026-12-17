@@ -62,6 +62,104 @@ struct StagedFiles {
     }
 }
 
+/// The local files a test downloads to, in a directory removed when the test ends.
+struct LocalFiles {
+    let directory: URL
+
+    init(for test: XCTestCase) throws {
+        self.directory = try makeTemporaryDirectory(for: test)
+    }
+
+    /// The URL of a file `name` in the directory, which doesn't exist yet.
+    func url(_ name: String) -> URL {
+        directory.appendingPathComponent(name, isDirectory: false)
+    }
+
+    /// The entries in the directory.
+    var remaining: [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()) ?? []
+    }
+}
+
+/// Whether the file at `url` is excluded from backup, read afresh.
+func isExcludedFromBackup(_ url: URL) throws -> Bool {
+    var fresh = URL(fileURLWithPath: url.path)
+    fresh.removeAllCachedResourceValues()
+    return try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup ?? false
+}
+
+/// Excludes the file or directory at `url` from backup, as the client does its staging directory; it flags no staged
+/// file of its own, so a test that wants one flagged flags it with this.
+func excludeFromBackup(_ url: URL) throws {
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    var file = url
+    try file.setResourceValues(values)
+}
+
+#if !os(macOS)
+/// The protection class of the file or directory at `url`, read afresh; `nil` where the file system reports none.
+func protectionClass(of url: URL) throws -> URLFileProtection? {
+    var fresh = URL(fileURLWithPath: url.path)
+    fresh.removeAllCachedResourceValues()
+    return try fresh.resourceValues(forKeys: [.fileProtectionKey]).fileProtection
+}
+#endif
+
+extension DownloadDestination.ProtectionClasses {
+    /// Classes as a locked device gives them, on every platform: `directoryClass` for a directory's URL, `fileClass` for
+    /// a file's, and every set refused.
+    static func refusing(directoryClass: URLFileProtection?, fileClass: URLFileProtection?) -> Self {
+        Self(
+            classOf: { $0.hasDirectoryPath ? directoryClass : fileClass },
+            set: { _, _ in throw CocoaError(.fileWriteNoPermission) }
+        )
+    }
+
+    /// Classes that refuse every set while `isLocked` holds, as a device does for `complete`: `directoryClass` for a
+    /// directory's URL, and for a file's the class last set on it, else the staged files' own,
+    /// `completeUntilFirstUserAuthentication`.
+    static func locked(_ isLocked: Locked<Bool>, directoryClass: URLFileProtection) -> Self {
+        let fileClasses = Locked<[String: URLFileProtection]>([:])
+        return Self(
+            classOf: { url in
+                url.hasDirectoryPath ? directoryClass : fileClasses.value[url.path] ?? .completeUntilFirstUserAuthentication
+            },
+            set: { protection, url in
+                guard !isLocked.value else {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+                fileClasses.update { $0[url.path] = protection }
+            }
+        )
+    }
+
+    /// Classes that report `directoryClass` for `local`'s directory and `otherClass` for any other URL, and record each
+    /// set in `sets` without making it.
+    static func recording(
+        _ sets: Locked<[ProtectionSet]>,
+        local: URL,
+        directoryClass: URLFileProtection,
+        otherClass: URLFileProtection
+    ) -> Self {
+        let directory = local.deletingLastPathComponent().path
+        return Self(
+            classOf: { $0.path == directory ? directoryClass : otherClass },
+            set: { protection, url in
+                let localExists = FileManager.default.fileExists(atPath: local.path)
+                sets.update { $0.append(ProtectionSet(protection: protection, path: url.path, localExisted: localExists)) }
+            }
+        )
+    }
+}
+
+/// A class set a move made: the class, the path of the file it was set on, and whether the local file existed then.
+struct ProtectionSet: Equatable {
+    let protection: URLFileProtection
+    let path: String
+    let localExisted: Bool
+}
+
 /// A download's response: `status`, `headers`, and the staged `file` its body is in, with the file's size, as the
 /// transport finds it.
 func downloaded(_ status: Int = 200, headers: [String: String] = [:], file: URL) -> Result<TaskResponse, any Error> {

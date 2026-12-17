@@ -1,0 +1,85 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import Foundation
+
+/// A store that keeps its records as `InMemoryTransferStore` does, holding its file, and records every write it is
+/// given, its parts' included, in order, saved or not. It fails the record upserts `failing` picks, as a store whose
+/// disk is full would. Unlike `InMemoryTransferStore`, it can still be read once closed, so a test can read it after its
+/// coordinator has drained.
+actor RecordingTransferStore: TransferStore {
+    enum Write: Equatable {
+        case upsert(TransferRecord)
+        case part(PartRecord, revision: Int64)
+        case delete(TransferID)
+    }
+
+    private var table = TransferTable()
+    private let failing: @Sendable (TransferRecord) -> Bool
+    private(set) var writes: [Write] = []
+
+    init(failing: @escaping @Sendable (TransferRecord) -> Bool = { _ in false }) {
+        self.failing = failing
+    }
+
+    /// The records upserted, in order.
+    var upserts: [TransferRecord] {
+        writes.compactMap { write in
+            guard case .upsert(let record) = write else {
+                return nil
+            }
+            return record
+        }
+    }
+
+    /// Each write as "upsert <revision> <state>", "part <number> <revision>" or "delete".
+    var log: [String] {
+        writes.map { write in
+            switch write {
+            case .upsert(let record):
+                "upsert \(record.revision) \(record.state.storedName)"
+            case .part(let part, let revision):
+                "part \(part.number) \(revision)"
+            case .delete:
+                "delete"
+            }
+        }
+    }
+
+    func open() throws -> TransferStoreMode {
+        .persistent
+    }
+
+    func load() throws -> [StoredTransfer] {
+        table.load()
+    }
+
+    func upsert(_ record: TransferRecord) throws -> Bool {
+        writes.append(.upsert(record))
+        if failing(record) {
+            throw TransferStoreFailure.save(FixtureError())
+        }
+        return table.upsert(record)
+    }
+
+    func upsert(_ part: PartRecord, revision: Int64) throws -> Bool {
+        writes.append(.part(part, revision: revision))
+        return table.upsert(part, revision: revision)
+    }
+
+    func delete(_ id: TransferID) throws -> Int64 {
+        writes.append(.delete(id))
+        return table.delete(id)
+    }
+
+    func purgeTombstones() throws -> Int {
+        table.purgeTombstones()
+    }
+
+    func close() {}
+}

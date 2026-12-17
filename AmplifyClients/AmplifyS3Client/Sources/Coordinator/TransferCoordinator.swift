@@ -18,8 +18,10 @@ import Foundation
 ///   that reaches the coordinator only through its async methods, and yields its one result back. The effects map
 ///   tracks each effect until then. `ensureSession()` is one of those methods: it updates `session` on the actor
 ///   across its await.
-/// - **Writes.** `apply` enqueues each store write on the `StoreWriter`, which applies them in order.
-/// - **Files.** Staged downloads are read and deleted on `blockingIO`, off the cooperative pool.
+/// - **Writes.** `apply` enqueues each store write on the `StoreWriter`, which applies them in order. A record goes once
+///   the app has its transfer's result, through a live `S3Operation`; one it didn't get stays for `listTransfers`, also
+///   when a progress stream held the handle.
+/// - **Files.** Staged downloads are read, moved and deleted on `blockingIO`, off the cooperative pool.
 /// - **Time.** One wake task sleeps until the earliest deadline of any transfer. Each step arms it for an earlier one,
 ///   and a tick scans every deadline once for the next.
 /// - **Drain.** Once its scope has no lease and nothing else keeps it, the coordinator closes its store and session
@@ -53,7 +55,7 @@ actor TransferCoordinator {
     nonisolated let inbox: AsyncStream<CoordinatorInput>.Continuation
     /// The control the coordinator's handles send through.
     nonisolated let control: CoordinatorControl
-    /// Where the coordinator reads and deletes staged files, off the cooperative pool.
+    /// Where the coordinator reads, moves and deletes staged files, off the cooperative pool.
     nonisolated let blockingIO: BlockingIO
 
     let environment: CoordinatorEnvironment
@@ -94,7 +96,7 @@ actor TransferCoordinator {
         self.scope = scope
         self.inbox = inbox
         self.control = CoordinatorControl(inbox: inbox)
-        self.blockingIO = BlockingIO(label: "\(scope.sessionIdentifier).io")
+        self.blockingIO = BlockingIO(label: "\(scope.sessionIdentifier).io", protection: environment.fileProtection)
         self.environment = environment
         self.predecessor = predecessor
         self.registry = registry

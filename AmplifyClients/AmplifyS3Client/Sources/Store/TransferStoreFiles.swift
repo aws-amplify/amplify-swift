@@ -86,15 +86,20 @@ enum TransferStoreFiles {
         }
     }
 
-    /// Excludes `url` from backup and, where the platform has file protection, makes it readable from the device's
-    /// first unlock on, so a background launch on a locked device can open it. A store, and a staging directory, work
-    /// without these, so a failure is only logged.
-    static func protect(_ url: URL) {
+    /// Excludes `url` from backup, unless `excludingFromBackup` is false, and, where the platform has file protection,
+    /// makes it readable from the device's first unlock on, so a background launch on a locked device can open it. A
+    /// store, and a staging directory, work without these, so a failure is only logged.
+    ///
+    /// A staged download passes false: its directory's exclusion covers it, and a flag of its own, which macOS sets
+    /// asynchronously, could land on the app's file after the move.
+    static func protect(_ url: URL, excludingFromBackup: Bool = true) {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return
         }
         // One at a time, so a protection class the file system refuses can't keep the file in backups.
-        set(.isExcludedFromBackupKey, to: true, on: url)
+        if excludingFromBackup {
+            set(.isExcludedFromBackupKey, to: true, on: url)
+        }
         #if !os(macOS)
         set(.fileProtectionKey, to: URLFileProtection.completeUntilFirstUserAuthentication, on: url)
         #endif

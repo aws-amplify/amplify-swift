@@ -7,15 +7,18 @@
 
 import Foundation
 
-/// A coordinator's serial queue for blocking file work: mapping a staged download into memory, and deleting staged
-/// files. Work there waits for the disk on a dispatch thread, never on one of the cooperative pool's few threads, as
-/// in Cognito's `runBlocking`. It is the second of the two queues the client makes, beside each session's delegate
-/// queue.
+/// A coordinator's serial queue for blocking file work: mapping a staged download into memory, moving one to its local
+/// file, and deleting staged files. Work there waits for the disk on a dispatch thread, never on one of the cooperative
+/// pool's few threads, as in Cognito's `runBlocking`. It is the second of the two queues the client makes, beside each
+/// session's delegate queue.
 struct BlockingIO: Sendable {
     let queue: DispatchQueue
+    /// How a move reads and sets protection classes: the file system's, unless a test gives its own.
+    let protection: DownloadDestination.ProtectionClasses
 
-    init(label: String) {
+    init(label: String, protection: DownloadDestination.ProtectionClasses = .system) {
         self.queue = DispatchQueue(label: label)
+        self.protection = protection
     }
 
     /// Runs `work` on the queue; the caller suspends until it returns. A cancelled caller still waits for it.
@@ -34,6 +37,24 @@ struct BlockingIO: Sendable {
         try await run {
             defer { try? FileManager.default.removeItem(at: file) }
             return try Data(contentsOf: file, options: .mappedIfSafe)
+        }
+    }
+
+    /// Moves `file` to `destination` as `DownloadDestination.move` does for `transfer`. A file it can't move is deleted,
+    /// unless the move must wait for its protection class: that one changed nothing, and the file stays for the next
+    /// try. A copy to another volume is one step here too, however large, so the queue's other work waits for it.
+    ///
+    /// - Returns: The size of the moved file, in bytes.
+    func moveOrRemove(_ file: URL, to destination: URL, for transfer: TransferID) async throws -> Int64 {
+        try await run { [protection] in
+            do {
+                return try DownloadDestination.move(file, to: destination, for: transfer, protection: protection)
+            } catch DownloadDestination.Failure.protectionUnavailable {
+                throw DownloadDestination.Failure.protectionUnavailable
+            } catch {
+                try? FileManager.default.removeItem(at: file)
+                throw error
+            }
         }
     }
 

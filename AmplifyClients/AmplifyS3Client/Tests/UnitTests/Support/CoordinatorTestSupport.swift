@@ -20,15 +20,18 @@ final class CoordinatorHarness: Sendable {
     let transport: FakeTransport
     let clock = ManualTransferClock()
     let log = MachineLog()
+    private let fileProtection: DownloadDestination.ProtectionClasses
     private let makeStore: @Sendable (TransferScope, URL) -> any TransferStore
     /// The coordinators `makeCoordinator` built, whose inboxes it finishes when it goes.
     private let unregistered = Locked<[TransferCoordinator]>([])
 
     init(
         transport: FakeTransport = FakeTransport(),
+        fileProtection: DownloadDestination.ProtectionClasses = .system,
         makeStore: @escaping @Sendable (TransferScope, URL) -> any TransferStore = { _, _ in InMemoryTransferStore() }
     ) {
         self.transport = transport
+        self.fileProtection = fileProtection
         self.makeStore = makeStore
     }
 
@@ -39,7 +42,7 @@ final class CoordinatorHarness: Sendable {
     }
 
     var dependencies: ClientDependencies {
-        .test(registry: registry, transport: transport, clock: clock, makeStore: makeStore)
+        .test(registry: registry, transport: transport, clock: clock, makeStore: makeStore, fileProtection: fileProtection)
     }
 
     var environment: CoordinatorEnvironment {
@@ -124,7 +127,8 @@ extension TransferCoordinator {
             id: machine.id,
             machine: machine,
             handle: handle,
-            operation: nil,
+            // As the `S3Operation`: tests read `value` from the handle, so its result counts as delivered while held.
+            operation: handle,
             context: context,
             isPersisted: persisted
         )
@@ -136,6 +140,12 @@ extension TransferCoordinator {
             return true
         }
         return false
+    }
+
+    /// Marks the coordinator draining, as `drainIfIdle` does once nothing keeps it, without closing its store or its
+    /// session: tests of what a draining coordinator refuses, which its drains no longer reach.
+    func markDraining() {
+        phase = .draining
     }
 }
 
