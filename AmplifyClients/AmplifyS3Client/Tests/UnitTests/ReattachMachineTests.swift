@@ -245,27 +245,70 @@ final class ReattachMachineTests: XCTestCase {
         XCTAssertEqual(restarting.progress.state, .paused)
     }
 
+    // MARK: - A record it can't go on from
+
+    /// A record without what its machine needs builds none, which reattach then fails: an upload's without its file,
+    /// its size, its file's modification date or its inode number, and a download's without its local file.
+    ///
+    /// - Given: the records of an upload and a download saved in progress, and copies of the upload's without its
+    ///   source, its size, its file's modification date or its inode number, and of the download's without its local
+    ///   file
+    /// - When:
+    ///    - a machine is built from each
+    /// - Then:
+    ///    - the whole records build one, and none of the copies does
+    ///
+    func testARecordWithoutWhatItNeedsBuildsNoMachine() {
+        var noSource = uploadRecord()
+        noSource.source = nil
+        var noSize = uploadRecord()
+        noSize.size = nil
+        var noModificationDate = uploadRecord()
+        noModificationDate.sourceModificationDate = nil
+        var noInode = uploadRecord()
+        noInode.sourceInode = nil
+        var noDestination = downloadRecord()
+        noDestination.destination = nil
+
+        XCTAssertNotNil(UploadMachine(reattaching: StoredTransfer(record: uploadRecord(), parts: []), target: target))
+        for record in [noSource, noSize, noModificationDate, noInode] {
+            XCTAssertNil(UploadMachine(reattaching: StoredTransfer(record: record, parts: []), target: target))
+        }
+        XCTAssertNotNil(DownloadMachine(reattaching: downloadRecord(), target: target))
+        XCTAssertNil(DownloadMachine(reattaching: noDestination, target: target))
+    }
+
     // MARK: - Helpers
 
     /// The upload of `/tmp/photo.jpg` to `public/photo.jpg` that an earlier launch saved with `state`.
     private func rebuiltUpload(state: S3TransferState = .inProgress) throws -> UploadMachine {
+        try XCTUnwrap(UploadMachine(reattaching: StoredTransfer(record: uploadRecord(state: state), parts: []), target: target))
+    }
+
+    /// The record of the upload `rebuiltUpload(state:)` rebuilds.
+    private func uploadRecord(state: S3TransferState = .inProgress) -> TransferRecord {
         var record = TransferRecord.make(uploadId.stringValue, revision: 3, state: state)
         record.contentType = "image/jpeg"
         record.source = URL(fileURLWithPath: "/tmp/photo.jpg")
         record.size = 100
         record.sourceModificationDate = Date(timeIntervalSinceReferenceDate: 7)
         record.sourceInode = 1
-        return try XCTUnwrap(UploadMachine(reattaching: StoredTransfer(record: record, parts: []), target: target))
+        return record
     }
 
     /// The download of `public/video.mp4` to `/tmp/video.mp4` that an earlier launch saved in progress, pinned to
     /// `eTag`, of `range`.
     private func rebuiltDownload(eTag: String? = nil, range: S3ByteRange? = nil) throws -> DownloadMachine {
+        try XCTUnwrap(DownloadMachine(reattaching: downloadRecord(eTag: eTag, range: range), target: target))
+    }
+
+    /// The record of the download `rebuiltDownload(eTag:range:)` rebuilds.
+    private func downloadRecord(eTag: String? = nil, range: S3ByteRange? = nil) -> TransferRecord {
         var record = TransferRecord.make(downloadId.stringValue, revision: 3, kind: .downloadFile, key: "public/video.mp4")
         record.destination = URL(fileURLWithPath: "/tmp/video.mp4")
         record.eTag = eTag
         record.bytesRange = range
-        return try XCTUnwrap(DownloadMachine(reattaching: record, target: target))
+        return record
     }
 
     private func tag(_ transfer: TransferID, _ attempt: Int) -> TaskTag {
