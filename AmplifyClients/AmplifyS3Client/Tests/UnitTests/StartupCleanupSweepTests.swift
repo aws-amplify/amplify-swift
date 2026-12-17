@@ -128,6 +128,36 @@ final class StartupCleanupSweepTests: XCTestCase {
         XCTAssertEqual(entries(of: harness.staging), [])
     }
 
+    /// The sweep also deletes the copy across volumes that a killed download left beside its local file, for each
+    /// download the store holds, and nothing else there.
+    ///
+    /// - Given: a download saved in progress to `video.mp4`, which is there from before; beside it the hidden copy its
+    ///   move across volumes makes, holding 10 bytes, and a hidden `.ghost.download` of no transfer
+    /// - When:
+    ///    - the coordinator reattaches and cleans up
+    /// - Then:
+    ///    - the download's copy is gone; `video.mp4` and `.ghost.download` stay
+    ///
+    func testACopyAKilledDownloadLeftBesideItsLocalFileIsDeleted() async throws {
+        let harness = try ReattachHarness(for: self)
+        let video = try harness.locals.file("video.mp4", holding: objectBytes(100))
+        await harness.seed([TransferRecord.download("download-1", to: video, eTag: "\"etag-1\"")])
+        let copy = DownloadDestination.crossVolumeCopy(of: TransferID("download-1"), beside: video)
+        try objectBytes(10).write(to: copy)
+        let ghost = video.deletingLastPathComponent().appendingPathComponent(".ghost.download", isDirectory: false)
+        try objectBytes(10).write(to: ghost)
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+
+        await coordinator.finishReattach()
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+
+        XCTAssertFalse(exists(copy))
+        XCTAssertTrue(exists(video))
+        XCTAssertTrue(exists(ghost))
+    }
+
     /// A coordinator of another process, whose store keeps its records in memory since this one holds the store's file,
     /// stages its files in the same directory, holding the directory's lock: while it does, the sweep deletes nothing,
     /// and once it has let go, a later coordinator's sweep deletes what no transfer needs.

@@ -30,12 +30,14 @@ public extension AmplifyS3Client {
     ///   drive, the download is first copied to a hidden file beside `local`, named after the transfer, or, where the
     ///   app may write only `local` itself, as a sandboxed app may with a file the user picked, in the volume's
     ///   temporary-items folder, then renamed over it. If the app is killed, or the volume goes away, during that copy,
-    ///   the partial copy can stay there. A replaced file's own attributes are not kept, but for a stronger protection
-    ///   class: the new file is backed up as a file the app writes there would be and, where the platform protects
-    ///   files, has its directory's protection class, or the replaced file's if that is stronger. While the device is
-    ///   locked a file can't be given the `complete` class, so a download that must give its file that class and ends
-    ///   then stays `.inProgress`, its bytes in the client's staged file, which is readable from the first unlock on,
-    ///   and is moved within 10 seconds of the app running with the device unlocked.
+    ///   the partial copy can stay there: one beside `local` is deleted the next time the bucket's store is read, if it
+    ///   still holds the download, but one in the temporary-items folder isn't. A replaced file's own attributes are
+    ///   not kept, but for a stronger protection class: the new file is backed up as a file the app writes there would
+    ///   be and, where the platform protects files, has its directory's protection class, or the replaced file's if
+    ///   that is stronger. While the device is locked a file can't be given the `complete` class, so a download that
+    ///   must give its file that class and ends then stays `.inProgress`, its bytes in the client's staged file, which
+    ///   is readable from the first unlock on, and is moved within 10 seconds of the app running with the device
+    ///   unlocked.
     /// - A pause keeps what URLSession has downloaded, and a resume continues from there; what comes back is taken only
     ///   if it is of the version of the object the download first paused on, and holds exactly the bytes asked for. If
     ///   the object has changed, the download starts again for the new version, once, or takes it when S3 sends it

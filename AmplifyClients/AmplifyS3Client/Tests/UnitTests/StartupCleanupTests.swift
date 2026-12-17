@@ -947,7 +947,8 @@ final class StartupCleanupTests: XCTestCase {
             "starts its cleanup: 1 finished transfers' multipart uploads to abort, 1 finished transfers no list had for more than 7 days "
                 + "to remove, and 1 uploads' local files to check.",
             "found 1 unfinished uploads of its store whose local file is missing or changed.",
-            "deleted 1 of the 1 entries of its staging directory, which no transfer needs."
+            "deleted 1 of the 1 entries of its staging directory, which no transfer needs, and any copy across volumes a killed "
+                + "download left beside the local file of 0 loaded downloads."
         ]
         for line in expected {
             XCTAssertTrue(lines.contains { $0.hasSuffix(line) }, "\(line) is not in \(lines)")

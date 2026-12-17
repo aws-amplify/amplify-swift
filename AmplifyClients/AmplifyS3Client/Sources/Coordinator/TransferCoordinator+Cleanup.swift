@@ -41,7 +41,8 @@ import Foundation
 ///      Otherwise each entry is deleted but the files of the transfers that are live, checked once the listing is
 ///      through, so a transfer submitted meanwhile keeps its file, and the files a task being made sends. A result kept
 ///      in `undelivered` needs none: its own file went as it was delivered. An entry whose name isn't a staged file's
-///      is deleted too.
+///      is deleted too, and so, beside each loaded download's local file, is the copy across volumes a killed download
+///      left (`DownloadDestination.crossVolumeCopy(of:beside:)`), a file only.
 /// - Its logs give counts only. A store write that fails is the writer's to log; it fails nothing.
 ///
 /// A memory-only store and an app extension's coordinator skip it, as they skip reattach, and a store that can't be
@@ -54,8 +55,8 @@ extension TransferCoordinator {
         case idle
         /// Due once the session's tasks are linked and a client's context is available.
         case due(CleanupWork)
-        /// Started; the staging directory's sweep is still to come.
-        case started
+        /// Started; the staging directory's sweep, which also deletes `leftoverCopies`, is still to come.
+        case started(leftoverCopies: [URL])
         /// Its sweep is through. It doesn't run again.
         case done
     }
@@ -67,6 +68,8 @@ extension TransferCoordinator {
         var finished: [FinishedRecord] = []
         /// The loaded uploads, whose local files it checks.
         var uploads: [TransferID] = []
+        /// Where each loaded download, finished or not, makes its copy across volumes, which a killed one leaves.
+        var leftoverCopies: [URL] = []
     }
 
     /// A finished record the store held.
@@ -110,6 +113,9 @@ extension TransferCoordinator {
     func prepareCleanup(_ records: [TransferRecord], skipping takenIn: Set<TransferID>) {
         var work = CleanupWork()
         for record in records where !takenIn.contains(record.id) {
+            if record.kind == .downloadFile, let destination = record.destination {
+                work.leftoverCopies.append(DownloadDestination.crossVolumeCopy(of: record.id, beside: destination))
+            }
             if awaitingLink.contains(record.id) {
                 if record.kind != .downloadFile {
                     work.uploads.append(record.id)
@@ -157,7 +163,7 @@ extension TransferCoordinator {
         guard phase == .live, reattach == .done, case .due(let work) = cleanup, let context = availableContext else {
             return
         }
-        cleanup = .started
+        cleanup = .started(leftoverCopies: work.leftoverCopies)
         let now = environment.clock.date()
         var aborts = 0
         var removals = 0
@@ -311,7 +317,7 @@ extension TransferCoordinator {
     /// they stand now, after the listing; none if `isShared`, since another coordinator may be using them, or the lock
     /// that tells couldn't be taken.
     private func sweep(_ names: [String], isShared: Bool) {
-        guard case .started = cleanup else {
+        guard case .started(let leftoverCopies) = cleanup else {
             return
         }
         cleanup = .done
@@ -331,7 +337,10 @@ extension TransferCoordinator {
             blockingIO.remove(staging.url.appendingPathComponent(name, isDirectory: false))
             deleted += 1
         }
-        log("deleted \(deleted) of the \(names.count) entries of its staging directory, which no transfer needs.")
+        // The queue runs a download's copy across volumes as one step, so this never cuts a live one.
+        leftoverCopies.forEach(blockingIO.removeFile)
+        log("deleted \(deleted) of the \(names.count) entries of its staging directory, which no transfer needs, and any copy "
+            + "across volumes a killed download left beside the local file of \(leftoverCopies.count) loaded downloads.")
     }
 
     // MARK: - The file work
