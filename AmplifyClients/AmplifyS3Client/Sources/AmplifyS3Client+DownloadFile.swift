@@ -31,13 +31,17 @@ public extension AmplifyS3Client {
     ///   locked a file can't be given the `complete` class, so a download that must give its file that class and ends
     ///   then stays `.inProgress`, its bytes in the client's staged file, which is readable from the first unlock on,
     ///   and is moved within 10 seconds of the app running with the device unlocked.
-    /// - A pause keeps what URLSession has downloaded, and a resume continues from there; a download whose object has
-    ///   changed starts again, once. A failed attempt is retried, after a backoff, up to 3 times, up to 7 when S3 asks
-    ///   for fewer requests, and up to 9 over 45 to 90 seconds when the device has no network connection or loses it.
-    ///   `progress` counts the bytes received, which never decrease. All of these work as for `downloadData`. A pause
-    ///   or a cancel that comes once the file is being moved does nothing, even during a long copy to another volume:
-    ///   the download ends as the move does. While the move waits for the device to be unlocked, a pause still does
-    ///   nothing, and a cancel ends the download, leaving `local` as it was.
+    /// - A pause keeps what URLSession has downloaded, and a resume continues from there; what comes back is taken only
+    ///   if it is of the version of the object the download first paused on, and holds exactly the bytes asked for. If
+    ///   the object has changed, the download starts again for the new version, once, or takes it when S3 sends it
+    ///   whole on resume; the next time, it fails. A cancel of a paused download deletes the bytes the pause kept. A
+    ///   failed attempt is retried after a backoff when S3, the network or the credentials provider may let the next
+    ///   one succeed: up to 3 times, up to 7 when S3 asks for fewer requests, and up to 9 over 45 to 90 seconds when
+    ///   the device has no network connection or loses it. `progress` counts the bytes received, which never decrease.
+    ///   All of these work as for `downloadData`. A pause or a cancel that comes once the file is being moved does
+    ///   nothing, even during a long copy to another volume: the download ends as the move does. While the move waits
+    ///   for the device to be unlocked, a pause still does nothing, and a cancel ends the download, leaving `local` as
+    ///   it was.
     ///
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
@@ -48,9 +52,10 @@ public extension AmplifyS3Client {
     ///     instead of the client's `useAccelerateEndpoint`; and the bytes to download, such as `.closed(0 ... 1_023)`
     ///     for the first KiB, both ends included, or `.from(1_024)` for the rest of the object after it. S3 sends only
     ///     the bytes the object has, so a range past its end gives fewer.
-    /// - Returns: The transfer's operation. Its `value` has `local` as `localURL`, and the object as the response
-    ///   describes it: its key as `path`, its whole size even for a range, its last-modified date, its ETag, quotes
-    ///   included, its content type, its metadata without the `x-amz-meta-` prefix, and its version ID.
+    /// - Returns: The transfer's operation. Its `value` has `local` as `localURL`, whose file holds the object's bytes
+    ///   as S3 stores them, not decoded for a `Content-Encoding` such as gzip, and the object as the response describes
+    ///   it: its key as `path`, its whole size even for a range, its last-modified date, its ETag, quotes included, its
+    ///   content type, its metadata without the `x-amz-meta-` prefix, and its version ID.
     ///
     /// Errors, including validation errors, arrive through the returned operation's `value`. The bucket is checked
     /// first, and a bucket that is not valid fails the operation before it returns. The range and `local` are checked
@@ -59,14 +64,15 @@ public extension AmplifyS3Client {
     /// range that starts below 0, a `local` that is not a file URL, has a relative path or names a directory, or a key
     /// that is empty, starts with "/" or is longer than 1,024 bytes in UTF-8; `S3Error.configuration` for a
     /// `fromIdentityID` path on a client without an identity ID provider, for a region, bucket or acceleration setting
-    /// that S3's endpoint rules refuse, or in an app extension; `S3Error.credentials` if the credentials provider or
-    /// the identity ID provider fails; `S3Error.notFound` if the object or its bucket does not exist;
-    /// `S3Error.accessDenied` if the credentials may not read the object, which S3 also answers for a missing object
-    /// when they may not list the bucket; `S3Error.service` for other S3 errors, such as a range that starts past the
-    /// object's end, or S3's 412 `PreconditionFailed` for an object that changed again after the download started over
-    /// for it; `S3Error.localFile` if `local`'s directory does not exist or is not a directory, a directory is at
-    /// `local`, or the downloaded file can't be moved there; `S3Error.cancelled` after `cancel()`; and
-    /// `S3Error.unknown` for other failures, such as a network failure on the last attempt.
+    /// that S3's endpoint rules refuse, or in an app extension; `S3Error.credentials` if the identity ID provider
+    /// fails, or the credentials provider does, after its retries when the provider's error says to retry with backoff;
+    /// `S3Error.notFound` if the object or its bucket does not exist; `S3Error.accessDenied` if the credentials may not
+    /// read the object, which S3 also answers for a missing object when they may not list the bucket; `S3Error.service`
+    /// for other S3 errors, such as a range that starts past the object's end, a response that isn't the range asked
+    /// for, or S3's 412 `PreconditionFailed` for an object that changed again after the download started over for it;
+    /// `S3Error.localFile` if the device has no storage left for the download, `local`'s directory does not exist or is
+    /// not a directory, a directory is at `local`, or the downloaded file can't be moved there; `S3Error.cancelled`
+    /// after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the last attempt.
     @discardableResult
     func downloadFile(path: S3Path, local: URL, options: S3DownloadFileOptions = S3DownloadFileOptions()) -> S3Operation<S3DownloadResult> {
         core.download(
