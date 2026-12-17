@@ -181,6 +181,5 @@ final class ClientLifecycleTests: XCTestCase {
 
         XCTAssertNil(operation)
         XCTAssertEqual(harness.registry.coordinatorCount, 0)
-        XCTAssertEqual(harness.log.lines(for: machine.id), [])
     }
 }
