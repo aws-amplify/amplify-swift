@@ -177,13 +177,14 @@ final class MultipartUploadTests: XCTestCase {
     }
 
     /// An empty file with SSE-S3 goes up as one empty part, which S3 takes: an upload with server-side encryption is
-    /// multipart whatever its size.
+    /// multipart whatever its size. S3 encrypts every new object with SSE-S3 by default, so `AES256` alone doesn't
+    /// show the route; the ETag, which names one part, does.
     ///
     /// - Given: an empty local file
     /// - When:
     ///    - `uploadFile` uploads it with `.aes256`, then `s3Client` reads the object's headers
     /// - Then:
-    ///    - the item and the object have no bytes, and the object `AES256`
+    ///    - the item and the object have no bytes, the object `AES256`, and both the item's ETag, which names one part
     ///
     func testAnEmptyUploadWithSSES3IsOneEmptyPart() async throws {
         let client = try makeClient()
@@ -202,6 +203,8 @@ final class MultipartUploadTests: XCTestCase {
         XCTAssertEqual(result.item.size, 0)
         XCTAssertEqual(head.contentLength, 0)
         XCTAssertEqual(head.serverSideEncryption, .aes256)
+        XCTAssertEqual(result.item.eTag?.hasSuffix("-1\""), true, "\(String(describing: result.item.eTag))")
+        XCTAssertEqual(head.eTag, result.item.eTag)
     }
 
     /// An upload with SSE-KMS and the AWS managed key is stored encrypted with KMS.
