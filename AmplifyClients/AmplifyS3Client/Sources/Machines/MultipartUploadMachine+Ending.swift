@@ -40,11 +40,18 @@ extension MultipartUploadMachine {
         return finish(.success(.upload(S3UploadResult(item: item))))
     }
 
-    /// A failure that may pass sends the Complete again after a backoff, unless a cancel came meanwhile; any other, or
-    /// the last, ends the upload with it, or cancels it.
+    /// S3's `NoSuchUpload` leaves HeadObject to tell whether the upload completed, with its answer lost. A failure
+    /// that may pass sends the Complete again after a backoff, unless a cancel came meanwhile; any other, or the last,
+    /// ends the upload with it, or cancels it.
     mutating func completeFailed(_ error: Error, context: TransferMachineContext) -> [Action] {
-        guard case .completing(let cancelRequested) = phase else {
+        guard case .completing(let cancelRequested) = phase, let key else {
             return []
+        }
+        if (error as? S3Error)?.s3ErrorCode == "NoSuchUpload" {
+            // S3 has no upload to abort; `ending` is the error if it has no object the upload made either.
+            ending = UploadMachine.map(error)
+            phase = .confirming(paused: false, cancelRequested: cancelRequested)
+            return [.headObject(HeadRequest(key: key, target: request.target))]
         }
         if !cancelRequested, case .retry(let delay) = context.retryPolicy.completeDecision(after: error, budget: &completeBudget) {
             phase = .completingBackoff(until: context.now.adding(saturating: delay.nanoseconds))

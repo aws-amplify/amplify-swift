@@ -899,6 +899,194 @@ final class MultipartUploadMachineTests: XCTestCase {
         XCTAssertEqual(inFlight.completeBudget, RetryBudget())
     }
 
+    /// A Complete that S3 answers with `NoSuchUpload` may have completed, its first answer lost, so HeadObject decides
+    /// before anything is reported, and nothing is aborted: the upload's own object completes it, and anything else, or
+    /// a HeadObject that fails, fails it with S3's `NoSuchUpload`.
+    ///
+    /// - Given: an upload of two parts with S3's hex ETags, completing
+    /// - When:
+    ///    - the Complete fails with `NoSuchUpload`; then, afresh, HeadObject finds an object with the parts' multipart
+    ///      ETag, the file's size and the upload's start as its date, or one whose ETag ends in -13, or HeadObject
+    ///      fails
+    /// - Then:
+    ///    - the failure asks for HeadObject of the key in the bucket, and the upload waits, with no deadline, its
+    ///      Complete's budget unspent; the object persists a completed record without the upload ID and finishes with
+    ///      the item, which has HeadObject's ETag and version ID; the other object and the failure persist a failed
+    ///      record without the upload ID and finish with `.notFound` and `NoSuchUpload`; none asks for an abort
+    ///
+    func testACompleteWithNoSuchUploadIsConfirmedWithHeadObject() throws {
+        var made = MultipartFixture.machine(parts: 2)
+        made.create()
+        made.uploadEveryPart(hexETags: true)
+        let size = 2 * MultipartFixture.partSize
+
+        let asked = made.give([.completeFailed(MultipartFixture.noSuchUpload)])
+        XCTAssertEqual(describe(asked), ["head object"])
+        guard case .headObject(let request)? = asked.first else {
+            return XCTFail("Expected a HeadObject: \(describe(asked))")
+        }
+        XCTAssertEqual(request, Machine.HeadRequest(key: MultipartFixture.key, target: MultipartFixture.target))
+        XCTAssertEqual(made.phase, .confirming(paused: false, cancelRequested: false))
+        XCTAssertEqual(made.progress.state, .waiting)
+        XCTAssertNil(made.deadline)
+        XCTAssertEqual(made.completeBudget, RetryBudget())
+        var other = made
+        var unknown = made
+
+        let completed = made.give([.objectHeaded(MultipartFixture.object(parts: 2, size: size))])
+        XCTAssertEqual(describe(completed), ["persist completed", "finish completed"])
+        XCTAssertNil(try XCTUnwrap(records(completed).first).uploadId)
+        guard case .finish(.success(.upload(let result)))? = completed.last else {
+            return XCTFail("Expected an upload's result: \(describe(completed))")
+        }
+        XCTAssertEqual(result.item.eTag, MultipartFixture.object(parts: 2, size: size).eTag)
+        XCTAssertEqual(result.item.versionID, "version-1")
+        XCTAssertEqual(result.item.size, size)
+
+        let notOurs = other.give([.objectHeaded(MultipartFixture.object(parts: 2, size: size, eTag: "\"abc-13\""))])
+        let failed = unknown.give([.headFailed(S3ErrorMapper.map(URLError(.timedOut), action: "read the object"))])
+        for (name, actions) in [("other", notOurs), ("unknown", failed)] {
+            XCTAssertEqual(describe(actions), ["persist failed", "finish notFound"], name)
+            XCTAssertNil(try XCTUnwrap(records(actions).first).uploadId, name)
+            XCTAssertEqual(try XCTUnwrap(finishedError(actions)).s3ErrorCode, "NoSuchUpload", name)
+        }
+    }
+
+    /// HeadObject's object counts only if the upload made it: its ETag is the one the upload's parts make, in any case
+    /// and with or without quotes, it has the file's size, and S3 dated it no earlier than 15 minutes before the upload
+    /// started. There is no fallback: parts whose ETags aren't S3's hex can't be matched.
+    ///
+    /// - Given: an upload of two parts with S3's hex ETags, whose Complete S3 answered with `NoSuchUpload`, and one
+    ///   whose parts' ETags aren't hex
+    /// - When:
+    ///    - HeadObject finds, afresh, an object of another size; one dated an hour, or 15 minutes and a second, before
+    ///      the start; one with no date; one with no ETag; one of the file's size dated at the start whose ETag ends in
+    ///      -2 but isn't the parts'; one dated 15 minutes before, or 10; one whose ETag is in capitals, or unquoted;
+    ///      and, for the other upload, one with an ETag ending in -2
+    /// - Then:
+    ///    - the other size, the old dates, no date, no ETag, the wrong ETag and the other upload's object fail it with
+    ///      `.notFound`; the dates 15 and 10 minutes before, the capitals and the unquoted ETag complete it
+    ///
+    func testHeadObjectTakesOnlyAnObjectThisUploadMade() {
+        var confirming = MultipartFixture.machine(parts: 2)
+        confirming.create()
+        confirming.uploadEveryPart(hexETags: true)
+        confirming.give([.completeFailed(MultipartFixture.noSuchUpload)])
+        let size = 2 * MultipartFixture.partSize
+        let ours = MultipartFixture.object(parts: 2, size: size).eTag ?? ""
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let rows: [(String, Machine.HeadedObject, String)] = [
+            ("another size", MultipartFixture.object(parts: 2, size: size + 1), "notFound"),
+            ("an hour before", MultipartFixture.object(parts: 2, size: size, lastModified: start - 3_600), "notFound"),
+            ("15 minutes and a second before", MultipartFixture.object(parts: 2, size: size, lastModified: start - 901), "notFound"),
+            ("no date", MultipartFixture.object(parts: 2, size: size, lastModified: nil), "notFound"),
+            ("no ETag", Machine.HeadedObject(eTag: nil, versionID: nil, size: size, lastModified: start), "notFound"),
+            ("another ETag of 2 parts", MultipartFixture.object(parts: 2, size: size, eTag: "\"5d41402abc4b2a76b9719d911017c592-2\""), "notFound"),
+            ("15 minutes before", MultipartFixture.object(parts: 2, size: size, lastModified: start - 900), "completed"),
+            ("10 minutes before", MultipartFixture.object(parts: 2, size: size, lastModified: start - 600), "completed"),
+            ("in capitals", MultipartFixture.object(parts: 2, size: size, eTag: ours.uppercased()), "completed"),
+            ("unquoted", MultipartFixture.object(parts: 2, size: size, eTag: ours.replacingOccurrences(of: "\"", with: "")), "completed")
+        ]
+        for (name, object, outcome) in rows {
+            var machine = confirming
+            let actions = machine.give([.objectHeaded(object)])
+            XCTAssertEqual(describe(actions), ["persist \(outcome == "completed" ? "completed" : "failed")", "finish \(outcome)"], name)
+        }
+
+        var unmatched = MultipartFixture.machine(parts: 2)
+        unmatched.create()
+        unmatched.uploadEveryPart()
+        unmatched.give([.completeFailed(MultipartFixture.noSuchUpload)])
+        let actions = unmatched.give([.objectHeaded(MultipartFixture.object(parts: 2, size: size, eTag: "\"abc-2\""))])
+        XCTAssertEqual(describe(actions), ["persist failed", "finish notFound"])
+    }
+
+    /// The multipart ETag is the MD5 of the parts' 16-byte digests in part order, in lowercase hex, then "-" and the
+    /// parts' count; parts whose ETags aren't each 32 hex digits have none.
+    ///
+    /// - Given: the MD5s of "hello" and "world" as part ETags, quoted or not, in any case
+    /// - When:
+    ///    - the multipart ETag is computed for both, for the first alone, and for parts with another ETag or none
+    /// - Then:
+    ///    - both give 065947336a2f2a95ba8899f3675c3be6-2, the first alone 62109206880d38a4010a98e11243924a-1, and an
+    ///      ETag of 31 or 33 digits, one with a character that isn't hex, a multipart ETag, or no parts give `nil`
+    ///
+    func testTheMultipartETagIsTheMD5OfItsPartsDigests() {
+        let hello = "5d41402abc4b2a76b9719d911017c592"
+        let world = "7d793037a0760186574b0282f2f435e7"
+        func parts(_ eTags: String...) -> [Machine.CompletedPart] {
+            eTags.enumerated().map { Machine.CompletedPart(number: $0.offset + 1, eTag: $0.element) }
+        }
+
+        XCTAssertEqual(Machine.multipartETag(of: parts("\"\(hello)\"", "\"\(world)\"")), "065947336a2f2a95ba8899f3675c3be6-2")
+        XCTAssertEqual(Machine.multipartETag(of: parts(hello.uppercased(), world)), "065947336a2f2a95ba8899f3675c3be6-2")
+        XCTAssertEqual(Machine.multipartETag(of: parts(hello)), "62109206880d38a4010a98e11243924a-1")
+        XCTAssertEqual(MultipartFixture.multipartETag(["\"\(hello)\"", world]), "065947336a2f2a95ba8899f3675c3be6-2")
+        for eTag in [String(hello.dropLast()), hello + "0", "+" + hello.dropFirst(), "abc-2", ""] {
+            XCTAssertNil(Machine.multipartETag(of: parts(eTag, world)), eTag)
+        }
+        XCTAssertNil(Machine.multipartETag(of: []))
+    }
+
+    /// A cancel while HeadObject is in flight lets it decide, as a cancel while completing lets the Complete: the
+    /// upload's own object completes it, and anything else cancels it, with no abort; a pause shows paused, and
+    /// HeadObject still decides.
+    ///
+    /// - Given: uploads of two parts with S3's hex ETags, whose Complete S3 answered with `NoSuchUpload`, and one
+    ///   cancelled while completing
+    /// - When:
+    ///    - the first ones are cancelled; the other's Complete then gets `NoSuchUpload`; HeadObject finds the upload's
+    ///      object, or another, or fails; and one is paused and resumed, then paused again before HeadObject finds the
+    ///      upload's object
+    /// - Then:
+    ///    - each cancel asks for nothing, the upload waiting, and the Complete cancelled meanwhile asks for HeadObject;
+    ///      the upload's object completes each; another object or a failed HeadObject persists a cancelled record
+    ///      without the upload ID and finishes cancelled, with no abort; while paused it shows paused, a resume takes
+    ///      it back to waiting, and the object then completes the paused upload
+    ///
+    func testACancelWhileConfirmingLetsHeadObjectDecide() throws {
+        var completing = MultipartFixture.machine(parts: 2)
+        completing.create()
+        completing.uploadEveryPart(hexETags: true)
+        let size = 2 * MultipartFixture.partSize
+        var confirming = completing
+        confirming.give([.completeFailed(MultipartFixture.noSuchUpload)])
+
+        var cancelled = confirming
+        XCTAssertEqual(describe(cancelled.give([.command(.cancel)])), [])
+        XCTAssertEqual(cancelled.phase, .confirming(paused: false, cancelRequested: true))
+        XCTAssertEqual(cancelled.progress.state, .waiting)
+        var cancelledFirst = completing
+        cancelledFirst.give([.command(.cancel)])
+        XCTAssertEqual(describe(cancelledFirst.give([.completeFailed(MultipartFixture.noSuchUpload)])), ["head object"])
+        XCTAssertEqual(cancelledFirst.phase, .confirming(paused: false, cancelRequested: true))
+
+        for (name, machine) in [("cancelled", cancelled), ("cancelled first", cancelledFirst)] {
+            var ours = machine
+            XCTAssertEqual(describe(ours.give([.objectHeaded(MultipartFixture.object(parts: 2, size: size))])), [
+                "persist completed", "finish completed"
+            ], name)
+            var other = machine
+            let notOurs = other.give([.objectHeaded(MultipartFixture.object(parts: 2, size: size, eTag: "\"abc-13\""))])
+            var failed = machine
+            let unknown = failed.give([.headFailed(FixtureError())])
+            for actions in [notOurs, unknown] {
+                XCTAssertEqual(describe(actions), ["persist cancelled", "finish cancelled"], name)
+                XCTAssertNil(try XCTUnwrap(records(actions).first).uploadId, name)
+            }
+        }
+
+        var paused = confirming
+        XCTAssertEqual(describe(paused.give([.command(.pause)])), [])
+        XCTAssertEqual(paused.progress.state, .paused)
+        XCTAssertEqual(describe(paused.give([.command(.resume)])), [])
+        XCTAssertEqual(paused.progress.state, .waiting)
+        paused.give([.command(.pause)])
+        XCTAssertEqual(describe(paused.give([.objectHeaded(MultipartFixture.object(parts: 2, size: size))])), [
+            "persist completed", "finish completed"
+        ])
+    }
+
     // MARK: - Pause and resume
 
     /// A pause stops the running parts' tasks, drops the copies of the parts whose tasks don't run yet, and lets a copy

@@ -6,6 +6,7 @@
 //
 
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import CryptoKit
 import Foundation
 import XCTest
 
@@ -84,9 +85,53 @@ enum MultipartFixture {
         URL(string: "https://my-app-bucket.s3.us-east-1.amazonaws.com/public/video.mov?partNumber=\(part)&uploadId=mpu-1")!
     }
 
-    /// Part `part`'s 2xx, with the ETag `"etag-<part>"`.
-    static func uploaded(_ part: Int) -> Result<TaskResponse, any Error> {
-        .success(TaskResponse(statusCode: 200, headers: ["ETag": "\"etag-\(part)\""]))
+    /// Part `part`'s 2xx, with the ETag `"etag-<part>"`, or `hexETag(part)` with `hexETags`.
+    static func uploaded(_ part: Int, hexETags: Bool = false) -> Result<TaskResponse, any Error> {
+        .success(TaskResponse(statusCode: 200, headers: ["ETag": hexETags ? hexETag(part) : "\"etag-\(part)\""]))
+    }
+
+    /// A part ETag as S3 gives one: the quoted lowercase hex of an MD5, here of "part-<part>".
+    static func hexETag(_ part: Int) -> String {
+        "\"\(hex(Insecure.MD5.hash(data: Data("part-\(part)".utf8))))\""
+    }
+
+    /// The ETag of the object that a multipart upload of parts with `eTags`, each the hex of an MD5, makes, computed
+    /// apart from the machine's: the MD5 of their digests, then "-" and their count.
+    static func multipartETag(_ eTags: [String]) -> String {
+        let digests = eTags.flatMap { eTag in
+            let hex = Array(eTag.trimmingCharacters(in: CharacterSet(charactersIn: "\"")).utf8)
+            return stride(from: 0, to: hex.count, by: 2).map { UInt8(String(decoding: hex[$0 ..< $0 + 2], as: UTF8.self), radix: 16)! }
+        }
+        return "\(hex(Insecure.MD5.hash(data: digests)))-\(eTags.count)"
+    }
+
+    /// The object an upload of `parts` hex-ETag parts makes, as HeadObject reads it: their multipart ETag, quoted, the
+    /// file's `size`, and `lastModified`, at the reference date unless given.
+    static func object(
+        parts: Int,
+        size: Int64?,
+        eTag: String? = nil,
+        lastModified: Date? = Date(timeIntervalSinceReferenceDate: 0),
+        versionID: String? = "version-1"
+    ) -> MultipartUploadMachine.HeadedObject {
+        MultipartUploadMachine.HeadedObject(
+            eTag: eTag ?? "\"\(multipartETag((1 ... parts).map(hexETag)))\"",
+            versionID: versionID,
+            size: size,
+            lastModified: lastModified
+        )
+    }
+
+    /// A Complete that S3 answers with `NoSuchUpload`, as the Complete's effect maps it.
+    static var noSuchUpload: Error {
+        S3ErrorMapper.map(
+            TransferResponseFailure(statusCode: 404, s3ErrorCode: "NoSuchUpload", message: "The specified upload does not exist."),
+            action: "complete the multipart upload"
+        )
+    }
+
+    private static func hex(_ bytes: some Sequence<UInt8>) -> String {
+        bytes.map { String(format: "%02x", $0) }.joined()
     }
 
     /// The context at `time` seconds on the clock, with a jitter of one half.
@@ -127,19 +172,20 @@ extension MultipartUploadMachine {
         ], at: time)
     }
 
-    /// Runs every part to S3 in turn, so the upload is completing.
-    mutating func uploadEveryPart(at time: TimeInterval = 0) {
+    /// Runs every part to S3 in turn, so the upload is completing; with `hexETags`, each part's ETag is
+    /// `MultipartFixture.hexETag(part)`, as S3's are.
+    mutating func uploadEveryPart(at time: TimeInterval = 0, hexETags: Bool = false) {
         for part in 1 ... parts.count {
             run(part, at: time)
-            give([.completed(MultipartFixture.tag(part), MultipartFixture.uploaded(part))], at: time)
+            give([.completed(MultipartFixture.tag(part), MultipartFixture.uploaded(part, hexETags: hexETags))], at: time)
         }
     }
 }
 
 extension MultipartUploadMachine.Phase {
     /// "idle", "resolving", "resolving paused", "creating", "creating paused", "uploading", "paused", "completing",
-    /// "completing cancelled", "completing backoff", "aborting for the Create", "aborting", or the finished state's
-    /// stored name.
+    /// "completing cancelled", "completing backoff", "confirming", "confirming paused", "confirming cancelled",
+    /// "aborting for the Create", "aborting", or the finished state's stored name.
     var name: String {
         switch self {
         case .idle:
@@ -156,6 +202,8 @@ extension MultipartUploadMachine.Phase {
             cancelRequested ? "completing cancelled" : "completing"
         case .completingBackoff:
             "completing backoff"
+        case .confirming(let paused, let cancelRequested):
+            cancelRequested ? "confirming cancelled" : paused ? "confirming paused" : "confirming"
         case .aborting(let awaitingCreate):
             awaitingCreate ? "aborting for the Create" : "aborting"
         case .finished(let state):
@@ -166,7 +214,7 @@ extension MultipartUploadMachine.Phase {
 
 /// Each action as "resolve key", "create", "slice 2.1" (part 2's attempt 1), "presign 2.1", "start task 2.1",
 /// "resume task 2.1", "stop task 2.1", "remove part-2.1", "complete 1,2,3", "abort mpu-1", "persist <state>",
-/// "persist part 2", "finish completed" or "finish <S3Error case>".
+/// "persist part 2", "finish completed", "finish <S3Error case>" or "head object".
 func describe(_ actions: [MultipartUploadMachine.Action]) -> [String] {
     actions.map { action in
         switch action {
@@ -198,6 +246,8 @@ func describe(_ actions: [MultipartUploadMachine.Action]) -> [String] {
             "finish completed"
         case .finish(.failure(let error)):
             "finish \(error.caseName)"
+        case .headObject:
+            "head object"
         }
     }
 }

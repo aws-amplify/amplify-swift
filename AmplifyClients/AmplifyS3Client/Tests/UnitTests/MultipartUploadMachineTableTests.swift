@@ -17,7 +17,7 @@ final class MultipartUploadMachineTableTests: XCTestCase {
 
     /// One of each kind of event, for the uploading fixture's parts: part 2's stopped task, part 4's running one, part
     /// 5's task being made, part 6's URL being presigned and part 7 being copied. A command, a Create result, a part's
-    /// completion, a Complete's failure and `.due` each come more than one way.
+    /// completion, a Complete's failure, HeadObject's object and `.due` each come more than one way.
     private let events: [(name: String, event: Machine.Event)] = [
         ("start", .start),
         ("pause", .command(.pause)),
@@ -46,6 +46,10 @@ final class MultipartUploadMachineTableTests: XCTestCase {
         ("uploadCompleted", .uploadCompleted(eTag: "\"etag-object-8\"", versionID: "version-1")),
         ("completeFailed", .completeFailed(S3Error.service("S3 returned HTTP 400 InvalidPart.", "Retry the operation."))),
         ("completeFailed 503", .completeSlowDown),
+        ("completeFailed NoSuchUpload", .completeFailed(MultipartFixture.noSuchUpload)),
+        ("objectHeaded", .objectHeaded(MultipartFixture.object(parts: 8, size: 8 * MultipartFixture.partSize))),
+        ("objectHeaded other", .objectHeaded(MultipartFixture.object(parts: 8, size: 8 * MultipartFixture.partSize, eTag: "\"abc-13\""))),
+        ("headFailed", .headFailed(FixtureError())),
         ("due", .due),
         ("due at 0.25 s", .due),
         ("due at 0.375 s", .due),
@@ -160,7 +164,8 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             "partSliced": ("completing", ["remove part-7.1"]),
             "uploadCompleted": ("completed", ["persist completed", "finish completed"]),
             "completeFailed": ("failed", ["persist failed", "abort mpu-1", "finish service"]),
-            "completeFailed 503": ("completing backoff", [])
+            "completeFailed 503": ("completing backoff", []),
+            "completeFailed NoSuchUpload": ("confirming", ["head object"])
         ],
         "completing cancelled": [
             "created again": ("completing cancelled", ["abort mpu-3"]),
@@ -168,7 +173,8 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             "partSliced": ("completing cancelled", ["remove part-7.1"]),
             "uploadCompleted": ("completed", ["persist completed", "finish completed"]),
             "completeFailed": ("cancelled", ["persist cancelled", "abort mpu-1", "finish cancelled"]),
-            "completeFailed 503": ("cancelled", ["persist cancelled", "abort mpu-1", "finish cancelled"])
+            "completeFailed 503": ("cancelled", ["persist cancelled", "abort mpu-1", "finish cancelled"]),
+            "completeFailed NoSuchUpload": ("confirming cancelled", ["head object"])
         ],
         "completing backoff": [
             "cancel": ("cancelled", ["persist cancelled", "abort mpu-1", "finish cancelled"]),
@@ -177,6 +183,35 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             "partSliced": ("completing backoff", ["remove part-7.1"]),
             "due at 0.375 s": ("completing", ["complete 1,2,3,4,5,6,7,8"]),
             "due at 30 s": ("completing", ["complete 1,2,3,4,5,6,7,8"])
+        ],
+        "confirming": [
+            "pause": ("confirming paused", []),
+            "cancel": ("confirming cancelled", []),
+            "created again": ("confirming", ["abort mpu-3"]),
+            "created elsewhere": ("confirming", ["abort mpu-2"]),
+            "partSliced": ("confirming", ["remove part-7.1"]),
+            "objectHeaded": ("completed", ["persist completed", "finish completed"]),
+            "objectHeaded other": ("failed", ["persist failed", "finish notFound"]),
+            "headFailed": ("failed", ["persist failed", "finish notFound"])
+        ],
+        "confirming paused": [
+            "resume": ("confirming", []),
+            "resume at 30 s": ("confirming", []),
+            "cancel": ("confirming cancelled", []),
+            "created again": ("confirming paused", ["abort mpu-3"]),
+            "created elsewhere": ("confirming paused", ["abort mpu-2"]),
+            "partSliced": ("confirming paused", ["remove part-7.1"]),
+            "objectHeaded": ("completed", ["persist completed", "finish completed"]),
+            "objectHeaded other": ("failed", ["persist failed", "finish notFound"]),
+            "headFailed": ("failed", ["persist failed", "finish notFound"])
+        ],
+        "confirming cancelled": [
+            "created again": ("confirming cancelled", ["abort mpu-3"]),
+            "created elsewhere": ("confirming cancelled", ["abort mpu-2"]),
+            "partSliced": ("confirming cancelled", ["remove part-7.1"]),
+            "objectHeaded": ("completed", ["persist completed", "finish completed"]),
+            "objectHeaded other": ("cancelled", ["persist cancelled", "finish cancelled"]),
+            "headFailed": ("cancelled", ["persist cancelled", "finish cancelled"])
         ],
         "aborting for the Create": [
             "created": ("cancelled", ["persist cancelled", "abort mpu-1", "finish cancelled"]),
@@ -219,7 +254,8 @@ final class MultipartUploadMachineTableTests: XCTestCase {
     /// The phases with an upload answer every kind of event as the table says.
     ///
     /// - Given: a machine uploading with a part in each state, one paused while it was, one completing, one cancelled
-    ///   while completing, and one whose Complete waits to be sent again
+    ///   while completing, one whose Complete waits to be sent again, and one whose Complete S3 answered with
+    ///   `NoSuchUpload`, waiting for HeadObject, paused while it waits, or cancelled
     /// - When:
     ///    - each, afresh, is given each kind of event
     /// - Then:
@@ -239,7 +275,10 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             .slicing(tag(7, 1)),
             .pending
         ])
-        assertTable(["uploading", "paused", "completing", "completing cancelled", "completing backoff"])
+        assertTable([
+            "uploading", "paused", "completing", "completing cancelled", "completing backoff", "confirming", "confirming paused",
+            "confirming cancelled"
+        ])
     }
 
     /// The aborting phases answer every kind of event as the table says.
@@ -323,7 +362,10 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             (key: MultipartFixture.key, uploadId: "mpu-3"),
             (key: "public/other.mov", uploadId: "mpu-2")
         ]
-        let withUpload = ["uploading", "paused", "completing", "completing cancelled", "completing backoff", "aborting"]
+        let withUpload = [
+            "uploading", "paused", "completing", "completing cancelled", "completing backoff", "confirming", "confirming paused",
+            "confirming cancelled", "aborting"
+        ]
         for name in ["creating", "creating paused", "aborting for the Create"] {
             for result in results {
                 var machine = fixture(name)
@@ -414,6 +456,16 @@ final class MultipartUploadMachineTableTests: XCTestCase {
         case "completing backoff":
             machine = fixture("completing")
             machine.give([.completeSlowDown])
+        case "confirming":
+            machine.create()
+            machine.uploadEveryPart(hexETags: true)
+            machine.give([.completeFailed(MultipartFixture.noSuchUpload)])
+        case "confirming paused":
+            machine = fixture("confirming")
+            machine.give([.command(.pause)])
+        case "confirming cancelled":
+            machine = fixture("confirming")
+            machine.give([.command(.cancel)])
         case "aborting for the Create":
             machine.give([.start, .resolved(key: MultipartFixture.key), .command(.cancel)])
         case "aborting":

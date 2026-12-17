@@ -47,10 +47,14 @@ extension MultipartUploadMachine {
         case completed(TaskTag, Result<TaskResponse, any Error>)
         /// CompleteMultipartUpload made the object, with this ETag and version ID.
         case uploadCompleted(eTag: String?, versionID: String?)
-        /// CompleteMultipartUpload failed.
+        /// CompleteMultipartUpload failed; the error is as `ClientCore.perform` maps it.
         case completeFailed(any Error)
         /// `deadline` has passed.
         case due
+        /// HeadObject read the object the upload would have made.
+        case objectHeaded(HeadedObject)
+        /// HeadObject failed.
+        case headFailed(any Error)
     }
 
     /// What the machine asks of the coordinator. The cases a single-part upload also has mean what `TransferAction`'s
@@ -88,6 +92,8 @@ extension MultipartUploadMachine {
         case persistPart(PartRecord)
         /// Ends the upload. Its handle gets `outcome` once the transfer's writes so far are saved, or failed.
         case finish(TransferOutcome)
+        /// Reads the headers of the object the upload would have made; `.objectHeaded` or `.headFailed` follows.
+        case headObject(HeadRequest)
     }
 }
 
@@ -144,5 +150,19 @@ extension MultipartUploadMachine {
         let key: String
         let target: BucketTarget
         let uploadId: String
+    }
+
+    /// The HeadObject of the object an upload S3 no longer has would have made.
+    struct HeadRequest: Sendable, Equatable {
+        let key: String
+        let target: BucketTarget
+    }
+
+    /// The object HeadObject read; each field `nil` when S3 didn't give it.
+    struct HeadedObject: Sendable, Equatable {
+        let eTag: String?
+        let versionID: String?
+        let size: Int64?
+        let lastModified: Date?
     }
 }
