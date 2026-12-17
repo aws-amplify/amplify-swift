@@ -293,9 +293,10 @@ final class StagingDirectoryTests: XCTestCase {
     /// A staged file's name gives back its transfer, as the directory spells it, and a name of any other form gives
     /// none, which startup cleanup's sweep deletes.
     ///
-    /// - Given: the names of each kind of staged file, of a UUID and of IDs the directory percent-encodes, and other
-    ///   names: a hidden file's, a text file's, one without an attempt, one with a leading 0 or a sign in its numbers,
-    ///   one of another kind, one with a suffix, one whose ID isn't spelled as the directory spells it, and one with no ID
+    /// - Given: the names of each kind of staged file, an upload's link included, of a UUID and of IDs the directory
+    ///   percent-encodes, and other names: a hidden file's, a text file's, one without an attempt, one with a leading 0
+    ///   or a sign in its numbers, one of another kind, one with a suffix, one whose ID isn't spelled as the directory
+    ///   spells it, and one with no ID
     /// - When:
     ///    - each is parsed
     /// - Then:
@@ -305,7 +306,13 @@ final class StagingDirectoryTests: XCTestCase {
         let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
         for id in ["6F9619FF-8B86-D011-B42D-00C04FC964FF", "../../escape", "a.b", "caf\u{E9}"] {
             let tag = TaskTag(transfer: TransferID(id), part: 12, attempt: 3)
-            let files = [staging.downloadFile(for: tag), staging.responseFile(for: tag), staging.partFile(for: tag), staging.dataFile(for: tag.transfer)]
+            let files = [
+                staging.downloadFile(for: tag),
+                staging.responseFile(for: tag),
+                staging.uploadLink(for: tag),
+                staging.partFile(for: tag),
+                staging.dataFile(for: tag.transfer)
+            ]
             for file in files {
                 XCTAssertEqual(StagingDirectory.transfer(ofFileNamed: file.lastPathComponent), TransferID(id), file.lastPathComponent)
             }

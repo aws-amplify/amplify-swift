@@ -21,10 +21,10 @@ final class StartupCleanupSweepTests: XCTestCase {
     ///
     /// - Given: a store holding a paused upload, a completed upload no handle got, a delivered cancelled multipart
     ///   upload whose abort S3 fails, and an `uploadData` upload the coordinator can't resume, its record having lost
-    ///   its file's size; a staged file of each of the first two in the bucket's staging directory, a part copy of the
-    ///   cancelled upload, the `uploadData` upload's copy of its data and a response of it, and beside them a part copy,
-    ///   a data file and a download of no transfer, `notes.txt`, `.DS_Store`, a part copy's name without its attempt,
-    ///   and a directory
+    ///   its file's size; a staged file of each of the first two in the bucket's staging directory and the paused
+    ///   upload's link to its file, a part copy and a part's link of the cancelled upload, the `uploadData` upload's
+    ///   copy of its data and a response of it, and beside them a part copy, a data file, a download and an upload's
+    ///   link of no transfer, `notes.txt`, `.DS_Store`, a part copy's name without its attempt, and a directory
     /// - When:
     ///    - the coordinator reattaches and cleans up
     /// - Then:
@@ -45,8 +45,11 @@ final class StartupCleanupSweepTests: XCTestCase {
             unresumable
         ])
         harness.s3.failsEveryAbort()
-        let kept = ["paused.0.1.response", "finished.0.1.response", "unresumable.data", "unresumable.0.1.response"]
-        let deleted = ["aborting.1.1.part", "ghost.1.1.part", "ghost.data", "ghost.0.2.download", "notes.txt", ".DS_Store", "ghost.1.part"]
+        let kept = ["paused.0.1.response", "paused.0.1.upload", "finished.0.1.response", "unresumable.data", "unresumable.0.1.response"]
+        let deleted = [
+            "aborting.1.1.part", "aborting.1.1.upload", "ghost.1.1.part", "ghost.data", "ghost.0.2.download", "ghost.0.1.upload", "notes.txt",
+            ".DS_Store", "ghost.1.part"
+        ]
         for name in kept + deleted where name != "unresumable.data" {
             try stage(name, in: harness.staging)
         }
@@ -292,20 +295,22 @@ final class StartupCleanupSweepTests: XCTestCase {
     /// The live transfers are checked once the directory is listed, so a transfer submitted while the listing runs
     /// keeps its staged file, and runs as any other: the cleanup doesn't fail it.
     ///
-    /// - Given: a coordinator no client is bound to, linked to an empty store; a staged file of transfer `later` and one
-    ///   of no transfer; and the blocking-I/O queue held
+    /// - Given: a coordinator no client is bound to, linked to an empty store; a staged response and an upload's link
+    ///   of transfer `later`, and the same of no transfer; and the blocking-I/O queue held
     /// - When:
     ///    - a client binds, which starts the cleanup, whose listing waits for the queue; `later` is submitted; then the
     ///      queue goes on, and `later`'s task completes
     /// - Then:
-    ///    - the file of no transfer is gone, and `later`'s stays; `later` completes
+    ///    - the files of no transfer are gone, and `later`'s stay; `later` completes
     ///
     func testATransferSubmittedDuringTheSweepKeepsItsFileAndRuns() async throws {
         let harness = try ReattachHarness(for: self)
         let coordinator = harness.makeUnboundCoordinator()
         await coordinator.finishReattach()
         let laterFile = try stage("later.0.1.response", in: harness.staging)
+        let laterLink = try stage("later.0.1.upload", in: harness.staging)
         let orphan = try stage("ghost.0.1.response", in: harness.staging)
+        let orphanLink = try stage("ghost.0.1.upload", in: harness.staging)
         let hold = DispatchSemaphore(value: 0)
         defer { hold.signal() }
         coordinator.blockingIO.queue.async { hold.wait() }
@@ -322,7 +327,9 @@ final class StartupCleanupSweepTests: XCTestCase {
         await coordinator.blockingIO.flush()
 
         XCTAssertFalse(exists(orphan))
+        XCTAssertFalse(exists(orphanLink))
         XCTAssertTrue(exists(laterFile))
+        XCTAssertTrue(exists(laterLink))
         harness.transport.emit(.completed(TaskTag(transfer: machine.id, part: 0, attempt: 1), uploaded()))
         let result = try await boundedValue(of: S3Operation(handle: handle))
         XCTAssertEqual(result.item.path, "public/test.txt")
