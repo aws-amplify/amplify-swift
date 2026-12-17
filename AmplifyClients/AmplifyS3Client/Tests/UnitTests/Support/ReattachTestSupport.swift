@@ -22,9 +22,18 @@ struct ReattachHarness {
     /// - Parameters:
     ///   - store: The bucket's store, shared by every coordinator, which keeps its records when one closes it.
     ///   - transport: Its first session has the earlier launch's tasks.
-    init(for test: XCTestCase, store: RecordingTransferStore = RecordingTransferStore(), transport: FakeTransport = FakeTransport()) throws {
+    ///   - storeScope: The scope whose coordinators have `store`, as the store of a `cacheIdentifier`; the others' have an
+    ///     empty store each. `nil` gives every scope `store`.
+    init(
+        for test: XCTestCase,
+        store: RecordingTransferStore = RecordingTransferStore(),
+        transport: FakeTransport = FakeTransport(),
+        storeScope: TransferScope? = nil
+    ) throws {
         self.store = store
-        self.coordinators = CoordinatorHarness(transport: transport) { _, _ in store }
+        self.coordinators = CoordinatorHarness(transport: transport) { scope, _ -> any TransferStore in
+            storeScope.map { $0 == scope } ?? true ? store : InMemoryTransferStore(mode: .persistent)
+        }
         self.baseDirectory = try makeTemporaryDirectory(for: test)
         self.locals = try LocalFiles(for: test)
     }

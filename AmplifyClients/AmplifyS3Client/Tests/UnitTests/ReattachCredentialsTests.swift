@@ -74,6 +74,38 @@ final class ReattachCredentialsTests: XCTestCase {
         withExtendedLifetime((clientA, clientB)) {}
     }
 
+    /// A transfer saved in one `cacheIdentifier`'s store takes only the credentials of a client with that identifier:
+    /// another user's client of the bucket, and one with none, neither list it nor sign its requests.
+    ///
+    /// - Given: an upload saved paused in the store of the `cacheIdentifier` "user-a", and clients of the bucket with
+    ///   "user-b" and with none, created first
+    /// - When:
+    ///    - the two list the bucket's transfers, then a client with "user-a" lists them and resumes the upload
+    /// - Then:
+    ///    - the first two lists are empty; A's has the upload, and its PUT is signed with A's key alone
+    ///
+    func testASavedTransferTakesOnlyAClientWithItsCacheIdentifier() async throws {
+        let userA = TransferScope(bucket: "my-app-bucket", region: "us-east-1", cacheIdentifier: "user-a")
+        let harness = try ReattachHarness(for: self, storeScope: userA)
+        let local = try harness.locals.file("photo.jpg", holding: objectBytes(10))
+        await harness.seed([try .upload("upload-1", of: local, state: .paused)])
+        let clientB = try harness.makeClient(accessKeyId: "AKIDCLIENTB", options: AmplifyS3ClientOptions(cacheIdentifier: "user-b"))
+        let shared = try harness.makeClient(accessKeyId: "AKIDSHARED")
+
+        let listedByB = try await clientB.listTransfers()
+        let listedByShared = try await shared.listTransfers()
+        let clientA = try harness.makeClient(accessKeyId: "AKIDCLIENTA", options: AmplifyS3ClientOptions(cacheIdentifier: "user-a"))
+        let listed = try await clientA.listTransfers()
+        try XCTUnwrap(listed.first { $0.transferID == "upload-1" }).uploadOperation().resume()
+        await clientA.coordinator(for: userA).quiesce()
+
+        XCTAssertEqual(listedByB.map(\.transferID), [])
+        XCTAssertEqual(listedByShared.map(\.transferID), [])
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1"])
+        XCTAssertEqual(credentials(harness.transport), ["AKIDCLIENTA"])
+        withExtendedLifetime((clientB, shared)) {}
+    }
+
     /// A client released without `close()` is skipped as a closed one is, even while a transfer it started keeps its
     /// context alive: a transfer found in the store takes the next open client's.
     ///

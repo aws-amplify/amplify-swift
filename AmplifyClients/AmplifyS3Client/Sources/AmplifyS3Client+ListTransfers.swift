@@ -13,11 +13,12 @@ public extension AmplifyS3Client {
     /// included, and the finished ones whose result reached no operation, each with an operation onto it. It lists only
     /// the transfers of clients with this client's `cacheIdentifier`, or with none if it has none.
     ///
-    /// - It lists every `uploadFile`, `uploadData` and `downloadFile` transfer of the bucket, oldest first: those of
-    ///   this launch, from any client of the bucket, and those saved in the bucket's transfer store, by an earlier
-    ///   launch or by this one once the bucket's clients let go of them, whichever client started them. `downloadData`
-    ///   transfers are never listed: their result is in memory. A transfer is listed once its object key is known, so
-    ///   one that has just started may not be yet.
+    /// - It lists every `uploadFile`, `uploadData` and `downloadFile` transfer of the bucket and this client's
+    ///   `cacheIdentifier`, oldest first: those of this launch, from any client of the bucket with that identifier, and
+    ///   those saved in their transfer store, by an earlier launch or by this one once those clients let go of them,
+    ///   whichever of them started them. A client with another identifier, such as another user's, lists those of its
+    ///   own. `downloadData` transfers are never listed: their result is in memory. A transfer is listed once its
+    ///   object key is known, so one that has just started may not be yet.
     /// - A transfer whose `S3Operation` is still held comes back as that same instance; one whose operation was released
     ///   comes back with a new one, which works as the first did, and calls made at the same time agree on it.
     /// - A finished transfer whose result reached no operation, since the app released its operation before it ended,
@@ -50,12 +51,13 @@ public extension AmplifyS3Client {
     ///   otherwise the upload fails with `S3Error.notFound`. No AbortMultipartUpload is sent then, since S3 has no
     ///   upload to abort.
     /// - A transfer found in the store takes, the first time it needs credentials, those of the first open client of
-    ///   the bucket bound to its transfers in this launch, one that used the bucket or was created while its transfers
-    ///   ran, else of the first open client created for the bucket; never a closed or released client's. Until there is
-    ///   one, its requests wait. It keeps them, and that client's SDK configuration from `configureClient`, such as its
-    ///   endpoint settings, for its later requests, retries and abort, even once that client is closed, and an upload
-    ///   takes that client's `progressStallTimeout`, since its own isn't saved. An upload that goes on with its earlier
-    ///   task takes them as soon as there is such a client, so that timeout watches the task.
+    ///   the bucket with its `cacheIdentifier` bound to its transfers in this launch, one that used the bucket or was
+    ///   created while its transfers ran, else of the first open such client created; never a client's with another
+    ///   identifier, nor a closed or released one's. Until there is one, its requests wait. It keeps them, and that
+    ///   client's SDK configuration from `configureClient`, such as its endpoint settings, for its later requests,
+    ///   retries and abort, even once that client is closed, and an upload takes that client's `progressStallTimeout`,
+    ///   since its own isn't saved. An upload that goes on with its earlier task takes them as soon as there is such a
+    ///   client, so that timeout watches the task.
     /// - An upload found in the store whose local file, or `uploadData`'s staged copy, is missing, or has another size
     ///   or modification date than when the upload started, fails with `S3Error.localFile` when it next reads the file.
     /// - A transfer found in the store that this client can't go on from fails with `S3Error.transfer`, and is listed
@@ -68,11 +70,12 @@ public extension AmplifyS3Client {
     ///   ended while one of this launch's transfers ran then starts its attempt again.
     /// - On tvOS the store is under Caches, which the system may purge: an earlier launch's transfers can be gone.
     ///
-    /// An earlier launch's transfers go on once this launch first calls `listTransfers`, or starts a transfer, for their
-    /// bucket, so call it at launch for each bucket the app transfers in, and handle the finished transfers it returns.
-    /// Once a closed client's transfers wait in the store, the next client of the bucket to list lists them, whenever
-    /// it was created, and can resume them, with the credentials described above: to keep one user's transfers from the
-    /// next, cancel them before closing the client.
+    /// An earlier launch's transfers go on once this launch first calls `listTransfers`, or starts a transfer, for
+    /// their bucket, so call it at launch for each bucket the app transfers in, and handle the finished transfers it
+    /// returns. Once a closed client's transfers wait in the store, the next client of the bucket with the same
+    /// `cacheIdentifier` to list lists them, whenever it was created, and can resume them, with the credentials
+    /// described above: a per-user `cacheIdentifier` keeps one user's transfers from the next, and without one, cancel
+    /// them before closing the client.
     ///
     /// - Parameter options: The bucket, when it is not `clientConfiguration.bucket`.
     /// - Returns: The transfers, each with its kind and operation, its object key as `path`, its bucket and region, its

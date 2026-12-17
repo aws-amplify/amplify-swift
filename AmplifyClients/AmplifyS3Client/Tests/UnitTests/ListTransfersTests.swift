@@ -576,6 +576,37 @@ final class ListTransfersTests: XCTestCase {
         XCTAssertEqual(photoTransfers.map(\.bucket), [photos])
     }
 
+    /// A client lists only the transfers of its own `cacheIdentifier`: another user's client of the bucket, and one
+    /// with none, list none of them.
+    ///
+    /// - Given: clients of the bucket with the `cacheIdentifier` "user-a", "user-b" and none, and A's upload, paused
+    /// - When:
+    ///    - each client lists the bucket's transfers
+    /// - Then:
+    ///    - A's list has its upload, paused; B's and the shared client's lists are empty
+    ///
+    func testAClientListsOnlyItsCacheIdentifiersTransfers() async throws {
+        let harness = CoordinatorHarness()
+        let clientA = try AmplifyS3Client.test(options: AmplifyS3ClientOptions(cacheIdentifier: "user-a"), dependencies: harness.dependencies)
+        let clientB = try AmplifyS3Client.test(options: AmplifyS3ClientOptions(cacheIdentifier: "user-b"), dependencies: harness.dependencies)
+        let shared = try harness.makeClient()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let userA = TransferScope(bucket: "my-app-bucket", region: "us-east-1", cacheIdentifier: "user-a")
+        let upload = clientA.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await clientA.coordinator(for: userA).quiesce()
+        upload.pause()
+        await clientA.coordinator(for: userA).quiesce()
+
+        let listedByA = try await clientA.listTransfers()
+        let listedByB = try await clientB.listTransfers()
+        let listedByShared = try await shared.listTransfers()
+
+        XCTAssertEqual(listedByA.map(\.transferID), [upload.transferID])
+        XCTAssertEqual(try XCTUnwrap(listedByA.first).uploadOperation().state, .paused)
+        XCTAssertEqual(listedByB.map(\.transferID), [])
+        XCTAssertEqual(listedByShared.map(\.transferID), [])
+    }
+
     /// An app extension runs no transfer, so it lists none: `listTransfers` throws `.configuration`, which tells it to
     /// list them from the containing app.
     ///
