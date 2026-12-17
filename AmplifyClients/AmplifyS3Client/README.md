@@ -103,7 +103,7 @@ To name the `AWSCredentialsProvider` protocol or add a log sink, a plain `import
 @_spi(AmplifyExperimental) import AmplifyCognitoClient
 @_spi(AmplifyExperimental) import AmplifyS3Client
 
-struct NoIdentityId: Error {}
+struct NoIdentityID: Error {}
 
 // The Cognito session whose AWS credentials sign the requests.
 let cognito = try AmplifyCognitoClient(configuration: try AmplifyCognitoClientConfiguration())
@@ -112,11 +112,11 @@ let cognito = try AmplifyCognitoClient(configuration: try AmplifyCognitoClientCo
 let storage = try AmplifyS3Client(
     credentialsProvider: cognito.credentialsProvider,
     clientConfiguration: try AmplifyS3ClientConfiguration(),
-    options: .init(identityIdProvider: {
-        guard let identityId = try await cognito.fetchAuthSession().identityId else {
-            throw NoIdentityId()
+    options: .init(identityIDProvider: {
+        guard let identityID = try await cognito.fetchAuthSession().identityId else {
+            throw NoIdentityID()
         }
-        return identityId
+        return identityID
     })
 )
 ```
@@ -151,12 +151,12 @@ requests and presigned URLs go to S3 unless `configureClient` sets `endpoint`.
 
 | Option | Default | What it does |
 |---|---|---|
-| `identityIdProvider` | `nil` | Returns the identity ID that `S3Path.fromIdentityID` paths are built with, asked once per call. Without it, such a path fails with `S3Error.configuration`, and an identity ID that is empty or blank, or has a "/" or a control character, fails it with `S3Error.credentials` |
+| `identityIDProvider` | `nil` | Returns the identity ID that `S3Path.fromIdentityID` paths are built with, asked once per call. Without it, such a path fails with `S3Error.configuration`, and an identity ID that is empty or blank, or has a "/" or a control character, fails it with `S3Error.credentials` |
 | `defaultURLExpiration` | `900` | How long a `getURL` URL is valid when its options set no expiry, in seconds, from 1 to 2^63. S3 refuses a URL valid for more than 604,800 seconds (7 days): the client signs one anyway and logs a warning, and a default above that also logs one when the client is created |
 | `useAccelerateEndpoint` | `false` | Whether presigned data requests, the transfers' and `getURL`'s, use S3 Transfer Acceleration. A call's options can override it |
 | `multipartUploadThreshold` | 5 MiB | Uploads larger than this many bytes are multipart uploads; from 0 to 5 GiB |
 | `multipartUploadPartSize` | 5 MiB | The part size, from 5 MiB to 5 GiB, doubled while an upload would need 10,000 parts or more |
-| `progressStallTimeout` | `nil` (off) | Fails an upload that sends no bytes for this many seconds. It counts from when a request is handed to URLSession, so one that URLSession holds back stalls too: past its connections per host, 4 on iOS and 6 on macOS by default, or in a background session that starts it later. For many uploads to one bucket at once, use a timeout longer than the uploads ahead take, or leave it off. An upload's options can override it |
+| `progressStallTimeout` | `.disabled` | Fails an upload that sends no bytes for this long, `.seconds(_:)`, finite and greater than 0, with `S3Error.transfer`. Once a PUT has sent its whole body, the wait for S3's response is left to the request's timeout. It counts from when a request is handed to URLSession, so one that URLSession holds back stalls too: past its connections per host, 4 on iOS and 6 on macOS by default, which every transfer to the bucket's host counts against, downloads included, and which one multipart upload's 4 parts can take on iOS; or in a background session that starts it later. For many transfers to one bucket at once, use a timeout longer than the transfers ahead take, or leave it off. An upload's options can override it, or turn it off with `.disabled`; their `nil` uses this one |
 | `configureClient` | `nil` | Customizes the S3 SDK client's configuration. See [Escape hatch and logging](#escape-hatch-and-logging) |
 
 ## Paths and buckets
@@ -164,8 +164,8 @@ requests and presigned URLs go to S3 unless `configureClient` sets `endpoint`.
 An `S3Path` names an object's key:
 
 - `.fromString("public/photo.jpg")` uses the key exactly as given.
-- `.fromIdentityID { identityId in "media/\(identityId)/photo.jpg" }` builds it from the identity ID that
-  `identityIdProvider` returns.
+- `.fromIdentityID { identityID in "media/\(identityID)/photo.jpg" }` builds it from the identity ID that
+  `identityIDProvider` returns.
 
 The samples here use paths under `media/<identity ID>/`, which the access rule in
 [Amplify Gen 2's default access](#amplify-gen-2s-default-access) grants each signed-in user. If your access rules grant
@@ -189,7 +189,7 @@ ARN, which is refused with `S3Error.validation`.
 ```swift
 let photo = URL(fileURLWithPath: "/path/to/photo.jpg")
 let upload = storage.uploadFile(
-    path: .fromIdentityID { identityId in "media/\(identityId)/photo.jpg" },
+    path: .fromIdentityID { identityID in "media/\(identityID)/photo.jpg" },
     local: photo,
     options: .init(contentType: "image/jpeg")
 )
@@ -201,7 +201,7 @@ print(uploaded.item.path, uploaded.item.eTag ?? "")
 
 let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 let download = storage.downloadFile(
-    path: .fromIdentityID { identityId in "media/\(identityId)/report.pdf" },
+    path: .fromIdentityID { identityID in "media/\(identityID)/report.pdf" },
     local: documents.appendingPathComponent("report.pdf")
 )
 let downloaded = try await download.value
@@ -227,8 +227,9 @@ its task is cancelled while, or before, the loop waits for a snapshot.
   for its next part.
 - `uploadData(path:data:options:)` first writes the data to a file of the client's, then uploads that file as
   `uploadFile` does.
-- `downloadFile(path:local:options:)` writes the object, or a byte range of it, to `local` once every byte has
-  arrived, replacing a file there in one step.
+- `downloadFile(path:local:options:)` writes the object, or a byte range of it, to `local` once every byte has arrived,
+  replacing a file there in one step. A byte range is `.closed(0 ... 1_023)`, both ends included, or `.from(1_024)`, to
+  the object's end without knowing its size.
 - `downloadData(path:options:)` returns the bytes in memory. It isn't saved, so it doesn't survive the app, and it is
   cancelled once nothing holds its operation or one of its progress streams. Before iOS and tvOS 15.4 and macOS 12.3,
   a progress stream that is dropped or broken out of keeps it running to the end: call `cancel()` before letting go
@@ -265,7 +266,7 @@ documentation says what it sends, what it saves and what it throws.
 ## URLs, properties, lists, removal and copy
 
 ```swift
-let photo = S3Path.fromIdentityID { identityId in "media/\(identityId)/photo.jpg" }
+let photo = S3Path.fromIdentityID { identityID in "media/\(identityID)/photo.jpg" }
 
 // A URL that anyone who has it can use to download the object for an hour, or until the credentials that signed it
 // expire, if that is sooner.
@@ -273,19 +274,19 @@ let url = try await storage.getURL(path: photo, options: .init(expires: 3_600)).
 
 let item = try await storage.getProperties(path: photo)
 
-let photos = S3Path.fromIdentityID { identityId in "media/\(identityId)/photos/" }
+let photos = S3Path.fromIdentityID { identityID in "media/\(identityID)/photos/" }
 let page = try await storage.list(path: photos, options: .init(pageSize: 100))
 let everything = try await storage.listAll(path: photos)
 
 try await storage.remove(path: photo)
 let removed = try await storage.removeMany(paths: [
-    .fromIdentityID { identityId in "media/\(identityId)/a.jpg" },
-    .fromIdentityID { identityId in "media/\(identityId)/b.jpg" },
+    .fromIdentityID { identityID in "media/\(identityID)/a.jpg" },
+    .fromIdentityID { identityID in "media/\(identityID)/b.jpg" },
 ])
 
 try await storage.copy(
-    source: .fromIdentityID { identityId in "media/\(identityId)/a.jpg" },
-    destination: .fromIdentityID { identityId in "media/\(identityId)/copy-of-a.jpg" }
+    source: .fromIdentityID { identityID in "media/\(identityID)/a.jpg" },
+    destination: .fromIdentityID { identityID in "media/\(identityID)/copy-of-a.jpg" }
 )
 ```
 
@@ -296,7 +297,7 @@ try await storage.copy(
 | `list(path:options:)` | One ListObjectsV2 page of the keys that start with the path. Pass its `nextToken` to read the next |
 | `listAll(path:options:)` | Every page, held in memory |
 | `remove(path:options:)` | One DeleteObject. Removing a key that doesn't exist succeeds |
-| `removeMany(paths:options:)` | DeleteObjects in batches of up to 1,000 keys, with what S3 reported for each key |
+| `removeMany(paths:options:)` | DeleteObjects in batches of up to 1,000 keys, with what S3 reported for each key. If a cancel or a failed batch stops it after the first batch, it returns, with the keys S3 didn't answer for in `unsentPaths` |
 | `copy(source:destination:options:)` | One CopyObject, done by S3, of a source up to 5 GiB, keeping its content type and metadata. A copy onto its source, the same bucket name and key, is refused with `S3Error.validation` |
 
 `list` and `listAll` take a key prefix, used as given: "photos/" lists what is under that folder, and "photos" also
@@ -421,7 +422,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             return
         }
         Task {
-            _ = await AmplifyS3Client.handleBackgroundEvents(identifier: identifier)
+            await AmplifyS3Client.handleBackgroundEvents(identifier: identifier)
             completionHandler()
         }
     }
@@ -452,7 +453,7 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
                 continue
             }
             let work = Task {
-                _ = await AmplifyS3Client.handleBackgroundEvents(identifier: urlTask.sessionIdentifier)
+                await AmplifyS3Client.handleBackgroundEvents(identifier: urlTask.sessionIdentifier)
                 urlTask.setTaskCompletedWithSnapshot(false)
             }
             // WatchKit doesn't say which thread calls it, so the closure is @Sendable.
@@ -500,11 +501,14 @@ What `handleBackgroundEvents(identifier:)` does:
   are done, as [above](#transfers-across-launches). A transfer started in the bucket meanwhile opens the session: the
   call then handles the events, and the earlier launch's transfers are matched to their tasks once the store is read,
   but one whose task ended before that starts its attempt again.
-- It returns `false` at once for an identifier that isn't an `AmplifyS3Client` session's, or whose bucket no client or
-  transfer in the process has and whose transfer store is missing or can't be read, and always on macOS and visionOS,
-  whose default sessions get no such events. It also returns `false` if the session can't open, and while the store
-  is out of reach, unless a transfer in the bucket has opened its session or is opening it. Otherwise it returns
-  `true`, also when it stopped waiting at 20 seconds or because its task was cancelled.
+- It returns what it did, an `S3BackgroundEventsResult`. It returns `.unrecognized` at once for an identifier that isn't
+  an `AmplifyS3Client` session's, and always on macOS and visionOS, whose default sessions get no such events: such an
+  identifier isn't the client's, so its events and completion handler go to their owner. It returns `.deferred` when the
+  events wait for a later call or launch: because the bucket can't be found now, as when no client or transfer in the
+  process has it and its transfer store is missing or can't be read; because the store is out of reach, unless a
+  transfer in the bucket has opened its session or is opening it; or because the session can't open, as in an app
+  extension. Otherwise it returns `.handled`, also when it stopped waiting at 20 seconds or because its task was
+  cancelled. For `.handled` and `.deferred`, call the completion handler, or complete the background task.
 
 `AmplifyS3Client.bucketInfo(forBackgroundSessionIdentifier:)` returns the bucket and region a session identifier
 belongs to, or `nil`; `isBackgroundSessionIdentifier(_:)` checks only the identifier's prefix,
@@ -841,7 +845,7 @@ restart.
 
 1. Start a large upload, leave the app, restart the device, and don't unlock it.
 2. If iOS launches the app in the background before the first unlock, `handleBackgroundEvents(identifier:)` returns
-   `false`, and the client logs a warning that the store couldn't be opened or read.
+   `.deferred`, and the client logs a warning that the store couldn't be opened or read.
    `bucketInfo(forBackgroundSessionIdentifier:)` returns `nil` too, unless a client created for the bucket exists in
    the process, or the process runs the bucket's transfers, as once its launch code listed or started one there, since
    it then answers from memory. Call the completion handler anyway: the session's events wait until the store is read,
