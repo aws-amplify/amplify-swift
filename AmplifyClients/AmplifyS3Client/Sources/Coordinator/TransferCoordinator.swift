@@ -34,8 +34,8 @@ import Foundation
 ///   and leaves the registry. That tail runs on the actor in a task of its own, outside the effects map, and
 ///   `quiesce()` doesn't wait for it; see `TransferCoordinator+Drain.swift`.
 /// - **Background events.** After a relaunch, `handleBackgroundEvents(identifier:)` leases it, with or without a
-///   client, while it reattaches, opens its session and waits, bounded, for the end of the session's events and the
-///   work they started; see `TransferCoordinator+BackgroundEvents.swift`.
+///   client, and waits, bounded, while it reattaches and opens its session, in a task of their own, then for the end of
+///   the session's events and the work they started; see `TransferCoordinator+BackgroundEvents.swift`.
 /// - **Reattach.** Before its session first opens, or `listTransfers` first lists, it reads its store's records, then
 ///   links their tasks as the session opens, so transfers from earlier launches and earlier coordinators go on; see
 ///   `TransferCoordinator+Reattach.swift`. `listTransfers` hands them out, with this coordinator's own; see
@@ -135,10 +135,12 @@ actor TransferCoordinator {
     /// `heldEvents`, in order.
     var awaitingLink: Set<TransferID> = []
     var heldEvents: [SessionEvent] = []
-    /// The `handleBackgroundEvents(identifier:)` calls waiting for the end of the session's background events, or for
-    /// the work they started (§5.10); the ID of the latest call to reach the coordinator; and how many times the
+    /// The `handleBackgroundEvents(identifier:)` calls waiting for the reattach and session opening they started, for
+    /// the end of the session's background events, or for the work they started (§5.10); the calls whose reattach and
+    /// opening still run, waited for or not; the ID of the latest call to reach the coordinator; and how many times the
     /// session reported that end.
     var backgroundEventsWaiters: [BackgroundEventsWaiter] = []
+    var backgroundEventsOpenings: Set<UInt64> = []
     var lastBackgroundEventsCall: UInt64 = 0
     var backgroundEventsReports: UInt64 = 0
     /// Finished transfers no handle got, which `listTransfers` returns once, by ID. A write of such a record must update

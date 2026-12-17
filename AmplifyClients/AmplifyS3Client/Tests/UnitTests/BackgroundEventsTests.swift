@@ -304,7 +304,8 @@ final class BackgroundEventsTests: XCTestCase {
     ///    - two calls handle the bucket's events; once both have reached its coordinator, while the listing is held, the
     ///      session reports the end of the events; then it lists its tasks
     /// - Then:
-    ///    - both return `.handled`, with the clock unmoved, and no report is kept
+    ///    - after the report, with the listing held, both calls still wait for the session's opening; once it lists,
+    ///      both return `.handled`, with the clock unmoved, and no report is kept
     ///
     func testAReportWhileCallsOpenTheSessionLetsThemAllReturn() async throws {
         let listGate = Gate()
@@ -316,7 +317,15 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertTrue(arrived)
         let listing = await waitUntil { harness.transport.waitingListingCount == 1 }
         XCTAssertTrue(listing)
+        let coordinator = try XCTUnwrap(harness.registry.state(of: .test)?.coordinator)
+        let bothOpening = await waitFor { await coordinator.openingWaiterCount == 2 }
+        XCTAssertTrue(bothOpening)
         harness.transport.emit(.finishedBackgroundEvents)
+        await coordinator.barrier()
+        let stillOpening = await coordinator.openingWaiterCount
+        XCTAssertEqual(stillOpening, 2)
+        XCTAssertNil(first.result)
+        XCTAssertNil(second.result)
         await listGate.open()
         let firstHandled = await first.value()
         let secondHandled = await second.value()
@@ -329,8 +338,8 @@ final class BackgroundEventsTests: XCTestCase {
 
     // MARK: - The bound
 
-    /// The wait ends at its bound, 20 s after the call started, on the coordinator's clock, with no report: the call
-    /// returns `.handled`, so that the app's completion handler runs.
+    /// The wait ends at its bound, 20 s after the call started, before its lookup, on the coordinator's clock, with no
+    /// report: the call returns `.handled`, so that the app's completion handler runs.
     ///
     /// - Given: no client, and a session whose opening is held
     /// - When:
@@ -401,6 +410,81 @@ final class BackgroundEventsTests: XCTestCase {
         let secondHandled = await second.value()
 
         XCTAssertEqual(secondHandled, .handled)
+    }
+
+    /// The bound counts from before the store lookup, so the time the lookup took is part of it.
+    ///
+    /// - Given: no client, and a lookup that takes 5 s
+    /// - When:
+    ///    - a call starts at 0 s, and waits; the clock reaches just before 20 s, then 20 s
+    /// - Then:
+    ///    - the wake task is armed for 20 s, not 25 s; just before it the call still waits; at 20 s it returns
+    ///      `.handled`
+    ///
+    func testTheBoundCountsTheTimeTheLookupTook() async throws {
+        let harness = try ReattachHarness(for: self)
+        let clock = harness.coordinators.clock
+
+        let call = BackgroundEventsCall(identifier: TransferScope.test.sessionIdentifier, with: harness.dependencies) { _, _ in
+            clock.advance(by: seconds(5))
+            return .test
+        }
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        let coordinator = try XCTUnwrap(waiting)
+        let armed = await coordinator.wakeDeadline
+        XCTAssertEqual(armed, seconds(20))
+        clock.advance(to: seconds(20) - 1)
+        await coordinator.barrier()
+        XCTAssertNil(call.result)
+        clock.advance(to: seconds(20))
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, .handled)
+        XCTAssertEqual(clock.now(), seconds(20))
+    }
+
+    /// The bound ends a call's wait for the session's opening too: the opening goes on after the call, and keeps the
+    /// coordinator until it ends.
+    ///
+    /// - Given: no client, and a session whose opening is held
+    /// - When:
+    ///    - a call handles the bucket's events, and while the opening is held the clock reaches 20 s; then the opening
+    ///      goes
+    /// - Then:
+    ///    - at 20 s the call returns `.handled`, with no session opened and no call waiting, and the coordinator stays,
+    ///      with no lease, still opening; once the opening goes, the session opens, and the coordinator drains
+    ///
+    func testTheBoundEndsAWaitForTheSessionsOpening() async throws {
+        let openGate = Gate()
+        addTeardownBlock {
+            Task { await openGate.open() }
+        }
+        let harness = try ReattachHarness(for: self, transport: FakeTransport(openGate: openGate))
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let opening = await waitFor { await harness.registry.state(of: .test)?.coordinator.isOpeningSession == true }
+        XCTAssertTrue(opening)
+        let coordinator = try XCTUnwrap(harness.registry.state(of: .test)?.coordinator)
+        let waiting = await coordinator.openingWaiterCount
+        XCTAssertEqual(waiting, 1)
+        harness.coordinators.clock.advance(to: seconds(20))
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, .handled)
+        XCTAssertEqual(harness.transport.openCount, 0)
+        let left = await coordinator.backgroundEventsWaiters.count
+        XCTAssertEqual(left, 0)
+        let afterCall = try XCTUnwrap(harness.registry.state(of: .test))
+        XCTAssertTrue(afterCall.coordinator === coordinator)
+        XCTAssertEqual(afterCall.leaseCount, 0)
+        XCTAssertFalse(afterCall.isInvalidating)
+        let stillOpening = await coordinator.isOpeningSession
+        XCTAssertTrue(stillOpening)
+        await openGate.open()
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        XCTAssertEqual(harness.transport.openCount, 1)
+        XCTAssertEqual(harness.transport.liveSessionCount, 0)
     }
 
     /// A waiting call's bound wakes the coordinator before a transfer's later deadline, and the transfer's deadline

@@ -36,22 +36,47 @@ import Foundation
 ///   launch. A transfer started in the scope while this one lives opens the session with no link, so their ends are
 ///   dropped then and the drain cancels the rest. Reattach reads the store once, so this lasts the coordinator's life.
 ///   An empty store isn't out of reach.
-/// - **Bounded.** Both waits end `backgroundEventsTimeout` after the call reached the coordinator, on the coordinator's
-///   clock, which the wake task watches, or once the calling task is cancelled, so the app's completion handler runs
-///   even if the session never reports the end. Reattach and the session's opening count toward the bound, but it cuts
-///   neither short, nor the writer's flush of the writes queued by then, which follows.
-/// - A waiting call keeps the coordinator from draining, as its lease does.
+/// - **Bounded.** Every wait ends `backgroundEventsTimeout` after the call started, before its store lookup, on the
+///   coordinator's clock, which the wake task watches, or once the calling task is cancelled, so the app's completion
+///   handler runs even if the session never reports the end. Reattach and the session's opening run in a task of their
+///   own, which the call waits for as its first stage, so the bound and a cancel end that wait too; they go on after a
+///   call that stopped first. Only the writer's flush of the writes queued by then follows the bound, and a call skips
+///   it while the store's records are still to be read, since it would queue behind that read.
+/// - A waiting call keeps the coordinator from draining, as its lease does, and so do the reattach and opening a call
+///   started, until they end.
 extension TransferCoordinator {
-    /// How long a call waits, from when it reaches the coordinator: 20 s, well within the about 30 s the system gives a
-    /// relaunched app, so that the store lookup before it and the app's own handler after it fit too.
+    /// How long a call waits, from its start, before its store lookup: 20 s, well within the about 30 s the system
+    /// gives a relaunched app, so that the final flush and the app's own handler after it fit too.
     static let backgroundEventsTimeout: TimeInterval = 20
 
     /// What a waiting call waits for.
     enum BackgroundEventsStage {
+        /// Reattach and the session's opening, which its own task runs.
+        case opening
         /// The session's report of the end of its events.
         case events
         /// The work those events started, until it is done.
         case settling
+    }
+
+    /// Why a call's wait ended.
+    enum BackgroundEventsWaitEnd {
+        /// The work it waited for is done.
+        case released
+        /// Reattach and the session's opening ended so.
+        case opened(BackgroundEventsOpening)
+        /// Its bound passed.
+        case bound
+        /// Its task was cancelled.
+        case cancelled
+    }
+
+    /// How the reattach and opening a call started ended.
+    enum BackgroundEventsOpening {
+        case open
+        /// The store's records are out of reach and no session is open or opening, so it opened none.
+        case storeOutOfReach
+        case failed
     }
 
     /// A call waiting at `stage` until `deadline`.
@@ -59,39 +84,68 @@ extension TransferCoordinator {
         let id: UInt64
         var stage: BackgroundEventsStage
         let deadline: UInt64
-        let continuation: CheckedContinuation<Void, Never>
+        let continuation: CheckedContinuation<BackgroundEventsWaitEnd, Never>
     }
 
-    /// Reattaches, opens the session, waits for the end of its events and then for the work they started, at most
-    /// `backgroundEventsTimeout` in all, then flushes the writer. The caller's lease keeps the coordinator live
-    /// meanwhile.
+    /// Reattaches and opens the session, in a task of its own, waits for that, then for the end of the session's events
+    /// and then for the work they started, until `backgroundEventsTimeout` after `start`, then flushes the writer. The
+    /// caller's lease keeps the coordinator live meanwhile.
     ///
+    /// - Parameter start: When the call started, before its store lookup, on the coordinator's clock.
     /// - Returns: `.deferred` if the session can't open, as in an app extension, so no event can come, and if the store
     ///   is out of reach with no session open or opening, which then stays closed, for every call while this
-    ///   coordinator lives; otherwise `.handled`, never `.unrecognized`.
-    func handleBackgroundEvents() async -> S3BackgroundEventsResult {
-        let start = environment.clock.now()
+    ///   coordinator lives; otherwise `.handled`, also when a wait ended at the bound or on a cancel, never
+    ///   `.unrecognized`.
+    func handleBackgroundEvents(startedAt start: UInt64) async -> S3BackgroundEventsResult {
         let deadline = start.adding(saturating: Self.backgroundEventsTimeout.nanoseconds)
+        let arrival = environment.clock.now()
         let reportsBefore = backgroundEventsReports
         lastBackgroundEventsCall += 1
         let id = lastBackgroundEventsCall
-        await finishReattach()
-        if isStoreOutOfReach, !hasSession {
+        backgroundEventsOpenings.insert(id)
+        Task.detached(priority: Self.taskPriority) {
+            await self.openForBackgroundEvents(id)
+        }
+        switch await wait(id, at: .opening, until: deadline) {
+        case .opened(.open):
+            break
+        case .opened(.storeOutOfReach):
             log("handles no background events: its store's records are out of reach, so it leaves its session closed.")
             await writer.flush()
             return .deferred
-        }
-        // Reattach opens the session only to link its tasks: not once that is through, nor after a failed opening.
-        guard (try? await ensureSession()) != nil else {
+        case .opened(.failed):
             log("could not open its session, so it handles no background events.")
             await writer.flush()
             return .deferred
+        case .released, .bound, .cancelled:
+            // A flush would queue behind the store's read.
+            if reattach != .idle, reattach != .loading {
+                await writer.flush()
+            }
+            return .handled
         }
         // The kept report is taken in any case, so it doesn't stay for a later call.
-        let reported = takeFinishedBackgroundEvents(reachedAt: start) || backgroundEventsReports > reportsBefore
-        await wait(id, at: reported ? .settling : .events, until: deadline)
+        let reported = takeFinishedBackgroundEvents(reachedAt: arrival) || backgroundEventsReports > reportsBefore
+        _ = await wait(id, at: reported ? .settling : .events, until: deadline)
         await writer.flush()
         return .handled
+    }
+
+    /// Call `id`'s reattach and session opening: lets the call go on with how they ended, if it still waits for them,
+    /// and decides a pending drain again, which they held off.
+    private func openForBackgroundEvents(_ id: UInt64) async {
+        await finishReattach()
+        let outcome: BackgroundEventsOpening = if isStoreOutOfReach, !hasSession {
+            .storeOutOfReach
+        } else {
+            // Reattach opens the session only to link its tasks: not once that is through, nor after a failed opening.
+            (try? await ensureSession()) != nil ? .open : .failed
+        }
+        backgroundEventsOpenings.remove(id)
+        if let index = backgroundEventsWaiters.firstIndex(where: { $0.id == id && $0.stage == .opening }) {
+            backgroundEventsWaiters.remove(at: index).continuation.resume(returning: .opened(outcome))
+        }
+        drainIfIdle()
     }
 
     /// Whether the session is open or opening, as for this launch's transfers.
@@ -118,19 +172,19 @@ extension TransferCoordinator {
 
     /// Waits at `stage` until call `id` is let go, at `deadline`, or once its task is cancelled; at `.settling`, only
     /// while the work isn't done.
-    private func wait(_ id: UInt64, at stage: BackgroundEventsStage, until deadline: UInt64) async {
+    private func wait(_ id: UInt64, at stage: BackgroundEventsStage, until deadline: UInt64) async -> BackgroundEventsWaitEnd {
         if stage == .settling, isWorkDone(before: deadline) {
-            return
+            return .released
         }
         guard !Task.isCancelled else {
-            log(Self.cancelledWait)
-            return
+            log(Self.cancelledWait(at: stage))
+            return .cancelled
         }
         guard deadline > environment.clock.now() else {
-            log(Self.stoppedWaiting)
-            return
+            log(Self.stoppedWaiting(at: stage))
+            return .bound
         }
-        await withTaskCancellationHandler {
+        return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 backgroundEventsWaiters.append(BackgroundEventsWaiter(id: id, stage: stage, deadline: deadline, continuation: continuation))
                 armWake(for: deadline)
@@ -152,14 +206,14 @@ extension TransferCoordinator {
 
     /// The session reported the end of its background events: every call waiting for it waits for the work they
     /// started, which `settle()` ends once it is done, and every call still reattaching or opening the session counts
-    /// it. With none waiting, the registry keeps it.
+    /// it. With none waiting for it, the registry keeps it.
     func finishBackgroundEvents() {
         backgroundEventsReports += 1
         guard backgroundEventsWaiters.contains(where: { $0.stage == .events }) else {
             registry.keepFinishedBackgroundEvents(of: scope, at: environment.clock.now())
             return
         }
-        for index in backgroundEventsWaiters.indices {
+        for index in backgroundEventsWaiters.indices where backgroundEventsWaiters[index].stage == .events {
             backgroundEventsWaiters[index].stage = .settling
         }
         log("its session's background events ended.")
@@ -176,7 +230,7 @@ extension TransferCoordinator {
         }
         backgroundEventsWaiters.removeAll { waiter in done.contains { $0.id == waiter.id } }
         log("handled its session's background events and the work they started.")
-        done.forEach { $0.continuation.resume() }
+        done.forEach { $0.continuation.resume(returning: .released) }
     }
 
     /// Lets the calls whose wait reached its bound by `now` return.
@@ -186,8 +240,10 @@ extension TransferCoordinator {
             return
         }
         backgroundEventsWaiters.removeAll { $0.deadline <= now }
-        log(Self.stoppedWaiting)
-        due.forEach { $0.continuation.resume() }
+        for waiter in due {
+            log(Self.stoppedWaiting(at: waiter.stage))
+            waiter.continuation.resume(returning: .bound)
+        }
     }
 
     /// Lets call `id` return, if it still waits: its task was cancelled. A pending drain is decided again without it.
@@ -196,15 +252,24 @@ extension TransferCoordinator {
             return
         }
         let waiter = backgroundEventsWaiters.remove(at: index)
-        log(Self.cancelledWait)
-        waiter.continuation.resume()
+        log(Self.cancelledWait(at: waiter.stage))
+        waiter.continuation.resume(returning: .cancelled)
         drainIfIdle()
     }
 
-    private static let stoppedWaiting =
-        "stopped waiting for its session's background events, or the work they started, after \(Int(backgroundEventsTimeout)) s."
+    private static func stoppedWaiting(at stage: BackgroundEventsStage) -> String {
+        guard stage != .opening else {
+            return "stopped waiting after \(Int(backgroundEventsTimeout)) s, while it still read its store or opened its session."
+        }
+        return "stopped waiting for its session's background events, or the work they started, after \(Int(backgroundEventsTimeout)) s."
+    }
 
-    private static let cancelledWait = "stopped waiting for its session's background events: the call was cancelled."
+    private static func cancelledWait(at stage: BackgroundEventsStage) -> String {
+        guard stage != .opening else {
+            return "stopped waiting while it still read its store or opened its session: the call was cancelled."
+        }
+        return "stopped waiting for its session's background events: the call was cancelled."
+    }
 
     // MARK: - For tests
 
@@ -216,5 +281,10 @@ extension TransferCoordinator {
     /// How many calls wait for the work the session's background events started.
     var settlingWaiterCount: Int {
         backgroundEventsWaiters.count(where: { $0.stage == .settling })
+    }
+
+    /// How many calls wait for the reattach and session opening they started.
+    var openingWaiterCount: Int {
+        backgroundEventsWaiters.count(where: { $0.stage == .opening })
     }
 }

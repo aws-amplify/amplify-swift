@@ -239,9 +239,10 @@ final class BackgroundRelaunchTests: XCTestCase {
 
             XCTAssertEqual(handled, .deferred, store.name)
             XCTAssertEqual(harness.transport.openCount, 0, store.name)
-            XCTAssertEqual(harness.clock.deadlines, [], store.name)
             let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
             XCTAssertTrue(drained, store.name)
+            // The wait for the opening armed the wake; the drain cancels it.
+            XCTAssertEqual(harness.clock.deadlines, [], store.name)
         }
     }
 
@@ -292,9 +293,10 @@ final class BackgroundRelaunchTests: XCTestCase {
 
         XCTAssertEqual(handled, .deferred)
         XCTAssertEqual(harness.transport.openCount, 0)
-        XCTAssertEqual(harness.clock.deadlines, [])
         let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
         XCTAssertTrue(drained)
+        // The wait for the opening armed the wake; the drain cancels it.
+        XCTAssertEqual(harness.clock.deadlines, [])
     }
 
     // MARK: - The coordinator
@@ -401,6 +403,55 @@ final class BackgroundRelaunchTests: XCTestCase {
         XCTAssertEqual(handled, .handled)
     }
 
+    /// The bound ends a call's wait for a successor's opening that waits for a draining predecessor's session: the call
+    /// returns at 20 s, and the successor's reattach and opening go on after it, keeping the successor until they end.
+    ///
+    /// - Given: a client whose transfer finished, then released, so its coordinator drains, with its session's
+    ///   invalidation held past 20 s, and stores that hold their files
+    /// - When:
+    ///    - a call handles the bucket's events, building a successor; the clock reaches 20 s; then the predecessor's
+    ///      session is invalidated
+    /// - Then:
+    ///    - at 20 s the call returns `.handled`, with no second session opened, though the successor's store is still
+    ///      to be read; once the predecessor's session is invalid, the successor opens its own, with never two live,
+    ///      and then drains
+    ///
+    func testTheBoundEndsAWaitForADrainingPredecessorsSession() async throws {
+        let invalidationGate = Gate()
+        addTeardownBlock {
+            Task { await invalidationGate.open() }
+        }
+        let harness = CoordinatorHarness(transport: .completingEveryTask(invalidationGate: invalidationGate)) { _, _ in
+            InMemoryTransferStore(mode: .persistent)
+        }
+        var client: AmplifyS3Client? = try harness.makeClient()
+        let first = try XCTUnwrap(client).submit(harness.machine())
+        _ = try await first.handle.value
+        client = nil
+        let invalidating = await waitUntil { harness.registry.state(of: .test)?.isInvalidating == true }
+        XCTAssertTrue(invalidating)
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let built = await waitUntil { harness.registry.state(of: .test)?.coordinator !== first.coordinator }
+        XCTAssertTrue(built)
+        let successor = try XCTUnwrap(harness.registry.state(of: .test)?.coordinator)
+        let opening = await waitFor { await successor.openingWaiterCount == 1 }
+        XCTAssertTrue(opening)
+        harness.clock.advance(to: seconds(20))
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, .handled)
+        XCTAssertEqual(harness.transport.openCount, 1)
+        let loading = await successor.reattach
+        XCTAssertEqual(loading, .loading)
+        await invalidationGate.open()
+        let opened = await waitUntil { harness.transport.openCount == 2 }
+        XCTAssertTrue(opened)
+        XCTAssertEqual(harness.transport.twoLiveViolations, 0)
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+    }
+
     /// The call joins the coordinator a client holds, with a lease of its own, and leaves it to the client.
     ///
     /// - Given: a client that holds the bucket's coordinator, whose session isn't open yet
@@ -470,7 +521,8 @@ final class BackgroundRelaunchTests: XCTestCase {
     /// A call waiting for the end of the events keeps its coordinator from draining, even with no lease, and the drain
     /// is decided again once the wait ends.
     ///
-    /// - Given: no client, and a coordinator of the bucket built by a lease, whose `handleBackgroundEvents()` waits
+    /// - Given: no client, and a coordinator of the bucket built by a lease, whose `handleBackgroundEvents(startedAt:)`
+    ///   waits
     /// - When:
     ///    - the lease goes, and then the session reports the end of the events
     /// - Then:
@@ -487,7 +539,7 @@ final class BackgroundRelaunchTests: XCTestCase {
         let coordinator = lease.coordinator
         let returned = Locked<S3BackgroundEventsResult?>(nil)
         Task {
-            let result = await coordinator.handleBackgroundEvents()
+            let result = await coordinator.handleBackgroundEvents(startedAt: harness.coordinators.clock.now())
             returned.update { $0 = result }
         }
         let waiting = await registry.coordinator(onceWaiting: 1)
