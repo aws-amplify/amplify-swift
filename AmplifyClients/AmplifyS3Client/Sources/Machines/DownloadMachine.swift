@@ -132,11 +132,6 @@ struct DownloadMachine: TransferMachine {
         self.total = range?.size
     }
 
-    /// Whether its records are written: only a download to a local file's are (D15).
-    var isPersisted: Bool {
-        destination != .memory
-    }
-
     /// The bytes received, never fewer than before (T9), of a closed range's size, or of the fewer bytes a new
     /// download's response gives for one past the object's end, else of the size URLSession reports from
     /// `Content-Length`; never of fewer than the bytes counted, which a version the download started over from may have
@@ -198,18 +193,6 @@ struct DownloadMachine: TransferMachine {
              .readFailed, .fileMoved, .moveFailed:
             return attemptEvent(event, context: context)
         }
-    }
-
-    /// The most bytes a task made from resume data may report for the range: a closed range's size, or for one from an
-    /// offset the total its earlier response gave, if any; more means S3 sent the whole object. `nil` without a range.
-    var resumedRangeLimit: Int64? {
-        guard let range else {
-            return nil
-        }
-        if case .from = range {
-            return total
-        }
-        return range.size
     }
 
     /// `error` as an `S3Error`; the mapper passes an `S3Error` through.
@@ -356,13 +339,6 @@ extension DownloadMachine {
         return [.presign(tag, request)]
     }
 
-    /// Starts the next attempt, the first, one after a pause, or one after the object changed, and saves the record with
-    /// the state it starts in.
-    mutating func beginAttemptAndPersist() -> [TransferAction] {
-        let attempt = beginAttempt()
-        return persist() + attempt
-    }
-
     mutating func fail(with error: Error) -> [TransferAction] {
         finish(.failure(Self.map(error)))
     }
@@ -400,33 +376,5 @@ extension DownloadMachine {
     mutating func discardResumeData() -> [TransferAction] {
         defer { resumeData = nil }
         return resumeData.map { [discarding($0)] } ?? []
-    }
-}
-
-extension S3ByteRange {
-    /// The first byte asked for.
-    var lowerBound: Int64 {
-        switch self {
-        case .closed(let range): range.lowerBound
-        case .from(let offset): offset
-        }
-    }
-
-    /// The bytes a closed range holds, at most `Int64.max`; `nil` for a range from an offset, whose size only S3's
-    /// response gives, and for one that starts below 0.
-    var size: Int64? {
-        guard case .closed(let range) = self, range.lowerBound >= 0 else {
-            return nil
-        }
-        let (size, overflow) = (range.upperBound - range.lowerBound).addingReportingOverflow(1)
-        return overflow ? .max : size
-    }
-
-    /// The `Range` header's value: `bytes=L-U`, or `bytes=N-`.
-    var headerValue: String {
-        switch self {
-        case .closed(let range): "bytes=\(range.lowerBound)-\(range.upperBound)"
-        case .from(let offset): "bytes=\(offset)-"
-        }
     }
 }

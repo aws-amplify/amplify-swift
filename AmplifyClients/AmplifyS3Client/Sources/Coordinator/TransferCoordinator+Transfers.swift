@@ -388,12 +388,7 @@ extension TransferCoordinator {
         }
     }
 
-    private nonisolated static func move(
-        _ file: URL,
-        to destination: URL,
-        for tag: TaskTag,
-        on blockingIO: BlockingIO
-    ) async -> EffectOutcome {
+    private nonisolated static func move(_ file: URL, to destination: URL, for tag: TaskTag, on blockingIO: BlockingIO) async -> EffectOutcome {
         do {
             return try await .fileMoved(tag, size: blockingIO.moveOrRemove(file, to: destination, for: tag.transfer))
         } catch {

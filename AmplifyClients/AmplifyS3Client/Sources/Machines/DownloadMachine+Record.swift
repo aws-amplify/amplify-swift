@@ -10,6 +10,18 @@ import Foundation
 // MARK: - The record
 
 extension DownloadMachine {
+    /// Whether its records are written: only a download to a local file's are (D15).
+    var isPersisted: Bool {
+        destination != .memory
+    }
+
+    /// Starts the next attempt, the first, one after a pause, or one after the object changed, and saves the record with
+    /// the state it starts in.
+    mutating func beginAttemptAndPersist() -> [TransferAction] {
+        let attempt = beginAttempt()
+        return persist() + attempt
+    }
+
     /// A write of the transfer's record as it stands now, for a download to a local file whose key is known; nothing for
     /// any other, as only those are persisted (D15). It holds what a relaunch needs to go on or to report the result:
     /// the key, the local file, the range, acceleration, the pinned `ETag`, the resume data while paused, the object
