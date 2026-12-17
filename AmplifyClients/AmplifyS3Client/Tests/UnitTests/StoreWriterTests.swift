@@ -314,6 +314,29 @@ final class StoreWriterTests: XCTestCase {
         XCTAssertEqual(calls, ["upsert a 1", "delete a", "close"])
     }
 
+    /// A store that opened holding its file as the writer first used it, to forget its tombstones, counts as open: it
+    /// may hold an earlier launch's record of the transfer, so a delete that fails after a failed write is tried again.
+    ///
+    /// - Given: a store that opens, and fails transfer a's upsert at revision 1 and a's first delete
+    /// - When:
+    ///    - a is written at revisions 1 to 3, and the writer is closed
+    /// - Then:
+    ///    - after the failed upsert and its delete, the delete is tried again in place of the next write, and succeeds;
+    ///      the last write makes no store call, and the store was closed
+    ///
+    func testAStoreThatOpenedAtFirstUseTriesAFailedDeleteAgain() async {
+        let store = ScriptedTransferStore(failing: ["a@1"], failingDeletes: ["a": 1])
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        for revision in 1 ... 3 {
+            let token = StoreToken(transfer: TransferID("a"), write: UInt64(revision))
+            XCTAssertTrue(writer.enqueue(.upsert(.make("a", revision: Int64(revision))), token: token))
+        }
+        await writer.close()
+
+        let calls = await store.calls
+        XCTAssertEqual(calls, ["upsert a 1", "delete a", "delete a", "close"])
+    }
+
     /// A load that read the store's records counts as a call that succeeded: from then on the store holds what this
     /// writer wrote, so a cleanup delete that fails is tried again before the store closes.
     ///
