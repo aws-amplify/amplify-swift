@@ -17,9 +17,9 @@ public extension AmplifyS3Client {
     ///
     /// - It is saved in the bucket's transfer store once its key is known, and again when it pauses, resumes and ends,
     ///   so that `listTransfers` can return it after the app restarts. If the store can't save it, it runs on in memory
-    ///   only. Once its operation, or a progress stream that outlives it, has the result, it is forgotten; a stream
-    ///   gets only the final snapshot. While neither is held it runs on, and its result stays in the store for
-    ///   `listTransfers`.
+    ///   only. Once its operation has the result, it is forgotten. While no operation of it is held it runs on, and its
+    ///   result stays in the store for `listTransfers`, also when a progress stream outlives the operation: a stream
+    ///   ends with the final snapshot, but carries no value or error.
     /// - `local` is written only once every byte has arrived, and a file there is replaced in one step, so a failed
     ///   download leaves it as it was. On another volume than the client's staging directory, such as a Mac's external
     ///   drive, the download is first copied beside `local`. A replaced file's own attributes are not kept: the new

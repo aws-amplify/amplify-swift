@@ -124,7 +124,8 @@ extension TransferCoordinator {
             id: machine.id,
             machine: machine,
             handle: handle,
-            operation: nil,
+            // As the `S3Operation`: tests read `value` from the handle, so its result counts as delivered while held.
+            operation: handle,
             context: context,
             isPersisted: persisted
         )

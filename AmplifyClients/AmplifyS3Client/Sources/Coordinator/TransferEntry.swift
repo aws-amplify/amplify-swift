@@ -16,7 +16,9 @@ struct TransferEntry {
     let context: ServiceContext
     /// Its handle. Once the app lets go of it, a persisted transfer runs on unobserved, and one that isn't is cancelled.
     weak var handle: (any TransferHandleRef)?
-    /// The `S3Operation` around the handle, which `listTransfers` returns while it lives.
+    /// The `S3Operation` around the handle, which `listTransfers` returns while it lives. A result counts as delivered,
+    /// so a handle got it, only if this is alive when the handle takes it: a progress stream can hold the handle without
+    /// it.
     weak var operation: (any AnyObject & Sendable)?
     let isPersisted: Bool
     /// When it was submitted: every record write carries it as `createdAt`.

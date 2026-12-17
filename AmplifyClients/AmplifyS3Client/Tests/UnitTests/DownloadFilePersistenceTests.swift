@@ -10,8 +10,8 @@ import XCTest
 
 /// What `downloadFile` saves in its bucket's transfer store (D15): its record once its key is known, when it pauses,
 /// with the resume data and the pinned `ETag`, when it resumes and when it ends, each at the next revision; the delete
-/// once its handle has the result, through its operation or a progress stream, or the terminal record kept when no
-/// handle got it; and a download that runs on in memory when the store fails.
+/// once its operation has the result, or the terminal record kept when it doesn't, also when only a progress stream
+/// outlived it; and a download that runs on in memory when the store fails.
 final class DownloadFilePersistenceTests: XCTestCase {
 
     /// A download's record is written when its key is known, when it pauses and resumes and when it ends, at revisions 1
@@ -227,18 +227,19 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 1"))
     }
 
-    /// A result that only a progress stream gets, once the stream has outlived its operation, counts as delivered: the
-    /// stream holds the transfer's handle, so the record is deleted.
+    /// A result that only a progress stream gets, once the stream has outlived its operation, doesn't count as
+    /// delivered: the stream holds the transfer's handle but can't read the result, so the record is kept for
+    /// `listTransfers`.
     ///
     /// - Given: a download to a local file whose progress stream a task consumes, and whose operation is then released,
     ///   and a store that records its writes
     /// - When:
     ///    - its task completes with the object
     /// - Then:
-    ///    - the stream gets the completed final snapshot and ends, the file is at its local URL, and the store saved the
-    ///      completed record, then deleted it
+    ///    - the stream gets the completed final snapshot and ends, and the file is at its local URL; the store saved the
+    ///      completed record and never deleted it, and it holds that record, not delivered
     ///
-    func testAResultOnlyAProgressStreamGetsIsDeleted() async throws {
+    func testAResultOnlyAProgressStreamGetsIsKept() async throws {
         let store = RecordingTransferStore()
         let harness = CoordinatorHarness { _, _ in store }
         let client = try harness.makeClient()
@@ -264,7 +265,12 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertTrue(recorder.isFinished)
         XCTAssertEqual(try Data(contentsOf: local), objectBytes(10))
         let log = await store.log
-        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 completed", "delete"])
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 completed"])
+        let kept = try await store.load()
+        XCTAssertEqual(kept.count, 1)
+        let record = try XCTUnwrap(kept.first?.record)
+        XCTAssertEqual(record.state, .completed)
+        XCTAssertFalse(record.delivered)
     }
 
     /// A download whose operation is gone runs on, since it is persisted, and its terminal record stays in the store,

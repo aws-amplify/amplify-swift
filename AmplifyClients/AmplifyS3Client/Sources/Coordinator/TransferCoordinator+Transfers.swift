@@ -251,13 +251,18 @@ extension TransferCoordinator {
         }
     }
 
-    /// Gives the handle, if it is alive, the outcome with the final snapshot, and forgets the transfer. If a handle got
-    /// it, the record is deleted; if none did, the terminal record stays, undelivered, for `listTransfers`.
+    /// Gives the handle, if it is alive, the outcome with the final snapshot, and forgets the transfer. If its
+    /// `S3Operation` was alive then, the app has the result, and the record is deleted; otherwise the terminal record
+    /// stays, undelivered, for `listTransfers`, also when a progress stream holds the handle, since a stream can't read
+    /// the result.
     private func deliver(_ id: TransferID) {
         guard let entry = transfers.removeValue(forKey: id), let outcome = entry.outcome else {
             return
         }
-        let delivered = entry.handle?.deliver(outcome, final: entry.machine.progress) ?? false
+        // Read before the handle resumes the tasks awaiting `value`: each holds the operation only until it returns.
+        let hasOperation = entry.operation != nil
+        let took = entry.handle?.deliver(outcome, final: entry.machine.progress) ?? false
+        let delivered = took && hasOperation
         // A revision means a record was written. The writer skips this if the transfer's store failed.
         if delivered, entry.revision > 0 {
             _ = enqueue(.delete, of: id)
