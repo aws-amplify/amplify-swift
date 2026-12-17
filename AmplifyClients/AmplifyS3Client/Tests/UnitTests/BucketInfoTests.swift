@@ -678,8 +678,9 @@ final class BucketInfoTests: XCTestCase {
     /// Composed and decomposed spellings of a bucket have one identifier, which answers with the spelling the store or
     /// the client has.
     ///
-    /// - Given: a store written for a bucket spelled with a decomposed é (NFD), and, in another registry, a client
-    ///   registered for the same bucket spelled with a composed é (NFC)
+    /// - Given: a store written for a bucket spelled with a decomposed é (NFD), and, in another registry, a client's
+    ///   context registered for the same bucket spelled with a composed é (NFC); it is registered directly, since a
+    ///   client configuration can't name a bucket with a letter outside ASCII
     /// - When:
     ///    - the composed spelling's identifier is looked up in the store's directory, and the decomposed spelling's in
     ///      the client's registry
@@ -694,10 +695,8 @@ final class BucketInfoTests: XCTestCase {
         let decomposed = TransferScope(bucket: "cafe\u{301}-\(name)", region: "us-east-1")
         _ = try await writeStore(decomposed, in: base)
         let registry = CoordinatorRegistry()
-        let client = try AmplifyS3Client.test(
-            configuration: AmplifyS3ClientConfiguration(region: composed.region, bucket: composed.bucket),
-            dependencies: .test(registry: registry)
-        )
+        let client = try AmplifyS3Client.test(dependencies: .test(registry: registry))
+        registry.register(client.core.context, for: [composed])
         let empty = try makeTemporaryDirectory(for: self)
 
         let fromStore = await lookUp(composed.sessionIdentifier, in: base)
