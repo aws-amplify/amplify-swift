@@ -919,8 +919,8 @@ final class MultipartUploadFailureTests: XCTestCase {
     ///
     /// - Given: an upload of two parts with a stall timeout of 60 s, whose tasks run from 0 s
     /// - When:
-    ///    - the clock moves to 50 s, where the window opens, then to 75 s, 15 s after the window's end; part 1 then
-    ///      reports bytes, the clock moves to 85 s, and both parts complete
+    ///    - part 1's task reports its first byte; the clock moves to 50 s, where the window opens, then to 75 s, 15 s
+    ///      after the window's end; part 1 then reports bytes, the clock moves to 85 s, and both parts complete
     /// - Then:
     ///    - the tick at 75 s opened another window, to 85 s, rather than failing the upload; the progress re-armed the
     ///      watchdog for a full interval, so the tick at 85 s, on time, doesn't stall the upload either, and the wake
@@ -932,6 +932,8 @@ final class MultipartUploadFailureTests: XCTestCase {
         harness.scriptComplete()
         let operation = try startUpload(of: 5 * mebibyte + 1, with: harness)
         await harness.coordinator.quiesce()
+        harness.transport.emit(.progress(operation.partTag(1), bytes: 1, total: 5 * mebibyte))
+        await harness.coordinator.barrier()
 
         try await tick(harness, at: 50)
         try await tick(harness, at: 75, expecting: 60)
@@ -956,7 +958,8 @@ final class MultipartUploadFailureTests: XCTestCase {
     ///
     /// - Given: an upload of two parts with a stall timeout of 60 s whose CompleteMultipartUpload is held
     /// - When:
-    ///    - both parts complete at 0 s, and the clock moves to 120 s, past the watchdog's old deadlines
+    ///    - part 1's task reports its first byte, both parts complete at 0 s, and the clock moves to 120 s, past the
+    ///      watchdog's old deadlines
     /// - Then:
     ///    - the wake ticked, but the upload was neither stalled nor aborted, and completes with the Complete's result
     ///
@@ -967,6 +970,8 @@ final class MultipartUploadFailureTests: XCTestCase {
         harness.scriptComplete(after: gate)
         let operation = try startUpload(of: 5 * mebibyte + 1, with: harness)
         await harness.coordinator.quiesce()
+        harness.transport.emit(.progress(operation.partTag(1), bytes: 1, total: 5 * mebibyte))
+        await harness.coordinator.barrier()
         harness.upload(1, of: operation)
         harness.upload(2, of: operation)
         let completing = await waitUntil { harness.calls("CompleteMultipartUpload") == 1 }
