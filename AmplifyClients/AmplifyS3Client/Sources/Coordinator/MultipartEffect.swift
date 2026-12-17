@@ -119,7 +119,8 @@ extension MultipartUploadMachine.CreateRequest {
 
     /// `value` as its `x-amz-meta-` header carries it: as given if it is printable ASCII, else as one RFC 2047 encoded
     /// word of its UTF-8, which S3 decodes before it stores the value. URLSession would send other text as Latin-1, or
-    /// as nothing, and the signature, over its UTF-8, would not match.
+    /// as nothing, and the signature, over its UTF-8, would not match. S3 counts the value at this encoded size against
+    /// its 2 KB metadata limit.
     static func headerValue(_ value: String) -> String {
         guard value.unicodeScalars.contains(where: { !$0.isPrintableASCII }) else {
             return value

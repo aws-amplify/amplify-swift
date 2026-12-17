@@ -230,6 +230,57 @@ final class UploadMachineTests: XCTestCase {
         XCTAssertEqual(describe(single.transition(.fileInspected(attributes(size: 10)), context: context)), ["resolve key"])
     }
 
+    /// S3 takes at most 2,048 bytes of metadata, and counts an RFC 2047-encoded value at its encoded size, so a
+    /// multipart upload whose metadata is over that as its Create sends it fails with `.validation` once the file is
+    /// inspected, before its key resolves; one of exactly 2,048 bytes goes on. One PUT, whose query items carry the
+    /// UTF-8, goes on too.
+    ///
+    /// - Given: machines with a threshold of 100 bytes and the metadata `description` of 560 "東" (1,691 bytes of UTF-8,
+    ///   2,263 as sent), `note` of 508 "東" (2,048 as sent) and of 509 (2,052), and `a` of 1,000 "x" with `b` of 1,046
+    ///   "y" (2,048) and of 1,047 (2,049)
+    /// - When:
+    ///    - each one's file is inspected at 101 bytes, and at 10 bytes with `.aes256`; and the first one's at 10 bytes,
+    ///      without encryption
+    /// - Then:
+    ///    - each multipart upload over 2,048 bytes finishes with `.validation`, whose description gives the size as
+    ///      sent but not the metadata; those of 2,048 bytes, and the one PUT, resolve their keys
+    ///
+    func testAMultipartUploadFailsForMetadataOverS3sLimitAsItSendsIt() {
+        let east = "東"
+        let description = ["description": String(repeating: east, count: 560)]
+        let cases: [([String: String], Int?)] = [
+            (description, 2_263),
+            (["note": String(repeating: east, count: 508)], nil),
+            (["note": String(repeating: east, count: 509)], 2_052),
+            (["a": String(repeating: "x", count: 1_000), "b": String(repeating: "y", count: 1_046)], nil),
+            (["a": String(repeating: "x", count: 1_000), "b": String(repeating: "y", count: 1_047)], 2_049)
+        ]
+        let routes: [(Int64, S3ServerSideEncryption?)] = [(101, nil), (10, .aes256)]
+        for (metadata, sent) in cases {
+            for (size, encryption) in routes {
+                var machine = makeMachine(threshold: 100, metadata: metadata, encryption: encryption)
+                _ = machine.transition(.start, context: context)
+
+                let actions = machine.transition(.fileInspected(attributes(size: size)), context: context)
+
+                let label = "\(metadata.mapValues(\.utf8.count)), \(size) bytes"
+                guard let sent else {
+                    XCTAssertEqual(describe(actions), ["resolve key"], label)
+                    continue
+                }
+                XCTAssertEqual(describe(actions), ["finish validation"], label)
+                guard case .finish(.failure(let error))? = actions.last else {
+                    continue
+                }
+                XCTAssertTrue(error.errorDescription.contains("is \(sent) bytes as"), error.errorDescription)
+                XCTAssertFalse(error.errorDescription.contains(east), label)
+            }
+        }
+        var single = makeMachine(threshold: 100, metadata: description)
+        _ = single.transition(.start, context: context)
+        XCTAssertEqual(describe(single.transition(.fileInspected(attributes(size: 10)), context: context)), ["resolve key"])
+    }
+
     /// The coordinator asks before each step of a part's copy whether it is still wanted: only the copy of the part's
     /// current attempt is, while it is copied, and not once a pause or a cancel drops it.
     ///

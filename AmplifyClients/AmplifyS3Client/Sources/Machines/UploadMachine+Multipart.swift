@@ -18,8 +18,8 @@ extension UploadMachine {
 
     /// Hands the upload to a multipart upload of the inspected file, which gets every event from then on, and starts
     /// it, paused if the upload was. An upload with server-side encryption at or below the threshold is one part of up
-    /// to 5 GiB, which holds any such file: D19's one-part route. Metadata names or a content type that the Create's
-    /// headers can't carry fail it first.
+    /// to 5 GiB, which holds any such file: D19's one-part route. Metadata names, metadata over 2 KB as sent, or a
+    /// content type that the Create's headers can't carry fail it first.
     mutating func routeToMultipart(
         _ attributes: UploadSource.Attributes,
         paused: Bool,
@@ -65,9 +65,14 @@ extension UploadMachine {
 // MARK: - The Create's headers
 
 extension UploadMachine.Request {
-    /// `S3Error.validation` for what CreateMultipartUpload can't send as a header, since URLSession would send other
-    /// bytes than the signature covers: a metadata name with a character an HTTP header's name can't hold, or a content
-    /// type with one that isn't printable ASCII. A metadata value is RFC 2047-encoded instead (`MultipartEffect`).
+    /// S3's limit on user metadata, in bytes: the UTF-8 of the names, without `x-amz-meta-`, and of the values as sent.
+    /// S3 counts an RFC 2047-encoded value before it decodes it.
+    static let maximumMetadataBytes = 2_048
+
+    /// `S3Error.validation` for what CreateMultipartUpload can't send: a metadata name with a character an HTTP
+    /// header's name can't hold, or a content type with one that isn't printable ASCII, since URLSession would send
+    /// other bytes than the signature covers; or metadata over S3's 2 KB as the Create sends it. A metadata value is
+    /// RFC 2047-encoded instead (`MultipartEffect`).
     var headerFailure: S3Error? {
         // Sorted, so the same metadata always reports the same name.
         for name in metadata.keys.sorted() {
@@ -84,6 +89,16 @@ extension UploadMachine.Request {
                 "The content type has the character \(Self.codePoint(scalar)), which a multipart upload can't send: "
                     + "CreateMultipartUpload sends the content type as a signed header, which carries printable ASCII only.",
                 "Pass a media type of ASCII characters, such as \"image/jpeg\"."
+            )
+        }
+        let bytes = metadata.reduce(0) { $0 + $1.key.utf8.count + MultipartUploadMachine.CreateRequest.headerValue($1.value).utf8.count }
+        if bytes > Self.maximumMetadataBytes {
+            // The size only: the text never holds the metadata.
+            return .validation(
+                "The metadata is \(bytes) bytes as a multipart upload sends it; S3 takes at most 2048 bytes of "
+                    + "metadata names and values.",
+                "Shorten the metadata. A multipart upload sends a value that isn't printable ASCII RFC 2047-encoded, "
+                    + "as about 4/3 of its UTF-8 bytes plus 12, so ASCII values take the fewest."
             )
         }
         return nil

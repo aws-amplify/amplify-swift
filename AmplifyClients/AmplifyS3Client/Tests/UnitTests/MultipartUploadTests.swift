@@ -235,6 +235,46 @@ final class MultipartUploadTests: XCTestCase {
         XCTAssertEqual(harness.stagedFiles, [])
     }
 
+    /// Metadata over S3's 2 KB as the Create sends it fails a multipart upload with `.validation` before any request: a
+    /// value that isn't printable ASCII counts at its RFC 2047-encoded size, so 1,691 bytes of UTF-8 are 2,263.
+    ///
+    /// - Given: a client whose S3 calls are scripted, with a threshold of 100 bytes, and files of 101 and 10 bytes
+    /// - When:
+    ///    - it uploads each, the second with `.aes256`, with the metadata `description` of 560 "東"
+    /// - Then:
+    ///    - each value throws `.validation`, which gives the size as sent, 2,263 bytes, and S3's limit; S3 got no call,
+    ///      no task was made and nothing was staged
+    ///
+    func testMetadataOverS3sLimitAsTheCreateSendsItFailsBeforeAnyRequest() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        let large = try harness.locals.file("photo.jpg", holding: objectBytes(101))
+        let small = try harness.locals.file("notes.txt", holding: objectBytes(10))
+        let metadata = ["description": String(repeating: "東", count: 560)]
+
+        let operations = [
+            harness.client.uploadFile(path: .fromString("public/photo.jpg"), local: large, options: S3UploadFileOptions(metadata: metadata)),
+            harness.client.uploadFile(
+                path: .fromString("public/notes.txt"),
+                local: small,
+                options: S3UploadFileOptions(metadata: metadata, serverSideEncryption: .aes256)
+            )
+        ]
+
+        for operation in operations {
+            assertS3Error(try await uploadFailure(of: operation), ExpectedS3Error(
+                caseName: "validation",
+                description: "The metadata is 2263 bytes as a multipart upload sends it; S3 takes at most 2048 bytes of "
+                    + "metadata names and values.",
+                suggestion: "Shorten the metadata. A multipart upload sends a value that isn't printable ASCII RFC "
+                    + "2047-encoded, as about 4/3 of its UTF-8 bytes plus 12, so ASCII values take the fewest."
+            ))
+        }
+        await harness.coordinator.quiesce()
+        XCTAssertEqual(harness.s3.operations, [])
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(harness.stagedFiles, [])
+    }
+
     /// Only the parts go through S3 Transfer Acceleration: the Create and the Complete go to the bucket's regional host.
     ///
     /// - Given: a client whose SDK requests go to an engine that records them and answers as S3 does, and a local file

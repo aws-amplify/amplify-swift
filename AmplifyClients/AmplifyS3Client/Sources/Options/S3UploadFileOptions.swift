@@ -12,8 +12,10 @@ import Foundation
 public struct S3UploadFileOptions: Sendable, Equatable {
     /// User metadata, sent as `x-amz-meta-*`: as query items of one PUT, and as headers of a multipart upload's
     /// CreateMultipartUpload, which sends a value with text other than printable ASCII as an RFC 2047 encoded word of
-    /// its UTF-8, for S3 to decode. A multipart upload fails with `S3Error.validation` for a name with a character an
-    /// HTTP header's name can't hold. ASCII is the portable choice.
+    /// its UTF-8, for S3 to decode. S3 takes at most 2 KB of metadata, its names and its values as sent: one PUT counts
+    /// the UTF-8, and on a multipart upload an encoded value counts at about 4/3 of its UTF-8 bytes plus 12. A
+    /// multipart upload fails with `S3Error.validation`, before any request, for metadata over 2 KB counted that way,
+    /// and for a name with a character an HTTP header's name can't hold. ASCII is the portable choice.
     public let metadata: [String: String]
     /// The bucket; `nil` means `clientConfiguration.bucket`.
     public let bucket: S3Bucket?

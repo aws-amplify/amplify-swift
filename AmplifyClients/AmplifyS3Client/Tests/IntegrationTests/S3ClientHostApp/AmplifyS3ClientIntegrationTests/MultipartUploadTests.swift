@@ -303,6 +303,67 @@ final class MultipartUploadTests: XCTestCase {
         XCTAssertTrue(tokyo == "東京" || decodingRFC2047(tokyo) == "東京", "S3 returned \(tokyo)")
     }
 
+    /// S3 counts an RFC 2047-encoded metadata value at its encoded size against its 2 KB limit, so a multipart upload
+    /// refuses metadata over 2 KB as its Create sends it, before any request, while one PUT, which sends the UTF-8,
+    /// takes the same metadata.
+    ///
+    /// - Given: the metadata `description` of 560 "東": 1,691 bytes of UTF-8, and 2,263 as the encoded word a
+    ///   multipart upload sends
+    /// - When:
+    ///    - `s3Client` sends a CreateMultipartUpload with the encoded word; `uploadFile` uploads a file of 6 MiB with
+    ///      the metadata, then one of 10 bytes
+    /// - Then:
+    ///    - S3 refuses the Create with HTTP 400 `MetadataTooLarge`; the 6 MiB upload throws `.validation`; the 10-byte
+    ///      one, one PUT, succeeds, and `getProperties` returns the value, verbatim or RFC 2047-encoded
+    ///
+    func testS3CountsAnEncodedMetadataValueAtItsEncodedSize() async throws {
+        let client = try makeClient()
+        let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let key = prefix + "metadata-size.bin"
+        try cleanUp(key, under: prefix, with: client)
+        let value = String(repeating: "東", count: 560)
+        let encoded = "=?UTF-8?B?" + Data(value.utf8).base64EncodedString() + "?="
+        XCTAssertEqual("description".utf8.count + encoded.utf8.count, 2_263)
+        let large = try makeLocalFile(makeBytes(6 * mebibyte))
+        let small = try makeLocalFile(makeBytes(10))
+
+        do {
+            let output = try await client.s3Client.createMultipartUpload(input: CreateMultipartUploadInput(
+                bucket: bucket,
+                key: key,
+                metadata: ["description": encoded]
+            ))
+            // `cleanUp` aborts it. S3 counting the decoded value would let the client count the UTF-8.
+            XCTFail("S3 took 2,263 bytes of encoded metadata: upload \(String(describing: output.uploadId))")
+        } catch {
+            XCTAssertEqual((error as? HTTPError)?.httpResponse.statusCode, .badRequest, "\(error)")
+            XCTAssertEqual((error as? ServiceError)?.typeName, "MetadataTooLarge", "\(error)")
+        }
+        do {
+            let result = try await client.uploadFile(
+                path: .fromString(key),
+                local: large,
+                options: S3UploadFileOptions(metadata: ["description": value])
+            ).value
+            XCTFail("Expected .validation, not an upload of \(result.item.path)")
+        } catch let error as S3Error {
+            guard case .validation = error else {
+                return XCTFail("Expected .validation, not \(error)")
+            }
+        }
+        let result = try await client.uploadFile(
+            path: .fromString(key),
+            local: small,
+            options: S3UploadFileOptions(metadata: ["description": value])
+        ).value
+        let properties = try await client.getProperties(path: .fromString(key))
+
+        XCTAssertEqual(result.item.metadata, ["description": value])
+        let stored = try XCTUnwrap(properties.metadata["description"])
+        XCTAssertTrue(stored == value || decodingRFC2047(stored) == value, "S3 returned \(stored.prefix(40))…")
+    }
+
     // MARK: - Helpers
 
     private func makeClient() throws -> AmplifyS3Client {
