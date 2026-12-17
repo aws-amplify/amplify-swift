@@ -216,11 +216,14 @@ extension TransferCoordinator {
 
     /// The session reported the end of its background events: every call waiting for it waits for the work they
     /// started, which `settle()` ends once it is done, and every call still reattaching or opening the session counts
-    /// it. With none waiting for it, the registry keeps it.
+    /// it. With none waiting for it or opening the session, the registry keeps it; a call opening the session counts
+    /// it, so a call that came after it doesn't take it as well.
     func finishBackgroundEvents() {
         backgroundEventsReports += 1
         guard backgroundEventsWaiters.contains(where: { $0.stage == .events }) else {
-            registry.keepFinishedBackgroundEvents(of: scope, at: environment.clock.continuousNow())
+            if !backgroundEventsWaiters.contains(where: { $0.stage == .opening }) {
+                registry.keepFinishedBackgroundEvents(of: scope, at: environment.clock.continuousNow())
+            }
             return
         }
         for index in backgroundEventsWaiters.indices where backgroundEventsWaiters[index].stage == .events {

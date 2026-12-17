@@ -377,6 +377,47 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertNil(harness.registry.keptFinishedBackgroundEvents(of: .test))
     }
 
+    /// A report that comes while a call opens the session is that call's: it counts the report, which isn't kept, so
+    /// a call that comes after the report waits for the next one.
+    ///
+    /// - Given: no client, and a session that holds its listing
+    /// - When:
+    ///    - a call handles the bucket's events; once it waits for the opening, the session reports the end of the
+    ///      events; then a second call comes; then the listing goes, and later the session reports the end again
+    /// - Then:
+    ///    - no report is kept; the first call returns `.handled`, while the second waits for the end of the events,
+    ///      until the second report
+    ///
+    func testAReportWhileACallOpensTheSessionIsNotKeptForACallAfterIt() async throws {
+        let listGate = Gate()
+        addTeardownBlock {
+            Task { await listGate.open() }
+        }
+        let harness = try ReattachHarness(for: self, transport: FakeTransport(listGate: listGate))
+
+        let first = BackgroundEventsCall(with: harness.dependencies)
+        let listing = await waitUntil { harness.transport.waitingListingCount == 1 }
+        XCTAssertTrue(listing)
+        let coordinator = try XCTUnwrap(harness.registry.state(of: .test)?.coordinator)
+        harness.transport.emit(.finishedBackgroundEvents)
+        await coordinator.barrier()
+        XCTAssertNil(harness.registry.keptFinishedBackgroundEvents(of: .test))
+        let second = BackgroundEventsCall(with: harness.dependencies)
+        let bothOpening = await waitFor { await coordinator.openingWaiterCount == 2 }
+        XCTAssertTrue(bothOpening)
+        await listGate.open()
+        let firstHandled = await first.value()
+        XCTAssertEqual(firstHandled, .handled)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(waiting === coordinator)
+        XCTAssertNil(second.result)
+        harness.transport.emit(.finishedBackgroundEvents)
+        let secondHandled = await second.value()
+
+        XCTAssertEqual(secondHandled, .handled)
+        XCTAssertNil(harness.registry.keptFinishedBackgroundEvents(of: .test))
+    }
+
     // MARK: - The bound
 
     /// The wait ends at its bound, 20 s after the call started, before its lookup, on the coordinator's clock, with no
