@@ -129,7 +129,7 @@ final class CloseTests: XCTestCase {
         let identities = Counter()
         let registry = CoordinatorRegistry()
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identities.increment()
                 return "us-east-1:identity-1"
             }),
@@ -186,7 +186,7 @@ final class CloseTests: XCTestCase {
         let credentials = ScriptedCredentialsProvider()
         let identities = Counter()
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 identities.increment()
                 return "us-east-1:identity-1"
             }),
@@ -214,7 +214,7 @@ final class CloseTests: XCTestCase {
                 totalBytes: nil
             )
             await assertFailedClosed(
-                client.downloadData(path: path, options: S3DownloadDataOptions(bucket: bucket, bytesRange: 0 ... 9)),
+                client.downloadData(path: path, options: S3DownloadDataOptions(bucket: bucket, bytesRange: .closed(0 ... 9))),
                 "downloadData",
                 totalBytes: nil
             )
@@ -657,7 +657,7 @@ final class CloseTests: XCTestCase {
             }
 
             for (operation, stateOnReturn) in started {
-                let tasks = { harness.transport.madeTags.filter { $0.transfer.stringValue == operation.transferId } }
+                let tasks = { harness.transport.madeTags.filter { $0.transfer.stringValue == operation.transferID } }
                 do {
                     _ = try await boundedValue(of: operation)
                     XCTAssertNotEqual(stateOnReturn, .failed, "round \(round)")
