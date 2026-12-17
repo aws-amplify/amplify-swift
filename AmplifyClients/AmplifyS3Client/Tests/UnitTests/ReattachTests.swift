@@ -413,6 +413,153 @@ final class ReattachTests: XCTestCase {
         XCTAssertEqual(harness.transport.earlierLaunchTasks.map(\.wasCancelled), [true])
     }
 
+    // MARK: - A record it can't go on from
+
+    /// A multipart upload whose part size this version would plan otherwise can't be rebuilt, so it fails: it is listed
+    /// once, as failed, and its record stays, marked delivered with its upload ID, for its abort.
+    ///
+    /// - Given: an upload saved in progress with a 4 MiB part size, where the plan keeps 5 MiB, as upload `mpu-1`, with
+    ///   parts 1 and 2 stored, and a session that still runs its part 3's task
+    /// - When:
+    ///    - the transfers are listed, and listed again
+    /// - Then:
+    ///    - the first list has it, failed, with its file; its `value` throws `.transfer`, naming the multipart upload
+    ///      that is to be aborted, with that reason underneath; part 3's task was cancelled, no task was made, and S3
+    ///      got no call; the store got the record failed at its next revision, 6, past its parts' 4 and 5, then, after
+    ///      the list, delivered at revision 7, both with the upload ID; the second list is empty
+    ///
+    func testARecordItCannotRebuildIsListedOnceAsFailed() async throws {
+        let id = "upload-1"
+        let harness = try ReattachHarness(for: self, transport: FakeTransport(earlierTasks: [earlierTag(id, part: 3).taskDescription]))
+        let local = try harness.locals.file("video.mov", size: 2 * MultipartFixture.partSize + 100)
+        let partSize: Int64 = 4 * 1_024 * 1_024
+        await harness.seed(
+            [try .upload(id, of: local, partSize: partSize, uploadId: "mpu-1")],
+            parts: [1, 2].map { PartRecord(transferID: TransferID(id), number: $0, size: partSize, eTag: "\"etag-\($0)\"") }
+        )
+        let client = try harness.makeClient()
+
+        let listed = try await client.listTransfers()
+
+        XCTAssertEqual(listed.map(\.transferID), [id])
+        XCTAssertEqual(listed.map(\.localURL), [local])
+        let operation = try XCTUnwrap(listed.first).uploadOperation()
+        XCTAssertEqual(operation.state, .failed)
+        let error = try await uploadFailure(of: operation)
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "transfer",
+            description: "The upload saved in the transfer store could not be resumed, so it was stopped, and its multipart upload is to be aborted.",
+            suggestion: "Start the upload again."
+        ))
+        XCTAssertEqual((error.underlyingError as? TransferFailure)?.reason, .multipartAborted)
+        await client.coordinator().quiesce()
+        XCTAssertEqual(harness.transport.earlierLaunchTasks.map(\.wasCancelled), [true])
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(harness.s3.operations, [])
+        let upserts = await harness.store.upserts
+        XCTAssertEqual(upserts.map(\.revision), [6, 7])
+        XCTAssertEqual(upserts.map(\.state), [.failed, .failed])
+        XCTAssertEqual(upserts.map(\.delivered), [false, true])
+        XCTAssertEqual(upserts.map(\.uploadId), ["mpu-1", "mpu-1"])
+        let again = try await client.listTransfers()
+        XCTAssertEqual(again.map(\.transferID), [])
+    }
+
+    /// An upload saved without its file's modification date, and a download saved without its local file, can't be
+    /// rebuilt: each is listed once, failed with its kind's texts, and its record then goes.
+    ///
+    /// - Given: an upload saved in progress without its file's modification date, and a download saved in progress
+    ///   without its local file
+    /// - When:
+    ///    - the transfers are listed, and listed again
+    /// - Then:
+    ///    - the first list has both, failed, the upload with its file and the download with none; their `value`s throw
+    ///      `.transfer` with the upload's and the download's texts, with nothing underneath; each record was saved
+    ///      failed at revision 4, then deleted; the second list is empty
+    ///
+    func testAnUploadOrDownloadRecordItCannotRebuildIsListedOnceThenRemoved() async throws {
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        var upload = try TransferRecord.upload("upload-1", of: local, created: 1)
+        upload.sourceModificationDate = nil
+        var download = TransferRecord.download("download-1", to: harness.locals.url("video.mp4"), created: 2)
+        download.destination = nil
+        await harness.seed([upload, download])
+        let client = try harness.makeClient()
+
+        let listed = try await client.listTransfers()
+
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1", "download-1"])
+        XCTAssertEqual(listed.map(\.localURL), [local, nil])
+        let uploadError = try await uploadFailure(of: try XCTUnwrap(listed.first { $0.transferID == "upload-1" }).uploadOperation())
+        assertS3Error(uploadError, ExpectedS3Error(
+            caseName: "transfer",
+            description: "The upload saved in the transfer store could not be resumed, so it was stopped.",
+            suggestion: "Start the upload again."
+        ))
+        XCTAssertNil(uploadError.underlyingError)
+        do {
+            _ = try await boundedValue(of: try XCTUnwrap(listed.first { $0.transferID == "download-1" }).downloadOperation())
+            XCTFail("The download should have failed")
+        } catch let error as S3Error {
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "transfer",
+                description: "The download saved in the transfer store could not be resumed, so it was stopped.",
+                suggestion: "Start the download again."
+            ))
+            XCTAssertNil(error.underlyingError)
+        }
+        await client.coordinator().quiesce()
+        let log = await harness.store.log
+        XCTAssertEqual(log, ["upsert 4 failed", "upsert 4 failed", "delete", "delete"])
+        let again = try await client.listTransfers()
+        XCTAssertEqual(again.map(\.transferID), [])
+    }
+
+    /// The failure of a record reattach can't rebuild is saved, so a later coordinator of the bucket lists it, though
+    /// no list of the first had it.
+    ///
+    /// - Given: an upload saved in progress without its file's modification date, and a client whose new upload opens
+    ///   the bucket's session, which reads the store, and completes, with no list
+    /// - When:
+    ///    - the client is released, so its coordinator drains, and a new client lists the transfers
+    /// - Then:
+    ///    - once the first coordinator has drained, the store holds the record failed and undelivered, at revision 4,
+    ///      with the error's texts; the new client's list has it once, failed with those texts, and its record then
+    ///      goes
+    ///
+    func testTheFailureOfARecordItCannotRebuildIsSavedForALaterCoordinator() async throws {
+        let harness = try ReattachHarness(for: self, transport: .completingEveryTask())
+        let local = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        var record = try TransferRecord.upload("upload-1", of: local)
+        record.sourceModificationDate = nil
+        await harness.seed([record])
+        let expected = ExpectedS3Error(
+            caseName: "transfer",
+            description: "The upload saved in the transfer store could not be resumed, so it was stopped.",
+            suggestion: "Start the upload again."
+        )
+        var clientA: AmplifyS3Client? = try harness.makeClient()
+        _ = try await boundedValue(of: try XCTUnwrap(clientA).uploadFile(path: .fromString("public/new.jpg"), local: local))
+        clientA = nil
+        let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        let saved = await harness.store.records.first { $0.record.id == record.id }?.record
+        XCTAssertEqual(saved?.state, .failed)
+        XCTAssertEqual(saved?.delivered, false)
+        XCTAssertEqual(saved?.revision, 4)
+        assertS3Error(try XCTUnwrap(saved?.lastError?.error), expected)
+
+        let clientB = try harness.makeClient()
+        let listed = try await clientB.listTransfers()
+
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1"])
+        assertS3Error(try await uploadFailure(of: try XCTUnwrap(listed.first).uploadOperation()), expected)
+        await clientB.coordinator().quiesce()
+        let remaining = await harness.store.records.map(\.record.id)
+        XCTAssertEqual(remaining, [])
+    }
+
     // MARK: - Tasks of no transfer
 
     /// A task of no transfer, and one with no tag of this format, are cancelled: neither is a transfer's to keep.

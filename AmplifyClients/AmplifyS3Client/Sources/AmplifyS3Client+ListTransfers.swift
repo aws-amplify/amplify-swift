@@ -51,6 +51,10 @@ public extension AmplifyS3Client {
     ///   goes on with its earlier task takes them as soon as there is such a client, so that timeout watches the task.
     /// - An upload found in the store whose local file, or `uploadData`'s staged copy, is missing, or has another size
     ///   or modification date than when the upload started, fails with `S3Error.localFile` when it next reads the file.
+    /// - A transfer found in the store that this client can't go on from fails with `S3Error.transfer`, and is listed
+    ///   once as a finished one: for example, a multipart upload saved with a part size this version would plan
+    ///   otherwise, an upload saved without its file's size, modification date or inode number, or a download saved
+    ///   without its local file. A multipart upload's ID stays in the store until its upload is aborted.
     /// - The store is the process's: if another process has it open, as a second copy of a Mac app may, or it can't be
     ///   read, only this launch's transfers are listed.
     ///

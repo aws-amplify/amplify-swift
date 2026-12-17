@@ -40,6 +40,11 @@ actor RecordingTransferStore: TransferStore {
         }
     }
 
+    /// The records it holds, with their parts, as a load gives them, without counting a load.
+    var records: [StoredTransfer] {
+        table.load()
+    }
+
     /// The records upserted, in order.
     var upserts: [TransferRecord] {
         writes.compactMap { write in

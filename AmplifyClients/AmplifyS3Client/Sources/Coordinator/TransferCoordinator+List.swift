@@ -20,6 +20,19 @@ import Foundation
 ///   it keeps fewer than `undeliveredLimit` such results; otherwise its record waits in the store, for a later
 ///   coordinator of the scope.
 extension TransferCoordinator {
+    /// A finished transfer no handle got, which `listTransfers` returns once: one this coordinator ran, or one it found
+    /// in the store.
+    struct UndeliveredTransfer {
+        /// Its latest record.
+        let record: TransferRecord
+        let outcome: TransferOutcome
+        let final: S3TransferProgress
+        /// The revision of its latest write, which the write that settles its record follows.
+        let revision: Int64
+        /// Its place in the coordinator's order of transfers.
+        let sequence: UInt64
+    }
+
     /// How many finished transfers no handle got the coordinator keeps in memory for `listTransfers`, those it loaded
     /// and those it ran together, so an app that never lists them doesn't fill its memory with them.
     static let undeliveredLimit = 1_000
@@ -138,6 +151,51 @@ extension TransferCoordinator {
         _ = enqueue(.upsert(record), of: id)
     }
 
+    /// Fails `record`, an unfinished transfer found in the store that reattach can't go on from, such as one saved
+    /// without what its machine needs, or a multipart upload whose part size this version would plan otherwise. It is
+    /// saved failed and undelivered, at its next revision, with its upload ID, and kept for `listTransfers` as a
+    /// finished record loaded from the store is, unless `undeliveredLimit` are kept; the list then settles it as any
+    /// other.
+    ///
+    /// - Returns: Whether it is kept for a list.
+    func failUnrebuilt(_ record: TransferRecord) -> Bool {
+        let error = Self.cannotResume(record)
+        var failed = record
+        failed.state = .failed
+        failed.lastError = StoredError(error)
+        failed.resumeData = nil
+        failed.revision = record.revision + 1
+        failed.updatedAt = environment.clock.date()
+        _ = enqueue(.upsert(failed), of: record.id)
+        guard undelivered.count < Self.undeliveredLimit else {
+            return false
+        }
+        lastSequence += 1
+        // The error itself, not the stored one, which would drop the failure underneath.
+        undelivered[record.id] = UndeliveredTransfer(
+            record: failed,
+            outcome: .failure(error),
+            final: failed.finalProgress,
+            revision: failed.revision,
+            sequence: lastSequence
+        )
+        return true
+    }
+
+    /// The failure of `record`'s transfer, which reattach can't go on from: with an upload ID, its multipart upload is
+    /// to be aborted, which startup cleanup does.
+    static func cannotResume(_ record: TransferRecord) -> S3Error {
+        let kind = record.kind == .downloadFile ? "download" : "upload"
+        guard record.uploadId != nil else {
+            return .transfer("The \(kind) saved in the transfer store could not be resumed, so it was stopped.", "Start the \(kind) again.")
+        }
+        return .transfer(
+            "The upload saved in the transfer store could not be resumed, so it was stopped, and its multipart upload is to be aborted.",
+            "Start the upload again.",
+            TransferFailure(reason: .multipartAborted)
+        )
+    }
+
     /// Keeps transfer `id`, which finished with no handle to take its result, for `listTransfers`: a persisted one whose
     /// record was written, unless `undeliveredLimit` are kept, when its undelivered record waits in the store alone.
     /// Any later write of the record must update or remove what is kept here, which `settleDelivered` writes past.
@@ -156,6 +214,17 @@ extension TransferCoordinator {
             revision: entry.revision,
             sequence: entry.sequence
         )
+    }
+}
+
+extension TransferCoordinator.UndeliveredTransfer {
+    /// A finished record an earlier launch saved, which no handle got, with the result it holds; `nil` for one that
+    /// doesn't hold one, as a completed download without its local file.
+    init?(loaded record: TransferRecord, sequence: UInt64) {
+        guard let outcome = record.outcome else {
+            return nil
+        }
+        self.init(record: record, outcome: outcome, final: record.finalProgress, revision: record.revision, sequence: sequence)
     }
 }
 

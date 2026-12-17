@@ -15,8 +15,10 @@ import Foundation
 ///    gives nothing to reattach to, and skips the rest.
 /// 2. `.loaded` rebuilds each unfinished record's machine, with no handle and no client's context, and keeps each
 ///    finished one no handle got for `listTransfers`, up to `undeliveredLimit`; the rest wait in the store for a later
-///    coordinator. A delivered one that only waits for its abort is left to startup cleanup. A record of a transfer this
-///    coordinator took in before is never reattached, though it may have finished since the writer read it.
+///    coordinator. An unfinished one it can't rebuild fails: it is saved failed and undelivered, and kept as a finished
+///    one is (`failUnrebuilt(_:)`). A delivered one that only waits for its abort is left to startup cleanup. A record
+///    of a transfer this coordinator took in before is never reattached, though it may have finished since the writer
+///    read it.
 /// 3. The session's first opening waits for that, lists the session's tasks and links them by tag: each loaded
 ///    transfer adopts its latest attempt's task, if the session has it, and starts over, or stays paused, otherwise.
 ///    The rest are cancelled: one with no tag, and one whose transfer isn't live or whose attempt isn't current, checked
@@ -41,19 +43,6 @@ extension TransferCoordinator {
         case linking
         /// Linked, or there was nothing to reattach to.
         case done
-    }
-
-    /// A finished transfer no handle got, which `listTransfers` returns once: one this coordinator ran, or one it found
-    /// in the store.
-    struct UndeliveredTransfer {
-        /// Its latest record.
-        let record: TransferRecord
-        let outcome: TransferOutcome
-        let final: S3TransferProgress
-        /// The revision of its latest write, which the write that settles its record follows.
-        let revision: Int64
-        /// Its place in the coordinator's order of transfers.
-        let sequence: UInt64
     }
 
     /// An effect of a transfer that waits for a client's context.
@@ -117,7 +106,8 @@ extension TransferCoordinator {
     }
 
     /// Applies the store's records (step 2), oldest first; `nil` leaves nothing to reattach to. Past `undeliveredLimit`
-    /// kept results, a finished record stays in the store alone.
+    /// kept results, a finished record stays in the store alone. An unfinished record it can't rebuild fails, and only
+    /// a finished one with no result to give is skipped.
     func reattach(_ records: [StoredTransfer]?) {
         guard reattach == .loading else {
             return
@@ -137,6 +127,7 @@ extension TransferCoordinator {
         reattach = .linking
         let target = scope.target
         var skipped = 0
+        var failed = 0
         var left = 0
         for stored in records where !takenIn.contains(stored.record.id) && transfers[stored.record.id] == nil
             && undelivered[stored.record.id] == nil {
@@ -158,7 +149,8 @@ extension TransferCoordinator {
                 undelivered[record.id] = finished
             } else {
                 guard let machine = Self.machine(reattaching: stored, in: target) else {
-                    skipped += 1
+                    failed += 1
+                    left += failUnrebuilt(record) ? 0 : 1
                     continue
                 }
                 lastSequence += 1
@@ -167,7 +159,7 @@ extension TransferCoordinator {
                 settleOutsideStep(record.id)
             }
         }
-        let skippedNote = skipped > 0 ? ", and skipped \(skipped) it can't resume" : ""
+        let skippedNote = (failed > 0 ? ", and failed \(failed) it can't resume" : "") + (skipped > 0 ? ", and skipped \(skipped) with no result" : "")
         let leftNote = left > 0 ? "; it left \(left) finished ones in its store, past the \(Self.undeliveredLimit) it keeps" : ""
         log("loaded \(awaitingLink.count) unfinished and \(undelivered.count) finished transfers from its store\(skippedNote)\(leftNote).")
     }
@@ -377,17 +369,6 @@ extension TransferCoordinator {
         for routed in cancelled.compactMap({ $0.ifCancelled?.routed }) {
             step(routed.event, for: routed.transfer, now: environment.clock.now())
         }
-    }
-}
-
-extension TransferCoordinator.UndeliveredTransfer {
-    /// A finished record an earlier launch saved, which no handle got, with the result it holds; `nil` for one that
-    /// doesn't hold one, as a completed download without its local file.
-    init?(loaded record: TransferRecord, sequence: UInt64) {
-        guard let outcome = record.outcome else {
-            return nil
-        }
-        self.init(record: record, outcome: outcome, final: record.finalProgress, revision: record.revision, sequence: sequence)
     }
 }
 
