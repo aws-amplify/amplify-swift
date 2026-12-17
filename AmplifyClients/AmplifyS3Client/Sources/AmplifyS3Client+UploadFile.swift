@@ -19,9 +19,9 @@ public extension AmplifyS3Client {
     ///   implemented yet: such an upload fails, with `S3Error.unknown`.
     /// - It is saved in the bucket's transfer store once its key is known, and again when it pauses, resumes and ends,
     ///   so that `listTransfers` can return it after the app restarts. If the store can't save it, it runs on in memory
-    ///   only. Once its operation, or a progress stream that outlives it, has the result, it is forgotten; a stream
-    ///   gets only the final snapshot. While neither is held it runs on, and its result stays in the store for
-    ///   `listTransfers`.
+    ///   only. Once its operation has the result, it is forgotten. While no operation of it is held it runs on, and its
+    ///   result stays in the store for `listTransfers`, also when a progress stream outlives the operation: a stream
+    ///   ends with the final snapshot, but carries no value or error.
     /// - A pause cancels the PUT, and a resume sends the whole file again, with a new URL. A pause can't stop a PUT
     ///   that URLSession has finished: the upload shows paused, and is saved as paused, until S3's response is handled,
     ///   then completes with it, and a PUT a resume started meanwhile is cancelled. A cancel in that time ends the

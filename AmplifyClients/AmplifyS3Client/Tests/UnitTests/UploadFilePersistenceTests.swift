@@ -9,12 +9,13 @@
 import XCTest
 
 /// What `uploadFile` saves in its bucket's transfer store (D15): its record once its key is known, when it pauses, when
-/// it resumes and when it ends, each at the next revision; the delete once its handle has the result, or the terminal
-/// record kept when no handle got it; and an upload that runs on in memory when the store fails.
+/// it resumes and when it ends, each at the next revision; the delete once its operation has the result, or the
+/// terminal record kept when it doesn't, also when only a progress stream outlived it; and an upload that runs on in
+/// memory when the store fails.
 final class UploadFilePersistenceTests: XCTestCase {
 
     /// An upload's record is written when its key is known, when it pauses and resumes and when it ends, at revisions 1
-    /// to 4, and deleted once its handle has the result.
+    /// to 4, and deleted once its operation has the result.
     ///
     /// - Given: a store that records its writes, and a local file of 1,000 bytes with a known modification date
     /// - When:
@@ -228,6 +229,54 @@ final class UploadFilePersistenceTests: XCTestCase {
         XCTAssertFalse(log.contains("delete"), "\(log)")
         let count = await coordinator.transferCount
         XCTAssertEqual(count, 0)
+    }
+
+    /// A result that only a progress stream gets, once the stream has outlived its operation, doesn't count as
+    /// delivered: the stream holds the transfer's handle but can't read the result, so the record is kept for
+    /// `listTransfers`.
+    ///
+    /// - Given: an upload of a file of 10 bytes whose progress stream a task consumes, and whose operation is then
+    ///   released, and a store that records its writes
+    /// - When:
+    ///    - its task completes with 403 `AccessDenied`
+    /// - Then:
+    ///    - the stream gets the failed final snapshot and ends; the store saved the failed record and never deleted it,
+    ///      and it holds that record, not delivered, with `.accessDenied` and S3's status and code
+    ///
+    func testAnUploadsResultOnlyAProgressStreamGetsIsKept() async throws {
+        let store = RecordingTransferStore()
+        let harness = CoordinatorHarness { _, _ in store }
+        let client = try harness.makeClient()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let coordinator = client.coordinator()
+        weak var released: S3Operation<S3UploadResult>?
+        // Built in a closure, so only the stream, its consumer and the tag outlive the operation.
+        let (recorder, consumer, tag) = { () -> (ProgressRecorder, Task<Void, Never>, TaskTag) in
+            let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+            released = operation
+            let (recorder, consumer) = startRecording(operation.progress)
+            return (recorder, consumer, operation.tag())
+        }()
+        await coordinator.quiesce()
+        XCTAssertNil(released)
+
+        harness.transport.emit(.completed(tag, uploadFailed(403, code: "AccessDenied", message: "Access Denied")))
+        await consumer.value
+        await coordinator.quiesce()
+
+        XCTAssertEqual(recorder.snapshots.last, S3TransferProgress(transferredBytes: 0, totalBytes: 10, state: .failed))
+        XCTAssertTrue(recorder.isFinished)
+        let log = await store.log
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 failed"])
+        let kept = try await store.load()
+        XCTAssertEqual(kept.count, 1)
+        let record = try XCTUnwrap(kept.first?.record)
+        XCTAssertEqual(record.state, .failed)
+        XCTAssertFalse(record.delivered)
+        let error = try XCTUnwrap(record.lastError?.error)
+        XCTAssertEqual(error.caseName, "accessDenied")
+        XCTAssertEqual(error.statusCode, 403)
+        XCTAssertEqual(error.s3ErrorCode, "AccessDenied")
     }
 
     /// A store that can't save the upload leaves it running in memory: the writer deletes its record and skips its
