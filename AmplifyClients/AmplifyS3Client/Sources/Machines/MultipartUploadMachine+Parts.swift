@@ -164,7 +164,7 @@ private extension MultipartUploadMachine {
     ) -> [Action] {
         switch result {
         case .success(let response) where (200 ..< 300).contains(response.statusCode):
-            guard let eTag = response.header("ETag") else {
+            guard let eTag = response.header("ETag"), !eTag.isEmpty else {
                 parts.set(.pending, of: number)
                 return [.removeFile(file)] + end(with: Self.missingETag, context)
             }
@@ -225,7 +225,7 @@ private extension MultipartUploadMachine {
         _ context: TransferMachineContext
     ) -> [Action] {
         if phase == .uploading || phase == .paused, case .success(let response) = result,
-           (200 ..< 300).contains(response.statusCode), let eTag = response.header("ETag") {
+           (200 ..< 300).contains(response.statusCode), let eTag = response.header("ETag"), !eTag.isEmpty {
             return uploaded(number, eTag: eTag, file: file, context)
         }
         parts.set(.pending, of: number)

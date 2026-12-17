@@ -857,27 +857,40 @@ final class MultipartUploadMachineTests: XCTestCase {
         }
     }
 
-    /// A part that S3 takes without an ETag can't be named in the Complete, so it fails the upload.
+    /// A part that S3 takes without an ETag, or with an empty one, can't be named in the Complete, so it fails the
+    /// upload; a stopped task's such 2xx doesn't count, and its part is sent again.
     ///
-    /// - Given: an upload whose part 1 runs
+    /// - Given: two uploads whose part 1 runs, and one whose part 1's task was stopped by a pause
     /// - When:
-    ///    - its task gets a 200 with no `ETag`
+    ///    - the running tasks get a 200 with no `ETag`, and one with an empty `ETag`; the stopped task gets a 200 with
+    ///      an empty `ETag`, and the upload is resumed and given a slot
     /// - Then:
-    ///    - it deletes the copy, persists a failed record, aborts `mpu-1` and finishes with `.unknown`, saying so
+    ///    - each running task's 200 deletes the copy, persists a failed record, aborts `mpu-1` and finishes with
+    ///      `.unknown`, saying so; the stopped task's 200 only deletes its copy, and the slot copies part 1 again
     ///
     func testAPartWithoutAnETagFailsTheUpload() throws {
         var machine = MultipartFixture.machine(parts: 2)
         machine.create()
         machine.run(1)
+        var stopped = machine
+        stopped.give([.command(.pause)])
 
-        let actions = machine.give([.completed(MultipartFixture.tag(1), .success(TaskResponse(statusCode: 200)))])
+        for headers in [[:], ["ETag": ""]] {
+            var running = machine
+            let actions = running.give([.completed(MultipartFixture.tag(1), .success(TaskResponse(statusCode: 200, headers: headers)))])
 
-        XCTAssertEqual(describe(actions), ["remove part-1.1", "persist failed", "abort mpu-1", "finish unknown"])
-        assertS3Error(try XCTUnwrap(finishedError(actions)), ExpectedS3Error(
-            caseName: "unknown",
-            description: "S3 took a part of the upload without returning its ETag.",
-            suggestion: "Start the upload again."
-        ))
+            XCTAssertEqual(describe(actions), ["remove part-1.1", "persist failed", "abort mpu-1", "finish unknown"], "\(headers)")
+            assertS3Error(try XCTUnwrap(finishedError(actions)), ExpectedS3Error(
+                caseName: "unknown",
+                description: "S3 took a part of the upload without returning its ETag.",
+                suggestion: "Start the upload again."
+            ))
+        }
+        let empty = TaskResponse(statusCode: 200, headers: ["ETag": ""])
+        XCTAssertEqual(describe(stopped.give([.completed(MultipartFixture.tag(1), .success(empty))])), ["remove part-1.1"])
+        XCTAssertEqual(stopped.parts[1]?.state, .pending)
+        stopped.give([.command(.resume)])
+        XCTAssertEqual(describe(stopped.give([.slotGranted])), ["slice 1.2"])
     }
 
     // MARK: - Cancel and abort
