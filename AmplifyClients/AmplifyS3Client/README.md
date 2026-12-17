@@ -562,22 +562,24 @@ func signOut(storage: AmplifyS3Client, cognito: AmplifyCognitoClient, buckets: [
                 }
             }
         }
-        await storage.close()
         let result = await cognito.signOut()
         guard result.signedOutLocally else {
+            // Still signed in, and the client is still open: calling this again retries.
             throw SignOutFailed(result: result)
         }
+        await storage.close()
     }.value
 }
 ```
 
-If a `listTransfers` call throws, the function throws before it cancels anything, closes the client or signs the
-user out. Awaiting each `value` delivers the result to the operation, so the next user's `listTransfers` doesn't list
-the transfer; a finished transfer's `value` is there at once. A cancelled multipart upload's `value` throws once its
-parts' requests have ended, after 30 seconds at most. But a cancel can't stop a CreateMultipartUpload or
-CompleteMultipartUpload in flight, or, after a relaunch, the HeadObject of the upload's check: `value` waits for that
-request, and the upload completes if the Complete succeeds or the HeadObject finds its object. Cancel the operations
-the app holds too: a transfer that has just started is listed only once its object key is known.
+If a `listTransfers` call throws, the function throws before it cancels anything, signs the user out or closes the
+client. If the sign-out fails, the user is still signed in: the function throws `SignOutFailed` and leaves the client
+open, so calling it again retries. Awaiting each `value` delivers the result to the operation, so the next user's
+`listTransfers` doesn't list the transfer; a finished transfer's `value` is there at once. A cancelled multipart
+upload's `value` throws once its parts' requests have ended, after 30 seconds at most. But a cancel can't stop a
+CreateMultipartUpload or CompleteMultipartUpload in flight, or, after a relaunch, the HeadObject of the upload's check:
+`value` waits for that request, and the upload completes if the Complete succeeds or the HeadObject finds its object.
+Cancel the operations the app holds too: a transfer that has just started is listed only once its object key is known.
 
 The sample cancels every transfer in the buckets, which is right when one user's clients use them: `listTransfers`
 returns every client's transfers in the bucket. With several users' clients on one bucket, as with several
