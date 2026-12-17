@@ -30,9 +30,10 @@ public extension AmplifyS3Client {
     ///   stops after its last byte leaves the upload paused or cancelled, and a resume then stores the file again, as a
     ///   second version in a versioned bucket; one a resume started may be stored after the PUT the upload completes
     ///   with, and is then the current version, while the result has the earlier version ID.
-    /// - A failed attempt is retried after a backoff when S3 or the network may let the next one succeed: up to 3
-    ///   times, up to 7 when S3 asks for fewer requests, and up to 9 over 45 to 90 seconds when the device has no
-    ///   network connection or loses it; a resume starts the count again. An expired URL is presigned again at once.
+    /// - A failed attempt is retried after a backoff when S3, the network or the credentials provider may let the next
+    ///   one succeed: up to 3 times, up to 7 when S3 asks for fewer requests, and up to 9 over 45 to 90 seconds when
+    ///   the device has no network connection or loses it; a resume starts the count again. An expired URL is presigned
+    ///   again at once.
     ///   That isn't counted the first time, nor ever when the PUT waited longer than its URL's 50 minutes to be sent,
     ///   as one URLSession holds back can.
     /// - With a stall timeout, the upload's `progressStallTimeout`, else the client's, a PUT that sends no bytes for
@@ -72,11 +73,12 @@ public extension AmplifyS3Client {
     /// during the upload, or an attempt after the first finds another file there, or one of another size or
     /// modification date; `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID
     /// provider, for a region, bucket or acceleration setting that S3's endpoint rules refuse, or in an app extension;
-    /// `S3Error.credentials` if the credentials provider or the identity ID provider fails; `S3Error.accessDenied` if
-    /// the credentials may not write the object; `S3Error.notFound` if the bucket does not exist; `S3Error.service` for
-    /// other S3 errors, such as an accelerated upload to a bucket without Transfer Acceleration; `S3Error.transfer` if
-    /// the upload stalled; `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a
-    /// network failure on the last attempt, and for the uploads not implemented yet.
+    /// `S3Error.credentials` if the identity ID provider fails, or the credentials provider does, after its retries
+    /// when the provider's error says to retry with backoff; `S3Error.accessDenied` if the credentials may not write
+    /// the object; `S3Error.notFound` if the bucket does not exist; `S3Error.service` for other S3 errors, such as an
+    /// accelerated upload to a bucket without Transfer Acceleration; `S3Error.transfer` if the upload stalled;
+    /// `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the
+    /// last attempt, and for the uploads not implemented yet.
     @discardableResult
     func uploadFile(path: S3Path, local: URL, options: S3UploadFileOptions = S3UploadFileOptions()) -> S3Operation<S3UploadResult> {
         core.upload(path, from: local, options: options)

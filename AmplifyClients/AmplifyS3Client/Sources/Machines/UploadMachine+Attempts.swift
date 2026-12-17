@@ -16,7 +16,7 @@ extension UploadMachine {
         case .presigned(let tag, let url):
             presigned(tag, url)
         case .presignFailed(let tag, let error):
-            presignFailed(tag, error)
+            presignFailed(tag, error, context: context)
         case .taskCreated(let tag):
             taskCreated(tag, context: context)
         case .taskFailed(let tag, let error):
@@ -83,11 +83,12 @@ private extension UploadMachine {
         return [.startTask(tag, .upload(upload, file: local))]
     }
 
-    mutating func presignFailed(_ tag: TaskTag, _ error: Error) -> [TransferAction] {
+    mutating func presignFailed(_ tag: TaskTag, _ error: Error, context: TransferMachineContext) -> [TransferAction] {
         guard phase == .presigning(tag) else {
             return []
         }
-        return fail(with: error)
+        // A credentials provider's failure that may pass is retried, as an attempt's is; any other fails at once.
+        return failed(error, context: context)
     }
 
     mutating func taskCreated(_ tag: TaskTag, context: TransferMachineContext) -> [TransferAction] {
