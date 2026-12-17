@@ -152,8 +152,13 @@ shared AWS config and credentials files.
 An `S3Path` names an object's key:
 
 - `.fromString("public/photo.jpg")` uses the key exactly as given.
-- `.fromIdentityID { identityId in "private/\(identityId)/photo.jpg" }` builds it from the identity ID that
+- `.fromIdentityID { identityId in "media/\(identityId)/photo.jpg" }` builds it from the identity ID that
   `identityIdProvider` returns.
+
+The samples here use paths under `media/<identity ID>/`, which the access rule in
+[Amplify Gen 2's default access](#amplify-gen-2s-default-access) grants each signed-in user. If your access rules grant
+other paths, change the samples' paths to match: with a `public/*` rule, for example, use
+`.fromString("public/photo.jpg")`.
 
 Only an empty key and one that starts with "/" are refused, with `S3Error.validation`. `removeMany` also refuses a key
 with a character that XML 1.0 can't carry, such as U+0001, since it sends its keys as XML: remove that object with
@@ -179,7 +184,7 @@ print(uploaded.item.path, uploaded.item.eTag ?? "")
 
 let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 let download = storage.downloadFile(
-    path: .fromString("media/shared/report.pdf"),
+    path: .fromIdentityID { identityId in "media/\(identityId)/report.pdf" },
     local: documents.appendingPathComponent("report.pdf")
 )
 let downloaded = try await download.value
@@ -216,19 +221,28 @@ API's documentation says what it sends, what it saves and what it throws.
 ## URLs, properties, lists, removal and copy
 
 ```swift
+let photo = S3Path.fromIdentityID { identityId in "media/\(identityId)/photo.jpg" }
+
 // A URL that anyone who has it can use to download the object for an hour, or until the credentials that signed it
 // expire, if that is sooner.
-let url = try await storage.getURL(path: .fromString("public/photo.jpg"), options: .init(expires: 3_600)).url
+let url = try await storage.getURL(path: photo, options: .init(expires: 3_600)).url
 
-let item = try await storage.getProperties(path: .fromString("public/photo.jpg"))
+let item = try await storage.getProperties(path: photo)
 
-let page = try await storage.list(path: .fromString("public/photos/"), options: .init(pageSize: 100))
-let everything = try await storage.listAll(path: .fromString("public/photos/"))
+let photos = S3Path.fromIdentityID { identityId in "media/\(identityId)/photos/" }
+let page = try await storage.list(path: photos, options: .init(pageSize: 100))
+let everything = try await storage.listAll(path: photos)
 
-try await storage.remove(path: .fromString("public/photo.jpg"))
-let removed = try await storage.removeMany(paths: [.fromString("public/a.jpg"), .fromString("public/b.jpg")])
+try await storage.remove(path: photo)
+let removed = try await storage.removeMany(paths: [
+    .fromIdentityID { identityId in "media/\(identityId)/a.jpg" },
+    .fromIdentityID { identityId in "media/\(identityId)/b.jpg" },
+])
 
-try await storage.copy(source: .fromString("public/a.jpg"), destination: .fromString("public/copy-of-a.jpg"))
+try await storage.copy(
+    source: .fromIdentityID { identityId in "media/\(identityId)/a.jpg" },
+    destination: .fromIdentityID { identityId in "media/\(identityId)/copy-of-a.jpg" }
+)
 ```
 
 | API | What it does |
