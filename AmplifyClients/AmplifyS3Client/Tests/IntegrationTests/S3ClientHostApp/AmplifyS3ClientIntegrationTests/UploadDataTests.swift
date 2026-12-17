@@ -103,6 +103,42 @@ final class UploadDataTests: XCTestCase {
         XCTAssertEqual(final, S3TransferProgress(transferredBytes: Int64(bytes.count), totalBytes: Int64(bytes.count), state: .completed))
     }
 
+    /// A key that ends in "/", as a folder marker's does, keeps it: S3 stores the object `uploadData` sends at that
+    /// key, and `getProperties` and `remove` find it there, so S3 took the signature over the path with its "/".
+    ///
+    /// - Given: no data, and the key "folder/" under a new prefix
+    /// - When:
+    ///    - `uploadData` uploads it, `s3Client` lists the keys under the prefix's "folder", `getProperties` reads the
+    ///      object, `remove` removes it, and `getProperties` reads it again
+    /// - Then:
+    ///    - the item's path is the key; the listing holds only the key, with its "/"; the object has 0 bytes; after the
+    ///      removal, `getProperties` throws `.notFound`
+    ///
+    func testAKeyEndingInASlashIsUploadedWithIt() async throws {
+        let client = try makeClient()
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let key = prefix + "folder/"
+        try cleanUp(key, under: prefix, with: client)
+        let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
+
+        let result = try await client.uploadData(path: .fromString(key), data: Data()).value
+        let listed = try await client.s3Client.listObjectsV2(input: ListObjectsV2Input(bucket: bucket, prefix: prefix + "folder"))
+        let properties = try await client.getProperties(path: .fromString(key))
+        _ = try await client.remove(path: .fromString(key))
+
+        XCTAssertEqual(result.item.path, key)
+        XCTAssertEqual((listed.contents ?? []).compactMap(\.key), [key])
+        XCTAssertEqual(properties.size, 0)
+        do {
+            let found = try await client.getProperties(path: .fromString(key))
+            XCTFail("Expected .notFound after the removal, not \(found.path)")
+        } catch {
+            guard case .notFound = error as? S3Error else {
+                return XCTFail("Expected .notFound, not \(error)")
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private func makeClient() throws -> AmplifyS3Client {
