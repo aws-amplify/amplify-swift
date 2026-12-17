@@ -29,7 +29,9 @@ public extension AmplifyS3Client {
     ///
     /// - `nil` means the identifier isn't an `AmplifyS3Client`'s: it isn't `com.amazonaws.amplify.storage.` followed by
     ///   16 lowercase hex characters (`isBackgroundSessionIdentifier(_:)` checks only the prefix), or no client or
-    ///   transfer in the process has its bucket and the bucket has no transfer store.
+    ///   transfer in the process has its bucket and the bucket has no transfer store. A bucket whose store could never
+    ///   be created, as on a full disk, has none either, though its transfers ran on its session: they weren't saved,
+    ///   so none can resume.
     /// - `nil` also means the bucket's store can't be read now: before the device's first unlock after a restart, while
     ///   another connection holds the store locked against reading for longer than that, or if its file is damaged or is
     ///   another bucket's store. A later call can answer once the device is unlocked or the lock is gone. A store that a
