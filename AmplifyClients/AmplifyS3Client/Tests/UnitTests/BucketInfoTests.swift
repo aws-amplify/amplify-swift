@@ -531,16 +531,14 @@ final class BucketInfoTests: XCTestCase {
 
     /// A damaged file, or one that isn't a store of this version, answers `nil`, and logs why without a path.
     ///
-    /// - Given: in turn, where a bucket's store goes: a file of text; an empty file; a database at version 1 with no
-    ///   `meta` table; a store migrated to version 1 whose `meta` table has no row, as a crash between its migration
-    ///   and its first `meta` write leaves it; a store set back to version 0; a store whose `meta` row's bucket isn't
-    ///   text; one whose region isn't; and a closed store, without its WAL files, whose first page is overwritten
-    ///   after its header
+    /// - Given: in turn, where a bucket's store goes: a file of text; a database at version 1 with no `meta` table; a
+    ///   store set back to version 0; a store whose `meta` row's bucket isn't text; one whose region isn't; and a
+    ///   closed store, without its WAL files, whose first page is overwritten after its header
     /// - When:
     ///    - the bucket is looked up
     /// - Then:
-    ///    - each answers `nil`, and logs one warning: not a store for the first two, the fourth and the fifth, SQLite's
-    ///      error for the third and the last, and the unreadable column for the sixth and the seventh
+    ///    - each answers `nil`, and logs one warning: not a store for the first and the third, SQLite's error for the
+    ///      second and the last, and the unreadable column for the fourth and the fifth
     ///
     func testADamagedOrForeignFileAnswersNil() async throws {
         let sink = RecordingLogSink.shared
@@ -550,15 +548,9 @@ final class BucketInfoTests: XCTestCase {
                 let file = TransferStoreLocation(scope: scope, baseDirectory: base).storeFile
                 try Data(String(repeating: "This is not a database. ", count: 200).utf8).write(to: file)
             }),
-            ("empty", notAStore, { scope, base in
-                try Data().write(to: TransferStoreLocation(scope: scope, baseDirectory: base).storeFile)
-            }),
             ("no meta table", "SQLite error 1", { scope, base in
                 let file = TransferStoreLocation(scope: scope, baseDirectory: base).storeFile
                 try Connection(file.path).execute("CREATE TABLE notes (text TEXT); PRAGMA user_version = 1;")
-            }),
-            ("no meta row", notAStore, { scope, base in
-                try TransferStoreSchema.migrate(Connection(TransferStoreLocation(scope: scope, baseDirectory: base).storeFile.path))
             }),
             ("version 0", notAStore, { scope, base in
                 let file = try await self.writeStore(scope, in: base).storeFile
@@ -599,6 +591,37 @@ final class BucketInfoTests: XCTestCase {
                 damage.name
             )
             XCTAssertFalse(lines.joined().contains(base.lastPathComponent), damage.name)
+        }
+    }
+
+    /// A store that a coordinator hasn't finished creating answers `nil`, logged at debug as not created yet rather
+    /// than as damaged, since it holds no transfer.
+    ///
+    /// - Given: in turn, where a bucket's store goes: an empty file, as a coordinator's first open leaves it until the
+    ///   store's migration commits; and a store migrated to version 1 whose `meta` table has no row, as it is until the
+    ///   coordinator's first `meta` write commits, or after a crash between the two
+    /// - When:
+    ///    - the bucket is looked up
+    /// - Then:
+    ///    - each answers `nil`, and logs at debug that the store isn't created yet, naming only the hash
+    ///
+    func testAStoreThatIsNotCreatedYetAnswersNil() async throws {
+        let sink = RecordingLogSink.shared
+        let stores: [(name: String, make: (URL) throws -> Void)] = [
+            ("empty", { file in try Data().write(to: file) }),
+            ("no meta row", { file in try TransferStoreSchema.migrate(Connection(file.path)) })
+        ]
+        for store in stores {
+            let base = try makeTemporaryDirectory(for: self)
+            let scope = uniqueScope()
+            try store.make(TransferStoreLocation(scope: scope, baseDirectory: base).storeFile)
+
+            let info = await lookUp(scope.sessionIdentifier, in: base)
+
+            XCTAssertNil(info, store.name)
+            let line = "debug AmplifyS3Client: Transfer store \(scope.hash16) of a background session isn't created yet, and no "
+                + "client or transfer in this process has its bucket."
+            XCTAssertEqual(sink.recorded.filter { $0.contains(scope.hash16) }, [line], store.name)
         }
     }
 
@@ -782,6 +805,37 @@ final class BucketInfoTests: XCTestCase {
         XCTAssertTrue(sink.recorded.filter { $0.contains(photos.hash16) || $0.contains(videos.hash16) }.isEmpty)
         XCTAssertEqual(registry.coordinatorCount, 0)
         XCTAssertEqual(try Data(contentsOf: TransferStoreLocation(scope: photos, baseDirectory: base).storeFile), damaged)
+        withExtendedLifetime(client) {}
+    }
+
+    /// A client registered for a bucket while the lookup reads the bucket's store, which can't answer yet, answers:
+    /// the registry is asked again before the lookup gives up.
+    ///
+    /// - Given: a bucket that no client or coordinator in the registry has, and an empty file where its store goes, as
+    ///   a coordinator leaves it as it starts creating the store
+    /// - When:
+    ///    - the bucket is looked up, and a client's context is registered for it once the lookup has asked the registry
+    ///      and is reading the file
+    /// - Then:
+    ///    - it answers with the bucket, and nothing is logged for it
+    ///
+    func testAClientRegisteredWhileTheStoreIsReadAnswers() async throws {
+        let sink = RecordingLogSink.shared
+        let registry = CoordinatorRegistry()
+        let base = try makeTemporaryDirectory(for: self)
+        let scope = uniqueScope()
+        try Data().write(to: TransferStoreLocation(scope: scope, baseDirectory: base).storeFile)
+        let client = try AmplifyS3Client.test(dependencies: .test(registry: registry))
+
+        let found = await TransferStoreLookup.scope(
+            forBackgroundSessionIdentifier: scope.sessionIdentifier,
+            dependencies: .test(registry: registry, baseDirectory: base)
+        ) {
+            registry.register(client.core.context, for: [scope])
+        }
+
+        XCTAssertEqual(found, scope)
+        XCTAssertTrue(sink.recorded.filter { $0.contains(scope.hash16) }.isEmpty)
         withExtendedLifetime(client) {}
     }
 

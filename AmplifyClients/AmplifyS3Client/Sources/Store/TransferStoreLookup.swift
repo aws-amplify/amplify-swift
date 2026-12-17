@@ -21,22 +21,43 @@ enum TransferStoreLookup {
     /// - A scope with a coordinator in `dependencies.registry`, or a live client context registered for it, answers
     ///   with no file I/O.
     /// - Otherwise the store at `<base>/awss3transfer_<hash16>.db` answers, if its `meta` row names a scope with that
-    ///   hash; see `readScope(of:hash16:)`.
+    ///   hash; see `readScope(of:hash16:afterSnapshot:)`. If it doesn't, the registry is asked again, since a client or
+    ///   coordinator made meanwhile may be creating the store.
     /// - `nil` means the identifier isn't this client's when it has another form, or names no scope of the registry
-    ///   and no store. It means the store can't be read now when the store is there but can't be opened, stays locked
-    ///   against reading past `busyTimeout`, is damaged, holds another scope, or was written by a newer version. Those
-    ///   are logged as warnings, and a missing store at debug, with the hash, never the bucket or a path.
+    ///   and no store, or a store not created yet. It means the store can't be read now when the store is there but
+    ///   can't be opened, stays locked against reading past `busyTimeout`, is damaged, holds another scope, or was
+    ///   written by a newer version. Those are logged as warnings, and a store that is missing or not created yet at
+    ///   debug, with the hash, never the bucket or a path.
     /// - It takes no lease: it can't lease a scope before it knows it.
     static func scope(forBackgroundSessionIdentifier identifier: String, dependencies: ClientDependencies) async
         -> TransferScope? {
+        await scope(forBackgroundSessionIdentifier: identifier, dependencies: dependencies, afterSnapshot: {})
+    }
+
+    /// `scope(forBackgroundSessionIdentifier:dependencies:)`, running `afterSnapshot` as `readScope` does; tests change
+    /// the registry there.
+    static func scope(
+        forBackgroundSessionIdentifier identifier: String,
+        dependencies: ClientDependencies,
+        afterSnapshot: () -> Void
+    ) async -> TransferScope? {
         guard let hash16 = hash16(of: identifier) else {
             return nil
         }
-        if let scope = dependencies.registry.scope(withHash16: hash16.stringValue) {
+        let registry = dependencies.registry
+        if let scope = registry.scope(withHash16: hash16.stringValue) {
             return scope
         }
         let location = storeLocation(of: hash16, dependencies: dependencies)
-        return readScope(of: location.storeFile, hash16: hash16.stringValue)
+        do {
+            return try read(location.storeFile, hash16: hash16.stringValue, afterSnapshot: afterSnapshot)
+        } catch {
+            if let scope = registry.scope(withHash16: hash16.stringValue) {
+                return scope
+            }
+            log(error, hash16: hash16.stringValue)
+            return nil
+        }
     }
 
     /// Where the store `hash16` names is: in `dependencies.baseDirectory`, or in the default base directory if it is
@@ -65,18 +86,10 @@ enum TransferStoreLookup {
     /// against reading fails it once `busyTimeout` has passed. Tests call it from threads, and change the store in
     /// `afterSnapshot`, which runs once the way to read it is chosen.
     static func readScope(of file: URL, hash16: String, afterSnapshot: () -> Void = {}) -> TransferScope? {
-        guard FileManager.default.fileExists(atPath: file.path) else {
-            AmplifyLogging.logger(for: "AmplifyS3Client").debug(
-                "Transfer store \(hash16) of a background session doesn't exist, and no client or transfer in this process has its bucket."
-            )
-            return nil
-        }
         do {
             return try read(file, hash16: hash16, afterSnapshot: afterSnapshot)
         } catch {
-            AmplifyLogging.logger(for: "AmplifyS3Client").warn(
-                "Transfer store \(hash16) of a background session could not be read: \(describe(error))."
-            )
+            log(error, hash16: hash16)
             return nil
         }
     }
@@ -85,6 +98,9 @@ enum TransferStoreLookup {
     /// header or WAL files have changed since, as when a coordinator turns WAL on or opens the store meanwhile, it is
     /// read once more, as it is then.
     private static func read(_ file: URL, hash16: String, afterSnapshot: () -> Void) throws -> TransferScope {
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            throw LookupFailure.missing
+        }
         let snapshot = try StoreSnapshot(of: file)
         afterSnapshot()
         do {
@@ -104,8 +120,11 @@ enum TransferStoreLookup {
         guard version <= Int64(TransferStoreSchema.migrations.count) else {
             throw LookupFailure.newerVersion
         }
-        guard version >= 1, let row = try connection.prepare("SELECT bucket, region FROM meta WHERE id = 1").failableNext() else {
+        guard version >= 1 else {
             throw LookupFailure.notAStore
+        }
+        guard let row = try connection.prepare("SELECT bucket, region FROM meta WHERE id = 1").failableNext() else {
+            throw LookupFailure.notCreated
         }
         guard let bucket = row[0] as? String else {
             throw UnreadableValue(column: "bucket")
@@ -145,6 +164,9 @@ enum TransferStoreLookup {
     /// uses neither file and takes no lock.
     private static func openReadOnly(_ file: URL, as snapshot: StoreSnapshot) throws -> Connection {
         let header = snapshot.header
+        guard !header.isEmpty else {
+            throw LookupFailure.notCreated
+        }
         guard header.count == 100, header.starts(with: headerStart) else {
             throw LookupFailure.notAStore
         }
@@ -171,8 +193,12 @@ enum TransferStoreLookup {
         return try Array(handle.read(upToCount: 100) ?? Data())
     }
 
-    /// Why a store that exists names no scope.
+    /// Why a store names no scope.
     private enum LookupFailure: Error {
+        case missing
+        /// An empty file, or a store migrated without its `meta` row: a coordinator is creating it, or stopped before
+        /// it was done. Either way it holds no transfer.
+        case notCreated
         /// Not an SQLite database, or at no version this client writes.
         case notAStore
         case newerVersion
@@ -180,9 +206,22 @@ enum TransferStoreLookup {
         case otherScope
     }
 
+    /// Logs why the store `hash16` names gave no scope: at debug if it holds no transfer, else as a warning.
+    private static func log(_ error: Error, hash16: String) {
+        let logger = AmplifyLogging.logger(for: "AmplifyS3Client")
+        let noClient = "and no client or transfer in this process has its bucket."
+        switch error as? LookupFailure {
+        case .missing: logger.debug("Transfer store \(hash16) of a background session doesn't exist, \(noClient)")
+        case .notCreated: logger.debug("Transfer store \(hash16) of a background session isn't created yet, \(noClient)")
+        default: logger.warn("Transfer store \(hash16) of a background session could not be read: \(describe(error)).")
+        }
+    }
+
     /// For logs: never the bucket, a key or a path.
     private static func describe(_ error: Error) -> String {
         switch error as? LookupFailure {
+        case .missing: "it doesn't exist"
+        case .notCreated: "it isn't created yet"
         case .notAStore: "its file is damaged, or is not a transfer store"
         case .newerVersion: "a newer version of AmplifyS3Client wrote it"
         case .otherScope: "it is another bucket's or region's store"
