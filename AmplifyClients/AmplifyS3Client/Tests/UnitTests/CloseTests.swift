@@ -620,10 +620,10 @@ final class CloseTests: XCTestCase {
     ///      closing task is made first in some rounds, last in others and in between in the rest, so that a pool that
     ///      runs its tasks in turn, as the strict one does, sees every order
     /// - Then:
-    ///    - each upload either completed, its task made, or had already failed with the closed error when it returned,
-    ///      with no task made; none failed otherwise or hung, and both outcomes happened; every round's coordinator
-    ///      drained, so no lease leaked. The test stops at the first round that fails, since each such round waits out
-    ///      a bound
+    ///    - each upload either completed, or had already failed with the closed error when it returned; none failed
+    ///      otherwise or hung, and both outcomes happened; every round's coordinator drained, so no lease leaked, and
+    ///      its transport made exactly one task for each upload that completed and none other, so no upload that failed
+    ///      closed ran. The test stops at the first round that fails, since each such round waits out a bound
     ///
     func testATransferRacingCloseIsAdmittedOrFailsClosedAndNeverLost() async throws {
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
@@ -656,22 +656,24 @@ final class CloseTests: XCTestCase {
                 }
             }
 
+            var admitted: [TaskTag] = []
             for (operation, stateOnReturn) in started {
-                let tasks = { harness.transport.madeTags.filter { $0.transfer.stringValue == operation.transferID } }
                 do {
                     _ = try await boundedValue(of: operation)
                     XCTAssertNotEqual(stateOnReturn, .failed, "round \(round)")
-                    XCTAssertEqual(tasks().count, 1, "round \(round)")
+                    admitted.append(operation.tag())
                     outcomes.admitted += 1
                 } catch {
                     assertClosed(error, "uploadFile in round \(round)")
                     XCTAssertEqual(stateOnReturn, .failed, "round \(round)")
-                    XCTAssertEqual(tasks(), [], "round \(round)")
                     outcomes.refused += 1
                 }
             }
             let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
             XCTAssertTrue(drained, "round \(round)")
+            // A refused operation's ID is new: an upload that ran though refused shows only as an extra task.
+            XCTAssertEqual(Set(harness.transport.madeTags), Set(admitted), "round \(round)")
+            XCTAssertEqual(harness.transport.madeTags.count, admitted.count, "round \(round)")
             // A regression fails many rounds, each after a bounded wait, so stop at the first.
             if (testRun?.totalFailureCount ?? 0) > 0 {
                 return
