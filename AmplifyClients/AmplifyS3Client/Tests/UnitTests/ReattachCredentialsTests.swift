@@ -140,17 +140,17 @@ final class ReattachCredentialsTests: XCTestCase {
     }
 
     /// A rebuilt upload takes the stall timeout of the client whose context it takes, since its own isn't saved: one
-    /// whose PUT makes no progress for it fails with reason `.stall`.
+    /// whose PUT has sent bytes and then makes no progress for it fails with reason `.stall`.
     ///
-    /// - Given: an upload saved in progress with no task, and a client with a 60 s stall timeout
+    /// - Given: an upload of 100 bytes saved in progress with no task, and a client with a 60 s stall timeout
     /// - When:
-    ///    - the client lists the transfers, so the upload's new PUT runs from 0 s, and the clock reaches 50 s, where
-    ///      the watchdog's window opens, then 60 s
+    ///    - the client lists the transfers, so the upload's new PUT runs from 0 s, when it reports 10 bytes sent, and
+    ///      the clock reaches 50 s, where the watchdog's window opens, then 60 s
     /// - Then:
     ///    - the upload fails with `.transfer`, reason `.stall`
     ///
     func testARebuiltUploadTakesItsClientsStallTimeout() async throws {
-        let harness = try ReattachHarness(for: self)
+        let harness = try ReattachHarness(for: self, transport: FakeTransport(onResume: { [.progress($0, bytes: 10, total: 100)] }))
         let local = try harness.locals.file("photo.jpg", holding: objectBytes(100))
         await harness.seed([try .upload("upload-1", of: local)])
         let client = try harness.makeClient(options: .uploads(threshold: 100, stallTimeout: 60))

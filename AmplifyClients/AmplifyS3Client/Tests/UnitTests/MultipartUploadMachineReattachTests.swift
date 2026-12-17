@@ -652,16 +652,16 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     }
 
     /// A pause while the parts are checked disarms the watchdog with the parts it stops, so the upload, once it uploads
-    /// again, isn't watched until a part's task runs.
+    /// again, isn't watched until a part's task reports progress.
     ///
     /// - Given: an upload with parts 1 and 3 stored, which adopted part 2's task, which had sent 1 MiB, and took a 60 s
     ///   watchdog at 5 s
     /// - When:
     ///    - it is paused at 10 s while checking its parts, the stopped task ends cancelled, S3 lists parts 1 and 3, it is
-    ///      resumed, and part 2's next attempt runs at 20 s
+    ///      resumed, and part 2's next attempt runs, and sends a byte, at 20 s
     /// - Then:
-    ///    - from the pause it has no deadline, also once it uploads again; part 2's new task arms the watchdog at 20 s, to
-    ///      open its window at 70 s
+    ///    - from the pause it has no deadline, also once it uploads again; part 2's new task's first byte arms the
+    ///      watchdog at 20 s, to open its window at 70 s
     ///
     func testAPauseWhileCheckingDisarmsTheWatchdog() {
         var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(3, eTag: "\"etag-3\"")])
@@ -677,7 +677,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
 
         XCTAssertEqual(machine.phase.name, "uploading")
         XCTAssertNil(machine.deadline)
-        machine.run(2, attempt: 2, at: 20)
+        machine.runSending(2, attempt: 2, at: 20)
         XCTAssertEqual(machine.deadline, seconds(70))
     }
 
