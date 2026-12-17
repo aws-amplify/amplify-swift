@@ -649,7 +649,11 @@ and a finished one whose result nothing took, wait for the next client of the bu
 `listTransfers`, and can resume the paused one: with its own credentials once the transfer is read back from the
 store, but with the closed client's credentials provider while the process still holds the bucket's transfers, as
 when the closed client's other transfers still run, or another client has started a transfer in the bucket or listed
-its transfers. So when a user signs out, cancel the user's transfers before closing the client:
+its transfers. Before iOS and tvOS 15.4 and macOS 12.3, a paused transfer whose progress stream was dropped or broken
+out of stays attached, as if its consumer still read it, and keeps the bucket's store and session open: cancel such a
+transfer before releasing its operation. Where the store is in memory only, as in a second copy of a macOS app, a
+paused transfer and an unclaimed result are dropped once the process no longer holds the bucket's transfers, not only
+when it ends. So when a user signs out, cancel the user's transfers before closing the client:
 
 ```swift
 struct SignOutFailed: Error {
@@ -696,7 +700,7 @@ client. If the sign-out fails, the user is still signed in: the function throws 
 open, so calling it again retries. Awaiting each `value` delivers the result to the operation, so the next user's
 `listTransfers` doesn't list the transfer; a finished transfer's `value` is there at once. A cancelled multipart
 upload's `value` throws once its parts' requests have ended, after 30 seconds at most. But a cancel can't stop a
-CreateMultipartUpload or CompleteMultipartUpload in flight, or, after a relaunch, the HeadObject of the upload's check:
+CreateMultipartUpload or CompleteMultipartUpload in flight, or the HeadObject that checks an upload S3 no longer has:
 `value` waits for that request, and the upload completes if the Complete succeeds or the HeadObject finds its object.
 Cancel the operations the app holds too: a transfer that has just started is listed only once its object key is known.
 
@@ -712,8 +716,10 @@ What still runs once that returns:
 - A cancelled multipart upload's AbortMultipartUpload is sent as the upload ends, when its `value` throws, with the
   transfer's credentials provider, and nothing waits for it. If it fails, as when the user's credentials are gone by
   then, it is sent again the next time the bucket's store is read, in a later launch or by a client created once the
-  store has closed, with that client's credentials. The [lifecycle rule](#the-lifecycle-rule) removes what is left.
-- A request API call that started before `close()` runs to its end.
+  store has closed, with that client's credentials, until S3 answers AccessDenied or for 7 days after the upload
+  ended. The [lifecycle rule](#the-lifecycle-rule) removes what is left.
+- A request API call that has started running when `close()` is called runs to its end. One made at about the same
+  time, as from a task that hasn't run yet, either does the same or fails with the closed error.
 
 ## Files the client keeps
 
