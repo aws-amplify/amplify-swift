@@ -15,7 +15,8 @@ import Foundation
 ///
 /// - It builds the store, which opens itself, only for its first load or write, and only once the predecessor's store
 ///   is closed, so two coordinators never hold one store file. A store that holds its file then forgets its tombstones
-///   before anything else: no earlier coordinator's write can still arrive.
+///   before anything else: no earlier coordinator's write can still arrive. One that can't be opened then, as before
+///   the device is first unlocked, forgets them once a later call has opened it.
 /// - A store failure never fails a transfer. After a failed write the transfer runs memory-only: the writer deletes its
 ///   record and skips its later writes. If that delete fails too on a store that is open, or a `.delete` write fails,
 ///   the record may be left, stale: the writer tries the delete again in place of each later write of the transfer, its
@@ -69,6 +70,7 @@ final class StoreWriter: Sendable {
                 case .write(let write, let token):
                     let target = await Self.store(&store, after: predecessor, makeStore, noting: &ledger)
                     await ledger.apply(write, of: token.transfer, to: target)
+                    await ledger.forgetTombstones(of: target, atFirstUse: false)
                     acknowledge(token)
                 case .load(let loaded):
                     let target = await Self.store(&store, after: predecessor, makeStore, noting: &ledger)
@@ -76,6 +78,7 @@ final class StoreWriter: Sendable {
                     if case .records = records {
                         ledger.storeOpened()
                     }
+                    await ledger.forgetTombstones(of: target, atFirstUse: false)
                     loaded(records)
                 case .flush(let continuation):
                     continuation.resume()
@@ -121,8 +124,8 @@ final class StoreWriter: Sendable {
         await task.value
     }
 
-    /// `store`, built on first use, once the predecessor's store is closed, with its tombstones forgotten; `ledger`
-    /// notes a store that opens holding its file then.
+    /// `store`, built on first use, once the predecessor's store is closed, with its tombstones forgotten if it opens
+    /// then; `ledger` notes a store that opens holding its file.
     private static func store(
         _ store: inout (any TransferStore)?,
         after predecessor: InvalidationSignal?,
@@ -135,23 +138,8 @@ final class StoreWriter: Sendable {
         await predecessor?.wait()
         let made = makeStore()
         store = made
-        if await purgeTombstones(of: made) {
-            ledger.storeOpened()
-        }
+        await ledger.forgetTombstones(of: made, atFirstUse: true)
         return made
-    }
-
-    /// Forgets the tombstones of earlier coordinators' deletes, if `store` holds its file, so the store doesn't keep a
-    /// row for each delete for ever. Their stores are closed, so none of their writes can still arrive. A failure is the
-    /// store's to log.
-    ///
-    /// - Returns: Whether the store opened holding its file.
-    private static func purgeTombstones(of store: any TransferStore) async -> Bool {
-        guard (try? await store.open()) == .persistent else {
-            return false
-        }
-        _ = try? await store.purgeTombstones()
-        return true
     }
 
     /// The store's records if it holds its file; `.memoryOnly` if it keeps them in memory; `.unreadable` if it can't be
@@ -183,6 +171,8 @@ private struct Ledger {
     /// Whether a store call has succeeded: from then on the store holds what this coordinator wrote, and stays open
     /// until it is closed.
     private var storeIsOpen = false
+    /// Whether the store's tombstones are forgotten, or it keeps its records in memory.
+    private var tombstonesForgotten = false
 
     /// Applies `write` of `id`. An unsaved transfer's write is skipped; a stale one's is replaced by a delete, and the
     /// record is no longer stale once that succeeds. After a failed write the record is deleted; if it may be left, the
@@ -210,9 +200,26 @@ private struct Ledger {
         }
     }
 
-    /// Notes that the store opened holding its file, or that a load read its records: it is open.
+    /// Notes that a load read the store's records: it is open.
     mutating func storeOpened() {
         storeIsOpen = true
+    }
+
+    /// Forgets the tombstones of earlier coordinators' deletes, once, if `store` holds its file, so the store doesn't
+    /// keep a row for each delete for ever: their stores are closed, so none of their writes can still arrive. It tries
+    /// at the store's first use, before anything else, and, if the store couldn't be opened then, after a later call
+    /// once one has opened it, which asks no more of a store that can't be opened. A store that opens holding its file
+    /// is open. A failure is the store's to log.
+    mutating func forgetTombstones(of store: any TransferStore, atFirstUse: Bool) async {
+        guard !tombstonesForgotten, atFirstUse || storeIsOpen, let mode = try? await store.open() else {
+            return
+        }
+        tombstonesForgotten = true
+        guard mode == .persistent else {
+            return
+        }
+        storeIsOpen = true
+        _ = try? await store.purgeTombstones()
     }
 
     /// Tries each stale record's delete once more, before the store closes.

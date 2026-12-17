@@ -393,6 +393,45 @@ final class StoreWriterTests: XCTestCase {
         XCTAssertEqual(records.map(\.record.id), [TransferID("deleted")])
         await writer.close()
     }
+
+    /// A store that can't be opened as the writer first uses it, as before the device is first unlocked, forgets its
+    /// tombstones once a later call has opened it, so they don't wait for the next coordinator, and a store that keeps
+    /// failing to open is asked nothing more for them.
+    ///
+    /// - Given: a store holding the tombstone of a transfer deleted at revision 2, which refuses a write of it at
+    ///   revision 1, and which can't be opened yet
+    /// - When:
+    ///    - a writer loads the store's records; the store can then be opened; the writer writes another transfer, then
+    ///      the deleted one at revision 1, and loads again
+    /// - Then:
+    ///    - the first load gives `.unreadable`; the second has both transfers: the tombstone was forgotten once the
+    ///      first write had opened the store
+    ///
+    func testAStoreThatOpensAfterItsFirstUseForgetsItsTombstonesThen() async throws {
+        let locked = Locked(false)
+        let store = RecordingTransferStore(locked: locked)
+        try await store.upsert(.make("deleted", revision: 1))
+        try await store.delete(TransferID("deleted"))
+        locked.update { $0 = true }
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        let first = Locked<StoreWriter.Loaded?>(nil)
+        writer.load { result in first.update { $0 = result } }
+        await writer.flush()
+        XCTAssertEqual(first.value, .unreadable)
+        locked.update { $0 = false }
+
+        XCTAssertTrue(writer.enqueue(.upsert(.make("other", revision: 1)), token: StoreToken(transfer: TransferID("other"), write: 1)))
+        XCTAssertTrue(writer.enqueue(.upsert(.make("deleted", revision: 1)), token: StoreToken(transfer: TransferID("deleted"), write: 2)))
+        let second = Locked<StoreWriter.Loaded?>(nil)
+        writer.load { result in second.update { $0 = result } }
+        await writer.flush()
+
+        guard case .records(let records)? = second.value else {
+            return XCTFail("The load gave \(String(describing: second.value)), not records.")
+        }
+        XCTAssertEqual(Set(records.map(\.record.id)), [TransferID("other"), TransferID("deleted")])
+        await writer.close()
+    }
 }
 
 /// The acknowledgements a writer made, in order.

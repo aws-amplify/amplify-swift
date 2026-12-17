@@ -141,6 +141,50 @@ final class StartupCleanupTests: XCTestCase {
         withExtendedLifetime(client) {}
     }
 
+    /// Startup cleanup runs from the first read of the store that gives its records, not from one that failed: a store
+    /// that can't be read at the first list, as before the device is first unlocked, is cleaned up once, after it is
+    /// read at the next list.
+    ///
+    /// - Given: a store that can't be read yet, holding a delivered cancelled multipart upload's record still to be
+    ///   aborted, `mpu-1`, whose abort S3 confirms, and a staged file of no transfer
+    /// - When:
+    ///    - the transfers are listed, and the coordinator settles; the store can then be read, and the transfers are
+    ///      listed twice more
+    /// - Then:
+    ///    - after the first list, S3 got no call and the file stays; after the second, S3 got the abort of `mpu-1`, the
+    ///      record is deleted and the file is gone; the third list sends nothing more
+    ///
+    func testCleanupRunsOnceFromTheFirstReadThatGivesTheRecords() async throws {
+        let locked = Locked(true)
+        let harness = try ReattachHarness(for: self, store: RecordingTransferStore(locked: locked))
+        let local = try harness.locals.file("video.mov", holding: objectBytes(100))
+        await harness.seed([try TransferRecord.cancelledMultipart("upload-1", of: local).markedDelivered()])
+        let orphan = try stage("ghost.data", in: harness.staging)
+        harness.s3.abortsEveryUpload()
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+
+        _ = try await client.listTransfers()
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+        XCTAssertEqual(harness.s3.operations, [])
+        XCTAssertTrue(exists(orphan))
+
+        locked.update { $0 = false }
+        _ = try await client.listTransfers()
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+        XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1"])
+        let deletes = await harness.store.deletes
+        XCTAssertEqual(deletes, ["upload-1"])
+        XCTAssertFalse(exists(orphan))
+
+        _ = try await client.listTransfers()
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.s3.operations, ["AbortMultipartUpload"])
+        harness.s3.assertConsumed()
+    }
+
     // MARK: - Pending aborts
 
     /// A delivered failed or cancelled multipart upload's record has its upload aborted, and goes once S3 confirms the
