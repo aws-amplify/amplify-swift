@@ -103,11 +103,11 @@ final class StartupCleanupTests: XCTestCase {
     ///   upload's record still to be aborted, `mpu-1`, whose abort S3 confirms, on a coordinator no client is bound to,
     ///   whose session holds its listing
     /// - When:
-    ///    - the coordinator lists the transfers; while the session's listing is held, a client binds; then the listing
-    ///      goes on
+    ///    - the coordinator lists the transfers; while the session's listing is held, a client binds, and the
+    ///      coordinator settles; then the listing goes on
     /// - Then:
-    ///    - while the listing is held, S3 got no call; after it, S3 got the abort of `mpu-1`, and the upload fails with
-    ///      `.transfer`, not `.localFile`
+    ///    - while the listing is held, S3 got no call, though nothing was left in flight; after it, S3 got the abort of
+    ///      `mpu-1`, and the upload fails with `.transfer`, not `.localFile`
     ///
     func testABindBeforeTheLinkStartsNoCleanup() async throws {
         let listGate = Gate()
@@ -127,7 +127,8 @@ final class StartupCleanupTests: XCTestCase {
 
         let client = try harness.makeClient()
         coordinator.inbox.yield(.bind(client.core.context))
-        await coordinator.barrier()
+        // A cleanup the bind started would have its abort and file work in flight, which this waits for.
+        await coordinator.quiesce()
         await coordinator.blockingIO.flush()
         XCTAssertEqual(harness.s3.operations, [])
         await listGate.open()
