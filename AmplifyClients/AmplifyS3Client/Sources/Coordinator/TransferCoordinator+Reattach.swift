@@ -48,14 +48,14 @@ extension TransferCoordinator {
     }
 
     /// An effect of a transfer that waits for a client's context.
-    struct ContextWait {
+    struct ContextWait: Sendable {
         let transfer: TransferID
         /// Whether it still runs once the transfer has finished, as an abort does.
         let outlivesTransfer: Bool
         /// What the machine hears in its place if a cancel comes first, for an effect whose result the cancel waits
         /// for; `nil` for any other, which the cancel's finish drops.
         let ifCancelled: EffectOutcome?
-        let make: (ServiceContext) -> TransferEffect
+        let make: @Sendable (ServiceContext) -> TransferEffect
     }
 
     /// Applies a client's bind, which a transfer found in the store may wait for, the store's records, the session's

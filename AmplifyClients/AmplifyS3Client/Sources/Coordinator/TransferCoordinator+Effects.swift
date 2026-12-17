@@ -17,7 +17,7 @@ extension TransferCoordinator {
         for id: TransferID,
         outlivesTransfer: Bool = false,
         ifCancelled: EffectOutcome? = nil,
-        _ make: @escaping (ServiceContext) -> TransferEffect
+        _ make: @escaping @Sendable (ServiceContext) -> TransferEffect
     ) {
         guard transfers[id] != nil else {
             return
