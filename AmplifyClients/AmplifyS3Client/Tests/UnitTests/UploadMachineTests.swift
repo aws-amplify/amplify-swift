@@ -348,6 +348,45 @@ final class UploadMachineTests: XCTestCase {
         XCTAssertEqual(describe(single.transition(.fileInspected(attributes(size: 10)), context: context)), ["resolve key"])
     }
 
+    /// A multipart upload sends a customer managed key's ID as a signed header of its Create, so a key ID that is
+    /// empty, or has a character other than printable ASCII, such as a pasted curly quote, fails it with `.validation`
+    /// once the file is inspected, instead of S3's SignatureDoesNotMatch, reported as `.accessDenied`.
+    ///
+    /// - Given: machines uploading with SSE-KMS and the key IDs `alias/my’key`, an empty one, and `alias/my-key`
+    /// - When:
+    ///    - each one's file is inspected at 10 bytes
+    /// - Then:
+    ///    - the first finishes with `.validation` naming U+2019, the second with `.validation` for an empty key ID; the
+    ///      third resolves its key
+    ///
+    func testAMultipartUploadFailsForAKMSKeyIDItsCreateCantCarry() {
+        let cases: [(String, String?)] = [
+            (
+                "alias/my\u{2019}key",
+                "The KMS key ID has the character U+2019, which a multipart upload can't send: CreateMultipartUpload "
+                    + "sends the key ID as a signed header, which carries printable ASCII only."
+            ),
+            ("", "The KMS key ID is empty."),
+            ("alias/my-key", nil)
+        ]
+        for (keyID, description) in cases {
+            var machine = makeMachine(threshold: 100, encryption: .awsKMS(keyID: keyID))
+            _ = machine.transition(.start, context: context)
+
+            let actions = machine.transition(.fileInspected(attributes(size: 10)), context: context)
+
+            guard let description else {
+                XCTAssertEqual(describe(actions), ["resolve key"], keyID)
+                continue
+            }
+            XCTAssertEqual(describe(actions), ["finish validation"], keyID)
+            guard case .finish(.failure(let error))? = actions.last else {
+                continue
+            }
+            XCTAssertEqual(error.errorDescription, description)
+        }
+    }
+
     /// The coordinator asks before each step of a part's copy whether it is still wanted: only the copy of the part's
     /// current attempt is, while it is copied, and not once a pause or a cancel drops it.
     ///

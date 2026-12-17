@@ -18,8 +18,8 @@ extension UploadMachine {
 
     /// Hands the upload to a multipart upload of the inspected file, which gets every event from then on, and starts
     /// it, paused if the upload was. An upload with server-side encryption at or below the threshold is one part of up
-    /// to 5 GiB, which holds any such file: D19's one-part route. Metadata names, metadata over 2 KB as sent, or a
-    /// content type that the Create's headers can't carry fail it first.
+    /// to 5 GiB, which holds any such file: D19's one-part route. Metadata, a content type or a KMS key ID that the
+    /// Create's headers can't carry fail it first.
     mutating func routeToMultipart(
         _ attributes: UploadSource.Attributes,
         paused: Bool,
@@ -70,10 +70,10 @@ extension UploadMachine.Request {
     static let maximumMetadataBytes = 2_048
 
     /// `S3Error.validation` for what CreateMultipartUpload can't send: a metadata name with a character an HTTP
-    /// header's name can't hold, or a content type with one that isn't printable ASCII, since URLSession would send
-    /// other bytes than the signature covers; two metadata names equal but for case, of which the SDK sends only one;
-    /// or metadata over S3's 2 KB as the Create sends it. A metadata value is RFC 2047-encoded instead
-    /// (`MultipartEffect`).
+    /// header's name can't hold, or a content type or a KMS key ID with one that isn't printable ASCII, since
+    /// URLSession would send other bytes than the signature covers; an empty KMS key ID; two metadata names equal but
+    /// for case, of which the SDK sends only one; or metadata over S3's 2 KB as the Create sends it. A metadata value
+    /// is RFC 2047-encoded instead (`MultipartEffect`).
     var headerFailure: S3Error? {
         var lowercased: Set<String> = []
         // Sorted, so the same metadata always reports the same name.
@@ -99,6 +99,21 @@ extension UploadMachine.Request {
                     + "CreateMultipartUpload sends the content type as a signed header, which carries printable ASCII only.",
                 "Pass a media type of ASCII characters, such as \"image/jpeg\"."
             )
+        }
+        if let keyID = serverSideEncryption?.keyID {
+            if keyID.isEmpty {
+                return .validation(
+                    "The KMS key ID is empty.",
+                    "Pass the key's ID, ARN, alias name or alias ARN, or use SSE-KMS with the AWS managed key."
+                )
+            }
+            if let scalar = keyID.unicodeScalars.first(where: { !$0.isPrintableASCII }) {
+                return .validation(
+                    "The KMS key ID has the character \(Self.codePoint(scalar)), which a multipart upload can't send: "
+                        + "CreateMultipartUpload sends the key ID as a signed header, which carries printable ASCII only.",
+                    "Pass the key's ID, ARN, alias name or alias ARN as AWS KMS shows it."
+                )
+            }
         }
         let bytes = metadata.reduce(0) { $0 + $1.key.utf8.count + MultipartUploadMachine.CreateRequest.headerValue($1.value).utf8.count }
         if bytes > Self.maximumMetadataBytes {
