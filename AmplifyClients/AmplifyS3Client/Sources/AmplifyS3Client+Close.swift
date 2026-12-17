@@ -28,9 +28,10 @@ public extension AmplifyS3Client {
     ///   has a result to deliver or a multipart upload to abort, or is paused while its operation, or one of its
     ///   progress streams, is still held. Before iOS 15.4, macOS 12.3 and tvOS 15.4, a progress stream that is dropped
     ///   or broken out of stays attached until its transfer ends, as if its consumer still read it, so it counts as
-    ///   held: cancel a paused transfer you no longer want before releasing its operation. Another client that has
-    ///   started a transfer in the bucket keeps them open until it is closed or released, and a client that transfers
-    ///   there later shares them, or opens them again.
+    ///   held: cancel a paused transfer you no longer want before releasing its operation. The bucket's clients with
+    ///   this client's `cacheIdentifier` share them, and a client with another, such as another user's, has its own.
+    ///   Another such client that has started a transfer in the bucket keeps them open until it is closed or released,
+    ///   and one that transfers there later shares them, or opens them again.
     /// - Calls from several tasks share one close, and each returns once it is done; a call after that returns at once.
     ///
     /// A client released without `close()` lets go in the same way, as it deinitializes. The static APIs, such as
