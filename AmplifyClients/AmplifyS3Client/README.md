@@ -240,8 +240,22 @@ The operation's controls return at once and apply in call order:
 - `cancel()`: `value` throws `S3Error.cancelled`, unless the transfer finishes first.
 - Cancelling a task that awaits `value` makes only that task throw `CancellationError`; the transfer goes on.
 
-A failed attempt is retried up to 3 times, after a backoff, when S3 or the network may let the next one succeed. Each
-API's documentation says what it sends, what it saves and what it throws.
+A failed attempt is retried after a backoff when S3 or the network may let the next one succeed: up to 3 times, up to
+7 when S3 asks for fewer requests, and up to 9, over 45 to 90 seconds, when the device has no network connection or
+loses it, with backoffs of up to 20 seconds. A request whose presigned URL expired while it waited to be sent is
+presigned again without counting. A presign whose credentials provider failed for a reason that may pass, with a
+`CredentialsError` that says to retry with backoff or a network failure, is retried as a failed attempt is, a
+multipart part's within that part's count; a signed-out user, an expired session or a misconfigured provider fails the
+transfer at once. A download's retry continues from the bytes URLSession kept, when it kept them. These counts are the
+client's own, for the presigned PUTs, GETs and parts. A multipart upload's CompleteMultipartUpload has a count of its
+own, up to 9 retries over 45 to 90 seconds, and one that S3 answers with `NoSuchUpload` is checked with a HeadObject,
+which needs `s3:GetObject`. The upload's other requests that the SDK sends, such as CreateMultipartUpload, retry as
+the SDK's retry strategy says, twice by default, which `retryStrategyOptions` in `configureClient` changes.
+
+On iOS, tvOS and watchOS, the background session holds a request until the device has a network connection, for up
+to 7 days, so a transfer started offline waits there, where on macOS and visionOS it fails after its retries. To fail
+sooner, cancel the operation on a timer of the app's own, or, for an upload, set `progressStallTimeout`. Each API's
+documentation says what it sends, what it saves and what it throws.
 
 ## URLs, properties, lists, removal and copy
 
