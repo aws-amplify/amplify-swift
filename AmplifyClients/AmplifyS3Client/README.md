@@ -375,16 +375,21 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
                 // Another session's: hand the task to its owner, which completes it.
                 continue
             }
-            Task {
+            let work = Task {
                 _ = await AmplifyS3Client.handleBackgroundEvents(identifier: urlTask.sessionIdentifier)
                 urlTask.setTaskCompletedWithSnapshot(false)
             }
+            // WatchKit doesn't say which thread calls it, so the closure is @Sendable.
+            urlTask.expirationHandler = { @Sendable in work.cancel() }
         }
     }
 }
 ```
 
-A SwiftUI watch app adds the delegate with `@WKApplicationDelegateAdaptor(AppDelegate.self)`.
+A SwiftUI watch app adds the delegate with `@WKApplicationDelegateAdaptor(AppDelegate.self)`. The call can wait for up
+to 20 seconds, and watchOS documents no time limit for a URL session background task, which may allow less. So the
+sample keeps the call's `Task` and cancels it from the task's `expirationHandler`, which watchOS calls shortly before
+the task's time runs out: the call then stops waiting, and returns once the records changed by then are saved.
 
 What `handleBackgroundEvents(identifier:)` does:
 
@@ -731,7 +736,8 @@ restart.
 - **Background relaunch isn't checked on an iPhone or Apple Watch yet.** The unit tests run it against a fake
   URLSession. Still to be checked on a device: that a background session's tasks keep, after the system ends the
   app, the descriptions the client matches them to their transfers by; the order in which the system calls the app
-  and the session; and a restart before the first unlock.
+  and the session; a restart before the first unlock; and, on an Apple Watch, how long a URL session background task
+  may run, against the call's 20 seconds.
 - **Not yet checked on an Apple TV device.** tvOS may not let an app write to Application Support, where the store
   and the staging directory are, though the simulator does. Without the store, transfers don't survive the app;
   without the staging directory, transfers that stage a file, such as downloads, fail with `S3Error.localFile`.
