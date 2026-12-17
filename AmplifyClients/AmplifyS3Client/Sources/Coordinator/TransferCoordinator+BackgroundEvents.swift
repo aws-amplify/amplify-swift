@@ -29,7 +29,7 @@ import Foundation
 ///   for a client's context isn't in flight, so a call with no client doesn't wait for credentials.
 /// - **A store out of reach.** When the writer gave reattach `nil`, not records, since the store couldn't be opened or
 ///   read, as before the device's first unlock, or keeps its records in memory, since another holder has its file, the
-///   call opens no session and returns `false`, unless the session is open or opening already: the session's tasks
+///   call opens no session and returns `.deferred`, unless the session is open or opening already: the session's tasks
 ///   would have no transfer here, so their ends would be dropped, and the drain after the call would cancel the rest.
 ///   They wait until a coordinator of the scope that can read the store opens the session and links them: a later one
 ///   of this process, once this one has drained, as it does when a call that alone leased it returns, or one of a later
@@ -66,10 +66,10 @@ extension TransferCoordinator {
     /// `backgroundEventsTimeout` in all, then flushes the writer. The caller's lease keeps the coordinator live
     /// meanwhile.
     ///
-    /// - Returns: `false` if the session can't open, as in an app extension, so no event can come, and if the store is
-    ///   out of reach with no session open or opening, which then stays closed, for every call while this coordinator
-    ///   lives.
-    func handleBackgroundEvents() async -> Bool {
+    /// - Returns: `.deferred` if the session can't open, as in an app extension, so no event can come, and if the store
+    ///   is out of reach with no session open or opening, which then stays closed, for every call while this
+    ///   coordinator lives; otherwise `.handled`, never `.unrecognized`.
+    func handleBackgroundEvents() async -> S3BackgroundEventsResult {
         let start = environment.clock.now()
         let deadline = start.adding(saturating: Self.backgroundEventsTimeout.nanoseconds)
         let reportsBefore = backgroundEventsReports
@@ -79,19 +79,19 @@ extension TransferCoordinator {
         if isStoreOutOfReach, !hasSession {
             log("handles no background events: its store's records are out of reach, so it leaves its session closed.")
             await writer.flush()
-            return false
+            return .deferred
         }
         // Reattach opens the session only to link its tasks: not once that is through, nor after a failed opening.
         guard (try? await ensureSession()) != nil else {
             log("could not open its session, so it handles no background events.")
             await writer.flush()
-            return false
+            return .deferred
         }
         // The kept report is taken in any case, so it doesn't stay for a later call.
         let reported = takeFinishedBackgroundEvents(reachedAt: start) || backgroundEventsReports > reportsBefore
         await wait(id, at: reported ? .settling : .events, until: deadline)
         await writer.flush()
-        return true
+        return .handled
     }
 
     /// Whether the session is open or opening, as for this launch's transfers.

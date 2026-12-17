@@ -18,15 +18,15 @@ final class BackgroundRelaunchTests: XCTestCase {
 
     // MARK: - Identifiers
 
-    /// An identifier without this client's prefix is another's: the call returns `false` at once, V2's answer.
+    /// An identifier without this client's prefix is another's: the call returns `.unrecognized` at once.
     ///
     /// - Given: a lookup that would find the default bucket, and counts its calls
     /// - When:
     ///    - a call handles the events of `com.example.photos.uploads`
     /// - Then:
-    ///    - it returns `false`; the lookup was never asked, no coordinator was built and no session opened
+    ///    - it returns `.unrecognized`; the lookup was never asked, no coordinator was built and no session opened
     ///
-    func testAnotherSDKsIdentifierIsNotHandled() async throws {
+    func testAnotherSDKsIdentifierIsUnrecognized() async throws {
         let harness = CoordinatorHarness()
         let asked = Locked(0)
 
@@ -35,23 +35,59 @@ final class BackgroundRelaunchTests: XCTestCase {
             return .test
         }.value()
 
-        XCTAssertEqual(handled, false)
+        XCTAssertEqual(handled, .unrecognized)
+        XCTAssertEqual(asked.value, 0)
+        XCTAssertEqual(harness.registry.coordinatorCount, 0)
+        XCTAssertEqual(harness.transport.openCount, 0)
+    }
+
+    /// An identifier with this client's prefix but not 16 lowercase hex characters after it names no bucket: the call
+    /// returns `.unrecognized` without asking the lookup, so a malformed identifier never reaches the store's path.
+    ///
+    /// - Given: a lookup that would find the default bucket, and counts its calls
+    /// - When:
+    ///    - calls handle the events of the prefix followed by 15 or 17 hex characters, by 16 uppercase ones, and by 16
+    ///      characters with a "/" or ".."
+    /// - Then:
+    ///    - each returns `.unrecognized`; the lookup was never asked, no coordinator was built and no session opened
+    ///
+    func testAPrefixedButMalformedIdentifierIsUnrecognized() async throws {
+        let harness = CoordinatorHarness()
+        let asked = Locked(0)
+        let prefix = AmplifyS3Client.backgroundSessionIdentifierPrefix
+        let malformed = [
+            prefix + "0123456789abcde",
+            prefix + "0123456789abcdef0",
+            prefix + "0123456789ABCDEF",
+            prefix + "0123456/89abcdef",
+            prefix + "0123456..9abcdef"
+        ]
+
+        for identifier in malformed {
+            let handled = await BackgroundEventsCall(identifier: identifier, with: harness.dependencies) { _, _ in
+                asked.update { $0 += 1 }
+                return .test
+            }.value()
+            XCTAssertEqual(handled, .unrecognized, identifier)
+        }
+
         XCTAssertEqual(asked.value, 0)
         XCTAssertEqual(harness.registry.coordinatorCount, 0)
         XCTAssertEqual(harness.transport.openCount, 0)
     }
 
     /// An identifier with this client's prefix that the lookup finds no bucket for, as one whose bucket no client or
-    /// transfer in the process has and whose store is missing or can't be read, isn't handled.
+    /// transfer in the process has and whose store is missing or can't be read, is deferred: it is the client's, but
+    /// its events wait for a later call.
     ///
     /// - Given: dependencies with a base directory of their own, and a lookup that finds no bucket
     /// - When:
     ///    - a call handles the events of the default bucket's identifier
     /// - Then:
-    ///    - it returns `false`; the lookup was asked once, with that identifier and those dependencies' base directory;
-    ///      no coordinator was built and no session opened
+    ///    - it returns `.deferred`; the lookup was asked once, with that identifier and those dependencies' base
+    ///      directory; no coordinator was built and no session opened
     ///
-    func testAnIdentifierTheLookupFindsNoBucketForIsNotHandled() async throws {
+    func testAnIdentifierTheLookupFindsNoBucketForIsDeferred() async throws {
         let harness = try ReattachHarness(for: self)
         let asked = Locked<[String]>([])
         let ours = TransferScope.test.sessionIdentifier
@@ -61,7 +97,7 @@ final class BackgroundRelaunchTests: XCTestCase {
             return nil
         }.value()
 
-        XCTAssertEqual(handled, false)
+        XCTAssertEqual(handled, .deferred)
         XCTAssertEqual(asked.value, ["\(ours) \(harness.baseDirectory.lastPathComponent)"])
         XCTAssertEqual(harness.registry.coordinatorCount, 0)
         XCTAssertEqual(harness.transport.openCount, 0)
@@ -69,7 +105,8 @@ final class BackgroundRelaunchTests: XCTestCase {
 
     /// The store lookup answers from the registry first: a bucket that a client in the process was created for is
     /// handled though it has no store yet. Its coordinator creates the store as it opens it, finds nothing to reattach
-    /// to, and opens the session. With no such client, the lookup finds no store, and the call returns `false` at once.
+    /// to, and opens the session. With no such client, the lookup finds no store, and the call returns `.deferred` at
+    /// once.
     ///
     /// - Given: SQLite stores in a base directory of their own, which holds none yet, and the internal entry's store
     ///   lookup
@@ -77,9 +114,9 @@ final class BackgroundRelaunchTests: XCTestCase {
     ///    - a call handles the bucket's events before any client is created; then a client of the bucket is created,
     ///      and a second call handles them; once it waits, the session reports their end
     /// - Then:
-    ///    - the first call returns `false`, with no coordinator built, no session opened and no store created; the
-    ///      second builds the bucket's coordinator, which creates the store and opens the session, and returns `true`
-    ///      on the report
+    ///    - the first call returns `.deferred`, with no coordinator built, no session opened and no store created; the
+    ///      second builds the bucket's coordinator, which creates the store and opens the session, and returns
+    ///      `.handled` on the report
     ///
     func testABucketAClientWasCreatedForIsHandledBeforeItHasAStore() async throws {
         let harness = CoordinatorHarness { scope, base in SQLiteTransferStore(scope: scope, baseDirectory: base) }
@@ -90,7 +127,7 @@ final class BackgroundRelaunchTests: XCTestCase {
         let ours = TransferScope.test.sessionIdentifier
 
         let before = await BackgroundEventsCall(identifier: ours, with: dependencies).value()
-        XCTAssertEqual(before, false)
+        XCTAssertEqual(before, .deferred)
         XCTAssertEqual(harness.registry.coordinatorCount, 0)
         XCTAssertEqual(harness.transport.openCount, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.path))
@@ -104,18 +141,18 @@ final class BackgroundRelaunchTests: XCTestCase {
         harness.transport.emit(.finishedBackgroundEvents)
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         withExtendedLifetime(client) {}
     }
 
     /// Where transfers run on a default session, on macOS and visionOS, the system delivers no background events, so
-    /// no identifier is handled: the call returns `false` before it asks the lookup.
+    /// no identifier is the client's: the call returns `.unrecognized` before it asks the lookup.
     ///
     /// - Given: a lookup that would find the default bucket, and counts its calls
     /// - When:
     ///    - a call handles the default bucket's events as on a platform of default sessions
     /// - Then:
-    ///    - it returns `false`; the lookup was never asked, no coordinator was built and no session opened
+    ///    - it returns `.unrecognized`; the lookup was never asked, no coordinator was built and no session opened
     ///
     func testThePlatformsOfDefaultSessionsHandleNoEvents() async throws {
         let harness = CoordinatorHarness()
@@ -130,7 +167,7 @@ final class BackgroundRelaunchTests: XCTestCase {
             return .test
         }.value()
 
-        XCTAssertEqual(handled, false)
+        XCTAssertEqual(handled, .unrecognized)
         XCTAssertEqual(asked.value, 0)
         XCTAssertEqual(harness.registry.coordinatorCount, 0)
         XCTAssertEqual(harness.transport.openCount, 0)
@@ -144,13 +181,13 @@ final class BackgroundRelaunchTests: XCTestCase {
     ///    - a call handles the default bucket's events through the internal entry, with its default kind of session, in
     ///      a task of its own
     /// - Then:
-    ///    - it returns `false`, within 10 s; the lookup was asked once where transfers run on a background session, and
-    ///      never on macOS and visionOS, where they run on a default one
+    ///    - within 10 s, it returns `.deferred` after asking the lookup once where transfers run on a background
+    ///      session, and `.unrecognized` without asking it on macOS and visionOS, where they run on a default one
     ///
     func testTheInternalEntryTakesThePlatformsKindOfSession() async {
         let harness = CoordinatorHarness()
         let asked = Locked(0)
-        let returned = Locked<Bool?>(nil)
+        let returned = Locked<S3BackgroundEventsResult?>(nil)
 
         Task {
             let handled = await AmplifyS3Client.handleBackgroundEvents(
@@ -165,12 +202,13 @@ final class BackgroundRelaunchTests: XCTestCase {
         let ended = await waitUntil { returned.value != nil }
 
         XCTAssertTrue(ended)
-        XCTAssertEqual(returned.value, false)
         #if os(macOS) || os(visionOS)
         XCTAssertFalse(TransferSessionConfiguration.usesBackgroundSession)
+        XCTAssertEqual(returned.value, .unrecognized)
         XCTAssertEqual(asked.value, 0)
         #else
         XCTAssertTrue(TransferSessionConfiguration.usesBackgroundSession)
+        XCTAssertEqual(returned.value, .deferred)
         XCTAssertEqual(asked.value, 1)
         #endif
     }
@@ -178,15 +216,16 @@ final class BackgroundRelaunchTests: XCTestCase {
     // MARK: - The session
 
     /// A call whose store's records are out of reach opens no session: the session's tasks would have no transfer to go
-    /// to, so their ends would be dropped, and the drain after the call would cancel the rest. It returns `false`, and
-    /// they wait until a session opens, as a later launch that can read the store opens one.
+    /// to, so their ends would be dropped, and the drain after the call would cancel the rest. It returns `.deferred`,
+    /// and they wait until a session opens, as a later launch that can read the store opens one.
     ///
     /// - Given: no client, and in turn a store whose file another process holds, which keeps its records in memory, and
     ///   one whose records can't be read
     /// - When:
     ///    - a call handles the bucket's events
     /// - Then:
-    ///    - it returns `false`, with no session opened and nothing armed on the clock, and its coordinator then drains
+    ///    - it returns `.deferred`, with no session opened and nothing armed on the clock, and its coordinator then
+    ///      drains
     ///
     func testACallWhoseStoreIsOutOfReachOpensNoSession() async throws {
         let stores: [(name: String, make: @Sendable () -> any TransferStore)] = [
@@ -198,7 +237,7 @@ final class BackgroundRelaunchTests: XCTestCase {
 
             let handled = await BackgroundEventsCall(with: harness.dependencies).value()
 
-            XCTAssertEqual(handled, false, store.name)
+            XCTAssertEqual(handled, .deferred, store.name)
             XCTAssertEqual(harness.transport.openCount, 0, store.name)
             XCTAssertEqual(harness.clock.deadlines, [], store.name)
             let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
@@ -214,7 +253,7 @@ final class BackgroundRelaunchTests: XCTestCase {
     /// - When:
     ///    - a call handles the bucket's events, and once it waits, the session reports their end
     /// - Then:
-    ///    - the call waits on that coordinator and its one session, and returns `true`
+    ///    - the call waits on that coordinator and its one session, and returns `.handled`
     ///
     func testACallWhoseStoreIsOutOfReachHandlesTheEventsOfASessionOpenAlready() async throws {
         let harness = CoordinatorHarness()
@@ -229,19 +268,20 @@ final class BackgroundRelaunchTests: XCTestCase {
         harness.transport.emit(.finishedBackgroundEvents)
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         XCTAssertEqual(harness.transport.openCount, 1)
         withExtendedLifetime(client) {}
     }
 
-    /// A call whose session can't open, as in an app extension, handles no events: it returns `false` without
+    /// A call whose session can't open, as in an app extension, handles no events: it returns `.deferred` without
     /// waiting, since none could come.
     ///
     /// - Given: no client, in an app extension's process
     /// - When:
     ///    - a call handles the bucket's events
     /// - Then:
-    ///    - it returns `false`, with no session opened and nothing armed on the clock, and its coordinator then drains
+    ///    - it returns `.deferred`, with no session opened and nothing armed on the clock, and its coordinator then
+    ///      drains
     ///
     func testACallWhoseSessionCantOpenHandlesNoEvents() async throws {
         let harness = CoordinatorHarness()
@@ -250,7 +290,7 @@ final class BackgroundRelaunchTests: XCTestCase {
 
         let handled = await BackgroundEventsCall(with: dependencies).value()
 
-        XCTAssertEqual(handled, false)
+        XCTAssertEqual(handled, .deferred)
         XCTAssertEqual(harness.transport.openCount, 0)
         XCTAssertEqual(harness.clock.deadlines, [])
         let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
@@ -270,9 +310,9 @@ final class BackgroundRelaunchTests: XCTestCase {
     ///      created
     /// - Then:
     ///    - while the call waits, no client is bound to the coordinator and the upload's ListParts waits for
-    ///      credentials, with nothing sent; the call returns `true`, and the coordinator stays, with no lease, since the
-    ///      upload keeps it; once the client is created, ListParts of `mpu-1` is sent, and parts 2 and 3 start, their
-    ///      URLs signed with the client's key
+    ///      credentials, with nothing sent; the call returns `.handled`, and the coordinator stays, with no lease,
+    ///      since the upload keeps it; once the client is created, ListParts of `mpu-1` is sent, and parts 2 and 3
+    ///      start, their URLs signed with the client's key
     ///
     func testAfterAHeadlessRelaunchARegisteredClientBindsAndTheRemainingPartsStart() async throws {
         let partSize = MultipartFixture.partSize
@@ -297,7 +337,7 @@ final class BackgroundRelaunchTests: XCTestCase {
         XCTAssertEqual(harness.transport.madeTags, [])
         harness.transport.emit(.finishedBackgroundEvents)
         let handled = await call.value()
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         await coordinator.quiesce()
         let afterCall = try XCTUnwrap(harness.registry.state(of: .test))
         XCTAssertTrue(afterCall.coordinator === coordinator)
@@ -326,7 +366,7 @@ final class BackgroundRelaunchTests: XCTestCase {
     /// - Then:
     ///    - the call's lease built a successor that holds the predecessor's signal and waits for it, with no second
     ///      session opened; once the predecessor's session is invalid, the successor opens its own and the call waits,
-    ///      with never two sessions live; on the report it returns `true`
+    ///      with never two sessions live; on the report it returns `.handled`
     ///
     func testACallThatBuildsASuccessorWaitsForItsPredecessorsSession() async throws {
         let invalidationGate = Gate()
@@ -358,7 +398,7 @@ final class BackgroundRelaunchTests: XCTestCase {
         harness.transport.emit(.finishedBackgroundEvents)
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
     }
 
     /// The call joins the coordinator a client holds, with a lease of its own, and leaves it to the client.
@@ -367,9 +407,9 @@ final class BackgroundRelaunchTests: XCTestCase {
     /// - When:
     ///    - a call handles the bucket's events, and once it waits, the session reports their end
     /// - Then:
-    ///    - while it waits, the call's lease is a second one of the client's coordinator, the one session that opened is
-    ///      its, and the client is bound; after the call returns `true`, the client's lease is all that is left, and the
-    ///      coordinator is live
+    ///    - while it waits, the call's lease is a second one of the client's coordinator, the one session that opened
+    ///      is its, and the client is bound; after the call returns `.handled`, the client's lease is all that is left,
+    ///      and the coordinator is live
     ///
     func testTheCallJoinsTheCoordinatorAClientHolds() async throws {
         let harness = try ReattachHarness(for: self)
@@ -387,7 +427,7 @@ final class BackgroundRelaunchTests: XCTestCase {
         harness.transport.emit(.finishedBackgroundEvents)
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         let state = try XCTUnwrap(harness.registry.state(of: .test))
         XCTAssertTrue(state.coordinator === coordinator)
         XCTAssertEqual(state.leaseCount, 1)
@@ -402,8 +442,8 @@ final class BackgroundRelaunchTests: XCTestCase {
     /// - When:
     ///    - a call handles the bucket's events, which end
     /// - Then:
-    ///    - the call returns `true`; then the coordinator leaves the registry and its one session is invalidated, and
-    ///      the paused record stays in the store, unwritten
+    ///    - the call returns `.handled`; then the coordinator leaves the registry and its one session is invalidated,
+    ///      and the paused record stays in the store, unwritten
     ///
     func testTheCoordinatorDrainsAfterTheCallWhenNothingElseHoldsIt() async throws {
         let harness = try ReattachHarness(for: self)
@@ -416,7 +456,7 @@ final class BackgroundRelaunchTests: XCTestCase {
         harness.transport.emit(.finishedBackgroundEvents)
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
         XCTAssertTrue(drained)
         XCTAssertEqual(harness.transport.openCount, 1)
@@ -435,7 +475,7 @@ final class BackgroundRelaunchTests: XCTestCase {
     ///    - the lease goes, and then the session reports the end of the events
     /// - Then:
     ///    - with no lease left, the coordinator isn't draining while the call waits; once the end comes, the call
-    ///      returns `true` and the coordinator drains
+    ///      returns `.handled` and the coordinator drains
     ///
     func testAWaitingCallKeepsItsCoordinatorFromDraining() async throws {
         let harness = try ReattachHarness(for: self)
@@ -445,10 +485,10 @@ final class BackgroundRelaunchTests: XCTestCase {
             TransferCoordinator(scope: .test, environment: environment, predecessor: predecessor, registry: registry)
         }
         let coordinator = lease.coordinator
-        let returned = Locked<Bool?>(nil)
+        let returned = Locked<S3BackgroundEventsResult?>(nil)
         Task {
-            let isOpen = await coordinator.handleBackgroundEvents()
-            returned.update { $0 = isOpen }
+            let result = await coordinator.handleBackgroundEvents()
+            returned.update { $0 = result }
         }
         let waiting = await registry.coordinator(onceWaiting: 1)
         XCTAssertTrue(waiting === coordinator)
@@ -462,7 +502,7 @@ final class BackgroundRelaunchTests: XCTestCase {
 
         let ended = await waitUntil { returned.value != nil }
         XCTAssertTrue(ended)
-        XCTAssertEqual(returned.value, true)
+        XCTAssertEqual(returned.value, .handled)
         let drained = await waitUntil { registry.coordinatorCount == 0 }
         XCTAssertTrue(drained)
     }

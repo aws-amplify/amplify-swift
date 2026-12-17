@@ -23,8 +23,9 @@ final class BackgroundEventsTests: XCTestCase {
     /// - When:
     ///    - a call handles the bucket's session's events, and once it waits, the session reports their end
     /// - Then:
-    ///    - while it waits, the call holds the one lease of a coordinator it built, bound to no client, whose session it
-    ///      opened; once the session reports the end, it returns `true`, before its bound, which the clock never reaches
+    ///    - while it waits, the call holds the one lease of a coordinator it built, bound to no client, whose session
+    ///      it opened; once the session reports the end, it returns `.handled`, before its bound, which the clock never
+    ///      reaches
     ///
     func testACallReturnsOnceItsSessionReportsTheEndOfItsEvents() async throws {
         let harness = try ReattachHarness(for: self)
@@ -33,7 +34,7 @@ final class BackgroundEventsTests: XCTestCase {
         let call = BackgroundEventsCall(with: harness.dependencies)
         let waiting = await harness.registry.coordinator(onceWaiting: 1)
         let coordinator = try XCTUnwrap(waiting)
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         XCTAssertEqual(harness.registry.state(of: .test)?.leaseCount, 1)
         XCTAssertEqual(harness.transport.openCount, 1)
         let bound = await coordinator.liveBoundContexts
@@ -41,7 +42,7 @@ final class BackgroundEventsTests: XCTestCase {
         harness.transport.emit(.finishedBackgroundEvents)
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         XCTAssertEqual(harness.coordinators.clock.now(), 0)
     }
 
@@ -53,7 +54,7 @@ final class BackgroundEventsTests: XCTestCase {
     /// - When:
     ///    - a call handles the events
     /// - Then:
-    ///    - it returns `true` without waiting, on that coordinator and its one session, and took the report; the
+    ///    - it returns `.handled` without waiting, on that coordinator and its one session, and took the report; the
     ///      client's lease is all that is left, and the coordinator is live
     ///
     func testACallReturnsAtOnceWhenItsSessionReportedTheEndBeforeIt() async throws {
@@ -68,7 +69,7 @@ final class BackgroundEventsTests: XCTestCase {
 
         let handled = await BackgroundEventsCall(with: harness.dependencies).value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         XCTAssertNil(harness.registry.keptFinishedBackgroundEvents(of: .test))
         XCTAssertEqual(harness.transport.openCount, 1)
         let state = try XCTUnwrap(harness.registry.state(of: .test))
@@ -88,8 +89,8 @@ final class BackgroundEventsTests: XCTestCase {
     ///    - a call handles the events; while the listing is held, the session reports the PUT's 200, then the end of
     ///      the events; then it lists its tasks
     /// - Then:
-    ///    - the call returns `true` without waiting; the upload's completed record, which no handle got, is saved at the
-    ///      next revision, with the PUT's ETag
+    ///    - the call returns `.handled` without waiting; the upload's completed record, which no handle got, is saved
+    ///      at the next revision, with the PUT's ETag
     ///
     func testEventsReportedAsTheSessionOpensReachTheirTransferBeforeTheCallReturns() async throws {
         let listGate = Gate()
@@ -105,7 +106,7 @@ final class BackgroundEventsTests: XCTestCase {
         await listGate.open()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         let log = await harness.store.log
         XCTAssertEqual(log, ["upsert 4 completed"])
         let saved = await harness.store.upserts.first
@@ -121,8 +122,8 @@ final class BackgroundEventsTests: XCTestCase {
     /// - When:
     ///    - at 20 s, the bound after the report, a call handles the events, then a second one does
     /// - Then:
-    ///    - the progress reached the upload, and the first call returns `true` without waiting; the second waits, since
-    ///      the first took the report, until the session reports the end again, and then returns `true`
+    ///    - the progress reached the upload, and the first call returns `.handled` without waiting; the second waits,
+    ///      since the first took the report, until the session reports the end again, and then returns `.handled`
     ///
     func testAReportBeforeTheCallOutlastsTaskEventsAndGoesToOneCall() async throws {
         let harness = try ReattachHarness(for: self)
@@ -140,15 +141,15 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertEqual(upload.handle.snapshot.transferredBytes, 5)
         harness.coordinators.clock.advance(to: seconds(20))
         let first = await BackgroundEventsCall(with: harness.dependencies).value()
-        XCTAssertEqual(first, true)
+        XCTAssertEqual(first, .handled)
 
         let second = BackgroundEventsCall(with: harness.dependencies)
         let waiting = await harness.registry.coordinator(onceWaiting: 1)
         XCTAssertTrue(waiting === coordinator)
-        XCTAssertNil(second.handled)
+        XCTAssertNil(second.result)
         harness.transport.emit(.finishedBackgroundEvents)
         let handled = await second.value()
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
     }
 
     /// A report from more than the bound before a call is a past wake's, as one that came after its own call stopped
@@ -160,7 +161,7 @@ final class BackgroundEventsTests: XCTestCase {
     ///    - at 40 s and 1 ns, just past the bound after that report, a second call handles the events
     /// - Then:
     ///    - the report was kept, at 20 s; the second call drops it and waits until the session reports the end again,
-    ///      and then returns `true`
+    ///      and then returns `.handled`
     ///
     func testAReportFromMoreThanTheBoundBeforeACallIsAPastWakes() async throws {
         let harness = try ReattachHarness(for: self)
@@ -173,7 +174,7 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertTrue(firstWaiting === coordinator)
         clock.advance(to: seconds(20))
         let firstHandled = await first.value()
-        XCTAssertEqual(firstHandled, true)
+        XCTAssertEqual(firstHandled, .handled)
         harness.transport.emit(.finishedBackgroundEvents)
         await coordinator.barrier()
         XCTAssertEqual(harness.registry.keptFinishedBackgroundEvents(of: .test), seconds(20))
@@ -182,12 +183,12 @@ final class BackgroundEventsTests: XCTestCase {
         let second = BackgroundEventsCall(with: harness.dependencies)
         let waiting = await harness.registry.coordinator(onceWaiting: 1)
         XCTAssertTrue(waiting === coordinator)
-        XCTAssertNil(second.handled)
+        XCTAssertNil(second.result)
         XCTAssertNil(harness.registry.keptFinishedBackgroundEvents(of: .test))
         harness.transport.emit(.finishedBackgroundEvents)
         let handled = await second.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         withExtendedLifetime(client) {}
     }
 
@@ -200,7 +201,7 @@ final class BackgroundEventsTests: XCTestCase {
     ///      handles the events
     /// - Then:
     ///    - the report was kept; the call builds a new coordinator, which opens a new session, takes the report and
-    ///      returns `true` without waiting, with the clock unmoved
+    ///      returns `.handled` without waiting, with the clock unmoved
     ///
     func testAReportBeforeTheCallOutlivesACoordinatorThatDrainsFirst() async throws {
         let harness = try ReattachHarness(for: self)
@@ -221,7 +222,7 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertEqual(harness.registry.keptFinishedBackgroundEvents(of: .test), 0)
         let handled = await BackgroundEventsCall(with: harness.dependencies).value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         XCTAssertEqual(harness.coordinators.clock.now(), 0)
         XCTAssertEqual(harness.transport.openCount, 2)
         XCTAssertNil(harness.registry.keptFinishedBackgroundEvents(of: .test))
@@ -238,7 +239,7 @@ final class BackgroundEventsTests: XCTestCase {
     ///      events, then the first's
     /// - Then:
     ///    - each bucket has its own coordinator and session; the second bucket's report lets only its call return,
-    ///      `true`, while the first still waits; the first's report then lets it return, `true`
+    ///      `.handled`, while the first still waits; the first's report then lets it return, `.handled`
     ///
     func testCallsForDifferentIdentifiersWaitForTheirOwnSessions() async throws {
         let harness = try ReattachHarness(for: self)
@@ -257,15 +258,15 @@ final class BackgroundEventsTests: XCTestCase {
         )
         harness.transport.emit(.finishedBackgroundEvents, from: .photos)
         let secondHandled = await second.value()
-        XCTAssertEqual(secondHandled, true)
+        XCTAssertEqual(secondHandled, .handled)
         await firstCoordinator.barrier()
-        XCTAssertNil(first.handled)
+        XCTAssertNil(first.result)
         let stillWaiting = await firstCoordinator.backgroundEventsWaiterCount
         XCTAssertEqual(stillWaiting, 1)
         harness.transport.emit(.finishedBackgroundEvents, from: .test)
         let firstHandled = await first.value()
 
-        XCTAssertEqual(firstHandled, true)
+        XCTAssertEqual(firstHandled, .handled)
     }
 
     /// One report of the end of the events lets every call waiting for it return, and is not kept for a later one.
@@ -274,7 +275,8 @@ final class BackgroundEventsTests: XCTestCase {
     /// - When:
     ///    - two calls handle the bucket's events at once, and once both wait, the session reports the end once
     /// - Then:
-    ///    - both held a lease of one coordinator, which opened one session; both return `true`, and no report is kept
+    ///    - both held a lease of one coordinator, which opened one session; both return `.handled`, and no report is
+    ///      kept
     ///
     func testOneReportLetsEveryWaitingCallReturn() async throws {
         let harness = try ReattachHarness(for: self)
@@ -289,8 +291,8 @@ final class BackgroundEventsTests: XCTestCase {
         let firstHandled = await first.value()
         let secondHandled = await second.value()
 
-        XCTAssertEqual(firstHandled, true)
-        XCTAssertEqual(secondHandled, true)
+        XCTAssertEqual(firstHandled, .handled)
+        XCTAssertEqual(secondHandled, .handled)
         XCTAssertNil(harness.registry.keptFinishedBackgroundEvents(of: .test))
     }
 
@@ -302,7 +304,7 @@ final class BackgroundEventsTests: XCTestCase {
     ///    - two calls handle the bucket's events; once both have reached its coordinator, while the listing is held, the
     ///      session reports the end of the events; then it lists its tasks
     /// - Then:
-    ///    - both return `true`, with the clock unmoved, and no report is kept
+    ///    - both return `.handled`, with the clock unmoved, and no report is kept
     ///
     func testAReportWhileCallsOpenTheSessionLetsThemAllReturn() async throws {
         let listGate = Gate()
@@ -319,8 +321,8 @@ final class BackgroundEventsTests: XCTestCase {
         let firstHandled = await first.value()
         let secondHandled = await second.value()
 
-        XCTAssertEqual(firstHandled, true)
-        XCTAssertEqual(secondHandled, true)
+        XCTAssertEqual(firstHandled, .handled)
+        XCTAssertEqual(secondHandled, .handled)
         XCTAssertEqual(harness.coordinators.clock.now(), 0)
         XCTAssertNil(harness.registry.keptFinishedBackgroundEvents(of: .test))
     }
@@ -328,7 +330,7 @@ final class BackgroundEventsTests: XCTestCase {
     // MARK: - The bound
 
     /// The wait ends at its bound, 20 s after the call started, on the coordinator's clock, with no report: the call
-    /// returns `true`, so that the app's completion handler runs.
+    /// returns `.handled`, so that the app's completion handler runs.
     ///
     /// - Given: no client, and a session whose opening is held
     /// - When:
@@ -336,7 +338,7 @@ final class BackgroundEventsTests: XCTestCase {
     ///      reaches just before 20 s, then 20 s
     /// - Then:
     ///    - the wake task is armed for 20 s, the bound counted from the call's start; just before it the call still
-    ///      waits; at 20 s it returns `true`
+    ///      waits; at 20 s it returns `.handled`
     ///
     func testTheWaitEndsAtItsBoundCountedFromTheCallsStart() async throws {
         let openGate = Gate()
@@ -355,11 +357,11 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertEqual(armed, seconds(20))
         clock.advance(to: seconds(20) - 1)
         await coordinator.barrier()
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         clock.advance(to: seconds(20))
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         let left = await coordinator.backgroundEventsWaiterCount
         XCTAssertEqual(left, 0)
     }
@@ -370,8 +372,8 @@ final class BackgroundEventsTests: XCTestCase {
     /// - When:
     ///    - a call handles the bucket's events at 0 s, and a second at 10 s; the clock reaches 20 s, then 30 s
     /// - Then:
-    ///    - the wake task is armed for 20 s; at 20 s only the first call returns, `true`, and the wake task is armed for
-    ///      30 s, the second's bound, at which it returns `true`
+    ///    - the wake task is armed for 20 s; at 20 s only the first call returns, `.handled`, and the wake task is
+    ///      armed for 30 s, the second's bound, at which it returns `.handled`
     ///
     func testEachCallsWaitEndsAtItsOwnBound() async throws {
         let harness = try ReattachHarness(for: self)
@@ -388,17 +390,17 @@ final class BackgroundEventsTests: XCTestCase {
 
         clock.advance(to: seconds(20))
         let firstHandled = await first.value()
-        XCTAssertEqual(firstHandled, true)
+        XCTAssertEqual(firstHandled, .handled)
         await coordinator.barrier()
         let left = await coordinator.backgroundEventsWaiterCount
         XCTAssertEqual(left, 1)
         let rearmed = await coordinator.wakeDeadline
         XCTAssertEqual(rearmed, seconds(30))
-        XCTAssertNil(second.handled)
+        XCTAssertNil(second.result)
         clock.advance(to: seconds(30))
         let secondHandled = await second.value()
 
-        XCTAssertEqual(secondHandled, true)
+        XCTAssertEqual(secondHandled, .handled)
     }
 
     /// A waiting call's bound wakes the coordinator before a transfer's later deadline, and the transfer's deadline
@@ -409,7 +411,7 @@ final class BackgroundEventsTests: XCTestCase {
     ///    - a call handles the events, and the clock reaches 20 s
     /// - Then:
     ///    - the wake task, armed for 50 s, is armed for 20 s, the call's bound, while the call waits; at 20 s the call
-    ///      returns `true`, the upload still runs, and the wake task is armed for 50 s again
+    ///      returns `.handled`, the upload still runs, and the wake task is armed for 50 s again
     ///
     func testACallsBoundWakesTheCoordinatorBeforeALaterTransferDeadline() async throws {
         let harness = try ReattachHarness(for: self)
@@ -429,7 +431,7 @@ final class BackgroundEventsTests: XCTestCase {
         harness.coordinators.clock.advance(to: seconds(20))
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         await coordinator.barrier()
         let rearmed = await coordinator.wakeDeadline
         XCTAssertEqual(rearmed, seconds(50))
@@ -438,13 +440,13 @@ final class BackgroundEventsTests: XCTestCase {
     }
 
     /// Cancelling the calling task ends its wait at once, as SwiftUI cancels a background task's action when its time
-    /// runs out: the call returns `true`, as at its bound.
+    /// runs out: the call returns `.handled`, as at its bound.
     ///
     /// - Given: no client
     /// - When:
     ///    - a call handles the bucket's events, and once it waits, its task is cancelled
     /// - Then:
-    ///    - the call returns `true`, with the clock unmoved and no report, and no call waits any more
+    ///    - the call returns `.handled`, with the clock unmoved and no report, and no call waits any more
     ///
     func testCancellingTheCallingTaskEndsItsWait() async throws {
         let harness = try ReattachHarness(for: self)
@@ -455,7 +457,7 @@ final class BackgroundEventsTests: XCTestCase {
         call.cancel()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         XCTAssertEqual(harness.coordinators.clock.now(), 0)
         await coordinator.barrier()
         let left = await coordinator.backgroundEventsWaiterCount
@@ -471,7 +473,7 @@ final class BackgroundEventsTests: XCTestCase {
     ///    - a call made at background priority handles the bucket's events, and waits
     /// - Then:
     ///    - the one task asleep on the clock, the wake task armed for the call's bound, runs at the coordinator's
-    ///      priority; once the clock reaches the bound, the call returns `true`
+    ///      priority; once the clock reaches the bound, the call returns `.handled`
     ///
     func testTheWakeTaskAWaitingCallArmsRunsAtTheCoordinatorsPriority() async throws {
         let clock = PriorityRecordingClock()
@@ -485,7 +487,7 @@ final class BackgroundEventsTests: XCTestCase {
         clock.manual.advance(to: seconds(20))
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
     }
 
     // MARK: - The work the events started
@@ -500,7 +502,8 @@ final class BackgroundEventsTests: XCTestCase {
     ///      and then the store is let go
     /// - Then:
     ///    - once the end lets the call stop waiting for it, the upload's completed record is still to be saved, and the
-    ///      call waits for it, without returning; once the store is let go, it returns `true`, with the record saved
+    ///      call waits for it, without returning; once the store is let go, it returns `.handled`, with the record
+    ///      saved
     ///
     func testACallReturnsOnlyOnceTheRecordsItsEventsChangedAreSaved() async throws {
         guard #available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *) else {
@@ -527,11 +530,11 @@ final class BackgroundEventsTests: XCTestCase {
         await coordinator.barrier()
         let unsaved = await coordinator.pendingWrites
         XCTAssertEqual(unsaved, 1)
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         store.letGo()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         let upserts = await store.upserts
         XCTAssertEqual(upserts.map(\.state), [.completed])
     }
@@ -546,7 +549,7 @@ final class BackgroundEventsTests: XCTestCase {
     ///      clock reaches 20 s; and then the store is let go
     /// - Then:
     ///    - at 20 s the call's wait is over, but the upload's completed record is still to be saved, and the call waits
-    ///      for it, without returning; once the store is let go, it returns `true`, with the record saved
+    ///      for it, without returning; once the store is let go, it returns `.handled`, with the record saved
     ///
     func testACallWhoseWaitEndsAtItsBoundStillReturnsOnlyOnceItsWritesAreSaved() async throws {
         guard #available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *) else {
@@ -571,12 +574,12 @@ final class BackgroundEventsTests: XCTestCase {
         coordinators.clock.advance(to: seconds(20))
         let waitEnded = await waitFor { await coordinator.backgroundEventsWaiterCount == 0 }
         XCTAssertTrue(waitEnded)
-        let returnedEarly = await waitFor(timeout: 1) { call.handled != nil }
+        let returnedEarly = await waitFor(timeout: 1) { call.result != nil }
         XCTAssertFalse(returnedEarly)
         store.letGo()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         let upserts = await store.upserts
         XCTAssertEqual(upserts.map(\.state), [.completed])
     }
@@ -591,7 +594,7 @@ final class BackgroundEventsTests: XCTestCase {
     ///      events; and then the queue is let go
     /// - Then:
     ///    - once the end lets the call stop waiting for it, the call waits for the move, without returning, with nothing
-    ///      saved and no file at the destination; once the queue is let go, it returns `true`, with the file at its
+    ///      saved and no file at the destination; once the queue is let go, it returns `.handled`, with the file at its
     ///      destination and the completed record saved
     ///
     func testACallReturnsOnlyOnceAFinishedDownloadIsInItsFileAndSaved() async throws {
@@ -610,14 +613,14 @@ final class BackgroundEventsTests: XCTestCase {
         harness.transport.emit(.finishedBackgroundEvents)
         let settling = await waitFor { await coordinator.settlingWaiterCount == 1 }
         XCTAssertTrue(settling)
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         let unsaved = await harness.store.log
         XCTAssertEqual(unsaved, [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
         queue.letGo()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         let log = await harness.store.log
         XCTAssertEqual(log, ["upsert 4 completed"])
         XCTAssertEqual(try Data(contentsOf: destination), objectBytes(10))
@@ -633,8 +636,8 @@ final class BackgroundEventsTests: XCTestCase {
     ///      handles the events; and then the queue is let go
     /// - Then:
     ///    - the report is kept; the call takes it and waits for the move, without returning, with nothing saved and no
-    ///      file at the destination; once the queue is let go, it returns `true`, with the file at its destination and
-    ///      the completed record saved
+    ///      file at the destination; once the queue is let go, it returns `.handled`, with the file at its destination
+    ///      and the completed record saved
     ///
     func testACallThatTakesAKeptReportWaitsForAFinishedDownloadsFile() async throws {
         let tag = earlierTag("download-1")
@@ -655,7 +658,7 @@ final class BackgroundEventsTests: XCTestCase {
         let call = BackgroundEventsCall(with: harness.dependencies)
         let settling = await waitFor { await coordinator.settlingWaiterCount == 1 }
         XCTAssertTrue(settling)
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         XCTAssertNil(harness.registry.keptFinishedBackgroundEvents(of: .test))
         let unsaved = await harness.store.log
         XCTAssertEqual(unsaved, [])
@@ -663,7 +666,7 @@ final class BackgroundEventsTests: XCTestCase {
         queue.letGo()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         let log = await harness.store.log
         XCTAssertEqual(log, ["upsert 4 completed"])
         XCTAssertEqual(try Data(contentsOf: destination), objectBytes(10))
@@ -679,9 +682,9 @@ final class BackgroundEventsTests: XCTestCase {
     ///    - a call handles the events and waits; part 1's 200 arrives, then the end of the events; and then the queue
     ///      is let go
     /// - Then:
-    ///    - once the end lets the call stop waiting for it, the call waits for part 5's copy, without returning, and part
-    ///      5 has no task; once the queue is let go, it returns `true`, with part 5's task, copied, presigned and made
-    ///      after the end, resumed
+    ///    - once the end lets the call stop waiting for it, the call waits for part 5's copy, without returning, and
+    ///      part 5 has no task; once the queue is let go, it returns `.handled`, with part 5's task, copied, presigned
+    ///      and made after the end, resumed
     ///
     func testACallReturnsOnlyOnceTheNextPartOfAMultipartUploadHasItsTask() async throws {
         let partSize = MultipartFixture.partSize
@@ -706,12 +709,12 @@ final class BackgroundEventsTests: XCTestCase {
         harness.transport.emit(.finishedBackgroundEvents)
         let settling = await waitFor { await coordinator.settlingWaiterCount == 1 }
         XCTAssertTrue(settling)
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         XCTAssertEqual(Set(harness.transport.resumedTags), Set(running))
         queue.letGo()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         XCTAssertEqual(Set(harness.transport.resumedTags), Set(running + [TaskTag(transfer: id, part: 5, attempt: 1)]))
         withExtendedLifetime(upload) {}
     }
@@ -727,8 +730,8 @@ final class BackgroundEventsTests: XCTestCase {
     ///      the events; then the clock reaches the backoff's end, 0.25 s; and then the queue is let go
     /// - Then:
     ///    - after the end, the call waits, with the wake task armed for 0.25 s and no task made; at 0.25 s it still
-    ///      waits, with attempt 2's file check in flight and no task made; once the queue is let go, it returns `true`,
-    ///      with attempt 2's task, checked, presigned and made after the backoff, resumed
+    ///      waits, with attempt 2's file check in flight and no task made; once the queue is let go, it returns
+    ///      `.handled`, with attempt 2's task, checked, presigned and made after the backoff, resumed
     ///
     func testACallWaitsForARetryItsEventsStartedUntilItsTaskIsResumed() async throws {
         let tag = earlierTag("upload-1")
@@ -747,7 +750,7 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertTrue(settling)
         let armed = await coordinator.wakeDeadline
         XCTAssertEqual(armed, seconds(0.25))
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         XCTAssertEqual(harness.transport.madeTags, [])
         // Startup cleanup's file work, on the queue held next, is through first.
         await coordinator.quiesce()
@@ -755,14 +758,14 @@ final class BackgroundEventsTests: XCTestCase {
         harness.coordinators.clock.advance(to: seconds(0.25))
         let checking = await waitFor { await coordinator.effectCount == 1 }
         XCTAssertTrue(checking)
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         let stillSettling = await coordinator.settlingWaiterCount
         XCTAssertEqual(stillSettling, 1)
         XCTAssertEqual(harness.transport.madeTags, [])
         queue.letGo()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         XCTAssertEqual(harness.transport.resumedTags, [tag, earlierTag("upload-1", attempt: 2)])
         withExtendedLifetime(client) {}
     }
@@ -778,8 +781,8 @@ final class BackgroundEventsTests: XCTestCase {
     ///      let go
     /// - Then:
     ///    - after the end, the call waits, with the wake task armed for 0.25 s; at 0.25 s it still waits, with part 1's
-    ///      copy in flight and no task of its attempt 2 made; once the queue is let go, it returns `true`, with part 1's
-    ///      attempt 2, copied, presigned and made after the backoff, resumed
+    ///      copy in flight and no task of its attempt 2 made; once the queue is let go, it returns `.handled`, with
+    ///      part 1's attempt 2, copied, presigned and made after the backoff, resumed
     ///
     func testACallWaitsForAPartsRetryUntilItsTaskIsResumed() async throws {
         let harness = try ReattachHarness(for: self)
@@ -805,20 +808,20 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertTrue(settling)
         let armed = await coordinator.wakeDeadline
         XCTAssertEqual(armed, seconds(0.25))
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         await coordinator.quiesce()
         let queue = HeldQueue(coordinator.blockingIO.queue, for: self)
         harness.coordinators.clock.advance(to: seconds(0.25))
         let copying = await waitFor { await coordinator.effectCount == 1 }
         XCTAssertTrue(copying)
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         let stillSettling = await coordinator.settlingWaiterCount
         XCTAssertEqual(stillSettling, 1)
         XCTAssertEqual(Set(harness.transport.madeTags), Set(running))
         queue.letGo()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         XCTAssertEqual(harness.transport.resumedTags.count, 3)
         XCTAssertEqual(harness.transport.resumedTags.last, TaskTag(transfer: id, part: 1, attempt: 2))
         withExtendedLifetime(upload) {}
@@ -832,7 +835,8 @@ final class BackgroundEventsTests: XCTestCase {
     ///    - a call handles the events at 0 s and waits; at 19.875 s the PUT gets S3's 503 `SlowDown`, so its retry
     ///      waits until 20.125 s, past the call's bound; then the session reports the end of the events
     /// - Then:
-    ///    - the call returns `true` at once, with the clock still at 19.875 s and no task made; no call waits any more
+    ///    - the call returns `.handled` at once, with the clock still at 19.875 s and no task made; no call waits any
+    ///      more
     ///
     func testACallDoesNotWaitForARetryThatStartsAfterItsBound() async throws {
         let tag = earlierTag("upload-1")
@@ -850,7 +854,7 @@ final class BackgroundEventsTests: XCTestCase {
         harness.transport.emit(.finishedBackgroundEvents)
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         XCTAssertEqual(clock.now(), seconds(19.875))
         XCTAssertEqual(harness.transport.madeTags, [])
         let left = await coordinator.settlingWaiterCount
@@ -867,7 +871,7 @@ final class BackgroundEventsTests: XCTestCase {
     ///    - a call handles the events; once it waits, the session reports their end; then ListParts answers
     /// - Then:
     ///    - after the end, the call waits for ListParts, without returning, and no part's task is made; once ListParts
-    ///      answers, it returns `true`, with parts 2 and 3 started
+    ///      answers, it returns `.handled`, with parts 2 and 3 started
     ///
     func testACallWaitsForTheListPartsOfAnUploadItRebuiltWithARegisteredClient() async throws {
         let harness = try ReattachHarness(for: self)
@@ -882,12 +886,12 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertTrue(settling)
         let listing = await waitUntil { harness.s3.operations == ["ListParts"] }
         XCTAssertTrue(listing)
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         XCTAssertEqual(harness.transport.madeTags, [])
         await listGate.open()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         XCTAssertEqual(Set(harness.transport.resumedTags), [earlierTag("upload-1", part: 2), earlierTag("upload-1", part: 3)])
         withExtendedLifetime(client) {}
     }
@@ -900,8 +904,8 @@ final class BackgroundEventsTests: XCTestCase {
     ///    - a call handles the events; once it waits, the session reports their end; once ListParts is all that is in
     ///      flight, startup cleanup's file work being through, the clock reaches 20 s; and then ListParts answers
     /// - Then:
-    ///    - at 20 s the call returns `true`, with ListParts in flight and no part's task made; once ListParts answers,
-    ///      parts 2 and 3 start
+    ///    - at 20 s the call returns `.handled`, with ListParts in flight and no part's task made; once ListParts
+    ///      answers, parts 2 and 3 start
     ///
     func testTheWaitForTheWorkTheEventsStartedEndsAtTheBound() async throws {
         let harness = try ReattachHarness(for: self)
@@ -919,7 +923,7 @@ final class BackgroundEventsTests: XCTestCase {
         harness.coordinators.clock.advance(to: seconds(20))
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         let inFlight = await coordinator.effectCount
         XCTAssertEqual(inFlight, 1)
         XCTAssertEqual(harness.transport.madeTags, [])
@@ -940,7 +944,7 @@ final class BackgroundEventsTests: XCTestCase {
     ///    - a call handles the events; once it waits, the session reports their end; then S3 answers the abort
     /// - Then:
     ///    - after the end, the call waits for the abort, without returning, with nothing saved; once S3 answers, it
-    ///      returns `true`, with the record saved again without its upload ID
+    ///      returns `.handled`, with the record saved again without its upload ID
     ///
     func testACallWaitsForTheStartupCleanupsAbort() async throws {
         let harness = try ReattachHarness(for: self)
@@ -955,13 +959,13 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertTrue(settling)
         let aborting = await waitUntil { harness.s3.operations == ["AbortMultipartUpload"] }
         XCTAssertTrue(aborting)
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         let unsaved = await harness.store.log
         XCTAssertEqual(unsaved, [])
         await abortGate.open()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         let log = await harness.store.log
         XCTAssertEqual(log, ["upsert 5 cancelled"])
         let saved = await harness.store.upserts
@@ -979,8 +983,8 @@ final class BackgroundEventsTests: XCTestCase {
     ///      flight, the session reports the end of the events; then S3 answers the abort
     /// - Then:
     ///    - with no client, nothing is in flight or sent; the client's bind sends the abort; after the end, the call
-    ///      waits for it, without returning, with nothing saved; once S3 answers, it returns `true`, with the record
-    ///      saved again without its upload ID
+    ///      waits for it, without returning, with nothing saved; once S3 answers, it returns `.handled`, with the
+    ///      record saved again without its upload ID
     ///
     func testACallWaitsForTheStartupCleanupThatAClientCreatedDuringTheWaitStarts() async throws {
         let harness = try ReattachHarness(for: self)
@@ -1000,13 +1004,13 @@ final class BackgroundEventsTests: XCTestCase {
         harness.transport.emit(.finishedBackgroundEvents)
         let settling = await waitFor { await coordinator.settlingWaiterCount == 1 }
         XCTAssertTrue(settling)
-        XCTAssertNil(call.handled)
+        XCTAssertNil(call.result)
         let unsaved = await harness.store.log
         XCTAssertEqual(unsaved, [])
         await abortGate.open()
         let handled = await call.value()
 
-        XCTAssertEqual(handled, true)
+        XCTAssertEqual(handled, .handled)
         let log = await harness.store.log
         XCTAssertEqual(log, ["upsert 5 cancelled"])
         let saved = await harness.store.upserts

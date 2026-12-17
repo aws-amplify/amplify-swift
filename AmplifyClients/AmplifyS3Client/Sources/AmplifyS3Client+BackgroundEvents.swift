@@ -102,13 +102,16 @@ public extension AmplifyS3Client {
     ///   the bucket's transfers when its session reports the end of the events all return once their work is done.
     ///
     /// - Parameter identifier: The background session's identifier.
-    /// - Returns: `false` at once, as `bucketInfo(forBackgroundSessionIdentifier:)` returns `nil`, if `identifier` isn't
-    ///   an `AmplifyS3Client` session's, or if no client or transfer in the process has its bucket and the bucket's
-    ///   store is missing or can't be read now; and always on macOS and visionOS, whose transfers run on a default
-    ///   session, which gets no such events. `false` also if the session can't open, and while the bucket's store is out
-    ///   of reach, as above, unless a transfer in the bucket has opened its session or is opening it. Otherwise `true`,
-    ///   also when it stopped waiting at 20 seconds or because its task was cancelled.
-    static func handleBackgroundEvents(identifier: String) async -> Bool {
+    /// - Returns: `.unrecognized` at once if `identifier` isn't an `AmplifyS3Client` session's, which is
+    ///   `com.amazonaws.amplify.storage.` followed by 16 lowercase hex characters, and always on macOS and visionOS,
+    ///   whose transfers run on a default session, which gets no such events. `.deferred` at once, as
+    ///   `bucketInfo(forBackgroundSessionIdentifier:)` returns `nil`, if no client or transfer in the process has its
+    ///   bucket and the bucket's store is missing or can't be read now; `.deferred` also if the session can't open, and
+    ///   while the bucket's store is out of reach, as above, unless a transfer in the bucket has opened its session or
+    ///   is opening it. Otherwise `.handled`, also when it stopped waiting at 20 seconds or because its task was
+    ///   cancelled.
+    @discardableResult
+    static func handleBackgroundEvents(identifier: String) async -> S3BackgroundEventsResult {
         await handleBackgroundEvents(identifier: identifier, dependencies: .live)
     }
 }

@@ -12,7 +12,7 @@ import Foundation
 /// transfers run on a background session. A test reads its result without awaiting it, so a call that never returns
 /// fails the test instead of hanging it, and its task isn't escalated.
 final class BackgroundEventsCall: Sendable {
-    private let result: Locked<Bool?>
+    private let returned: Locked<S3BackgroundEventsResult?>
     private let task: Task<Void, Never>
 
     /// A call of `identifier`, whose scope `lookup` finds, by default the store lookup the public API uses, in a task
@@ -24,16 +24,16 @@ final class BackgroundEventsCall: Sendable {
         priority: TaskPriority? = nil,
         lookup: @escaping @Sendable (String, ClientDependencies) async -> TransferScope? = TransferStoreLookup.scope
     ) {
-        let result = Locked<Bool?>(nil)
-        self.result = result
+        let returned = Locked<S3BackgroundEventsResult?>(nil)
+        self.returned = returned
         self.task = Task(priority: priority) {
-            let handled = await AmplifyS3Client.handleBackgroundEvents(
+            let result = await AmplifyS3Client.handleBackgroundEvents(
                 identifier: identifier,
                 dependencies: dependencies,
                 lookup: lookup,
                 usesBackgroundSession: usesBackgroundSession
             )
-            result.update { $0 = handled }
+            returned.update { $0 = result }
         }
     }
 
@@ -51,8 +51,8 @@ final class BackgroundEventsCall: Sendable {
     }
 
     /// What it returned; `nil` while it runs.
-    var handled: Bool? {
-        result.value
+    var result: S3BackgroundEventsResult? {
+        returned.value
     }
 
     /// Cancels the task the call runs in.
@@ -61,9 +61,9 @@ final class BackgroundEventsCall: Sendable {
     }
 
     /// What it returns, once it does, within 10 s; `nil` if it doesn't by then.
-    func value() async -> Bool? {
-        _ = await waitUntil { result.value != nil }
-        return result.value
+    func value() async -> S3BackgroundEventsResult? {
+        _ = await waitUntil { returned.value != nil }
+        return returned.value
     }
 }
 

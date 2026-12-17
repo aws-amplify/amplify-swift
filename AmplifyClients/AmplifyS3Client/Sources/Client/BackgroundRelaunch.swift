@@ -12,34 +12,35 @@ extension AmplifyS3Client {
     /// `handleBackgroundEvents(identifier:)` with `dependencies`; tests give `lookup` in place of the store lookup, and
     /// the platform's kind of session (§5.10).
     ///
-    /// 1. An identifier without this client's prefix is another's, `false` at once, V2's answer; so is every identifier
-    ///    where transfers run on a default session, as on macOS and visionOS, which gets no such events.
+    /// 1. An identifier that isn't this client's prefix followed by 16 lowercase hex characters is another's,
+    ///    `.unrecognized` at once, with no lookup; so is every identifier where transfers run on a default session, as
+    ///    on macOS and visionOS, which gets no such events.
     /// 2. `lookup` gives the scope the identifier names: the registry's, with no file read, if a coordinator or a live
-    ///    client context has it, else its store's. None, for a malformed identifier, or a scope the registry doesn't
-    ///    have whose store is missing or can't be read now, gives `false`.
+    ///    client context has it, else its store's. None, for a scope the registry doesn't have whose store is missing
+    ///    or can't be read now, gives `.deferred`: the identifier is a client's, whose events wait for a later call.
     /// 3. The call leases the scope's coordinator for its whole wait: the live one, or a new one no client is bound to.
     ///    It binds no context itself: the coordinator's transfers take a registered client's, at once or once one
     ///    registers.
     /// 4. The coordinator reattaches, creating the store if it is missing, opens its session, waits, bounded, for the
     ///    end of the session's events and the work they started, and flushes its writer; a store whose records it can't
-    ///    reach opens no session and gives `false`, unless the session is open or opening already. See
-    ///    `TransferCoordinator.handleBackgroundEvents()`.
+    ///    reach opens no session and gives `.deferred`, unless the session is open or opening already, as does a
+    ///    session that can't open. See `TransferCoordinator.handleBackgroundEvents()`.
     /// 5. The lease goes, so a coordinator nothing else holds drains.
     static func handleBackgroundEvents(
         identifier: String,
         dependencies: ClientDependencies,
         lookup: @Sendable (String, ClientDependencies) async -> TransferScope? = TransferStoreLookup.scope,
         usesBackgroundSession: Bool = TransferSessionConfiguration.usesBackgroundSession
-    ) async -> Bool {
-        guard isBackgroundSessionIdentifier(identifier), usesBackgroundSession else {
-            return false
+    ) async -> S3BackgroundEventsResult {
+        guard usesBackgroundSession, TransferStoreLookup.hash16(of: identifier) != nil else {
+            return .unrecognized
         }
         guard let scope = await lookup(identifier, dependencies) else {
             AmplifyLogging.logger(for: "AmplifyS3Client").debug(
                 "A background session's events are not handled: its identifier names no bucket of this process's clients or transfers, "
                     + "nor a transfer store that can be read now."
             )
-            return false
+            return .deferred
         }
         let registry = dependencies.registry
         let environment = CoordinatorEnvironment(dependencies)

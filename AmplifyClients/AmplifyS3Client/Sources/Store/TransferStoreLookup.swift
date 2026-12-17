@@ -67,7 +67,7 @@ enum TransferStoreLookup {
     }
 
     /// The 16 lowercase hex characters after this client's prefix, if `identifier` is exactly those two.
-    private static func hash16(of identifier: String) -> TransferScope.Hash16? {
+    static func hash16(of identifier: String) -> TransferScope.Hash16? {
         let prefix = AmplifyS3Client.backgroundSessionIdentifierPrefix.utf8
         let bytes = identifier.utf8
         guard bytes.starts(with: prefix) else {
