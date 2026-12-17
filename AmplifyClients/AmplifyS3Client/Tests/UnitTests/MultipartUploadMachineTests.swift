@@ -703,7 +703,8 @@ final class MultipartUploadMachineTests: XCTestCase {
     /// - Then:
     ///    - each of the first three refusals asks only to delete that attempt's copy, holding no slot, and waits 0.25,
     ///      0.5 and 1 s; the next slot copies part 1 again as attempt 2, 3, then 4; the fourth refusal deletes the
-    ///      copy, persists a failed record, aborts `mpu-1` and finishes with `.localFile`
+    ///      copy, persists a failed record, aborts `mpu-1` and finishes with `.localFile`, naming the staging
+    ///      directory, not the file
     ///
     func testARefusedPartTaskIsCopiedAgain() throws {
         var machine = MultipartFixture.machine(parts: 2)
@@ -729,6 +730,11 @@ final class MultipartUploadMachineTests: XCTestCase {
         let actions = machine.give([.taskFailed(tag(1, 4), LiveSession.missingUploadFile)], at: time)
 
         XCTAssertEqual(describe(actions), ["remove part-1.4", "persist failed", "abort mpu-1", "finish localFile"])
+        assertS3Error(try XCTUnwrap(finishedError(actions)), ExpectedS3Error(
+            caseName: "localFile",
+            description: "A part of the file to upload could not be read from the transfer's staging directory.",
+            suggestion: "Start the upload again."
+        ))
     }
 
     /// A part whose task can't read its staged copy, gone or unreadable, is copied again from the file for its next
@@ -742,7 +748,8 @@ final class MultipartUploadMachineTests: XCTestCase {
     /// - Then:
     ///    - each of the first three asks only to delete that attempt's copy and waits 0.25, 0.5 and 1 s, and the next
     ///      slot copies part 1 again as attempt 2, 3, then 4; the fourth deletes the copy, persists a failed record,
-    ///      aborts `mpu-1` and finishes with `.localFile`, the URL error underneath
+    ///      aborts `mpu-1` and finishes with `.localFile`, naming the staging directory, not the file, with the URL
+    ///      error underneath
     ///
     func testAPartWhoseCopyIsLostIsCopiedAgain() throws {
         var machine = MultipartFixture.machine(parts: 2)
@@ -770,7 +777,13 @@ final class MultipartUploadMachineTests: XCTestCase {
         let actions = machine.give([.completed(MultipartFixture.tag(1, 4), .failure(URLError(.fileDoesNotExist)))], at: time)
 
         XCTAssertEqual(describe(actions), ["remove part-1.4", "persist failed", "abort mpu-1", "finish localFile"])
-        XCTAssertEqual((try XCTUnwrap(finishedError(actions)).underlyingError as? URLError)?.code, .fileDoesNotExist)
+        let error = try XCTUnwrap(finishedError(actions))
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "localFile",
+            description: "A part of the file to upload could not be read from the transfer's staging directory.",
+            suggestion: "Start the upload again."
+        ))
+        XCTAssertEqual((error.underlyingError as? URLError)?.code, .fileDoesNotExist)
     }
 
     /// A part that fails for good fails the upload with its error: the other parts' tasks stop, its record is saved

@@ -120,7 +120,7 @@ private extension MultipartUploadMachine {
         }
         // Such as for a session the system invalidated, or a part file the session can't find.
         guard case .retry(let delay)? = parts.decision(afterRefusal: error, ofPart: tag.part, policy: context.retryPolicy) else {
-            return end(with: UploadMachine.map(error), context)
+            return end(with: Self.partFailure(error), context)
         }
         return backOff(tag.part, file, for: delay, context)
     }
@@ -192,7 +192,7 @@ private extension MultipartUploadMachine {
             return backOff(number, file, for: delay, context)
         case .fail(let last)?:
             parts.set(.pending, of: number)
-            return [.removeFile(file)] + end(with: UploadMachine.map(last), context)
+            return [.removeFile(file)] + end(with: Self.partFailure(last), context)
         case nil:
             return []
         }

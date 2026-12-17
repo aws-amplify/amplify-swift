@@ -115,4 +115,18 @@ extension MultipartUploadMachine {
         "S3 took a part of the upload without returning its ETag.",
         "Start the upload again."
     )
+
+    /// The error a part's task ends the upload with: as `UploadMachine.map` has it, but a local file error, which a
+    /// part's task gets only for its staged copy, since the copy checked the file, names the staging directory.
+    static func partFailure(_ error: Error) -> S3Error {
+        let mapped = UploadMachine.map(error)
+        guard case .localFile(_, _, let underlying) = mapped else {
+            return mapped
+        }
+        return .localFile(
+            "A part of the file to upload could not be read from the transfer's staging directory.",
+            "Start the upload again.",
+            underlying
+        )
+    }
 }
