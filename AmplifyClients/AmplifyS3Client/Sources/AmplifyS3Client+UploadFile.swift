@@ -47,7 +47,7 @@ public extension AmplifyS3Client {
     ///   - options: The metadata, without the `x-amz-meta-` prefix, sent as given: ASCII is the portable choice, since
     ///     S3 may return other text RFC 2047-encoded. The bucket, when it is not `clientConfiguration.bucket`; the
     ///     content type, `application/octet-stream` when `nil`; whether to use S3 Transfer Acceleration instead of the
-    ///     client's `useAccelerateEndpoint`; and the stall timeout, the client's when `nil`, none at 0 or less.
+    ///     client's `useAccelerateEndpoint`; and the stall timeout, the client's when `nil`, none for `.disabled`.
     /// - Returns: The transfer's operation. Its `value` is the object as the upload made it: its key as `path`, the
     ///   file's size when the upload started, the ETag, quotes included, and the version ID from S3's response, and
     ///   the content type and the metadata as sent. Its `lastModified` is `nil`, since S3's response has none.

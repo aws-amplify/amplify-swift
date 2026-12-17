@@ -62,8 +62,12 @@ func attributes(size: Int64, modified: TimeInterval = 0) -> UploadSource.Attribu
 }
 
 extension AmplifyS3ClientOptions {
-    /// Options whose uploads go multipart only above `threshold` bytes, and whose stall timeout is `stallTimeout`.
+    /// Options whose uploads go multipart only above `threshold` bytes, and whose stall timeout is `stallTimeout`
+    /// seconds, or none if `nil`.
     static func uploads(threshold: Int64 = 5 * 1_024 * 1_024, stallTimeout: TimeInterval? = nil) -> AmplifyS3ClientOptions {
-        AmplifyS3ClientOptions(multipartUploadThreshold: threshold, progressStallTimeout: stallTimeout)
+        AmplifyS3ClientOptions(
+            multipartUploadThreshold: threshold,
+            progressStallTimeout: stallTimeout.map(S3StallTimeout.seconds) ?? .disabled
+        )
     }
 }

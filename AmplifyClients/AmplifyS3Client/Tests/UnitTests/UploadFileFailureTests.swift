@@ -409,12 +409,12 @@ final class UploadFileFailureTests: XCTestCase {
         }
     }
 
-    /// The upload's own stall timeout wins over the client's, and one of 0 or less turns the watchdog off.
+    /// The upload's own stall timeout wins over the client's, and `.disabled` turns the watchdog off.
     ///
     /// - Given: a client with a 60 s stall timeout
     /// - When:
     ///    - it uploads with a stall timeout of 20 s, and the clock reaches 10 s, then 20 s; it uploads another file
-    ///      with a stall timeout of 0
+    ///      with the stall timeout `.disabled`
     /// - Then:
     ///    - the first upload stalls at 20 s, its error naming 20 seconds; the second's running task arms no wake
     ///
@@ -423,7 +423,7 @@ final class UploadFileFailureTests: XCTestCase {
         let client = try AmplifyS3Client.test(options: .uploads(stallTimeout: 60), dependencies: harness.dependencies)
         let coordinator = client.coordinator()
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
-        let short = client.uploadFile(path: .fromString("public/short.jpg"), local: local, options: S3UploadFileOptions(progressStallTimeout: 20))
+        let short = client.uploadFile(path: .fromString("public/short.jpg"), local: local, options: S3UploadFileOptions(progressStallTimeout: .seconds(20)))
         await coordinator.quiesce()
 
         harness.clock.advance(to: seconds(10))
@@ -437,11 +437,52 @@ final class UploadFileFailureTests: XCTestCase {
             XCTAssertEqual((error as? S3Error)?.errorDescription, "The upload made no progress for 20 seconds, so it was stopped.")
         }
 
-        let unwatched = client.uploadFile(path: .fromString("public/unwatched.jpg"), local: local, options: S3UploadFileOptions(progressStallTimeout: 0))
+        let unwatched = client.uploadFile(path: .fromString("public/unwatched.jpg"), local: local, options: S3UploadFileOptions(progressStallTimeout: .disabled))
         await coordinator.quiesce()
         XCTAssertEqual(unwatched.state, .inProgress)
         let wakeDeadline = await coordinator.wakeDeadline
         XCTAssertNil(wakeDeadline)
+    }
+
+    /// An upload's stall timeout of `.seconds(_:)` that isn't finite and greater than 0 fails its operation before it
+    /// returns, with `.validation` and the upload's suggestion, and before a coordinator or a task is made.
+    ///
+    /// - Given: a client with a 60 s stall timeout, and a local file of 10 bytes
+    /// - When:
+    ///    - it uploads the file with a stall timeout of `.seconds(0)`, and again with `.seconds(.nan)`
+    /// - Then:
+    ///    - each operation had failed when it returned, with `.validation` naming the timeout and the upload's
+    ///      suggestion; the registry has no coordinator, and no task was made
+    ///
+    func testAnUploadsStallTimeoutThatIsNotValidFailsBeforeItReturns() async throws {
+        let harness = CoordinatorHarness()
+        let client = try AmplifyS3Client.test(options: .uploads(stallTimeout: 60), dependencies: harness.dependencies)
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let suggestion = "Pass .seconds(_:) with a positive number of seconds, .disabled to turn the stall timeout off "
+            + "for this upload, or nil to use the client's."
+
+        for (timeout, text) in [(S3StallTimeout.seconds(0), "0.0"), (.seconds(.nan), "nan")] {
+            let operation = client.uploadFile(
+                path: .fromString("public/photo.jpg"),
+                local: local,
+                options: S3UploadFileOptions(progressStallTimeout: timeout)
+            )
+            XCTAssertEqual(operation.state, .failed, text)
+            // A no-op once it has failed; on a regression it stops `value` waiting forever.
+            operation.cancel()
+            do {
+                _ = try await operation.value
+                XCTFail("Expected a stall timeout of \(text) to fail the upload")
+            } catch {
+                assertValidation(
+                    error,
+                    "progressStallTimeout is \(text) seconds; it must be finite and greater than 0.",
+                    suggestion: suggestion
+                )
+            }
+        }
+        XCTAssertEqual(harness.registry.coordinatorCount, 0)
+        XCTAssertEqual(harness.transport.madeTags, [])
     }
 
     // MARK: - Helpers
