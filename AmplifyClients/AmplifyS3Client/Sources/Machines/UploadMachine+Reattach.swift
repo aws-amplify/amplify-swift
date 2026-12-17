@@ -64,7 +64,9 @@ extension UploadMachine {
     /// Adopts the task of the latest attempt if the session still has it, or reported its end; otherwise starts the next
     /// attempt, past every one seen, with the check of the local file. A pause meanwhile then applies. A paused upload
     /// adopts that task only to pause it again: its pause may not have reached the task before the app went away, so a
-    /// 2xx the task reports completes the upload (T7). The record is already saved paused.
+    /// 2xx the task reports completes the upload (T7). The record is already saved paused. An adopted task's bytes sent
+    /// count, and it is watched for a stall only while it has sent some of its body but not all: URLSession may still
+    /// hold back one that has sent none.
     mutating func linked(_ tasks: LinkedTasks, context: TransferMachineContext) -> [TransferAction] {
         attempt = max(attempt, tasks.lastAttempts[0] ?? 0)
         if phase == .paused, let tag = tasks.current(ofPart: 0) {
@@ -78,7 +80,10 @@ extension UploadMachine {
         var actions: [TransferAction]
         if let tag = tasks.current(ofPart: 0) {
             phase = .running(tag)
-            watchdog?.arm(now: context.now)
+            transferred = max(transferred, min(tasks.bytesSent[tag] ?? 0, attributes?.size ?? 0))
+            if isSendingItsBody {
+                watchdog?.arm(now: context.now)
+            }
             actions = [.resumeTask(tag)]
         } else {
             actions = beginAttempt()
@@ -89,8 +94,8 @@ extension UploadMachine {
         return actions
     }
 
-    /// Takes the stall watchdog of the client whose context it took, armed if its task, or a part's, runs; an upload
-    /// with one keeps it.
+    /// Takes the stall watchdog of the client whose context it took, armed if its task runs and has sent some of its
+    /// body but not all; a multipart upload takes it as `MultipartUploadMachine` does. An upload with one keeps it.
     mutating func takeStallWatchdog(_ taken: StallWatchdog, now: UInt64) {
         guard multipart == nil else {
             multipart?.takeStallWatchdog(taken, now: now)
@@ -100,8 +105,18 @@ extension UploadMachine {
             return
         }
         watchdog = taken
-        if case .running = phase {
+        if case .running = phase, isSendingItsBody {
             watchdog?.arm(now: now)
         }
+    }
+
+    /// Whether the running task has sent some of the file but not all, as the link and its progress reports count. Only
+    /// an adopted task runs before a rebuilt upload takes a watchdog, since a new attempt's presign takes a context
+    /// first, so the bytes sent are that task's.
+    private var isSendingItsBody: Bool {
+        guard let size = attributes?.size else {
+            return false
+        }
+        return transferred > 0 && transferred < size
     }
 }

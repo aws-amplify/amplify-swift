@@ -195,29 +195,64 @@ final class ReattachMachineTests: XCTestCase {
         XCTAssertEqual(describe(finished.transition(.completed(tag(downloadId, 1), .success(response)), context: context)), ["move file 1"])
     }
 
-    /// A rebuilt upload takes the stall watchdog of the client whose context it takes, armed if its task runs; it keeps
-    /// the first it takes.
+    /// A rebuilt upload takes the stall watchdog of the client whose context it takes, armed if its task runs and has
+    /// sent some of its body but not all; it keeps the first it takes. One whose task has sent nothing, which URLSession
+    /// may still hold back, is watched from the task's first progress report.
     ///
-    /// - Given: an upload that adopted its attempt 1's task, and one checking its file
+    /// - Given: uploads of 100 bytes that adopted their attempt 1's task, which had sent 40 bytes, none, or all 100, and
+    ///   one checking its file
     /// - When:
-    ///    - each takes a 60 s watchdog at 5 s, and the first then a 10 s one
+    ///    - each takes a 60 s watchdog at 5 s, and the first then a 10 s one; at 20 s, the task that had sent nothing
+    ///      reports 10 bytes sent
     /// - Then:
-    ///    - the first's deadline is 55 s, where the 60 s watchdog's window opens; the second has none until its task
-    ///      runs
+    ///    - the first counts its task's 40 bytes, and its deadline is 55 s, where the 60 s watchdog's window opens; the
+    ///      others have none, and the second's report then arms it, to open its window at 70 s
     ///
     func testARebuiltUploadTakesItsContextsStallWatchdog() throws {
         var adopted = try rebuiltUpload()
+        var unsent = try rebuiltUpload()
+        var sent = try rebuiltUpload()
         var checking = try rebuiltUpload()
-        _ = adopted.transition(.linked(linked(tag(uploadId, 1))), context: context)
+        _ = adopted.transition(.linked(linked(tag(uploadId, 1), sent: 40)), context: context)
+        _ = unsent.transition(.linked(linked(tag(uploadId, 1))), context: context)
+        _ = sent.transition(.linked(linked(tag(uploadId, 1), sent: 100)), context: context)
         _ = checking.transition(.linked(linked()), context: context)
 
         adopted.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: seconds(5))
         adopted.takeStallWatchdog(StallWatchdog(interval: seconds(10)), now: seconds(6))
+        unsent.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: seconds(5))
+        sent.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: seconds(5))
         checking.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: seconds(5))
 
+        XCTAssertEqual(adopted.progress, S3TransferProgress(transferredBytes: 40, totalBytes: 100, state: .inProgress))
         XCTAssertEqual(adopted.deadline, seconds(55))
-        XCTAssertNil(checking.deadline)
-        XCTAssertEqual(checking.watchdog?.interval, seconds(60))
+        XCTAssertEqual([unsent, sent, checking].map(\.deadline), [nil, nil, nil])
+        XCTAssertEqual([unsent, sent, checking].map(\.watchdog?.interval), [seconds(60), seconds(60), seconds(60)])
+        _ = unsent.transition(.progress(tag(uploadId, 1), bytes: 10, total: 100), context: at(20))
+        XCTAssertEqual(unsent.deadline, seconds(70))
+    }
+
+    /// An upload that has its watchdog as it links is watched from the link only if the task it adopts has sent some of
+    /// its body but not all.
+    ///
+    /// - Given: three rebuilt uploads of 100 bytes, each with a 60 s watchdog taken before the link
+    /// - When:
+    ///    - at 0 s, each adopts its attempt 1's task, which had sent 40 bytes, none, or all 100
+    /// - Then:
+    ///    - each resumes its task; the first's deadline is 50 s, where the window opens, and the others have none
+    ///
+    func testAnAdoptedTaskIsWatchedFromTheLinkOnlyIfItHasSentPartOfItsBody() throws {
+        let sentBytes: [Int64] = [40, 0, 100]
+
+        let machines = try sentBytes.map { sent in
+            var machine = try rebuiltUpload()
+            machine.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: 0)
+            XCTAssertNil(machine.deadline)
+            XCTAssertEqual(describe(machine.transition(.linked(linked(tag(uploadId, 1), sent: sent)), context: context)), ["resume task 1"])
+            return machine
+        }
+
+        XCTAssertEqual(machines.map(\.deadline), [seconds(50), nil, nil])
     }
 
     // MARK: - A download
@@ -355,10 +390,21 @@ final class ReattachMachineTests: XCTestCase {
         TaskTag(transfer: transfer, part: 0, attempt: attempt)
     }
 
-    /// The link to `tags`, the earlier launch's tasks, whose latest attempt is theirs, or `lastAttempt` with none.
-    private func linked(_ tags: TaskTag..., lastAttempt: Int? = nil) -> LinkedTasks {
+    /// The link to `tags`, the earlier launch's tasks, each of which has sent `sent` bytes, whose latest attempt is
+    /// theirs, or `lastAttempt` with none.
+    private func linked(_ tags: TaskTag..., lastAttempt: Int? = nil, sent: Int64 = 0) -> LinkedTasks {
         let last = tags.map(\.attempt).max() ?? lastAttempt
-        return LinkedTasks(tags: Set(tags), lastAttempts: last.map { [0: $0] } ?? [:], partFiles: [:], bytesSent: [:])
+        return LinkedTasks(
+            tags: Set(tags),
+            lastAttempts: last.map { [0: $0] } ?? [:],
+            partFiles: [:],
+            bytesSent: Dictionary(tags.map { ($0, sent) }, uniquingKeysWith: { first, _ in first })
+        )
+    }
+
+    /// The context of an event at `time` seconds.
+    private func at(_ time: TimeInterval) -> TransferMachineContext {
+        TransferMachineContext(now: seconds(time), date: context.date, retryPolicy: context.retryPolicy)
     }
 
     /// Each action as "inspect file", "resolve key", "presign 1", "start task 1", "resume task 1", "pause task 1",

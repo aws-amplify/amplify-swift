@@ -130,7 +130,8 @@ struct MultipartParts: Sendable, Equatable {
         }
     }
 
-    /// Whether a running part's task is partway through its body, as its progress reports count it.
+    /// Whether a running part's task is partway through its body, as its progress reports, or the link to an earlier
+    /// launch's task, count it.
     var isSending: Bool {
         unsettled.contains { number in
             if case .running(_, _, let sent) = parts[number - 1].state {

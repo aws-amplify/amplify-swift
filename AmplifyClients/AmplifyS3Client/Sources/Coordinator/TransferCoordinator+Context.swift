@@ -13,7 +13,8 @@ import Foundation
 /// bound to the coordinator, then the first registered for the scope; never a closed or released client's. It keeps
 /// that context, as a transfer a client started keeps its client's (D16). Until there is one, those effects wait and an
 /// upload has no stall watchdog; then it takes that client's stall timeout, since the upload's own isn't saved. An
-/// upload that runs a task it adopted takes one at once, at the link or the next bind, so the watchdog watches that task.
+/// upload that runs a task it adopted takes one at once, at the link or the next bind, so the watchdog watches that task
+/// once it has sent bytes.
 extension TransferCoordinator {
     /// An effect of a transfer that waits for a client's context.
     struct ContextWait: Sendable {

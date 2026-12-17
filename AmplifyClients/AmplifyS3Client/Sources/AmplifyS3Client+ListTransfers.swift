@@ -57,7 +57,7 @@ public extension AmplifyS3Client {
     ///   client's SDK configuration from `configureClient`, such as its endpoint settings, for its later requests,
     ///   retries and abort, even once that client is closed, and an upload takes that client's `progressStallTimeout`,
     ///   since its own isn't saved. An upload that goes on with its earlier task takes them as soon as there is such a
-    ///   client, so that timeout watches the task.
+    ///   client, so that timeout watches the task once it has started sending, before the relaunch or since.
     /// - An upload found in the store whose local file, or `uploadData`'s staged copy, is missing, is another file, or
     ///   has another size or modification date than when the upload started, fails with `S3Error.localFile` when it
     ///   next reads the file.

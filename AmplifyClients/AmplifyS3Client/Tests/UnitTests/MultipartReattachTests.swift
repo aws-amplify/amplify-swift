@@ -848,6 +848,70 @@ final class MultipartReattachTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    // MARK: - The stall watchdog
+
+    /// An adopted part's task is watched for a stall only once it has sent some of its body: one that has sent bytes
+    /// and then sends nothing for the client's stall timeout fails its upload, while one that has sent nothing, which
+    /// URLSession may still hold back, gets no stall deadline.
+    ///
+    /// - Given: two uploads saved in progress with parts 1 and 2 stored, whose session runs each one's part 3 attempt
+    ///   2, which had sent 50 of its 100 bytes in the first and none in the second; S3 lists parts 1 and 2 of each, and
+    ///   the client has a 60 s stall timeout
+    /// - When:
+    ///    - the client lists the transfers at 0 s, and the clock reaches 50 s, where the first's window opens, then
+    ///      60 s, and then 120 s
+    /// - Then:
+    ///    - the first counts its part's 50 bytes, and fails with `.transfer`, reason `.stall`; at 120 s the second is in
+    ///      progress with no deadline, its part's task neither cancelled nor made again, and only the first's upload
+    ///      was aborted
+    ///
+    func testAnAdoptedPartIsWatchedForAStallOnlyOnceItHasSentBytes() async throws {
+        let watched = earlierTag(id, part: 3, attempt: 2)
+        let heldBack = earlierTag("upload-2", part: 3, attempt: 2)
+        let transport = FakeTransport(earlierTasks: [watched.taskDescription, heldBack.taskDescription], bytesSent: { $0 == watched ? 50 : 0 })
+        let harness = try ReattachHarness(for: self, transport: transport)
+        let video = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        let clip = try harness.locals.file("clip.mov", size: 2 * partSize + 100)
+        await harness.seed(
+            [
+                try .upload(id, of: video, key: "public/video.mov", partSize: partSize, uploadId: "mpu-1"),
+                try .upload("upload-2", of: clip, key: "public/clip.mov", partSize: partSize, uploadId: "mpu-2")
+            ],
+            parts: [1, 2].flatMap { [part($0, eTag: "\"etag-\($0)\""), part($0, eTag: "\"etag-\($0)\"", of: "upload-2")] }
+        )
+        scriptListParts(harness, [(1, "\"etag-1\"", partSize), (2, "\"etag-2\"", partSize)])
+        harness.s3.always("AbortMultipartUpload") { (_: AbortMultipartUploadInput) in AbortMultipartUploadOutput() }
+        let client = try harness.makeClient(options: .uploads(threshold: 100, stallTimeout: 60))
+        let coordinator = client.coordinator()
+        let clock = harness.coordinators.clock
+
+        let listed = try await client.listTransfers()
+        await coordinator.quiesce()
+        let first = try XCTUnwrap(listed.first { $0.transferID == id }).uploadOperation()
+        let second = try XCTUnwrap(listed.first { $0.transferID == "upload-2" }).uploadOperation()
+        XCTAssertEqual(Set(harness.transport.resumedTags), [watched, heldBack])
+        XCTAssertEqual(first.handle.snapshot.transferredBytes, 2 * partSize + 50)
+        let opening = await coordinator.wakeDeadline
+        XCTAssertEqual(opening, seconds(50))
+        clock.advance(to: seconds(50))
+        let windowOpened = await waitFor { await coordinator.wakeDeadline == seconds(60) }
+        XCTAssertTrue(windowOpened)
+        clock.advance(to: seconds(60))
+        let error = try await uploadFailure(of: first)
+        XCTAssertEqual(error.caseName, "transfer")
+        XCTAssertEqual((error.underlyingError as? TransferFailure)?.reason, .stall)
+
+        // The wake for the first's stopped task, bounded at 90 s, goes once it ticks.
+        clock.advance(to: seconds(120))
+        let unarmed = await waitFor { await coordinator.wakeDeadline == nil }
+        XCTAssertTrue(unarmed)
+        await coordinator.quiesce()
+        XCTAssertEqual(second.state, .inProgress)
+        XCTAssertEqual(harness.transport.cancelledTags, [watched])
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(harness.s3.inputs("AbortMultipartUpload", as: AbortMultipartUploadInput.self).map(\.uploadId), ["mpu-1"])
+    }
+
     // MARK: - Helpers
 
     private func part(_ number: Int, eTag: String, of transfer: String? = nil) -> PartRecord {

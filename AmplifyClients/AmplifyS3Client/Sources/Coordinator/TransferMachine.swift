@@ -53,7 +53,7 @@ protocol TransferMachine: Sendable {
     var wantsStaging: Bool { get }
 
     /// A machine rebuilt from a record, as it takes a client's context: an upload takes that client's stall watchdog,
-    /// armed at `now` if its task runs. Only uploads have one (D14).
+    /// armed at `now` if its task runs and has sent some of its body but not all. Only uploads have one (D14).
     mutating func takeStallWatchdog(_ watchdog: StallWatchdog, now: UInt64)
 
     mutating func transition(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction]

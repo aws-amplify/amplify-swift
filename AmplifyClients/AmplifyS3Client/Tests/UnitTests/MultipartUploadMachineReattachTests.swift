@@ -583,36 +583,51 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
 
     // MARK: - The stall watchdog
 
-    /// A rebuilt upload takes the stall watchdog of the client whose context it takes, armed if a part's task runs, and
-    /// keeps the first it takes.
+    /// A rebuilt upload takes the stall watchdog of the client whose context it takes, armed if a part's task runs and
+    /// has sent some of its body but not all, and keeps the first it takes. One whose adopted task has sent nothing,
+    /// which URLSession may still hold back, is watched from the task's first progress report.
     ///
-    /// - Given: an upload checking its parts with part 2's task adopted, and one with no task
+    /// - Given: uploads checking their parts with part 2's task adopted, which had sent 1 MiB of its 5 MiB, none, or
+    ///   all of it, and one with no task
     /// - When:
-    ///    - each takes a 60 s watchdog at 5 s, and the first then a 10 s one
+    ///    - each takes a 60 s watchdog at 5 s, and the first then a 10 s one; at 20 s, the task that had sent nothing
+    ///      reports 1 MiB sent
     /// - Then:
-    ///    - the first's watchdog is the 60 s one, armed to open its window at 55 s; the second's is not armed
+    ///    - the first's watchdog is the 60 s one, armed to open its window at 55 s, and its part and progress count
+    ///      the task's 1 MiB; the others' are not armed, and the second's report then arms it, to open at 70 s
     ///
     func testARebuiltUploadTakesItsContextsStallWatchdog() {
+        let tag = MultipartFixture.tag(2)
         var adopted = rebuilt()
-        adopted.give([linked([MultipartFixture.tag(2)])])
+        adopted.give([linked([tag], sent: [tag: MultipartFixture.mebibyte])])
+        var unsent = rebuilt()
+        unsent.give([linked([tag])])
+        var sent = rebuilt()
+        sent.give([linked([tag], sent: [tag: partSize])])
         var idle = rebuilt()
         idle.give([linked([])])
 
         adopted.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: seconds(5))
         adopted.takeStallWatchdog(StallWatchdog(interval: seconds(10)), now: seconds(6))
+        unsent.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: seconds(5))
+        sent.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: seconds(5))
         idle.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: seconds(5))
 
         XCTAssertEqual(adopted.watchdog?.interval, seconds(60))
         XCTAssertEqual(adopted.watchdog?.deadline, seconds(55))
-        XCTAssertEqual(idle.watchdog?.interval, seconds(60))
-        XCTAssertNil(idle.watchdog?.deadline)
+        XCTAssertEqual(adopted.parts[2]?.state, .running(tag, file: MultipartFixture.file(2, 1), sent: MultipartFixture.mebibyte))
+        XCTAssertEqual(adopted.progress.transferredBytes, MultipartFixture.mebibyte)
+        XCTAssertEqual([unsent, sent, idle].map(\.watchdog?.interval), [seconds(60), seconds(60), seconds(60)])
+        XCTAssertEqual([unsent, sent, idle].map(\.watchdog?.deadline), [nil, nil, nil])
+        unsent.give([.progress(tag, bytes: MultipartFixture.mebibyte, total: partSize)], at: 20)
+        XCTAssertEqual(unsent.watchdog?.deadline, seconds(70))
     }
 
     /// While ListParts is in flight the stall watchdog watches the adopted parts' tasks, as while uploading: a task
     /// that sends nothing for the timeout stalls the upload, which doesn't wait for the check.
     ///
-    /// - Given: an upload with parts 1 and 3 stored, which adopted part 2's task, is checking its parts, and took a
-    ///   watchdog of 60 s at 5 s
+    /// - Given: an upload with parts 1 and 3 stored, which adopted part 2's task, which had sent 1 MiB, is checking its
+    ///   parts, and took a watchdog of 60 s at 5 s
     /// - When:
     ///    - it is given `.due` at 55 s, when the window opens, and at 65 s, with no progress from part 2's task, which
     ///      then ends cancelled
@@ -622,7 +637,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     ///
     func testTheWatchdogWatchesTheAdoptedPartsWhileChecking() throws {
         var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(3, eTag: "\"etag-3\"")])
-        machine.give([linked([MultipartFixture.tag(2)])])
+        machine.give([linked([MultipartFixture.tag(2)], sent: [MultipartFixture.tag(2): MultipartFixture.mebibyte])])
         machine.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: seconds(5))
 
         XCTAssertEqual(machine.phase.name, "reconciling")
@@ -639,7 +654,8 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     /// A pause while the parts are checked disarms the watchdog with the parts it stops, so the upload, once it uploads
     /// again, isn't watched until a part's task runs.
     ///
-    /// - Given: an upload with parts 1 and 3 stored, which adopted part 2's task and took a 60 s watchdog at 5 s
+    /// - Given: an upload with parts 1 and 3 stored, which adopted part 2's task, which had sent 1 MiB, and took a 60 s
+    ///   watchdog at 5 s
     /// - When:
     ///    - it is paused at 10 s while checking its parts, the stopped task ends cancelled, S3 lists parts 1 and 3, it is
     ///      resumed, and part 2's next attempt runs at 20 s
@@ -649,7 +665,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     ///
     func testAPauseWhileCheckingDisarmsTheWatchdog() {
         var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(3, eTag: "\"etag-3\"")])
-        machine.give([linked([MultipartFixture.tag(2)])])
+        machine.give([linked([MultipartFixture.tag(2)], sent: [MultipartFixture.tag(2): MultipartFixture.mebibyte])])
         machine.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: seconds(5))
         XCTAssertEqual(machine.watchdog?.deadline, seconds(55))
 
@@ -717,13 +733,14 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         PartRecord(transferID: MultipartFixture.id, number: number, size: partSize, eTag: eTag)
     }
 
-    /// The link to `tags`, the tasks of the earlier launch, whose latest attempts are `lastAttempts`, theirs if `nil`.
-    private func linked(_ tags: [TaskTag], lastAttempts: [Int: Int]? = nil) -> Machine.Event {
+    /// The link to `tags`, the tasks of the earlier launch, whose latest attempts are `lastAttempts`, theirs if `nil`,
+    /// and which have sent `sent` bytes, none if not given.
+    private func linked(_ tags: [TaskTag], lastAttempts: [Int: Int]? = nil, sent: [TaskTag: Int64] = [:]) -> Machine.Event {
         .linked(LinkedTasks(
             tags: Set(tags),
             lastAttempts: lastAttempts ?? Dictionary(tags.map { ($0.part, $0.attempt) }, uniquingKeysWith: max),
             partFiles: Dictionary(uniqueKeysWithValues: tags.map { ($0, MultipartFixture.file($0.part, $0.attempt)) }),
-            bytesSent: [:]
+            bytesSent: sent
         ))
     }
 

@@ -98,13 +98,14 @@ extension MultipartUploadMachine {
     }
 
     /// Takes the stall watchdog of the client whose context the upload found in the store took, armed if a part's task
-    /// runs; an upload with one keeps it.
+    /// runs and has sent some of its body but not all; an upload with one keeps it. URLSession may still hold back a
+    /// task that has sent none.
     mutating func takeStallWatchdog(_ taken: StallWatchdog, now: UInt64) {
         guard watchdog == nil else {
             return
         }
         watchdog = taken
-        if parts.isRunning {
+        if parts.isSending {
             watchdog?.arm(now: now)
         }
     }
@@ -164,7 +165,7 @@ extension MultipartUploadMachine {
 
 private extension MultipartUploadMachine {
     /// Steps 2 and 3: every part's next attempt goes past the ones seen, and a part S3 doesn't have yet adopts its
-    /// latest task, unless the upload is paused.
+    /// latest task, unless the upload is paused, with the bytes that task has sent.
     mutating func linked(_ tasks: LinkedTasks) -> [Action] {
         for (number, attempt) in tasks.lastAttempts {
             parts.raiseAttempt(of: number, to: attempt)
@@ -183,12 +184,14 @@ private extension MultipartUploadMachine {
         var actions: [Action] = []
         if !paused {
             for tag in tasks.tags.sorted(by: { $0.part < $1.part }) where tasks.current(ofPart: tag.part) == tag {
-                guard parts[tag.part]?.state == .pending, let file = tasks.partFiles[tag] else {
+                guard let part = parts[tag.part], part.state == .pending, let file = tasks.partFiles[tag] else {
                     continue
                 }
-                parts.set(.running(tag, file: file, sent: 0), of: tag.part)
+                let sent = min(max(tasks.bytesSent[tag] ?? 0, 0), part.size)
+                parts.set(.running(tag, file: file, sent: sent), of: tag.part)
                 actions.append(.resumeTask(tag))
             }
+            countProgress()
         }
         phase = .reconciling(paused: paused)
         return actions + [.listParts(ListPartsRequest(key: key, target: request.target, uploadId: uploadId))]
