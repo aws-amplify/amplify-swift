@@ -827,11 +827,14 @@ unlock after a restart. Check the app's wiring on a device.
 2. Start an upload larger than `multipartUploadThreshold`, and a `downloadFile`, tap the control, then leave the app,
    which ends it.
 3. Wait. When the session's tasks finish or need the app, iOS relaunches it in the background and calls
-   `application(_:handleEventsForBackgroundURLSession:completionHandler:)`. The launch-time `listTransfers(options:)`
-   call lists the upload and the download, and its code gets their results as they finish: log them. The multipart
-   upload's next parts start only if the app creates its client for the bucket at launch.
+   `application(_:handleEventsForBackgroundURLSession:completionHandler:)`: log the identifier it gets, and what
+   `handleBackgroundEvents(identifier:)` returns. The launch-time `listTransfers(options:)` call lists the upload and
+   the download, and its code gets their results as they finish: log them too. The multipart upload's next parts start
+   only if the app creates its client for the bucket at launch. Before opening the app, check the log: the delegate
+   method ran with the bucket's session, the call returned, and the results arrived.
 4. Open the app. `listTransfers(options:)` returns what still runs: a transfer whose result went to the launch-time
-   code in step 3 isn't listed again. Check the object in S3 and the file at `local`.
+   code in step 3 isn't listed again. A transfer listed then as finished, or one that starts its attempt again, means
+   step 3 didn't handle it: check the app's background events wiring. Check the object in S3 and the file at `local`.
 
 **A restart, before the first unlock.** The client's files can't be read before the device's first unlock after a
 restart.
@@ -843,10 +846,8 @@ restart.
    the process, or the process runs the bucket's transfers, as once its launch code listed or started one there, since
    it then answers from memory. Call the completion handler anyway: the session's events wait until the store is read,
    later in this launch or at a later one.
-3. Unlock the device. If iOS launched the app in step 2, and its launch code listed the bucket's transfers or
-   started one there, that process doesn't read the store again (see
-   [Transfers across launches](#transfers-across-launches)): end it first with the debug control. Then open the app.
-   `listTransfers(options:)` reads the store, and the upload goes on with its task, or starts its attempt again.
+3. Unlock the device and open the app. `listTransfers(options:)` reads the store, also in a process that iOS
+   launched in step 2, and the upload goes on with its task, or starts its attempt again.
 
 ## Known limitations
 
