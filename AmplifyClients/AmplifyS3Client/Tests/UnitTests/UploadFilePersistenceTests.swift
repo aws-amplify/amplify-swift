@@ -279,6 +279,76 @@ final class UploadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(error.s3ErrorCode, "AccessDenied")
     }
 
+    /// An upload's result stays in the store, undelivered, while the only thing that holds its handle is a progress
+    /// stream a loop left with `break`, as before iOS and tvOS 15.4 and macOS 12.3 such a stream stays attached: the
+    /// stream can't take the result, so its record is kept for `listTransfers`.
+    ///
+    /// - Given: an upload of a file of 10 bytes, built in a closure that returns its progress stream and its tag, whose
+    ///   task is held while it is made, and a store that records its writes; a loop reads the stream's first snapshot,
+    ///   then, once the task runs and reports 5 bytes sent, the next one, and is left as `break` leaves it; the stream
+    ///   is kept, and the operation is gone
+    /// - When:
+    ///    - its task completes with 403 `AccessDenied`
+    /// - Then:
+    ///    - the loop read a waiting snapshot, then 5 of 10 bytes in progress; the store saved the failed record and
+    ///      never deleted it, and it holds that record, not delivered, with `.accessDenied` and S3's status and code;
+    ///      the kept stream, read again, gives the failed final snapshot and ends
+    ///
+    func testAnUploadsResultIsKeptWhileOnlyAStreamBrokenOutOfHoldsItsHandle() async throws {
+        let store = RecordingTransferStore()
+        let gate = Gate()
+        let harness = CoordinatorHarness(transport: FakeTransport(taskGate: gate)) { _, _ in store }
+        let client = try harness.makeClient()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let coordinator = client.coordinator()
+        weak var released: S3Operation<S3UploadResult>?
+        // Built in a closure, so only the stream and the tag outlive the operation.
+        let (stream, tag) = { () -> (AsyncStream<S3TransferProgress>, TaskTag) in
+            let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+            released = operation
+            return (operation.progress, operation.tag())
+        }()
+        let held = await waitUntil { harness.transport.waitingTaskCount == 1 }
+        XCTAssertTrue(held)
+        XCTAssertNil(released)
+        let (first, next) = try await bounded { () -> (S3TransferProgress?, S3TransferProgress?) in
+            var snapshots = stream.makeAsyncIterator()
+            let first = await snapshots.next()
+            await gate.open()
+            await coordinator.quiesce()
+            harness.transport.emit(.progress(tag, bytes: 5, total: 10))
+            await coordinator.quiesce()
+            // The loop is left here, as with `break`: its iterator goes, and the stream stays.
+            return (first, await snapshots.next())
+        }
+        XCTAssertEqual(first?.state, .waiting)
+        XCTAssertEqual(next, S3TransferProgress(transferredBytes: 5, totalBytes: 10, state: .inProgress))
+
+        harness.transport.emit(.completed(tag, uploadFailed(403, code: "AccessDenied", message: "Access Denied")))
+        await coordinator.quiesce()
+
+        let log = await store.log
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 failed"])
+        let kept = try await store.load()
+        XCTAssertEqual(kept.count, 1)
+        let record = try XCTUnwrap(kept.first?.record)
+        XCTAssertEqual(record.state, .failed)
+        XCTAssertFalse(record.delivered)
+        let error = try XCTUnwrap(record.lastError?.error)
+        XCTAssertEqual(error.caseName, "accessDenied")
+        XCTAssertEqual(error.statusCode, 403)
+        XCTAssertEqual(error.s3ErrorCode, "AccessDenied")
+        let rest = try await bounded {
+            var snapshots = stream.makeAsyncIterator()
+            var rest: [S3TransferProgress] = []
+            while let snapshot = await snapshots.next() {
+                rest.append(snapshot)
+            }
+            return rest
+        }
+        XCTAssertEqual(rest, [S3TransferProgress(transferredBytes: 5, totalBytes: 10, state: .failed)])
+    }
+
     /// A store that can't save the upload leaves it running in memory: the writer deletes its record and skips its
     /// later writes, and the upload completes.
     ///
