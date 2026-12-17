@@ -162,6 +162,62 @@ final class RetryPolicySDKCallTests: XCTestCase {
         }
     }
 
+    /// A presign's failure counts in the request's budget as its class says, and a refused task as a transient failure:
+    /// each failure that may pass is retried after the request's backoff, the fourth fails it, and neither presigns.
+    ///
+    /// - Given: a jitter of one half and fresh budgets
+    /// - When:
+    ///    - a presign fails with each kind of credentials failure, a network failure under `.credentials` and under
+    ///      `.unknown`, S3's 503 `SlowDown`, an expired token and the coordinator's refusal; four presigns fail with a
+    ///      refresh that failed, and four tasks are refused
+    /// - Then:
+    ///    - the refresh that failed, a locked or interrupted store and the expired token count as transient failures,
+    ///      the network failures as connectivity ones and the 503 as throttling, and each is retried; a signed-out
+    ///      user, an expired session, a denied store, a misconfigured provider and the coordinator's refusal fail at
+    ///      once, counting nothing; the four presigns and the four refusals each wait 0.25, 0.5 and 1 s, then fail
+    ///      with the last error; nothing asks to presign
+    ///
+    func testAPresignsFailureAndARefusedTaskCountInTheRequestsBudget() throws {
+        let policy = RetryPolicy(random: { 0.5 })
+        let counts: [KeyPath<RetryBudget, Int>] = [\.failures, \.throttles, \.connectivityFailures]
+        let rows: [(String, Error, KeyPath<RetryBudget, Int>?)] = [
+            ("refresh failed", credentials(CredentialsError.unknown("The refresh failed.", "Retry.")), \.failures),
+            ("store locked", credentials(CredentialsError.storageUnavailable(.locked, "Locked.", "Unlock.")), \.failures),
+            ("store interrupted", credentials(CredentialsError.storageUnavailable(.interrupted, "Interrupted.", "Retry.")), \.failures),
+            ("store denied", credentials(CredentialsError.storageUnavailable(.denied, "Denied.", "Check it.")), nil),
+            ("not signed in", credentials(CredentialsError.notSignedIn("Not signed in.", "Sign in.")), nil),
+            ("session expired", credentials(CredentialsError.sessionExpired("Expired.", "Sign in again.")), nil),
+            ("not configured", credentials(CredentialsError.notConfigured("No identity pool.", "Configure one.")), nil),
+            ("a provider's network failure", credentials(URLError(.notConnectedToInternet)), \.connectivityFailures),
+            ("a network failure", mapped(URLError(.notConnectedToInternet)), \.connectivityFailures),
+            ("503 SlowDown", mapped(failure(503, "SlowDown")), \.throttles),
+            ("an expired token", mapped(failure(400, "ExpiredToken")), \.failures),
+            ("the coordinator's refusal", TransferCoordinator.stoppedTransfers, nil)
+        ]
+        for (name, error, counted) in rows {
+            var budget = RetryBudget()
+            let decision = policy.decision(afterSDKCallError: error, budget: &budget)
+            XCTAssertEqual(decision.delay != nil, counted != nil, "\(name): \(decision)")
+            XCTAssertEqual(counts.map { budget[keyPath: $0] }, counts.map { $0 == counted ? 1 : 0 }, name)
+            XCTAssertFalse(budget.hasRepresigned, name)
+        }
+
+        let refresh = credentials(CredentialsError.unknown("The refresh failed.", "Retry."))
+        for (name, decide) in [
+            ("presign", { (budget: inout RetryBudget) in policy.decision(afterSDKCallError: refresh, budget: &budget) }),
+            ("refusal", { (budget: inout RetryBudget) in policy.decision(afterRefusal: LiveSession.closing, budget: &budget) })
+        ] {
+            var budget = RetryBudget()
+            let decisions = (1 ... 4).map { _ in decide(&budget) }
+            XCTAssertEqual(decisions.prefix(3).map(\.delay), [0.25, 0.5, 1], name)
+            guard case .fail = decisions[3] else {
+                return XCTFail("Expected the fourth \(name) to fail: \(decisions[3])")
+            }
+            XCTAssertEqual(budget.failures, 4, name)
+            XCTAssertFalse(budget.hasRepresigned, name)
+        }
+    }
+
     // MARK: - Helpers
 
     private func failure(_ status: Int, _ code: String? = nil, _ message: String? = nil) -> TransferResponseFailure {

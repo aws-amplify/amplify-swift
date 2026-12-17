@@ -35,6 +35,9 @@ import SmithySerialization
 ///   such as a lost network connection a custom provider threw, keeps its class when a retry may help; any other, or
 ///   none, is permanent.
 /// - Any other failure fails the request at once with its error.
+/// - A presign that fails for a reason that may pass, as `classify(sdkCallError:)` has it, and a task the session
+///   refuses count in the request's budget too, and its next attempt starts over: `decision(afterSDKCallError:budget:)`
+///   and `decision(afterRefusal:budget:)`.
 /// - A multipart upload's CompleteMultipartUpload, an SDK call, has a budget of its own: `completeDecision`.
 struct RetryPolicy: Sendable {
     /// What a failed attempt's error says about the next one.
@@ -254,6 +257,19 @@ extension RetryPolicy {
         case .expiredURL, .permanent:
             return .fail(error)
         }
+    }
+
+    /// What to do after an SDK call that a request's attempt needs, such as its presign, failed with `error`, as
+    /// `ClientCore.perform` maps it, counting it in `budget` as `classify(sdkCallError:)` classes it; never
+    /// `.represign`.
+    func decision(afterSDKCallError error: Error, budget: inout RetryBudget) -> RetryDecision {
+        backoff(after: error, as: Self.classify(sdkCallError: error), budget: &budget)
+    }
+
+    /// What to do after the session refused to make a request's task with `error`, counting the refusal in `budget` as
+    /// a transient failure: the request's next attempt starts over, with a new task.
+    func decision(afterRefusal error: Error, budget: inout RetryBudget) -> RetryDecision {
+        backoff(after: error, as: .transient, budget: &budget)
     }
 
     /// How an SDK call's failure, as `ClientCore.perform` maps it, bears on calling again; never `.expiredURL`.
