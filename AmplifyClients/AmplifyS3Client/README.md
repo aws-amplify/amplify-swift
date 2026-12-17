@@ -305,7 +305,8 @@ rules don't grant (see [Escape hatch and logging](#escape-hatch-and-logging)).
 resumes and ends, and, for a multipart upload, as S3 takes each part. On iOS, tvOS and watchOS the transfers run in
 the bucket's background `URLSession`, which the system carries on while the app is suspended, and after it ends the app.
 On macOS and visionOS they run in a default session, which stops with the app, and the next launch starts them again
-from the store.
+from the store. On tvOS the store is in Caches, which the system can purge between launches, and with it the saved
+transfers and staged files (see [Files the client keeps](#files-the-client-keeps)).
 
 **Call `listTransfers(options:)` at launch for each bucket the app transfers in.** An earlier launch's transfers go
 on only once this launch calls `listTransfers`, starts a transfer, or handles background events for their bucket:
@@ -343,11 +344,11 @@ What a call returns, oldest first:
 - Every `uploadFile`, `uploadData` and `downloadFile` transfer of the bucket that hasn't finished: this launch's, from
   any client of the bucket, and those in the store, whichever launch or client started them. A transfer whose
   operation the app still holds comes back as that same instance. A transfer is listed once its object key is known.
-- **Each finished transfer whose result reached no operation or progress stream,** such as one that ended while the
-  app wasn't running, **is listed once,** by one call, with an operation whose `value` holds the result at once. Its
-  record is then removed, so handle or keep what each call returns. A result that no call lists is kept for 7 days
-  after it was last saved, and removed at the first read of the store after that. At most 1,000 such results are kept
-  in memory; past that, they wait in the store for its next read, as in a later launch.
+- **Each finished transfer whose result reached no operation,** such as one that ended while the app wasn't running, or
+  held only a progress stream of it, **is listed once,** by one call, with an operation whose `value` holds the result
+  at once. Its record is then removed, so handle or keep what each call returns. A result that no call lists is kept for
+  7 days after it was last saved, and removed at the first read of the store after that. At most 1,000 such results are
+  kept in memory; past that, they wait in the store for its next read, as in a later launch.
 
 What happens to the transfers in the store:
 
@@ -355,14 +356,23 @@ What happens to the transfers in the store:
   upload with one PUT from the file's first byte, a download from the first byte, and a multipart upload with the
   parts S3 doesn't have. A paused transfer stays paused until `resume()`.
 - A multipart upload of an earlier launch is first checked against S3 with ListParts and, if S3 no longer has the
-  upload, with a HeadObject that tells whether it completed (see
+  upload, with a HeadObject that tells whether it completed: the object counts as the upload's only if its ETag is the
+  one S3 makes from the upload's part ETags, which needs every part's, it has the file's size, and S3 dated it no
+  earlier than 15 minutes before the upload started. Otherwise the upload fails with `S3Error.notFound` (see
   [Permissions and the lifecycle rule](#permissions-and-the-lifecycle-rule)).
-- An upload whose file is missing, or has another size or modification date than when it started, fails with
-  `S3Error.localFile`, paused or not. A multipart upload that S3 has every part of still completes, and one that S3
-  no longer has completes, or fails with `S3Error.notFound`, as the HeadObject decides.
-- A transfer that isn't paused, has no task left to go on with, and was last saved more than 7 days before fails with
-  `S3Error.transfer` instead of starting again, and a multipart upload's parts are aborted. A paused transfer, and a
-  multipart upload whose every part's ETag was saved, are never failed for their age.
+- An upload whose file is another file, a directory or not a regular file, or has another size or modification date
+  than when it started, fails with `S3Error.localFile`, paused or not, and so does one whose file is missing, unless it
+  is a paused `uploadFile` upload: that one stays paused, and `resume()` fails it only if the file is still missing
+  then. A multipart upload that S3 has every part of still completes, and one that S3 no longer has completes, or fails
+  with `S3Error.notFound`, as the HeadObject decides.
+- On macOS and visionOS, a transfer that isn't paused, has no task left to go on with, and was last saved more than 7
+  days before fails with `S3Error.transfer` instead of starting again. On iOS, tvOS and watchOS, whose background
+  session may report an earlier launch's task's end only after it lists its tasks, only a multipart upload that S3
+  never gave an upload ID fails for its age; any other such transfer starts again. A paused transfer, and a multipart
+  upload that S3 gave an upload ID, which the ListParts check above decides, are never failed for their age.
+- A transfer in the store that this version of the client can't go on from, such as a multipart upload whose saved
+  part size it would now split differently, fails with `S3Error.transfer` and is listed once as a finished one; a
+  multipart upload's abort is left to the cleanup below.
 - A transfer of an earlier launch signs its requests with the credentials of an open client of its bucket in this
   launch: one created for the bucket, as its default bucket or in `buckets`, or one that has started a transfer or
   listed transfers there. Until there is one, those requests wait. It keeps that client's credentials provider for the
@@ -370,13 +380,19 @@ What happens to the transfers in the store:
 - Once the tasks are matched and a client gives its credentials, the store is cleaned up: aborts that are owed are sent
   again, and staged files that no transfer needs are deleted.
 
-If another process has the store open, as a second copy of a Mac app may, or the store can't be read, as before the
-device's first unlock after a restart, only this launch's transfers are listed, and nothing is cleaned up. The store
-is read once while the bucket is in use, so this lasts, even once the store can be read, until every client that has
-started a transfer in the bucket or listed its transfers is closed or released, and the bucket's transfers have ended;
-the next call for the bucket then reads the store. So an app that iOS may launch before the first unlock can wait for
-that unlock before it lists or starts transfers (see [Known limitations](#known-limitations)). A transfer that the
-store can't save runs on in memory only.
+If another process has the store open, as a second copy of a macOS app may, only this launch's transfers are listed,
+and nothing is cleaned up: this process keeps its transfers in memory until every client that has started a transfer
+in the bucket or listed its transfers is closed or released, and the bucket's transfers have ended, and the next call
+for the bucket then opens the store again. If the store can't be read, as before the device's first unlock after a
+restart, only this launch's transfers are listed too, but the next `listTransfers` call for the bucket, or the next
+opening of its session, as for background events, reads the store again: an app that iOS may launch before the first
+unlock can list the bucket's transfers again on `protectedDataDidBecomeAvailableNotification` (see
+[Known limitations](#known-limitations)). A transfer whose task ended while the store couldn't be read and the session
+was open starts its attempt again once the store is read. A transfer that the store can't save runs on in memory
+only.
+
+If SQLite finds a bucket's store damaged, the client replaces it with an empty one: its transfers are lost, and their
+multipart uploads are left to the lifecycle rule.
 
 ## Background events (iOS, tvOS and watchOS)
 
