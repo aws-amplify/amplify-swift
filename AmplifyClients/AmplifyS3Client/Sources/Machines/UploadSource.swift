@@ -137,7 +137,7 @@ enum UploadSource {
     /// refusal of a missing file is one too.
     static func sendFailure(_ error: Error, of kind: TransferKind = .uploadFile) -> S3Error? {
         if kind == .uploadData, case .localFile? = error as? S3Error {
-            // An upload's only such refusal (`TransferSession.makeTask`).
+            // An upload's refusals (`TransferSession.makeTask`).
             return dataCopyFailure(Failure.missing)
         }
         let nsError = error as NSError
