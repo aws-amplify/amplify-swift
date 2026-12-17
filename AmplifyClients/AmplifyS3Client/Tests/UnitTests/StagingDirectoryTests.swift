@@ -616,7 +616,7 @@ final class StagingDirectoryTests: XCTestCase {
     /// - Then:
     ///    - the lock file is `<hash16>.lock` beside the directory, and a held directory is the same directory; neither
     ///      is the sole holder while both hold it; once the first lets go, the second is, and still is after the first
-    ///      is told to take it again, which it doesn't
+    ///      is told to take it again, which throws
     ///
     func testAStagingLockHasOneSoleHolderAtMost() throws {
         let base = try makeTemporaryDirectory(for: self).appendingPathComponent("amplify-s3", isDirectory: true)
@@ -633,9 +633,42 @@ final class StagingDirectoryTests: XCTestCase {
         XCTAssertFalse(first.isSoleHolder())
         first.release()
         XCTAssertTrue(second.isSoleHolder())
-        first.hold()
+        XCTAssertThrowsError(try first.hold())
         XCTAssertTrue(second.isSoleHolder())
         XCTAssertFalse(first.isSoleHolder())
+    }
+
+    /// A directory held by a lock it can't take stages nothing, so no file is left unlocked for another process's
+    /// sweep to delete: each staging throws the lock's error before it creates anything.
+    ///
+    /// - Given: a staging directory held by a lock whose lock file's path is a directory's, so its `open` fails
+    /// - When:
+    ///    - the directory is created, a transfer's bytes are staged, a finished download's file is moved in, and an
+    ///      upload's response body is appended
+    /// - Then:
+    ///    - each throws POSIX's `EISDIR`; the staging directory doesn't exist, and the download's file is where it was
+    ///
+    func testAHeldDirectoryStagesNothingWithoutItsLock() throws {
+        let unheld = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        try FileManager.default.createDirectory(at: unheld.lockFile, withIntermediateDirectories: true)
+        let staging = unheld.held(by: StagingLock(file: unheld.lockFile))
+        let downloaded = try makeFile(Data("bytes".utf8))
+        let tag = tag
+
+        let attempts: [(name: String, stage: () throws -> Void)] = [
+            ("create", { try staging.create() }),
+            ("stageData", { _ = try staging.stageData(objectBytes(100), for: tag.transfer, from: 0) }),
+            ("stageDownload", { _ = try staging.stageDownload(from: downloaded, for: tag) }),
+            ("appendResponseBody", { try staging.appendResponseBody(Data("body".utf8), for: tag) })
+        ]
+        for attempt in attempts {
+            XCTAssertThrowsError(try attempt.stage(), attempt.name) { error in
+                XCTAssertEqual((error as? POSIXError)?.code, .EISDIR, "\(attempt.name): \(error)")
+            }
+        }
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.url.path))
+        XCTAssertEqual(try Data(contentsOf: downloaded), Data("bytes".utf8))
     }
 
     /// Stages all of `data` for `transfer` a step at a time, as the coordinator's staging does, and returns how many

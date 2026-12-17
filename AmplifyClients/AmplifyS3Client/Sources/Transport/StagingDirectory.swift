@@ -17,8 +17,8 @@ import Foundation
 /// Nothing creates it until a file is first staged or an upload linked. It is then excluded from backup and protected
 /// as the store is. Its file names come from task tags, so each attempt has its own, but for an `uploadData`
 /// transfer's bytes, which are one file for the whole transfer. Every coordinator of the scope, of any process, stages
-/// there, holding the directory's lock (`StagingLock`); startup cleanup deletes the files no transfer needs, and any
-/// other entry, while no other coordinator holds it.
+/// there only while it holds the directory's lock (`StagingLock`); startup cleanup deletes the files no transfer
+/// needs, and any other entry, while no other coordinator holds it.
 struct StagingDirectory: Sendable, Equatable {
     let url: URL
     /// The lock its coordinator holds, which `create()` takes before anything is staged; `nil` for none.
@@ -243,8 +243,10 @@ struct StagingDirectory: Sendable, Equatable {
 
     /// Takes the directory's lock, if it has one, then creates the directory, and its base if needed, unless it exists;
     /// a new one is protected as the store is.
+    ///
+    /// - Throws: What the lock threw, before it creates anything, or what creating the directory threw.
     func create() throws {
-        lock?.hold()
+        try lock?.hold()
         var isDirectory: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
             return

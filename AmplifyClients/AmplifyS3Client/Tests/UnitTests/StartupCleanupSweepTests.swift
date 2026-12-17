@@ -60,6 +60,36 @@ final class StartupCleanupSweepTests: XCTestCase {
         XCTAssertEqual(entries(of: harness.staging), kept.sorted())
     }
 
+    /// A coordinator that can't take its staging directory's lock stages nothing, so no file of it is left unlocked for
+    /// another process's sweep to delete: an `uploadData` transfer fails as when its bytes can't be written.
+    ///
+    /// - Given: a directory where the bucket's staging lock file goes, so the lock file can't be opened
+    /// - When:
+    ///    - a client uploads 100 bytes with `uploadData`
+    /// - Then:
+    ///    - it fails with `.localFile`, saying the data could not be written to the staging directory, with POSIX's
+    ///      `EISDIR` underneath; no task was made, S3 got no call, and nothing was staged
+    ///
+    func testAnUploadWhoseStagingDirectoryCantBeLockedFails() async throws {
+        let harness = try ReattachHarness(for: self)
+        try FileManager.default.createDirectory(at: harness.staging.lockFile, withIntermediateDirectories: true)
+        let client = try harness.makeClient()
+
+        let operation = client.uploadData(path: .fromString("public/notes.txt"), data: objectBytes(100))
+
+        let error = try await uploadFailure(of: operation)
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "localFile",
+            description: "The data to upload could not be written to the transfer's staging directory.",
+            suggestion: "Start the upload again."
+        ))
+        XCTAssertEqual((error.underlyingError as? POSIXError)?.code, .EISDIR, "\(String(describing: error.underlyingError))")
+        await client.coordinator().quiesce()
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(harness.s3.operations, [])
+        XCTAssertEqual(entries(of: harness.staging), [])
+    }
+
     /// A coordinator of another process, whose store keeps its records in memory since this one holds the store's file,
     /// stages its files in the same directory, holding the directory's lock: while it does, the sweep deletes nothing,
     /// and once it has let go, a later coordinator's sweep deletes what no transfer needs.
