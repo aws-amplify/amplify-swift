@@ -157,7 +157,27 @@ requests and presigned URLs go to S3 unless `configureClient` sets `endpoint`.
 | `multipartUploadThreshold` | 5 MiB | Uploads larger than this many bytes are multipart uploads; from 0 to 5 GiB |
 | `multipartUploadPartSize` | 5 MiB | The part size, from 5 MiB to 5 GiB, doubled while an upload would need 10,000 parts or more |
 | `progressStallTimeout` | `.disabled` | Fails an upload that sends no bytes for this long, `.seconds(_:)`, finite and greater than 0, with `S3Error.transfer`. Once a PUT has sent its whole body, the wait for S3's response is left to the request's timeout. It counts from when a request is handed to URLSession, so one that URLSession holds back stalls too: past its connections per host, 4 on iOS and 6 on macOS by default, which every transfer to the bucket's host counts against, downloads included, and which one multipart upload's 4 parts can take on iOS; or in a background session that starts it later. For many transfers to one bucket at once, use a timeout longer than the transfers ahead take, or leave it off. An upload's options can override it, or turn it off with `.disabled`; their `nil` uses this one |
+| `cacheIdentifier` | `nil` | Keeps this client's transfers apart from other clients' in the bucket: it lists, resumes and cleans up only the transfers of clients with the same identifier, or, if `nil`, of clients with none. Give each user's client its own, such as the user's identity ID, so that no user's saved transfers are listed to, or resumed with the credentials of, another user's client. An empty one is refused with `S3Error.validation` |
 | `configureClient` | `nil` | Customizes the S3 SDK client's configuration. See [Escape hatch and logging](#escape-hatch-and-logging) |
+
+For an app whose users sign in, create a client for each signed-in user, once they have signed in, and close it when
+they sign out (see [Signing a user out](#signing-a-user-out)). With the user's identity ID as its `cacheIdentifier`, no
+other user's client lists or resumes the transfers it saves:
+
+```swift
+// The signed-in user's client: their identity ID builds their paths and keeps their transfers apart.
+guard let identityID = try await cognito.fetchAuthSession().identityId else {
+    throw NoIdentityID()
+}
+let userStorage = try AmplifyS3Client(
+    credentialsProvider: cognito.credentialsProvider,
+    clientConfiguration: try AmplifyS3ClientConfiguration(),
+    options: .init(identityIDProvider: { identityID }, cacheIdentifier: identityID)
+)
+```
+
+Its identity ID provider keeps returning that user's ID, so even a call made after another user has signed in to the
+session never builds that user's paths, nor saves their transfers under this user's identifier.
 
 ## Paths and buckets
 
@@ -347,9 +367,11 @@ for transfer in try await storage.listTransfers() {
 
 What a call returns, oldest first:
 
-- Every `uploadFile`, `uploadData` and `downloadFile` transfer of the bucket that hasn't finished: this launch's, from
-  any client of the bucket, and those in the store, whichever launch or client started them. A transfer whose
-  operation the app still holds comes back as that same instance. A transfer is listed once its object key is known.
+- Every `uploadFile`, `uploadData` and `downloadFile` transfer of the bucket that hasn't finished, of the clients with
+  this client's `cacheIdentifier`, or with none if it has none: this launch's, from any such client of the bucket, and
+  those in the store, whichever launch or such client started them. A client with another identifier lists its own. A
+  transfer whose operation the app still holds comes back as that same instance. A transfer is listed once its object
+  key is known.
 - **Each finished transfer whose result reached no operation,** such as one that ended while the app wasn't running, or
   held only a progress stream of it, **is listed once,** by one call, with an operation whose `value` holds the result
   at once. Its record is then removed, so handle or keep what each call returns. A result that no call lists is kept for
@@ -379,10 +401,12 @@ What happens to the transfers in the store:
 - A transfer in the store that this version of the client can't go on from, such as a multipart upload whose saved
   part size it would now split differently, fails with `S3Error.transfer` and is listed once as a finished one; a
   multipart upload's abort is left to the cleanup below.
-- A transfer of an earlier launch signs its requests with the credentials of an open client of its bucket in this
-  launch: one created for the bucket, as its default bucket or in `buckets`, or one that has started a transfer or
-  listed transfers there. Until there is one, those requests wait. It keeps that client's credentials provider for the
-  rest of the transfer, and an upload takes its `progressStallTimeout`.
+- A transfer of an earlier launch signs its requests with the credentials of an open client of its bucket in this launch
+  with the transfer's `cacheIdentifier`, never a client's with another: one created for the bucket, as its default
+  bucket or in `buckets`, or one that has started a transfer or listed transfers there. Until there is one, those
+  requests wait, so create each signed-in user's client, with its identifier, at launch. It keeps that client's
+  credentials provider, and its SDK configuration from `configureClient`, for the rest of the transfer, and an upload
+  takes its `progressStallTimeout`.
 - Once the tasks are matched and a client gives its credentials, the store is cleaned up: aborts that are owed are sent
   again, and staged files that no transfer needs are deleted.
 
@@ -489,10 +513,11 @@ What `handleBackgroundEvents(identifier:)` does:
 - Each call waits for its own session's report, and calls with one identifier that are waiting when its report comes
   all return once the work is done.
 - A transfer that needs credentials, as a multipart upload does to presign its next part, waits for an open client of
-  its bucket, and the call doesn't wait for one: without a client, it can return before the upload's next parts
-  start. **Create the app's clients at launch,** in `application(_:didFinishLaunchingWithOptions:)`, in
-  `applicationDidFinishLaunching()` on watchOS, or in the app's `init`, so a background relaunch has them. For a
-  bucket the app reaches only through `S3Bucket.fromBucketInfo`, also call `listTransfers(options:)` for it at launch.
+  its bucket with the `cacheIdentifier` it was saved under, and the call doesn't wait for one: without such a client, it
+  can return before the upload's next parts start. **Create the app's clients at launch,** each signed-in user's with
+  its identifier, in `application(_:didFinishLaunchingWithOptions:)`, in `applicationDidFinishLaunching()` on watchOS,
+  or in the app's `init`, so a background relaunch has them. For a bucket the app reaches only through
+  `S3Bucket.fromBucketInfo`, also call `listTransfers(options:)` for it at launch.
 - If the bucket's store is out of reach, since it couldn't be read, as before the device's first unlock after a
   restart, or another process holds it, the call leaves the session closed, so that the session's events wait until
   the store is read. A store that couldn't be read is read again by the next call for the bucket, or its next
@@ -510,8 +535,9 @@ What `handleBackgroundEvents(identifier:)` does:
   extension. Otherwise it returns `.handled`, also when it stopped waiting at 20 seconds or because its task was
   cancelled. For `.handled` and `.deferred`, call the completion handler, or complete the background task.
 
-`AmplifyS3Client.bucketInfo(forBackgroundSessionIdentifier:)` returns the bucket and region a session identifier
-belongs to, or `nil`; `isBackgroundSessionIdentifier(_:)` checks only the identifier's prefix,
+`AmplifyS3Client.bucketInfo(forBackgroundSessionIdentifier:)` returns the bucket and region a session identifier belongs
+to, or `nil`: a client with a `cacheIdentifier` has a session of its own in each of its buckets, whose identifier maps
+to the bucket too. `isBackgroundSessionIdentifier(_:)` checks only the identifier's prefix,
 `com.amazonaws.amplify.storage.`.
 
 ## Permissions and the lifecycle rule
@@ -648,14 +674,14 @@ that the identity ID provider throws, such as `AmplifyCognitoClientError`.
 ## Signing a user out
 
 `close()` stops the client from starting anything, but not what it started: its transfers run on with its credentials
-provider until they end, and their operations keep working. A paused transfer whose operation the app has let go of,
-and a finished one whose result nothing took, wait for the next client of the bucket. It lists them with
-`listTransfers`, and can resume the paused one: with its own credentials once the transfer is read back from the
-store, but with the closed client's credentials provider while the process still holds the bucket's transfers, as
-when the closed client's other transfers still run, or another client has started a transfer in the bucket or listed
-its transfers. Before iOS and tvOS 15.4 and macOS 12.3, a paused transfer whose progress stream was dropped or broken
-out of stays attached, as if its consumer still read it, and keeps the bucket's store and session open: cancel such a
-transfer before releasing its operation. Where the store is in memory only, as in a second copy of a macOS app, a
+provider until they end, and their operations keep working. A paused transfer whose operation the app has let go of, and
+a finished one whose result nothing took, wait for the next client of the bucket with the same `cacheIdentifier`. It
+lists them with `listTransfers`, and can resume the paused one: with its own credentials once the transfer is read back
+from the store, but with the closed client's credentials provider while the process still holds the bucket's transfers,
+as when the closed client's other transfers still run, or another such client has started a transfer in the bucket or
+listed its transfers. Before iOS and tvOS 15.4 and macOS 12.3, a paused transfer whose progress stream was dropped or
+broken out of stays attached, as if its consumer still read it, and keeps the bucket's store and session open: cancel
+such a transfer before releasing its operation. Where the store is in memory only, as in a second copy of a macOS app, a
 paused transfer and an unclaimed result are dropped once the process no longer holds the bucket's transfers, not only
 when it ends. So when a user signs out, cancel the user's transfers before closing the client:
 
@@ -708,11 +734,12 @@ CreateMultipartUpload or CompleteMultipartUpload in flight, or the HeadObject th
 `value` waits for that request, and the upload completes if the Complete succeeds or the HeadObject finds its object.
 Cancel the operations the app holds too: a transfer that has just started is listed only once its object key is known.
 
-The sample cancels every transfer in the buckets, which is right when one user's clients use them: `listTransfers`
-returns every client's transfers in the bucket. With several users' clients on one bucket, as with several
-`AmplifyCognitoClient` sessions, cancel only the user's, picked by `path`: for example those under
-`media/<identity ID>/`, with the identity ID read before the sign-out. A transfer under a path that users share can't
-be told apart. Hand the other transfers the calls return to the code that handles them at launch, since a finished
+With a per-user `cacheIdentifier`, as [above](#options), `listTransfers` returns only the user's transfers, so the
+sample cancels exactly those. A client with none lists the transfers of every client of the bucket that has none, so the
+sample is right there only when one user's clients use the bucket. With several users' clients on one bucket and no
+identifier, as with several `AmplifyCognitoClient` sessions, cancel only the user's, picked by `path`: for example those
+under `media/<identity ID>/`, with the identity ID read before the sign-out. A transfer under a path that users share
+can't be told apart. Hand the other transfers the calls return to the code that handles them at launch, since a finished
 one is listed only once.
 
 What still runs once that returns:
@@ -846,22 +873,28 @@ restart.
 1. Start a large upload, leave the app, restart the device, and don't unlock it.
 2. If iOS launches the app in the background before the first unlock, `handleBackgroundEvents(identifier:)` returns
    `.deferred`, and the client logs a warning that the store couldn't be opened or read.
-   `bucketInfo(forBackgroundSessionIdentifier:)` returns `nil` too, unless a client created for the bucket exists in
-   the process, or the process runs the bucket's transfers, as once its launch code listed or started one there, since
-   it then answers from memory. Call the completion handler anyway: the session's events wait until the store is read,
-   later in this launch or at a later one.
+   `bucketInfo(forBackgroundSessionIdentifier:)` returns `nil` too, unless a client created for the bucket, with the
+   session's `cacheIdentifier`, exists in the process, or the process runs the session's transfers, as once its launch
+   code listed or started one there, since it then answers from memory. Call the completion handler anyway: the
+   session's events wait until the store is read, later in this launch or at a later one.
 3. Unlock the device and open the app. `listTransfers(options:)` reads the store, also in a process that iOS
    launched in step 2, and the upload goes on with its task, or starts its attempt again.
 
 ## Known limitations
 
 - **Transfers from app extensions** are refused, on every platform. The request APIs work.
-- **A transfer of an earlier launch takes the credentials of an open client of its bucket:** the first that has started
-  a transfer or listed transfers in the bucket in this launch, or was created for the bucket while its transfers ran,
-  else the first created for the bucket. With clients for several users on one bucket, as with several
-  `AmplifyCognitoClient` sessions, that can be another user's client, and `listTransfers` returns every user's
-  transfers in the bucket. When a user signs out, cancel that user's transfers, picked by their paths (see
-  [Signing a user out](#signing-a-user-out)); a transfer under a path that users share can't be told apart.
+- **A transfer of an earlier launch takes the credentials of an open client of its bucket with its `cacheIdentifier`:**
+  the first that has started a transfer or listed transfers in the bucket in this launch, or was created for the bucket
+  while its transfers ran, else the first created for the bucket. Without per-user identifiers, with clients for several
+  users on one bucket, as with several `AmplifyCognitoClient` sessions, that can be another user's client, and
+  `listTransfers` returns every user's transfers in the bucket: give each user's client its own `cacheIdentifier`, or,
+  when a user signs out, cancel that user's transfers, picked by their paths
+  (see [Signing a user out](#signing-a-user-out)); a transfer under a path that users share can't be told apart.
+- **A `cacheIdentifier`'s store, staging directory and saved transfers stay** once its user signs out, and wait for a
+  client with that identifier: another user's client neither lists nor cleans them up. A client first given an
+  identifier doesn't list the transfers of clients with none, such as an earlier version of the app left: let those end,
+  or cancel them, first. An `AmplifyCognitoClient` session's ID, as the identifier, keeps one session's transfers apart
+  from another's, but not those of users who sign in to the session in turn, so prefer the identity ID.
 - **A launch before the device's first unlock after a restart can't read the transfer store,** so until the unlock it
   resumes no transfer of an earlier launch, and handles no background events for them; the next `listTransfers` call
   or background event after the unlock reads the store. A transfer started in the bucket before then isn't saved, and
