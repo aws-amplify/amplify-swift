@@ -454,20 +454,28 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     }
 
     /// An object with the multipart ETag of the upload's parts is the upload's only if it has the file's size and S3
-    /// made it no earlier than 15 minutes before the upload started.
+    /// made it no earlier than 15 minutes before the upload started. An object of as many parts and the file's size
+    /// whose ETag isn't the one the stored parts make is another upload's, whenever S3 made it, and so is any object
+    /// while a part's ETag isn't stored.
     ///
-    /// - Given: uploads confirming, after S3's `NoSuchUpload`, whose record says they started at the reference date
+    /// - Given: uploads confirming, after S3's `NoSuchUpload`, whose record says they started at the reference date,
+    ///   with every part's ETag stored, and one with only parts 1 and 2's
     /// - When:
     ///    - their objects, each with the parts' multipart ETag, have another size, were made an hour before the start,
-    ///      have no date, or were made 10 minutes before the start
+    ///      or have no date; two of the file's size, with another ETag ending in -3, were made 10 minutes before the
+    ///      start, as by an earlier upload, or an hour after it, as by another device's; and the one with two parts
+    ///      stored finds an object of the file's size, with an ETag ending in -3, made at the start; the last one,
+    ///      with the parts' ETag, was made 10 minutes before the start
     /// - Then:
-    ///    - the first three fail with `.notFound`, S3's 404 `NoSuchUpload`; the last completes
+    ///    - all but the last fail with `.notFound`, S3's 404 `NoSuchUpload`; the last completes
     ///
     func testHeadObjectTakesOnlyAnObjectTheUploadMade() {
         let objects = [
             object(size: 3 * partSize - 1),
             object(lastModified: Date(timeIntervalSinceReferenceDate: -3_600)),
-            Machine.HeadedObject(eTag: Self.partsETag, versionID: nil, size: 3 * partSize, lastModified: nil)
+            Machine.HeadedObject(eTag: Self.partsETag, versionID: nil, size: 3 * partSize, lastModified: nil),
+            object(eTag: "\"0123456789abcdef0123456789abcdef-3\"", lastModified: Date(timeIntervalSinceReferenceDate: -600)),
+            object(eTag: "\"fedcba9876543210fedcba9876543210-3\"", lastModified: Date(timeIntervalSinceReferenceDate: 3_600))
         ]
 
         for headed in objects {
@@ -476,6 +484,10 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
             XCTAssertEqual(describe(actions), ["persist failed", "finish notFound"], "\(headed)")
             XCTAssertEqual(finishedError(actions)?.s3ErrorCode, "NoSuchUpload")
         }
+        var twoStored = rebuilt(stored: (1 ... 2).map { part($0, eTag: MultipartFixture.hexETag($0)) })
+        twoStored.give([linked([]), .listPartsFailed(Self.noSuchUpload)])
+        XCTAssertEqual(twoStored.phase.name, "confirming")
+        XCTAssertEqual(describe(twoStored.give([.objectHeaded(object())])), ["persist failed", "finish notFound"])
         var skewed = confirming()
         let done = skewed.give([.objectHeaded(object(lastModified: Date(timeIntervalSinceReferenceDate: -600)))])
         XCTAssertEqual(describe(done), ["persist completed", "finish completed"])

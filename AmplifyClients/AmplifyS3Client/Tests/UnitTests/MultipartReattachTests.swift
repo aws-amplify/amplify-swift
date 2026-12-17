@@ -591,11 +591,15 @@ final class MultipartReattachTests: XCTestCase {
     }
 
     /// When S3 has no such upload and no object the upload made, the upload fails with S3's `NoSuchUpload`, and
-    /// nothing is aborted: an object of another number of parts, an earlier upload's object of as many parts, or none.
+    /// nothing is aborted: an object of another number of parts, an earlier upload's object of as many parts, a later
+    /// upload's of as many parts and the file's size, as another device's, none, or any while a part's ETag isn't
+    /// stored, since the object's ETag must be the one the stored part ETags make.
     ///
-    /// - Given: three uploads saved in progress, each whose ListParts gets S3's 404 `NoSuchUpload`; one's object has an
-    ///   ETag of 13 parts, one's an ETag of 3 parts and the file's size but a date an hour before the upload started,
-    ///   and the last has no object
+    /// - Given: five uploads saved in progress, each whose ListParts gets S3's 404 `NoSuchUpload`, the first four with
+    ///   their three parts' ETags and the last with parts 1 and 2's; the first's object has an ETag of 13 parts, the
+    ///   second's an ETag of 3 parts and the file's size but a date an hour before the upload started, the third has no
+    ///   object, the fourth's has the file's size and another ETag of 3 parts, made 10 s after the start, and the
+    ///   last's the ETag its three parts would make
     /// - When:
     ///    - a client lists the transfers
     /// - Then:
@@ -604,21 +608,38 @@ final class MultipartReattachTests: XCTestCase {
     func testAnUploadS3NoLongerHasFailsIfNoObjectIsTheUploads() async throws {
         let harness = try ReattachHarness(for: self)
         let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
-        await harness.seed([
-            try .upload("upload-1", of: local, key: "public/a.mov", partSize: partSize, uploadId: "mpu-1", created: 1),
-            try .upload("upload-2", of: local, key: "public/b.mov", partSize: partSize, uploadId: "mpu-2", created: 2),
-            try .upload("upload-3", of: local, key: "public/c.mov", partSize: partSize, uploadId: "mpu-3", created: 3)
-        ])
+        let keys = ["a", "b", "c", "d", "e"]
+        await harness.seed(
+            try keys.enumerated().map { index, key in
+                try .upload(
+                    "upload-\(index + 1)",
+                    of: local,
+                    key: "public/\(key).mov",
+                    partSize: partSize,
+                    uploadId: "mpu-\(index + 1)",
+                    created: TimeInterval(index + 1)
+                )
+            },
+            parts: (1 ... 5).flatMap { upload in
+                (1 ... (upload == 5 ? 2 : 3)).map { part($0, eTag: MultipartFixture.hexETag($0), of: "upload-\(upload)") }
+            }
+        )
         harness.s3.always("ListParts") { (_: ListPartsInput) -> ListPartsOutput in
             throw TransferResponseFailure(statusCode: 404, s3ErrorCode: "NoSuchUpload")
         }
         let size = Int(2 * partSize + 100)
+        let partsETag = "\"\(MultipartFixture.multipartETag((1 ... 3).map(MultipartFixture.hexETag)))\""
         harness.s3.always("HeadObject") { (input: HeadObjectInput) -> HeadObjectOutput in
             switch input.key {
             case "public/a.mov":
                 return HeadObjectOutput(contentLength: size, eTag: "\"abc-13\"", lastModified: Date(timeIntervalSinceReferenceDate: 10))
             case "public/b.mov":
-                return HeadObjectOutput(contentLength: size, eTag: "\"abc-3\"", lastModified: Date(timeIntervalSinceReferenceDate: -3_600))
+                return HeadObjectOutput(contentLength: size, eTag: partsETag, lastModified: Date(timeIntervalSinceReferenceDate: -3_600))
+            case "public/d.mov":
+                let other = "\"0123456789abcdef0123456789abcdef-3\""
+                return HeadObjectOutput(contentLength: size, eTag: other, lastModified: Date(timeIntervalSinceReferenceDate: 14))
+            case "public/e.mov":
+                return HeadObjectOutput(contentLength: size, eTag: partsETag, lastModified: Date(timeIntervalSinceReferenceDate: 15))
             default:
                 throw TransferResponseFailure(statusCode: 404, s3ErrorCode: nil)
             }
@@ -627,7 +648,7 @@ final class MultipartReattachTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.count, 3)
+        XCTAssertEqual(listed.count, 5)
         for transfer in listed {
             let error = try await uploadFailure(of: transfer.uploadOperation())
             assertS3Error(error, ExpectedS3Error(
@@ -641,7 +662,7 @@ final class MultipartReattachTests: XCTestCase {
         await client.coordinator().quiesce()
         XCTAssertFalse(harness.s3.operations.contains("AbortMultipartUpload"))
         let upserts = await harness.store.upserts
-        XCTAssertEqual(upserts.map(\.uploadId), [nil, nil, nil])
+        XCTAssertEqual(upserts.map(\.uploadId), [nil, nil, nil, nil, nil])
     }
 
     /// A paused multipart upload S3 no longer has fails as it is checked, with no resume, when S3 has no object of it.
