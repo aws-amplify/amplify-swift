@@ -449,7 +449,7 @@ The credentials need these actions, on the object's ARN, or on the bucket's for 
 
 | API | Actions |
 |---|---|
-| `uploadFile`, `uploadData` | `s3:PutObject`, which covers a multipart upload's CreateMultipartUpload, UploadPart and CompleteMultipartUpload. A multipart upload also needs `s3:AbortMultipartUpload` and `s3:ListMultipartUploadParts`, and `s3:GetObject` for the HeadObject of its check after a relaunch (below). With SSE-KMS and a customer managed key, `kms:GenerateDataKey` and `kms:Decrypt` on the key |
+| `uploadFile`, `uploadData` | `s3:PutObject`, which covers a multipart upload's CreateMultipartUpload, UploadPart and CompleteMultipartUpload. A multipart upload also needs `s3:AbortMultipartUpload` and `s3:ListMultipartUploadParts`, and `s3:GetObject` for the HeadObject of its check after a relaunch, on the user's own path only (below). With SSE-KMS and a customer managed key, `kms:GenerateDataKey` and `kms:Decrypt` on the key |
 | `downloadFile`, `downloadData`, `getProperties` | `s3:GetObject`. Without `s3:ListBucket` too, S3 answers a missing object with 403, `S3Error.accessDenied`, rather than 404. A download of an object encrypted with SSE-KMS and a customer managed key also needs `kms:Decrypt` on the key |
 | `getURL` | None to sign. The URL's request needs `s3:GetObject` for `.get` and `s3:PutObject` for `.put`, for the credentials that signed it; `validateObjectExistence` needs `s3:GetObject` |
 | `list`, `listAll` | `s3:ListBucket` on the bucket, for the prefix |
@@ -475,8 +475,12 @@ upload, which needs two more:
   the upload made the object. That needs `s3:GetObject`: on a path that the app may write but not read, as with
   Gen 2's `write` access alone, such an upload still fails with `S3Error.notFound`.
 
-Grant both on the paths the app uploads to, and `s3:GetObject` too where the app may only write. For a Gen 2 backend
-whose users upload under `media/{entity_id}/`, with this access rule in `amplify/storage/resource.ts`:
+Grant both on the paths the app uploads to. Where the app may write but not read, grant `s3:GetObject` too, but only
+on a path that holds the user's identity ID, as `media/{entity_id}/` does, so each user reads only their own objects.
+Never grant it on a path that users share, such as one where guests or every signed-in user may write: each of them
+could then read, and presign URLs for, the others' objects there. Leave it out there, and accept that an upload whose
+CompleteMultipartUpload response was lost can then fail with `S3Error.notFound` though its object exists. For a Gen 2
+backend whose users upload under `media/{entity_id}/`, with this access rule in `amplify/storage/resource.ts`:
 
 ```ts
 import { defineStorage } from '@aws-amplify/backend';
@@ -507,6 +511,11 @@ const multipartUploadPolicy = new Policy(backend.storage.stack, 'MultipartUpload
       actions: ['s3:AbortMultipartUpload', 's3:ListMultipartUploadParts'],
       resources: [bucket.bucketArn + '/media/${cognito-identity.amazonaws.com:sub}/*'],
     }),
+    // Only where the rule gives `write` without `read`; never on a path that users share.
+    new PolicyStatement({
+      actions: ['s3:GetObject'],
+      resources: [bucket.bucketArn + '/media/${cognito-identity.amazonaws.com:sub}/*'],
+    }),
   ],
 });
 backend.auth.resources.authenticatedUserIamRole.attachInlinePolicy(multipartUploadPolicy);
@@ -514,8 +523,9 @@ backend.auth.resources.authenticatedUserIamRole.attachInlinePolicy(multipartUplo
 
 Create the policy in the storage stack and attach it to the role, as here. A statement added to the role's own policy
 with `addToPrincipalPolicy` would make the auth and storage stacks depend on each other, which CloudFormation can't
-deploy. For paths that guests upload to, create a policy on those paths the same way, and attach it to
-`backend.auth.resources.unauthenticatedUserIamRole`.
+deploy. For paths that guests upload to, create a policy the same way with only the first statement, on the guests'
+paths, and attach it to `backend.auth.resources.unauthenticatedUserIamRole`. Guests share their paths, so leave
+`s3:GetObject` out.
 
 ### The lifecycle rule
 
