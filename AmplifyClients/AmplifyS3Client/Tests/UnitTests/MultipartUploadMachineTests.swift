@@ -327,22 +327,22 @@ final class MultipartUploadMachineTests: XCTestCase {
     ///
     /// - Given: an upload of two parts, both running
     /// - When:
-    ///    - both get a 503; after the backoff, part 1's second attempt gets a 503 and part 2's a 200; part 1's third and
-    ///      fourth attempts get 503s
+    ///    - both get a 500; after the backoff, part 1's second attempt gets a 500 and part 2's a 200; part 1's third
+    ///      and fourth attempts get 500s
     /// - Then:
-    ///    - each 503 asks only to delete the copy, and the parts wait 0.25 s, then part 1 0.5 s and 1 s, holding no
-    ///      slot; each retry copies its part again with a new attempt; part 1's third 503, the upload's fourth, is
-    ///      still retried; its fourth fails the upload with `.service` and S3's status, and aborts `mpu-1`
+    ///    - each 500 asks only to delete the copy, and the parts wait 0.25 s, then part 1 0.5 s and 1 s, holding no
+    ///      slot; each retry copies its part again with a new attempt; part 1's third 500, the upload's fourth, is
+    ///      still retried; its fourth fails the upload with `.service` and S3's status and code, and aborts `mpu-1`
     ///
     func testEachPartHasItsOwnRetryBudget() throws {
         var machine = MultipartFixture.machine(parts: 2)
         machine.create()
         machine.run(1)
         machine.run(2)
-        let slowDown = uploadFailed(503, code: "SlowDown", message: "Please reduce your request rate.")
+        let internalError = uploadFailed(500, code: "InternalError", message: "We encountered an internal error. Please try again.")
 
-        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(1), slowDown)])), ["remove part-1.1"])
-        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(2), slowDown)])), ["remove part-2.1"])
+        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(1), internalError)])), ["remove part-1.1"])
+        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(2), internalError)])), ["remove part-2.1"])
         XCTAssertEqual(machine.partSlots, 0)
         XCTAssertEqual(machine.deadline, seconds(0.25))
         XCTAssertEqual(describe(machine.give([.due], at: 0.25)), [])
@@ -354,42 +354,42 @@ final class MultipartUploadMachineTests: XCTestCase {
         ], at: 0.25)
         machine.run(2, attempt: 2, at: 0.25)
 
-        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(1, 2), slowDown)], at: 0.25)), ["remove part-1.2"])
+        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(1, 2), internalError)], at: 0.25)), ["remove part-1.2"])
         XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(2, 2), MultipartFixture.uploaded(2))], at: 0.25)), [
             "persist part 2", "remove part-2.2"
         ])
         XCTAssertEqual(machine.deadline, seconds(0.75))
         machine.give([.due], at: 0.75)
         machine.run(1, attempt: 3, at: 0.75)
-        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(1, 3), slowDown)], at: 0.75)), ["remove part-1.3"])
+        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(1, 3), internalError)], at: 0.75)), ["remove part-1.3"])
         XCTAssertEqual(machine.deadline, seconds(1.75))
         machine.give([.due], at: 1.75)
         machine.run(1, attempt: 4, at: 1.75)
-        let actions = machine.give([.completed(MultipartFixture.tag(1, 4), slowDown)], at: 1.75)
+        let actions = machine.give([.completed(MultipartFixture.tag(1, 4), internalError)], at: 1.75)
 
         XCTAssertEqual(describe(actions), ["remove part-1.4", "persist failed", "abort mpu-1", "finish service"])
         let error = try XCTUnwrap(finishedError(actions))
-        XCTAssertEqual(error.statusCode, 503)
-        XCTAssertEqual(error.s3ErrorCode, "SlowDown")
+        XCTAssertEqual(error.statusCode, 500)
+        XCTAssertEqual(error.s3ErrorCode, "InternalError")
     }
 
     /// A resume starts every part's retry count again: after a pause, a part gets 1 + 3 attempts once more.
     ///
-    /// - Given: an upload whose part 1's first three attempts each got a 503, and whose backoff is over
+    /// - Given: an upload whose part 1's first three attempts each got a 500, and whose backoff is over
     /// - When:
-    ///    - it is paused and resumed, and part 1's next attempt also gets a 503
+    ///    - it is paused and resumed, and part 1's next attempt also gets a 500
     /// - Then:
-    ///    - the 503 asks only to delete the copy, and the part waits 0.25 s, as after a first failure, instead of
+    ///    - the 500 asks only to delete the copy, and the part waits 0.25 s, as after a first failure, instead of
     ///      failing the upload
     ///
     func testAResumeStartsEveryPartsRetryCountAgain() {
         var machine = MultipartFixture.machine(parts: 2)
         machine.create()
-        let slowDown = uploadFailed(503, code: "SlowDown", message: "Please reduce your request rate.")
+        let internalError = uploadFailed(500, code: "InternalError", message: "We encountered an internal error. Please try again.")
         var time: TimeInterval = 0
         for attempt in 1 ... 3 {
             machine.run(1, attempt: attempt, at: time)
-            machine.give([.completed(MultipartFixture.tag(1, attempt), slowDown)], at: time)
+            machine.give([.completed(MultipartFixture.tag(1, attempt), internalError)], at: time)
             time = TimeInterval(machine.deadline ?? 0) / 1_000_000_000
             machine.give([.due], at: time)
         }
@@ -397,11 +397,46 @@ final class MultipartUploadMachineTests: XCTestCase {
 
         machine.give([.command(.pause), .command(.resume)], at: time)
         machine.run(1, attempt: 4, at: time)
-        let actions = machine.give([.completed(MultipartFixture.tag(1, 4), slowDown)], at: time)
+        let actions = machine.give([.completed(MultipartFixture.tag(1, 4), internalError)], at: time)
 
         XCTAssertEqual(describe(actions), ["remove part-1.4"])
         XCTAssertEqual(machine.deadline, seconds(time + 0.25))
         XCTAssertEqual(machine.phase, .uploading)
+    }
+
+    /// A throttled part has a count of its own, 1 + 7 attempts, whose backoffs double up to the cap without the part's
+    /// slot; only its eighth `SlowDown` fails the upload.
+    ///
+    /// - Given: an upload of two parts, created
+    /// - When:
+    ///    - part 1's first seven attempts each get S3's 503 `SlowDown`, each retried once its backoff is over, and its
+    ///      eighth gets one too
+    /// - Then:
+    ///    - each of the first seven asks only to delete the copy, and the part waits 0.25, 0.5, 1, 2, 4, 8 and 10 s,
+    ///      holding no slot; the eighth deletes its copy, persists a failed record, aborts `mpu-1` and finishes with
+    ///      `.service`, S3's 503 and `SlowDown`
+    ///
+    func testAThrottledPartBacksOffToTheCapBeforeFailingTheUpload() throws {
+        var machine = MultipartFixture.machine(parts: 2)
+        machine.create()
+        let slowDown = uploadFailed(503, code: "SlowDown", message: "Please reduce your request rate.")
+        var time: TimeInterval = 0
+        for (attempt, wait) in zip(1 ... 7, [0.25, 0.5, 1, 2, 4, 8, 10]) {
+            machine.run(1, attempt: attempt, at: time)
+            let actions = machine.give([.completed(MultipartFixture.tag(1, attempt), slowDown)], at: time)
+            XCTAssertEqual(describe(actions), ["remove part-1.\(attempt)"])
+            XCTAssertEqual(machine.partSlots, 0)
+            XCTAssertEqual(machine.parts[1]?.state, .backingOff(until: seconds(time + wait)))
+            time += wait
+            machine.give([.due], at: time)
+        }
+        machine.run(1, attempt: 8, at: time)
+        let actions = machine.give([.completed(MultipartFixture.tag(1, 8), slowDown)], at: time)
+
+        XCTAssertEqual(describe(actions), ["remove part-1.8", "persist failed", "abort mpu-1", "finish service"])
+        let error = try XCTUnwrap(finishedError(actions))
+        XCTAssertEqual(error.statusCode, 503)
+        XCTAssertEqual(error.s3ErrorCode, "SlowDown")
     }
 
     /// A running part's task that ends without a response, as for a lost connection or a task the system cancelled, is
