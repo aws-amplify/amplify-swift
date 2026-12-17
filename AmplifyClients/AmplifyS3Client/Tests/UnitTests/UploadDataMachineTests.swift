@@ -28,8 +28,8 @@ final class UploadDataMachineTests: XCTestCase {
     ///    - it starts, its bytes are staged, the staged file is inspected and its key resolves
     /// - Then:
     ///    - it asks to stage the 100 bytes, and holds them no longer; then to inspect the staged file; then to resolve
-    ///      the key; then to persist a waiting `uploadData` record of the staged file, with its size and modification
-    ///      date and the content type, and to presign a PUT; it shows 0 of 100 bytes, waiting, throughout; it wants the
+    ///      the key; then to persist a waiting `uploadData` record of the staged file, with its size, modification date
+    ///      and inode number and the content type, and to presign a PUT; it shows 0 of 100 bytes, waiting, throughout; it wants the
     ///      staging only while the bytes are written, and owns the staged file once it is staged, and no file before
     ///
     func testAnUploadStagesItsBytesThenUploadsTheStagedFile() throws {
@@ -56,7 +56,7 @@ final class UploadDataMachineTests: XCTestCase {
         XCTAssertFalse(machine.wantsStaging)
         XCTAssertEqual(machine.ownedFile, staged)
         XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 100, state: .waiting))
-        let inspectedActions = machine.transition(.fileInspected(attributes(size: 100, modified: 7)), context: context)
+        let inspectedActions = machine.transition(.fileInspected(attributes(size: 100, modified: 7, inode: 42)), context: context)
         XCTAssertEqual(describe(inspectedActions), ["resolve key"])
         let resolved = machine.transition(.resolved(key: "public/notes.txt"), context: context)
 
@@ -67,6 +67,7 @@ final class UploadDataMachineTests: XCTestCase {
         XCTAssertEqual(record.source, staged)
         XCTAssertEqual(record.size, 100)
         XCTAssertEqual(record.sourceModificationDate, Date(timeIntervalSinceReferenceDate: 7))
+        XCTAssertEqual(record.sourceInode, 42)
         XCTAssertEqual(record.contentType, "text/plain")
         XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 100, state: .waiting))
     }
@@ -233,6 +234,40 @@ final class UploadDataMachineTests: XCTestCase {
         }
     }
 
+    /// An attempt after the first checks the staged file again, and a staged file that went missing or changed since
+    /// its inspection fails the upload with the client's copy's texts, not those of a file of the app's.
+    ///
+    /// - Given: two machines uploading 100 staged bytes, whose first PUT got S3's 503 `SlowDown` at 10 s
+    /// - When:
+    ///    - `.due` comes at the backoff's end, and the check finds the first's file missing and the second's 50 bytes
+    ///      long
+    /// - Then:
+    ///    - each asks to inspect the staged file again, then finishes with `.localFile` and "Start the upload again.":
+    ///      the client's copy of the data to upload is missing, and changed after the upload started
+    ///
+    func testAStagedFileThatChangedBeforeARetryFailsWithTheTextsOfTheClientsCopy() {
+        let checks: [(TransferEvent, String)] = [
+            (.inspectFailed(UploadSource.Failure.missing), "The client's copy of the data to upload is missing."),
+            (.fileInspected(attributes(size: 50)), "The client's copy of the data to upload changed after the upload started.")
+        ]
+        for (check, description) in checks {
+            var machine = presignedMachine()
+            XCTAssertEqual(describe(machine.transition(.taskCreated(tag(1)), context: at(0))), ["resume task 1"])
+            let slowDown = uploadFailed(503, code: "SlowDown", message: "Please reduce your request rate.")
+            XCTAssertEqual(describe(machine.transition(.completed(tag(1), slowDown), context: at(10))), [], description)
+            XCTAssertEqual(describe(machine.transition(.due, context: at(10.25))), ["inspect file"], description)
+
+            let actions = machine.transition(check, context: at(10.25))
+
+            guard case .finish(.failure(let error))? = actions.last else {
+                XCTFail("Expected a finish for \(description): \(describe(actions))")
+                continue
+            }
+            assertS3Error(error, ExpectedS3Error(caseName: "localFile", description: description, suggestion: "Start the upload again."))
+            XCTAssertEqual(machine.progress.state, .failed, description)
+        }
+    }
+
     // MARK: - Deadlines
 
     /// The machine's deadline is its upload's, so the coordinator wakes it: none while the bytes are written, the stall
@@ -245,7 +280,8 @@ final class UploadDataMachineTests: XCTestCase {
     ///      made at 0 s; the task gets S3's 503 `SlowDown` at 10 s; `.due` comes at the backoff's end
     /// - Then:
     ///    - it has no deadline until the task runs; then 50 s, the watchdog's interval less its 10 s window; after the
-    ///      503, 10.25 s; `.due` then asks to presign attempt 2, and leaves no deadline
+    ///      503, 10.25 s; `.due` then asks to inspect the staged file again, and leaves no deadline, and the unchanged
+    ///      file then asks to presign attempt 2
     ///
     func testTheDeadlineIsTheUploadsWatchdogsOrBackoffs() {
         var machine = makeMachine(size: 100, watchdog: StallWatchdog(timeout: 60))
@@ -262,8 +298,9 @@ final class UploadDataMachineTests: XCTestCase {
         let slowDown = uploadFailed(503, code: "SlowDown", message: "Please reduce your request rate.")
         XCTAssertEqual(describe(machine.transition(.completed(tag(1), slowDown), context: at(10))), [])
         XCTAssertEqual(machine.deadline, seconds(10.25))
-        XCTAssertEqual(describe(machine.transition(.due, context: at(10.25))), ["presign 2"])
+        XCTAssertEqual(describe(machine.transition(.due, context: at(10.25))), ["inspect file"])
         XCTAssertNil(machine.deadline)
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100)), context: at(10.25))), ["presign 2"])
     }
 
     /// Staged bytes over the threshold go to a multipart upload of the staged file, whose records are `uploadData`'s.
@@ -350,6 +387,8 @@ final class UploadDataMachineTests: XCTestCase {
             .sliceFailed(first, FixtureError()),
             .uploadCompleted(eTag: "\"etag-1\"", versionId: nil),
             .completeFailed(FixtureError()),
+            .objectHeaded(MultipartFixture.object(parts: 1, size: 100)),
+            .headFailed(FixtureError()),
             .due
         ]
         for event in events {
@@ -449,7 +488,7 @@ final class UploadDataMachineTests: XCTestCase {
             case .finish(.failure(let error)):
                 "finish \(error.caseName)"
             case .cancelTask, .pauseTask, .readFile, .moveFile, .presignPart, .stopTask, .removeFile, .completeUpload,
-                 .abortUpload, .persistPart:
+                 .abortUpload, .persistPart, .headObject:
                 "other \(action)"
             }
         }

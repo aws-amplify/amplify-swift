@@ -610,6 +610,38 @@ final class UploadDataTests: XCTestCase {
         XCTAssertEqual(harness.stagedFiles, [])
     }
 
+    /// A paused multipart upload of the staged file waits for the end of each part task it stopped, as `uploadFile`'s
+    /// does (T6), so that end reaches the upload, which can then send the part again.
+    ///
+    /// - Given: a multipart upload of 101 bytes, over the threshold of 100, whose part 1's task runs
+    /// - When:
+    ///    - it is paused, so the task is cancelled and reports its end; then it is resumed; then it is cancelled
+    /// - Then:
+    ///    - it shows paused; the resume makes part 1's second attempt's task at once, with no wait for the first's end;
+    ///      the cancel aborts the upload
+    ///
+    func testAPausedMultipartUploadTakesTheEndOfItsStoppedPartTask() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        harness.scriptCreate()
+        harness.scriptAbort()
+        let operation = harness.client.uploadData(path: .fromString("public/video.mov"), data: objectBytes(101))
+        await harness.coordinator.quiesce()
+        XCTAssertEqual(harness.madeTags(of: operation), [operation.partTag(1)])
+
+        operation.pause()
+        await harness.quiesce()
+        XCTAssertEqual(operation.state, .paused)
+        operation.resume()
+        await harness.quiesce()
+
+        XCTAssertEqual(harness.madeTags(of: operation), [operation.partTag(1), operation.partTag(1, 2)])
+        operation.cancel()
+        let error = try await uploadFailure(of: operation)
+        XCTAssertEqual(error.caseName, "cancelled")
+        await harness.coordinator.quiesce()
+        XCTAssertEqual(harness.abortedUploads, ["mpu-1"])
+    }
+
     /// A cancel while the bytes are written ends the upload at once; the write stops before its next step, and a file
     /// it made goes.
     ///

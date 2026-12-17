@@ -93,6 +93,10 @@ struct UploadDataMachine: TransferMachine {
         upload?.wantsCopy(for: tag) ?? false
     }
 
+    func awaitsStop(of tag: TaskTag) -> Bool {
+        upload?.awaitsStop(of: tag) ?? false
+    }
+
     /// While the bytes are written, paused or not.
     var wantsStaging: Bool {
         if case .staging = phase {
@@ -137,7 +141,8 @@ struct UploadDataMachine: TransferMachine {
             return stageFailed(error)
         case .fileInspected, .inspectFailed, .resolved, .resolveFailed, .presigned, .presignFailed, .taskCreated,
              .taskFailed, .progress, .completed, .taskPaused, .fileRead, .readFailed, .fileMoved, .moveFailed, .created,
-             .createFailed, .slotGranted, .partSliced, .sliceFailed, .uploadCompleted, .completeFailed, .due:
+             .createFailed, .slotGranted, .partSliced, .sliceFailed, .uploadCompleted, .completeFailed, .objectHeaded,
+             .headFailed, .due:
             // Only the upload of the staged file has these.
             return []
         }
