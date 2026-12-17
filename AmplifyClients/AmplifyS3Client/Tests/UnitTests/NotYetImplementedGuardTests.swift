@@ -7,8 +7,8 @@
 
 import XCTest
 
-/// The release guard for not-yet-implemented stubs: it scans the sources, so that no stub can come back through a call,
-/// the `notYetImplemented` helper or a hand-written "not implemented yet" message.
+/// The release guard for not-yet-implemented stubs: a unit test, run with the client's unit tests in CI, that scans the
+/// sources, code and comments, for any trace of a stub.
 final class NotYetImplementedGuardTests: XCTestCase {
 
     /// `AmplifyClients/AmplifyS3Client/Sources`, from this file's path.
@@ -31,51 +31,71 @@ final class NotYetImplementedGuardTests: XCTestCase {
         return files.sorted { $0.path < $1.path }
     }
 
-    /// No API is a stub any more.
+    /// A stub's trace: "not yet implemented" in any case, spacing or contraction, in a name too, or "unimplemented".
+    private static func stubPattern() throws -> NSRegularExpression {
+        try NSRegularExpression(
+            pattern: #"(not|n['’]t)[\s_-]*(yet[\s_-]*)?(been[\s_-]*)?implemented|unimplemented"#,
+            options: .caseInsensitive
+        )
+    }
+
+    /// No stub is left in the sources, in code or in a comment.
     ///
     /// - Given: the client's sources, which the scan reaches
     /// - When:
-    ///    - they are scanned for `notYetImplemented("<api>")` calls
+    ///    - every Swift file under `Sources` is scanned for the stub pattern
     /// - Then:
-    ///    - none is found: every API is implemented
+    ///    - nothing matches: no API is a stub, and no stub's helper, error or message is left
     ///
-    func testNoStubCallRemains() throws {
+    func testNoStubRemains() throws {
         let files = try Self.sourceFiles()
         XCTAssertTrue(files.contains { $0.path == "S3Error.swift" }, "the scan's path is wrong")
-        let call = try NSRegularExpression(pattern: #"\bnotYetImplemented\(\s*"([^"]*)"\s*\)"#)
+        let stub = try Self.stubPattern()
         var found: [String] = []
         for file in files {
             let range = NSRange(file.text.startIndex..., in: file.text)
-            for match in call.matches(in: file.text, range: range) {
-                if let api = Range(match.range(at: 1), in: file.text) {
-                    found.append("\(file.path): \(file.text[api])")
+            for match in stub.matches(in: file.text, range: range) {
+                if let text = Range(match.range, in: file.text) {
+                    found.append("\(file.path): \(file.text[text])")
                 }
             }
         }
-        XCTAssertEqual(found, [], "these APIs still throw notYetImplemented")
+        XCTAssertEqual(
+            found,
+            [],
+            "a not-yet-implemented stub is back; if a match is comment or log text, not a stub, reword it"
+        )
     }
 
-    /// Neither the stubs' helper nor their message is left.
+    /// The pattern finds a stub in every shape one could come back in.
     ///
-    /// - Given: the client's sources, which the scan reaches
+    /// - Given: samples of the ways a stub could come back: a re-declared helper, case or static, a call with a
+    ///   literal, `#function` or a variable, a stub error type, and stub messages in other words
     /// - When:
-    ///    - they are scanned for the stubs' helper and its message
+    ///    - the stub pattern runs over each sample
     /// - Then:
-    ///    - neither `func notYetImplemented` nor the text "not implemented yet" appears, so a stub can't come back
-    ///      through the helper or a hand-written message the call scan would miss
+    ///    - it matches every one, so a narrower pattern fails this test
     ///
-    func testNoStubHelperOrMessageRemains() throws {
-        let files = try Self.sourceFiles()
-        XCTAssertTrue(files.contains { $0.path == "S3Error.swift" }, "the scan's path is wrong")
-        let helper = try NSRegularExpression(pattern: #"func\s+notYetImplemented\b"#)
-        let message = try NSRegularExpression(pattern: "not implemented yet", options: .caseInsensitive)
-        var hits: [String] = []
-        for file in files {
-            let range = NSRange(file.text.startIndex..., in: file.text)
-            if helper.firstMatch(in: file.text, range: range) != nil || message.firstMatch(in: file.text, range: range) != nil {
-                hits.append(file.path)
-            }
+    func testTheStubPatternFindsEveryStubShape() throws {
+        let samples = [
+            #"case notYetImplemented(String)"#,
+            #"throw S3Error.notYetImplemented(#function)"#,
+            #"throw S3Error.notYetImplemented(name)"#,
+            #"static let notYetImplemented = S3Error.unknown("", "")"#,
+            #"throw S3Error.notYetImplemented"#,
+            #"throw S3Error.notImplemented"#,
+            #"struct NotYetImplementedError: Error {}"#,
+            #"notYetImplemented("uploadFile")"#,
+            #""\(api) is not implemented yet.""#,
+            #""\(api) isn't implemented.""#,
+            #""\(api) isn’t implemented.""#,
+            #""\(api) hasn't been implemented.""#,
+            #"fatalError("unimplemented")"#,
+        ]
+        let stub = try Self.stubPattern()
+        let misses = samples.filter { sample in
+            stub.firstMatch(in: sample, range: NSRange(sample.startIndex..., in: sample)) == nil
         }
-        XCTAssertEqual(hits, [], "a not-yet-implemented stub is back")
+        XCTAssertEqual(misses, [], "the stub pattern misses these")
     }
 }
