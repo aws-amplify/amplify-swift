@@ -56,7 +56,7 @@ extension TransferCoordinator {
         case .listParts(let request):
             launch(for: id) { .multipart(.listParts(id, request, $0)) }
         case .headObject(let request):
-            // It follows a Complete or ListParts, which took the context, so it never waits for one.
+            // It follows a Complete, ListParts or part presign that took the context, so it never waits for one.
             launch(for: id) { .multipart(.head(id, request, $0)) }
         default:
             // `launchEffect` launches the rest.

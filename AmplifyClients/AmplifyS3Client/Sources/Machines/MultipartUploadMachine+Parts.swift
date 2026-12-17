@@ -179,7 +179,8 @@ private extension MultipartUploadMachine {
 
     /// Retries the part as `RetryPolicy` says, from its own budget, or ends the upload with the last attempt's error. A
     /// task that couldn't read the part's copy counts as a refusal, since the next attempt copies the part again. While
-    /// ListParts is in flight no attempt starts: a part to presign again waits, pending, for the check.
+    /// ListParts is in flight no attempt starts: a part to presign again waits, pending, for the check. In an upload
+    /// found in the store, a part's `NoSuchUpload` goes to HeadObject, as ListParts' does.
     mutating func attemptFailed(_ number: Int, _ file: URL, _ error: Error, _ context: TransferMachineContext) -> [Action] {
         let decision = UploadSource.sendFailure(error) == nil
             ? parts.decision(after: error, ofPart: number, context: context)
@@ -199,6 +200,10 @@ private extension MultipartUploadMachine {
             return [.presignPart(tag, request)]
         case .retry(let delay)?:
             return backOff(number, file, for: delay, context)
+        case .fail(let last)? where reattached != nil && (last as? TransferResponseFailure)?.s3ErrorCode == "NoSuchUpload":
+            // An upload found in the store whose check was skipped: as for ListParts', HeadObject decides (`+Confirm`).
+            parts.set(.pending, of: number)
+            return [.removeFile(file)] + confirmGone(last, paused: false, cancelRequested: false, context)
         case .fail(let last)?:
             parts.set(.pending, of: number)
             return [.removeFile(file)] + end(with: Self.partFailure(last, of: kind), context)

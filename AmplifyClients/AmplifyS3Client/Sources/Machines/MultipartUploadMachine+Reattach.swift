@@ -17,11 +17,13 @@ import Foundation
 ///    against S3's with ListParts, which waits for a client's credentials. S3's ETags win, for parts the store lacks or
 ///    has with another ETag, and stored parts S3 lacks are sent again; a part whose own task brought its ETag meanwhile
 ///    keeps it. No new part attempt starts before. A paused upload stays paused, but completes if S3 has every part.
-///    A ListParts that fails is a check skipped: the stored parts stand.
-/// 4. If S3 has no such upload, the adopted parts' tasks are stopped, since S3 has nothing to take their parts, and
-///    HeadObject tells whether it completed, as after a Complete's `NoSuchUpload` (`+Confirm`): an object the upload
-///    made completes it with that ETag and version ID, paused or not; otherwise the upload fails with S3's
-///    `NoSuchUpload`, or is cancelled if a cancel came meanwhile. No abort is sent either way.
+///    A ListParts that fails for a reason that may pass is sent again, after a backoff and then every 10 to 20 seconds,
+///    until S3 answers, paused or not; only a refusal, such as a 403 without `s3:ListMultipartUploadParts`, skips the
+///    check, and the stored parts stand.
+/// 4. If S3 has no such upload, as ListParts, or later a part's PUT, finds, the parts' tasks are stopped, since S3 has
+///    nothing to take their parts, and HeadObject tells whether it completed, as after a Complete's `NoSuchUpload`
+///    (`+Confirm`): an object the upload made completes it with that ETag and version ID, paused or not; otherwise the
+///    upload fails with S3's `NoSuchUpload`, or is cancelled if a cancel came meanwhile. No abort is sent either way.
 extension MultipartUploadMachine {
     /// The ListParts of an upload found in the store.
     struct ListPartsRequest: Sendable, Equatable {
@@ -43,6 +45,10 @@ extension MultipartUploadMachine {
         /// The parts whose own task brought S3's ETag while ListParts was in flight: its answer, which S3 may have made
         /// before then, doesn't override them.
         var uploadedWhileListing: Set<Int> = []
+        /// ListParts' failures that may pass, counted as a presign's are (`RetryPolicy.checkDecision`).
+        var listPartsBudget = RetryBudget()
+        /// When ListParts is sent again, after one that failed for a reason that may pass.
+        var listPartsRetryAt: UInt64?
     }
 
     /// The upload of `local`, with `attributes` and `request`, that an earlier launch saved in `stored` with
@@ -144,6 +150,16 @@ extension MultipartUploadMachine {
             []
         }
     }
+
+    /// Sends ListParts again once its backoff has ended, paused or not.
+    mutating func reconcilingDue(_ context: TransferMachineContext) -> [Action] {
+        guard case .reconciling = phase, let retryAt = reattached?.listPartsRetryAt, retryAt <= context.now, let key,
+              let uploadId else {
+            return []
+        }
+        reattached?.listPartsRetryAt = nil
+        return [.listParts(ListPartsRequest(key: key, target: request.target, uploadId: uploadId))]
+    }
 }
 
 private extension MultipartUploadMachine {
@@ -212,19 +228,25 @@ private extension MultipartUploadMachine {
         return actions + reconciled(paused: paused)
     }
 
-    /// ListParts failed. S3's `NoSuchUpload` leads to step 4, whose stopped parts' ends then count for nothing; any other
-    /// failure skips the check.
+    /// ListParts failed. S3's `NoSuchUpload` leads to step 4, whose stopped parts' ends then count for nothing; a
+    /// failure that may pass sends it again after a backoff (`reconcilingDue`), and any other skips the check.
     mutating func listPartsFailed(_ error: Error, _ context: TransferMachineContext) -> [Action] {
-        guard case .reconciling(let paused) = phase, let key else {
+        guard case .reconciling(let paused) = phase, var reattached else {
             return []
         }
-        reattached?.uploadedWhileListing = []
-        guard (error as? S3Error)?.s3ErrorCode == "NoSuchUpload" else {
-            return reconciled(paused: paused)
+        reattached.uploadedWhileListing = []
+        guard (error as? S3Error)?.s3ErrorCode != "NoSuchUpload" else {
+            self.reattached = reattached
+            return confirmGone(error, paused: paused, cancelRequested: false, context)
         }
-        ending = UploadMachine.map(error)
-        phase = .confirming(paused: paused, cancelRequested: false)
-        return stopParts(context) + [.headObject(HeadRequest(key: key, target: request.target))]
+        let decision = context.retryPolicy.checkDecision(afterSDKCallError: error, budget: &reattached.listPartsBudget)
+        if case .retry(let delay) = decision {
+            reattached.listPartsRetryAt = context.now.adding(saturating: delay.nanoseconds)
+            self.reattached = reattached
+            return []
+        }
+        self.reattached = reattached
+        return reconciled(paused: paused)
     }
 
     /// The check is through: the upload completes if S3 has every part, and otherwise uploads its parts, or stays paused.

@@ -289,6 +289,133 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         XCTAssertEqual(gone.phase.name, "confirming")
     }
 
+    /// A ListParts that fails for a reason that may pass is sent again after its backoff, and its answer then checks
+    /// the parts.
+    ///
+    /// - Given: two linked uploads with parts 1 and 2 stored, checking their parts
+    /// - When:
+    ///    - one's ListParts fails with S3's 503 `SlowDown`, the other's with a timeout; each is given `.due` at its
+    ///      deadline, and S3 then lists parts 1 and 2
+    /// - Then:
+    ///    - each failure asks for nothing, and keeps the upload checking until 0.25 s, its backoff's end; `.due` there
+    ///      asks for ListParts again, with no deadline left; the answer starts the upload, which sends part 3
+    ///
+    func testATransientListPartsFailureIsSentAgainAfterItsBackoff() {
+        let stored = [part(1, eTag: "\"etag-1\""), part(2, eTag: "\"etag-2\"")]
+        let failures = [
+            S3ErrorMapper.map(TransferResponseFailure(statusCode: 503, s3ErrorCode: "SlowDown"), action: "x"),
+            S3ErrorMapper.map(URLError(.timedOut), action: "x")
+        ]
+
+        for failure in failures {
+            var machine = rebuilt(stored: stored)
+            machine.give([linked([])])
+
+            XCTAssertEqual(describe(machine.give([.listPartsFailed(failure)])), [], "\(failure)")
+            XCTAssertEqual(machine.phase.name, "reconciling", "\(failure)")
+            XCTAssertEqual(machine.deadline, seconds(0.25), "\(failure)")
+            XCTAssertEqual(describe(machine.give([.due], at: 0.25)), ["list parts"], "\(failure)")
+            XCTAssertNil(machine.deadline, "\(failure)")
+            XCTAssertEqual(describe(machine.give([listed([(1, "\"etag-1\""), (2, "\"etag-2\"")])], at: 1)), [], "\(failure)")
+            XCTAssertEqual(machine.phase.name, "uploading", "\(failure)")
+            XCTAssertTrue(machine.wantsPartSlot, "\(failure)")
+        }
+    }
+
+    /// A ListParts that keeps failing for a reason that may pass keeps the upload waiting: once its budget is spent it
+    /// is sent again every 10 to 20 s, and the Complete is sent only once S3 answers. A refusal still skips the check.
+    ///
+    /// - Given: two linked uploads with every part stored, checking their parts
+    /// - When:
+    ///    - one's ListParts times out `RetryPolicy.maximumAttempts + 2` times, each followed by `.due` at its deadline,
+    ///      and S3 then lists every part; the other's gets S3's 403 `AccessDenied`
+    /// - Then:
+    ///    - the first asks for nothing but ListParts again, at each deadline, the last three 15 s after their failure
+    ///      with a jitter of one half, waiting throughout, and asks for the Complete only once S3 answers; the second
+    ///      asks for the Complete at once
+    ///
+    func testAListPartsThatKeepsFailingForAReasonThatMayPassKeepsTheUploadWaiting() {
+        let stored = (1 ... 3).map { part($0, eTag: "\"etag-\($0)\"") }
+        var machine = rebuilt(stored: stored)
+        var refused = rebuilt(stored: stored)
+        machine.give([linked([])])
+        refused.give([linked([])])
+        let timeout = S3ErrorMapper.map(URLError(.timedOut), action: "x")
+
+        var now: TimeInterval = 0
+        var waits: [TimeInterval] = []
+        for _ in 1 ... RetryPolicy.maximumAttempts + 2 {
+            XCTAssertEqual(describe(machine.give([.listPartsFailed(timeout)], at: now)), [])
+            guard let deadline = machine.deadline else {
+                return XCTFail("Expected ListParts' backoff")
+            }
+            waits.append(TimeInterval(deadline) / 1_000_000_000 - now)
+            now = TimeInterval(deadline) / 1_000_000_000
+            XCTAssertEqual(machine.progress.state, .waiting)
+            XCTAssertEqual(describe(machine.give([.due], at: now)), ["list parts"])
+        }
+
+        XCTAssertEqual(waits, [0.25, 0.5, 1, 15, 15, 15])
+        let complete = machine.give([listed((1 ... 3).map { ($0, "\"etag-\($0)\"") })], at: now)
+        XCTAssertEqual(describe(complete), ["complete 1,2,3"])
+        XCTAssertEqual(describe(refused.give([.listPartsFailed(Self.accessDenied)])), ["complete 1,2,3"])
+    }
+
+    /// A pause while ListParts is checked keeps its retries, and bounds the stopped tasks as a paused upload does (T6):
+    /// a stopped task that never reports its end is taken as ended after 30 s.
+    ///
+    /// - Given: an upload with parts 1 and 3 stored, which adopted part 2's task and is checking its parts
+    /// - When:
+    ///    - it is paused, its ListParts times out, it is given `.due` at 0.25 s, and then at 30 s
+    /// - Then:
+    ///    - the pause stops part 2's task; the deadline is ListParts' backoff, then the stop's bound; `.due` at 0.25 s
+    ///      asks for ListParts again, and at 30 s takes the stopped task as ended, leaving part 2 pending
+    ///
+    func testAPausedCheckSendsListPartsAgainAndBoundsItsStoppedTasks() {
+        var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(3, eTag: "\"etag-3\"")])
+        machine.give([linked([MultipartFixture.tag(2)])])
+
+        XCTAssertEqual(describe(machine.give([.command(.pause)])), ["persist paused", "stop task 2.1"])
+        XCTAssertEqual(machine.deadline, seconds(30))
+        XCTAssertEqual(describe(machine.give([.listPartsFailed(S3ErrorMapper.map(URLError(.timedOut), action: "x"))])), [])
+        XCTAssertEqual(machine.deadline, seconds(0.25))
+        XCTAssertEqual(describe(machine.give([.due], at: 0.25)), ["list parts"])
+        XCTAssertEqual(machine.deadline, seconds(30))
+        XCTAssertEqual(describe(machine.give([.due], at: 30)), ["remove part-2.1"])
+        XCTAssertEqual(machine.parts[2]?.state, .pending)
+        XCTAssertNil(machine.deadline)
+        XCTAssertEqual(machine.phase.name, "reconciling paused")
+    }
+
+    /// In an upload found in the store, a part's `NoSuchUpload` goes to HeadObject, as ListParts' does, since its check
+    /// may have been skipped: the other parts' tasks are stopped, and nothing is aborted.
+    ///
+    /// - Given: an upload with part 1 stored, which adopted parts 2 and 3's tasks, and whose ListParts S3 refused
+    /// - When:
+    ///    - part 2's task gets S3's 404 `NoSuchUpload`, part 3's stopped task then ends, and HeadObject finds another
+    ///      upload's object
+    /// - Then:
+    ///    - the 404 removes part 2's copy, stops part 3's task and asks for the object's headers, and the upload
+    ///      confirms; part 3's end only removes its copy; the upload then fails with `.notFound`, with no abort
+    ///
+    func testAPartsNoSuchUploadInARebuiltUploadIsConfirmed() throws {
+        var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\"")])
+        machine.give([linked([MultipartFixture.tag(2), MultipartFixture.tag(3)]), .listPartsFailed(Self.accessDenied)])
+        XCTAssertEqual(machine.phase.name, "uploading")
+
+        let gone = uploadFailed(404, code: "NoSuchUpload", message: "The specified upload does not exist.")
+        let confirming = machine.give([.completed(MultipartFixture.tag(2), gone)])
+
+        XCTAssertEqual(describe(confirming), ["remove part-2.1", "stop task 3.1", "head object"])
+        XCTAssertEqual(machine.phase.name, "confirming")
+        let stopped = machine.give([.completed(MultipartFixture.tag(3), .failure(URLError(.cancelled)))])
+        XCTAssertEqual(describe(stopped), ["remove part-3.1"])
+        let ended = machine.give([.objectHeaded(object(eTag: "\"abc-3\""))])
+        XCTAssertEqual(describe(ended), ["persist failed", "finish notFound"])
+        XCTAssertEqual(try XCTUnwrap(finishedError(ended)).s3ErrorCode, "NoSuchUpload")
+        XCTAssertEqual(aborts(confirming + stopped + ended), [])
+    }
+
     // MARK: - An upload S3 no longer has
 
     /// An object the upload made completes it, with that ETag and version ID; one whose ETag isn't the one its parts

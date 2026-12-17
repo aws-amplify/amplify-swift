@@ -54,9 +54,9 @@ struct MultipartUploadMachine: Sendable {
         case completing(cancelRequested: Bool)
         /// Waiting until `until` to send CompleteMultipartUpload again.
         case completingBackoff(until: UInt64)
-        /// Waiting for HeadObject after the Complete's `NoSuchUpload`, or, after a relaunch, ListParts': an object the
-        /// upload made means it completed. `paused` once paused; `cancelRequested` once cancelled meanwhile, which
-        /// HeadObject then decides.
+        /// Waiting for HeadObject after the Complete's `NoSuchUpload`, or, after a relaunch, ListParts' or a part's: an
+        /// object the upload made means it completed. `paused` once paused; `cancelRequested` once cancelled meanwhile,
+        /// which HeadObject then decides.
         case confirming(paused: Bool, cancelRequested: Bool)
         /// Ending with `ending` once the Create in flight comes back (`awaitingCreate`, T8), or once every stopped
         /// part's task has reported its end or run out of time (T6).
@@ -66,7 +66,8 @@ struct MultipartUploadMachine: Sendable {
         /// saved paused, or is paused meanwhile.
         case reattaching(paused: Bool)
         /// Waiting for ListParts, after a relaunch, to check its parts against S3's; no part starts meanwhile, and the
-        /// tasks it adopted run on, under the stall watchdog. `paused` once paused.
+        /// tasks it adopted run on, under the stall watchdog. One that failed for a reason that may pass is sent again
+        /// after a backoff (`Reattached.listPartsRetryAt`). `paused` once paused.
         case reconciling(paused: Bool)
     }
 

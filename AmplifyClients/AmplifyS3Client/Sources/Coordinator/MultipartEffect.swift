@@ -26,7 +26,7 @@ enum MultipartEffect: Sendable {
     /// Lists, page by page, the parts S3 has of transfer `id`'s upload, found in the store, with `context`.
     case listParts(TransferID, MultipartUploadMachine.ListPartsRequest, ServiceContext)
     /// Sends transfer `id`'s HeadObject with `context`, for the object its upload would have made, once S3 answered its
-    /// Complete, or the ListParts of an upload found in the store, with `NoSuchUpload`.
+    /// Complete, or the ListParts or a part of an upload found in the store, with `NoSuchUpload`.
     case head(TransferID, MultipartUploadMachine.HeadRequest, ServiceContext)
 
     /// The result of an effect refused because the coordinator is draining.

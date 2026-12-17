@@ -448,6 +448,148 @@ final class MultipartReattachTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    /// A ListParts that times out is sent again after its backoff. When S3 then has no such upload, HeadObject finds
+    /// the object of the Complete whose answer was lost, and the upload completes with it: no Complete and no abort are
+    /// sent.
+    ///
+    /// - Given: an upload saved in progress with its three parts' ETags, whose first ListParts times out and whose next
+    ///   gets S3's 404 `NoSuchUpload`, and whose object has the parts' multipart ETag
+    /// - When:
+    ///    - a client lists the transfers, and the clock passes ListParts' backoff
+    /// - Then:
+    ///    - the wake sleeps until 0.25 s, the backoff's end, with one ListParts sent; then a second ListParts goes, and
+    ///      a HeadObject; the upload completes with the object's ETag
+    ///
+    func testAListPartsTimeoutIsSentAgainAndFindsALostComplete() async throws {
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        await harness.seed(
+            [try .upload(id, of: local, key: "public/video.mov", partSize: partSize, uploadId: "mpu-1")],
+            parts: (1 ... 3).map { part($0, eTag: MultipartFixture.hexETag($0)) }
+        )
+        harness.s3.once("ListParts") { (_: ListPartsInput) -> ListPartsOutput in
+            throw URLError(.timedOut)
+        }
+        scriptNoSuchUpload(harness)
+        let eTag = scriptOwnObject(harness)
+        let client = try harness.makeClient()
+
+        let listed = try await client.listTransfers()
+        let clock = harness.coordinators.clock
+        let armed = await waitUntil { clock.deadlines == [seconds(0.25)] }
+        XCTAssertTrue(armed, "The wake should sleep until ListParts' backoff ends: \(clock.deadlines)")
+        XCTAssertEqual(harness.s3.operations, ["ListParts"])
+        clock.advance(to: seconds(0.25))
+
+        let result = try await boundedValue(of: try XCTUnwrap(listed.first).uploadOperation())
+        XCTAssertEqual(result.item.eTag, eTag)
+        XCTAssertEqual(harness.s3.operations, ["ListParts", "ListParts", "HeadObject"])
+        harness.s3.assertConsumed()
+    }
+
+    /// After a ListParts S3 refused, as without `s3:ListMultipartUploadParts`, a Complete that S3 answers with
+    /// `NoSuchUpload` goes to HeadObject: the upload completes if the object is its own, and fails with `.notFound`
+    /// otherwise. Neither sends an abort.
+    ///
+    /// - Given: two uploads saved in progress with their three parts' ETags, whose ListParts gets S3's 403 and whose
+    ///   Complete gets its 404 `NoSuchUpload`; the first's object has the parts' multipart ETag, the second's another
+    ///   ETag of three parts
+    /// - When:
+    ///    - a client lists the transfers
+    /// - Then:
+    ///    - each sends ListParts, the Complete and HeadObject; the first completes with its object's ETag, the second
+    ///      fails with `.notFound`, S3's `NoSuchUpload`; S3 got no abort
+    ///
+    func testACompletesNoSuchUploadAfterARefusedListPartsIsConfirmed() async throws {
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        let ids = ["upload-1", "upload-2"]
+        await harness.seed(
+            try ids.enumerated().map { index, id in
+                try .upload(id, of: local, key: "public/\(id).mov", partSize: partSize, uploadId: "mpu-\(index + 1)", created: 0)
+            },
+            parts: ids.flatMap { id in (1 ... 3).map { part($0, eTag: MultipartFixture.hexETag($0), of: id) } }
+        )
+        harness.s3.always("ListParts") { (_: ListPartsInput) -> ListPartsOutput in
+            throw TransferResponseFailure(statusCode: 403, s3ErrorCode: "AccessDenied")
+        }
+        harness.s3.always("CompleteMultipartUpload") { (_: CompleteMultipartUploadInput) -> CompleteMultipartUploadOutput in
+            throw TransferResponseFailure(statusCode: 404, s3ErrorCode: "NoSuchUpload")
+        }
+        let size = Int(2 * partSize + 100)
+        let ownETag = "\"\(MultipartFixture.multipartETag((1 ... 3).map(MultipartFixture.hexETag)))\""
+        harness.s3.always("HeadObject") { (input: HeadObjectInput) -> HeadObjectOutput in
+            let eTag = input.key == "public/upload-1.mov" ? ownETag : "\"0123456789abcdef0123456789abcdef-3\""
+            return HeadObjectOutput(contentLength: size, eTag: eTag, lastModified: Date(timeIntervalSinceReferenceDate: 10))
+        }
+        let client = try harness.makeClient()
+
+        let listed = try await client.listTransfers()
+
+        let first = try XCTUnwrap(listed.first { $0.transferID == "upload-1" })
+        let second = try XCTUnwrap(listed.first { $0.transferID == "upload-2" })
+        let result = try await boundedValue(of: first.uploadOperation())
+        XCTAssertEqual(result.item.eTag, ownETag)
+        let error = try await uploadFailure(of: second.uploadOperation())
+        XCTAssertEqual(error.caseName, "notFound")
+        XCTAssertEqual(error.s3ErrorCode, "NoSuchUpload")
+        await client.coordinator().quiesce()
+        XCTAssertEqual(harness.s3.operations.count(where: { $0 == "CompleteMultipartUpload" }), 2)
+        XCTAssertEqual(harness.s3.operations.count(where: { $0 == "HeadObject" }), 2)
+        XCTAssertFalse(harness.s3.operations.contains("AbortMultipartUpload"))
+        harness.s3.assertConsumed()
+    }
+
+    /// An offline relaunch sends no Complete until ListParts gets through: past its budget, a ListParts that finds no
+    /// network connection is sent again every 10 to 20 s, and the upload waits meanwhile, with nothing aborted.
+    ///
+    /// - Given: an upload saved in progress with its three parts' ETags, whose ListParts finds no network connection 12
+    ///   times, past the 10 attempts of the connectivity budget, and then lists every part
+    /// - When:
+    ///    - a client lists the transfers, and the clock passes each of ListParts' backoffs
+    /// - Then:
+    ///    - the upload waits through 13 ListParts, the last 3 after 15 s each with a jitter of one half; then one
+    ///      CompleteMultipartUpload goes, and the upload completes; S3 got no abort
+    ///
+    func testAnOfflineRelaunchSendsNoCompleteUntilListPartsGetsThrough() async throws {
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        await harness.seed(
+            [try .upload(id, of: local, partSize: partSize, uploadId: "mpu-1")],
+            parts: (1 ... 3).map { part($0, eTag: "\"etag-\($0)\"") }
+        )
+        let calls = Locked(0)
+        let parts = (1 ... 3).map { listed($0, "\"etag-\($0)\"") }
+        harness.s3.always("ListParts") { (_: ListPartsInput) -> ListPartsOutput in
+            calls.update { $0 += 1 }
+            guard calls.value > 12 else {
+                throw URLError(.notConnectedToInternet)
+            }
+            return ListPartsOutput(isTruncated: false, parts: parts)
+        }
+        scriptComplete(harness)
+        let client = try harness.makeClient()
+        let transfers = try await client.listTransfers()
+        let operation = try XCTUnwrap(transfers.first).uploadOperation()
+        let clock = harness.coordinators.clock
+
+        var waits: [UInt64] = []
+        for sent in 1 ... 12 {
+            let armed = await waitUntil { harness.s3.operations.count == sent && clock.deadlines.count == 1 }
+            XCTAssertTrue(armed, "ListParts \(sent): \(harness.s3.operations), \(clock.deadlines)")
+            let deadline = try XCTUnwrap(clock.deadlines.first)
+            waits.append(deadline - clock.now())
+            XCTAssertEqual(operation.state, .waiting)
+            clock.advance(to: deadline)
+        }
+
+        let result = try await boundedValue(of: operation)
+        XCTAssertEqual(result.item.eTag, "\"etag-mpu\"")
+        XCTAssertEqual(Array(waits.suffix(3)), Array(repeating: seconds(15), count: 3))
+        XCTAssertEqual(harness.s3.operations, Array(repeating: "ListParts", count: 13) + ["CompleteMultipartUpload"])
+        harness.s3.assertConsumed()
+    }
+
     /// When S3 has no such upload and no object the upload made, the upload fails with S3's `NoSuchUpload`, and
     /// nothing is aborted: an object of another number of parts, an earlier upload's object of as many parts, or none.
     ///
@@ -687,8 +829,19 @@ final class MultipartReattachTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func part(_ number: Int, eTag: String) -> PartRecord {
-        PartRecord(transferID: TransferID(id), number: number, size: number == 3 ? 100 : partSize, eTag: eTag)
+    private func part(_ number: Int, eTag: String, of transfer: String? = nil) -> PartRecord {
+        PartRecord(transferID: TransferID(transfer ?? id), number: number, size: number == 3 ? 100 : partSize, eTag: eTag)
+    }
+
+    /// Answers the next HeadObject with the object an upload of the fixture's three hex-ETag parts makes, of the file's
+    /// size, dated 10 s after the start; returns its ETag.
+    private func scriptOwnObject(_ harness: ReattachHarness) -> String {
+        let size = Int(2 * partSize + 100)
+        let eTag = "\"\(MultipartFixture.multipartETag((1 ... 3).map(MultipartFixture.hexETag)))\""
+        harness.s3.once("HeadObject") { (_: HeadObjectInput) in
+            HeadObjectOutput(contentLength: size, eTag: eTag, lastModified: Date(timeIntervalSinceReferenceDate: 10), versionId: "version-9")
+        }
+        return eTag
     }
 
     /// Part `number` as ListParts lists it, of its size in the fixture's plan.

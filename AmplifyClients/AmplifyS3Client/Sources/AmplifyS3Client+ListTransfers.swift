@@ -41,10 +41,15 @@ public extension AmplifyS3Client {
     ///   resume data, whose earlier task finished before the pause could stop it completes with that task's result, as
     ///   within a launch.
     /// - A multipart upload of an earlier launch is first checked against S3 with ListParts, which needs
-    ///   `s3:ListMultipartUploadParts`; without it, or if the check fails, the parts saved in the store stand. If S3 no
-    ///   longer has the upload, a HeadObject tells whether it completed: an object whose ETag names as many parts, of
-    ///   the file's size, which S3 made no earlier than 15 minutes before the upload started by the device's clock, is
-    ///   taken as the upload's result; otherwise the upload fails with `S3Error.notFound`.
+    ///   `s3:ListMultipartUploadParts`. A ListParts that fails for a reason that may pass, such as a lost network
+    ///   connection, is sent again after a backoff, and then every 10 to 20 seconds, until S3 answers, so the upload
+    ///   waits meanwhile; without the permission, or after another refusal, the parts saved in the store stand. If S3
+    ///   no longer has the upload, as ListParts, or then a part's request or the CompleteMultipartUpload, finds, a
+    ///   HeadObject, which needs `s3:GetObject`, tells whether it completed: an object of the file's size whose ETag is
+    ///   the one S3 makes from the part ETags saved in the store, which needs every part's, and which S3 made no
+    ///   earlier than 15 minutes before the upload started by the device's clock, is taken as the upload's result;
+    ///   otherwise the upload fails with `S3Error.notFound`. No AbortMultipartUpload is sent then, since S3 has no
+    ///   upload to abort.
     /// - A transfer found in the store takes, the first time it needs credentials, those of the first open client of
     ///   the bucket bound to its transfers in this launch, one that used the bucket or was created while its transfers
     ///   ran, else of the first open client created for the bucket; never a closed or released client's. Until there is
