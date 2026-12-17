@@ -130,6 +130,16 @@ struct MultipartParts: Sendable, Equatable {
         }
     }
 
+    /// Whether a running part's task has bytes left to send, as its progress reports count them.
+    var isSending: Bool {
+        unsettled.contains { number in
+            if case .running(_, _, let sent) = parts[number - 1].state {
+                return sent < parts[number - 1].size
+            }
+            return false
+        }
+    }
+
     var isStopping: Bool {
         unsettled.contains { number in
             if case .stopping = parts[number - 1].state {

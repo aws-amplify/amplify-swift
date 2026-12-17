@@ -1609,6 +1609,48 @@ final class MultipartUploadMachineTests: XCTestCase {
         XCTAssertEqual(machine.deadline, seconds(90))
     }
 
+    /// The watchdog stops once every running part's task has sent its whole body, as a single PUT's does: URLSession's
+    /// request timeout then bounds the wait for S3's responses. A part still sending keeps it armed, and a report below
+    /// a part's size, as for a body sent again, arms it again.
+    ///
+    /// - Given: an upload of three parts with a 60 s stall timeout, whose parts 1 and 2 run from 0 s
+    /// - When:
+    ///    - part 1 reports its whole 5 MiB at 10 s, and part 2 1 MiB at 20 s and its whole 5 MiB at 30 s; it is due at
+    ///      200 s; S3 takes part 1 at 210 s; part 2 reports 2 MiB at 220 s, then its whole body again at 230 s; S3 takes
+    ///      part 2 at 240 s, and part 3 runs from 250 s
+    /// - Then:
+    ///    - part 1's whole body arms the watchdog until 60 s, since part 2 still sends; part 2's 1 MiB arms it until
+    ///      70 s, and its whole body disarms it; nothing is asked at 200 s; S3 taking part 1 leaves it disarmed, though
+    ///      part 2's task runs; part 2's 2 MiB arms it until 270 s, and its whole body disarms it again; part 3's task
+    ///      arms it until 300 s
+    ///
+    func testTheWatchdogStopsOnceEveryRunningPartsBodyIsSent() {
+        var machine = MultipartFixture.machine(parts: 3, watchdog: StallWatchdog(timeout: 60))
+        machine.create()
+        machine.run(1)
+        machine.run(2)
+        let size = MultipartFixture.partSize
+
+        machine.give([.progress(MultipartFixture.tag(1), bytes: size, total: size)], at: 10)
+        XCTAssertEqual(machine.deadline, seconds(60))
+        machine.give([.progress(MultipartFixture.tag(2), bytes: mebibyte, total: size)], at: 20)
+        XCTAssertEqual(machine.deadline, seconds(70))
+        machine.give([.progress(MultipartFixture.tag(2), bytes: size, total: size)], at: 30)
+        XCTAssertNil(machine.deadline)
+        XCTAssertEqual(describe(machine.give([.due], at: 200)), [])
+        let uploaded = machine.give([.completed(MultipartFixture.tag(1), MultipartFixture.uploaded(1))], at: 210)
+        XCTAssertEqual(describe(uploaded), ["persist part 1", "remove part-1.1"])
+        XCTAssertNil(machine.deadline)
+
+        machine.give([.progress(MultipartFixture.tag(2), bytes: 2 * mebibyte, total: size)], at: 220)
+        XCTAssertEqual(machine.deadline, seconds(270))
+        machine.give([.progress(MultipartFixture.tag(2), bytes: size, total: size)], at: 230)
+        XCTAssertNil(machine.deadline)
+        machine.give([.completed(MultipartFixture.tag(2), MultipartFixture.uploaded(2))], at: 240)
+        machine.run(3, at: 250)
+        XCTAssertEqual(machine.deadline, seconds(300))
+    }
+
     /// While parts run, the deadline is the earliest of the watchdog's and the parts' own: a part's failure leaves the
     /// watchdog armed for the others, and a part's completion starts its interval again.
     ///

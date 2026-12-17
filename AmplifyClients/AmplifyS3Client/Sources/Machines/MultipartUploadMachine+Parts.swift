@@ -136,8 +136,13 @@ private extension MultipartUploadMachine {
         }
         parts.set(.running(tag, file: file, sent: min(max(sent, bytes), size)), of: tag.part)
         countProgress()
-        // Bytes moved, even if not yet past those an earlier attempt sent.
-        watchdog?.arm(now: context.now)
+        if bytes >= size, !parts.isSending {
+            // Every body is sent: URLSession's request timeout bounds the wait for S3's responses, and is retried.
+            watchdog?.disarm()
+        } else {
+            // Bytes moved, even if not yet past those an earlier attempt sent.
+            watchdog?.arm(now: context.now)
+        }
         return []
     }
 
@@ -191,7 +196,7 @@ private extension MultipartUploadMachine {
                 return []
             }
             parts.set(.presigning(tag, file: file), of: number)
-            disarmUnlessRunning()
+            disarmUnlessSending()
             return [.presignPart(tag, request)]
         case .retry(let delay)?:
             return backOff(number, file, for: delay, context)
@@ -207,7 +212,7 @@ private extension MultipartUploadMachine {
     mutating func uploaded(_ number: Int, eTag: String, file: URL, _ context: TransferMachineContext) -> [Action] {
         parts.set(.uploaded(eTag: eTag), of: number)
         countProgress()
-        if parts.isRunning {
+        if parts.isSending {
             watchdog?.arm(now: context.now)
         } else {
             watchdog?.disarm()
@@ -300,8 +305,9 @@ extension MultipartUploadMachine {
         transferred = max(transferred, parts.uploadedBytes + parts.sentBytes)
     }
 
-    mutating func disarmUnlessRunning() {
-        if !parts.isRunning {
+    /// Stops watching for a stall unless a running part's task has bytes left to send.
+    mutating func disarmUnlessSending() {
+        if !parts.isSending {
             watchdog?.disarm()
         }
     }
@@ -310,7 +316,7 @@ extension MultipartUploadMachine {
     /// copy, which its next attempt makes again.
     mutating func backOff(_ number: Int, _ file: URL, for delay: TimeInterval, _ context: TransferMachineContext) -> [Action] {
         parts.set(.backingOff(until: context.now.adding(saturating: delay.nanoseconds)), of: number)
-        disarmUnlessRunning()
+        disarmUnlessSending()
         return [.removeFile(file)]
     }
 
