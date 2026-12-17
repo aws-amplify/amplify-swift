@@ -68,16 +68,16 @@ final class UploadFileFailureTests: XCTestCase {
         }
     }
 
-    /// A 503 is retried after a full-jitter backoff, three times, and the fourth fails the upload with the last
-    /// attempt's error; each attempt sends the whole file with a URL presigned for it.
+    /// S3's 503 `SlowDown` is throttling, retried after a full-jitter backoff seven times, and the eighth attempt fails
+    /// the upload with the last attempt's error; each attempt sends the whole file with a URL presigned for it.
     ///
     /// - Given: an upload, on a manual clock with a jitter of one half
     /// - When:
     ///    - every attempt completes with 503 `SlowDown`, while the clock moves on to each backoff's end
     /// - Then:
-    ///    - each attempt after the first waits 0.25 s, 0.5 s, then 1 s, and is presigned again, asking the credentials
-    ///      provider each time; after the fourth the upload fails with `.service` naming `SlowDown`, and a failed final
-    ///      snapshot
+    ///    - each attempt after the first waits 0.25 s, 0.5 s, 1 s, 2 s, 4 s, 8 s, then 10 s, and is presigned again,
+    ///      asking the credentials provider each time; after the eighth the upload fails with `.service` naming
+    ///      `SlowDown`, and a failed final snapshot
     ///
     func testAServiceErrorIsRetriedWithBackoffThenFails() async throws {
         let harness = CoordinatorHarness()
@@ -89,7 +89,7 @@ final class UploadFileFailureTests: XCTestCase {
         await coordinator.quiesce()
         var now: UInt64 = 0
 
-        for (attempt, backoff) in zip(1 ... 4, [0.25, 0.5, 1, nil]) {
+        for (attempt, backoff) in zip(1 ... 8, [0.25, 0.5, 1, 2, 4, 8, 10, nil]) {
             harness.transport.emit(.completed(operation.tag(attempt), uploadFailed(503, code: "SlowDown", message: "Please reduce your request rate.")))
             guard let backoff else {
                 break
@@ -105,9 +105,9 @@ final class UploadFileFailureTests: XCTestCase {
             statusCode: 503,
             s3ErrorCode: "SlowDown"
         ))
-        XCTAssertEqual(harness.transport.madeTags, (1 ... 4).map { operation.tag($0) })
-        XCTAssertEqual(harness.transport.madeRequests.compactMap(\.upload?.file), Array(repeating: local, count: 4))
-        XCTAssertEqual(credentials.calls, 4)
+        XCTAssertEqual(harness.transport.madeTags, (1 ... 8).map { operation.tag($0) })
+        XCTAssertEqual(harness.transport.madeRequests.compactMap(\.upload?.file), Array(repeating: local, count: 8))
+        XCTAssertEqual(credentials.calls, 8)
         XCTAssertEqual(operation.handle.snapshot.state, .failed)
     }
 
