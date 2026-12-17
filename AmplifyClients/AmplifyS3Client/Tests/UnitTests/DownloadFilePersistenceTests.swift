@@ -65,7 +65,7 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 waiting", "upsert 4 completed", "delete"])
         let records = await store.upserts
         for record in records {
-            XCTAssertEqual(record.id.stringValue, operation.transferId)
+            XCTAssertEqual(record.id.stringValue, operation.transferID)
             XCTAssertEqual(record.kind, .downloadFile)
             XCTAssertEqual(record.key, "public/video.mp4")
             XCTAssertEqual(record.destination, local)
@@ -81,7 +81,7 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(completed.size, 1_000)
         XCTAssertEqual(completed.contentType, "video/mp4")
         XCTAssertEqual(completed.metadata, ["camera": "X100"])
-        XCTAssertEqual(completed.versionId, "version-1")
+        XCTAssertEqual(completed.versionID, "version-1")
         XCTAssertEqual(completed.lastModified, ISO8601DateFormatter().date(from: "2026-10-21T07:28:00Z"))
         let left = try await store.load()
         XCTAssertTrue(left.isEmpty)
@@ -130,7 +130,7 @@ final class DownloadFilePersistenceTests: XCTestCase {
         let saved = try await store.load()
         XCTAssertEqual(saved.count, 1)
         let record = try XCTUnwrap(saved.first?.record)
-        XCTAssertEqual(record.id.stringValue, operation.transferId)
+        XCTAssertEqual(record.id.stringValue, operation.transferID)
         XCTAssertEqual(record.kind, .downloadFile)
         XCTAssertEqual(record.state, .paused)
         XCTAssertEqual(record.revision, 2)
@@ -160,7 +160,7 @@ final class DownloadFilePersistenceTests: XCTestCase {
         let harness = CoordinatorHarness { _, _ in store }
         let gate = Gate()
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 await gate.wait()
                 return "identity-1"
             }),
@@ -288,7 +288,7 @@ final class DownloadFilePersistenceTests: XCTestCase {
         let coordinator = client.coordinator()
         var completing: S3Operation<S3DownloadResult>? = client.downloadFile(path: .fromString("public/photo.jpg"), local: locals.url("photo.jpg"))
         var failing: S3Operation<S3DownloadResult>? = client.downloadFile(path: .fromString("public/missing.jpg"), local: locals.url("missing.jpg"))
-        let ids = try [XCTUnwrap(completing).transferId, XCTUnwrap(failing).transferId]
+        let ids = try [XCTUnwrap(completing).transferID, XCTUnwrap(failing).transferID]
         let tags = try [XCTUnwrap(completing).tag(), XCTUnwrap(failing).tag()]
         await coordinator.quiesce()
 

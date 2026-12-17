@@ -53,7 +53,7 @@ final class DownloadFileTests: XCTestCase {
                 eTag: "\"etag-1\"",
                 contentType: "image/jpeg",
                 metadata: ["camera": "X100"],
-                versionId: "version-1"
+                versionID: "version-1"
             ),
             localURL: local
         ))
@@ -306,7 +306,7 @@ final class DownloadFileTests: XCTestCase {
         let harness = CoordinatorHarness { _, _ in store }
         let calls = Locked(0)
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 calls.update { $0 += 1 }
                 return "identity-1"
             }),

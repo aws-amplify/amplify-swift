@@ -41,7 +41,7 @@ extension DownloadMachine {
             record.size = item.size
             record.contentType = item.contentType
             record.metadata = item.metadata
-            record.versionId = item.versionId
+            record.versionID = item.versionID
             record.lastModified = item.lastModified
         }
         record.lastError = error.map(StoredError.init)
