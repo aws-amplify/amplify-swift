@@ -47,9 +47,10 @@ public extension AmplifyS3Client {
     ///   most, and `value` throws then. AbortMultipartUpload, which frees the parts S3 has, is sent at the same time,
     ///   and `value` doesn't wait for it. If it fails, the parts stay in S3 until a later launch aborts them, or the
     ///   bucket's lifecycle rule removes them, so give the bucket an AbortIncompleteMultipartUpload rule. A cancel
-    ///   while CompleteMultipartUpload is in flight lets it decide, and the HeadObject that checks its `NoSuchUpload`:
-    ///   the upload completes if it succeeds. A cancel while the Complete waits to be sent again ends the upload at
-    ///   once.
+    ///   while CreateMultipartUpload is in flight ends the upload only once the Create returns, which has no such
+    ///   bound, so that the upload it makes is aborted. A cancel while CompleteMultipartUpload is in flight lets it
+    ///   decide, and the HeadObject that checks its `NoSuchUpload`: the upload completes if it succeeds. A cancel while
+    ///   the Complete waits to be sent again ends the upload at once.
     /// - A failed attempt is retried after a backoff when S3, the network or the credentials provider may let the next
     ///   one succeed: up to 3 times, up to 7 when S3 asks for fewer requests, and up to 9 over 45 to 90 seconds when
     ///   the device has no network connection or loses it; a resume starts the count again, and each part has a count
@@ -72,8 +73,10 @@ public extension AmplifyS3Client {
     /// - `progress` counts the bytes sent out of the file's size: for a multipart upload, those of the parts S3 has and
     ///   of the parts being sent. The count never decreases: after a resume, which sends a PUT again from its first
     ///   byte, it stays until the new PUT passes it. Its state is `.waiting` until a PUT's task is resumed, after a
-    ///   resume too, while a retry waits and while a multipart upload's parts wait for their turn; then
-    ///   `.inProgress`, even while URLSession holds the PUT back.
+    ///   resume too, while a retry waits and while a multipart upload's parts wait for their turn; then `.inProgress`,
+    ///   even while URLSession holds the PUT back. Once a cancel, a stall or a failed part ends a multipart upload, its
+    ///   state is `.waiting` until its parts' PUTs have ended, after 30 s at most, and a CreateMultipartUpload in
+    ///   flight has returned, then `.cancelled` or `.failed`.
     ///
     /// - Parameters:
     ///   - path: The object's key, or a resolver that builds it from the identity ID.
