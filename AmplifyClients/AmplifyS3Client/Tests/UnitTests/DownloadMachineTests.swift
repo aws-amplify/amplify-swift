@@ -650,7 +650,7 @@ final class DownloadMachineTests: XCTestCase {
     ///
     func testItsRecordsHoldWhatARelaunchNeeds() {
         let local = URL(fileURLWithPath: "/tmp/photo.jpg")
-        var machine = makeMachine(range: 0 ... 99, accelerate: true, destination: .file(local))
+        var machine = makeMachine(range: .closed(0 ... 99), accelerate: true, destination: .file(local))
         let events: [TransferEvent] = [
             .start,
             .resolved(key: "public/photo.jpg"),
@@ -671,7 +671,7 @@ final class DownloadMachineTests: XCTestCase {
             XCTAssertEqual(record.kind, .downloadFile)
             XCTAssertEqual(record.key, "public/photo.jpg")
             XCTAssertEqual(record.destination, local)
-            XCTAssertEqual(record.bytesRange, 0 ... 99)
+            XCTAssertEqual(record.bytesRange, .closed(0 ... 99))
             XCTAssertTrue(record.useAccelerateEndpoint)
             XCTAssertFalse(record.delivered)
         }
@@ -790,7 +790,7 @@ final class DownloadMachineTests: XCTestCase {
     ///      snapshot is 100 of 100 bytes
     ///
     func testARangedFileDownloadsRecordHasTheObjectsSize() throws {
-        var machine = runningMachine(range: 100 ... 199, destination: .file(URL(fileURLWithPath: "/tmp/photo.jpg")))
+        var machine = runningMachine(range: .closed(100 ... 199), destination: .file(URL(fileURLWithPath: "/tmp/photo.jpg")))
         let done = TaskResponse(
             statusCode: 206,
             headers: ["Content-Range": "bytes 100-199/5000"],
@@ -803,7 +803,7 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(describe(actions), ["persist completed", "finish completed"])
         let record = try XCTUnwrap(records(actions).first)
         XCTAssertEqual(record.size, 5_000)
-        XCTAssertEqual(record.bytesRange, 100 ... 199)
+        XCTAssertEqual(record.bytesRange, .closed(100 ... 199))
         XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 100, totalBytes: 100, state: .completed))
     }
 

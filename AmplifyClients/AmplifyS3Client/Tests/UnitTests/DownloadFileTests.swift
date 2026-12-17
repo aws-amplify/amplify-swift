@@ -82,7 +82,7 @@ final class DownloadFileTests: XCTestCase {
         let operation = client.downloadFile(
             path: .fromString("public/photo.jpg"),
             local: local,
-            options: S3DownloadFileOptions(bytesRange: 100 ... 199)
+            options: S3DownloadFileOptions(bytesRange: .closed(100 ... 199))
         )
         await client.coordinator().quiesce()
 

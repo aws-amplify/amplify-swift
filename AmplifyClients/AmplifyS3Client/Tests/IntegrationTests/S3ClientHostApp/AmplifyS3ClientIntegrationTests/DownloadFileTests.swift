@@ -62,7 +62,7 @@ final class DownloadFileTests: XCTestCase {
         try await put(bytes, at: key, metadata: [:], with: client)
         let local = try makeLocalDirectory().appendingPathComponent("ranged.bin", isDirectory: false)
 
-        let operation = client.downloadFile(path: .fromString(key), local: local, options: S3DownloadFileOptions(bytesRange: 100 ... 199))
+        let operation = client.downloadFile(path: .fromString(key), local: local, options: S3DownloadFileOptions(bytesRange: .closed(100 ... 199)))
         let result = try await operation.value
 
         XCTAssertEqual(try Data(contentsOf: local), bytes.subdata(in: 100 ..< 200))

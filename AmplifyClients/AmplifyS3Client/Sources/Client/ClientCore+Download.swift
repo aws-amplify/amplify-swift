@@ -15,7 +15,7 @@ extension ClientCore {
         _ path: S3Path,
         bucket: S3Bucket?,
         useAccelerateEndpoint: Bool?,
-        range: ClosedRange<Int64>?,
+        range: S3ByteRange?,
         to destination: DownloadMachine.Destination
     ) -> S3Operation<Value> {
         let target: BucketTarget

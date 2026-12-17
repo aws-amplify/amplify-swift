@@ -93,8 +93,8 @@ final class DownloadFilePersistenceTests: XCTestCase {
     /// - Given: a client whose store is an SQLite store in a temporary directory, and a transport whose tasks keep
     ///   resume data and whose responses have `ETag: "etag-1"`
     /// - When:
-    ///    - an accelerated download of bytes 1,000 to 1,999 of `public/video.mp4` to a local file receives 400 bytes,
-    ///      and is paused
+    ///    - an accelerated download of `public/video.mp4` from byte 1,000 to its end, to a local file, receives 400
+    ///      bytes, and is paused
     /// - Then:
     ///    - the store holds its file, and one record: a paused `downloadFile` at revision 2, with the key, the local
     ///      file, the range, acceleration, the resume data and the pinned `ETag`, not delivered
@@ -116,7 +116,7 @@ final class DownloadFilePersistenceTests: XCTestCase {
         let operation = client.downloadFile(
             path: .fromString("public/video.mp4"),
             local: local,
-            options: S3DownloadFileOptions(useAccelerateEndpoint: true, bytesRange: 1_000 ... 1_999)
+            options: S3DownloadFileOptions(useAccelerateEndpoint: true, bytesRange: .from(1_000))
         )
         await coordinator.quiesce()
         harness.transport.emit(.progress(operation.tag(), bytes: 400, total: 1_000))
@@ -136,7 +136,7 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(record.revision, 2)
         XCTAssertEqual(record.key, "public/video.mp4")
         XCTAssertEqual(record.destination?.path, local.path)
-        XCTAssertEqual(record.bytesRange, 1_000 ... 1_999)
+        XCTAssertEqual(record.bytesRange, .from(1_000))
         XCTAssertTrue(record.useAccelerateEndpoint)
         XCTAssertEqual(record.resumeData, resumeData("attempt 1"))
         XCTAssertEqual(record.eTag, "\"etag-1\"")

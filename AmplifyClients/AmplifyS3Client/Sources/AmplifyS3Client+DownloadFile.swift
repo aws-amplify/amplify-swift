@@ -38,8 +38,9 @@ public extension AmplifyS3Client {
     ///     and the app must be able to write there, so keep a security-scoped URL's access until then. A file there is
     ///     replaced; a directory there is not.
     ///   - options: The bucket, when it is not `clientConfiguration.bucket`; whether to use S3 Transfer Acceleration
-    ///     instead of the client's `useAccelerateEndpoint`; and the bytes to download, both ends included, such as
-    ///     `0...1_023` for the first KiB. S3 sends only the bytes the object has, so a range past its end gives fewer.
+    ///     instead of the client's `useAccelerateEndpoint`; and the bytes to download, such as `.closed(0 ... 1_023)`
+    ///     for the first KiB, both ends included, or `.from(1_024)` for the rest of the object after it. S3 sends only
+    ///     the bytes the object has, so a range past its end gives fewer.
     /// - Returns: The transfer's operation. Its `value` has `local` as `localURL`, and the object as the response
     ///   describes it: its key as `path`, its whole size even for a range, its last-modified date, its ETag, quotes
     ///   included, its content type, its metadata without the `x-amz-meta-` prefix, and its version ID.
