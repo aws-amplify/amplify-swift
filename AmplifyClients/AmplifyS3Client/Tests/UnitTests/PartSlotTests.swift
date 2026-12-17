@@ -141,4 +141,70 @@ final class PartSlotTests: XCTestCase {
         XCTAssertEqual(Set(harness.abortedUploads), ["mpu-a.mov", "mpu-b.mov"])
         harness.s3.assertConsumed()
     }
+
+    /// A pause drops a part's copy in flight, so its slot goes to another upload at once, before the copy comes back;
+    /// the copy is deleted when it does, and the resume copies the part again.
+    ///
+    /// - Given: an upload A of five parts, whose parts 1 to 4 run, and an upload B of two parts waiting for a slot; the
+    ///   coordinator's blocking-I/O queue held, and A's part 1 completed, so its slot went to B's part 1, whose copy
+    ///   waits for the queue
+    /// - When:
+    ///    - B is paused; then the queue is let go; then B is resumed, and A's part 2 completes
+    /// - Then:
+    ///    - right after the pause, B holds no slot and A holds four, its part 5 being copied; once the queue runs, A's
+    ///      part 5's task is made, B made none, and B's copy is gone; after the resume and A's part 2, B's only task is
+    ///      its part 1's second attempt; both uploads are aborted once cancelled
+    ///
+    func testAPauseFreesACopyingPartsSlotForAnotherUpload() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        harness.scriptCreatePerKey()
+        harness.scriptAbort()
+        let first = harness.client.uploadFile(path: .fromString("public/a.mov"), local: try harness.locals.file("a.mov", size: 20 * mebibyte + 1))
+        await harness.coordinator.quiesce()
+        let second = harness.client.uploadFile(path: .fromString("public/b.mov"), local: try harness.locals.file("b.mov", size: 5 * mebibyte + 1))
+        await harness.coordinator.quiesce()
+        XCTAssertEqual(Set(harness.transport.madeTags), Set((1 ... 4).map { first.partTag($0) }))
+        let hold = DispatchSemaphore(value: 0)
+        harness.coordinator.blockingIO.queue.async {
+            _ = hold.wait(timeout: .now() + 10)
+        }
+        harness.upload(1, of: first)
+        let copying = await waitFor { await harness.coordinator.partSlots(of: second) == 1 }
+        XCTAssertTrue(copying)
+
+        second.pause()
+        // Not `quiesce()`: the copy in flight waits for the held queue.
+        await harness.coordinator.barrier()
+        let pausedSlots = await harness.coordinator.partSlots(of: second)
+        let otherSlots = await harness.coordinator.partSlots(of: first)
+        XCTAssertEqual(pausedSlots, 0)
+        XCTAssertEqual(otherSlots, 4)
+        hold.signal()
+        await harness.quiesce()
+        await harness.coordinator.blockingIO.flush()
+
+        XCTAssertEqual(harness.transport.madeTags.last, first.partTag(5))
+        XCTAssertEqual(harness.madeTags(of: second), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: harness.staging.partFile(for: second.partTag(1)).path))
+        second.resume()
+        await harness.quiesce()
+        harness.upload(2, of: first)
+        await harness.quiesce()
+        XCTAssertEqual(harness.madeTags(of: second), [second.partTag(1, 2)])
+
+        first.cancel()
+        second.cancel()
+        _ = try await uploadFailure(of: first)
+        _ = try await uploadFailure(of: second)
+        await harness.coordinator.quiesce()
+        XCTAssertEqual(Set(harness.abortedUploads), ["mpu-a.mov", "mpu-b.mov"])
+        harness.s3.assertConsumed()
+    }
+}
+
+private extension TransferCoordinator {
+    /// The part slots `operation`'s upload holds.
+    func partSlots(of operation: S3Operation<S3UploadResult>) -> Int {
+        transfers[TransferID(operation.transferID)]?.machine.partSlots ?? 0
+    }
 }

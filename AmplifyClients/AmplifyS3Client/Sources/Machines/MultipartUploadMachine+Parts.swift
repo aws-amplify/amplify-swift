@@ -61,11 +61,10 @@ private extension MultipartUploadMachine {
 
     mutating func sliced(_ tag: TaskTag, _ file: URL) -> [Action] {
         guard parts[tag.part]?.state == .slicing(tag) else {
-            // The copy is the machine's, so a stale one is deleted.
+            // The copy is the machine's, so a stale one, such as one a pause, a stop or a cancel dropped, is deleted.
             return [.removeFile(file)]
         }
-        guard phase == .uploading, let request = partRequest(for: tag) else {
-            // A copy a pause let finish: the part starts again after a resume.
+        guard let request = partRequest(for: tag) else {
             parts.set(.pending, of: tag.part)
             return [.removeFile(file)]
         }
@@ -75,11 +74,6 @@ private extension MultipartUploadMachine {
 
     mutating func sliceFailed(_ tag: TaskTag, _ error: Error, _ context: TransferMachineContext) -> [Action] {
         guard parts[tag.part]?.state == .slicing(tag) else {
-            return []
-        }
-        guard phase != .paused else {
-            // A copy a pause let finish: the part starts again after a resume, whose copy checks the file again.
-            parts.set(.pending, of: tag.part)
             return []
         }
         // Such as for a file that changed or went missing since the upload started.
@@ -245,9 +239,8 @@ private extension MultipartUploadMachine {
 
 extension MultipartUploadMachine {
     /// Stops every running part's task, and sets the parts that have none back to pending, deleting their files. A copy
-    /// in flight then comes back stale, and its file is deleted; with `keepingCopies`, as for a pause, it may finish
-    /// instead, and its part keeps its slot until it does.
-    mutating func stopParts(_ context: TransferMachineContext, keepingCopies: Bool = false) -> [Action] {
+    /// in flight stops before its next step and comes back stale, and its file is deleted.
+    mutating func stopParts(_ context: TransferMachineContext) -> [Action] {
         var actions: [Action] = []
         for number in parts.unsettled.sorted() {
             switch parts[number]?.state {
@@ -257,12 +250,8 @@ extension MultipartUploadMachine {
             case .presigning(_, let file)?, .starting(_, let file)?:
                 parts.set(.pending, of: number)
                 actions.append(.removeFile(file))
-            case .slicing?:
-                // A dropped copy stops at its next step; a pause keeps it, so a resume doesn't queue a second.
-                if !keepingCopies {
-                    parts.set(.pending, of: number)
-                }
-            case .backingOff?:
+            case .slicing?, .backingOff?:
+                // A dropped copy stops before its next step.
                 parts.set(.pending, of: number)
             case .stopping?, .pending?, .uploaded?, nil:
                 break

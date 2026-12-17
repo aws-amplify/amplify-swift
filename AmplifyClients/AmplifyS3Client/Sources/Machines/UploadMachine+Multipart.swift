@@ -56,8 +56,7 @@ extension UploadMachine {
         return (multipart?.transition(event, context: context) ?? []).map(\.transferAction)
     }
 
-    /// Whether `tag`'s part is still being copied for that attempt: a pause keeps the copy, and a stop or a cancel
-    /// drops it.
+    /// Whether `tag`'s part is still being copied for that attempt: a pause, a stop or a cancel drops the copy.
     func wantsCopy(for tag: TaskTag) -> Bool {
         multipart?.parts[tag.part]?.state == .slicing(tag)
     }

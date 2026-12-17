@@ -1323,18 +1323,17 @@ final class MultipartUploadMachineTests: XCTestCase {
 
     // MARK: - Pause and resume
 
-    /// A pause stops the running parts' tasks, drops the copies of the parts whose tasks don't run yet, and lets a copy
-    /// in flight finish; a resume, once the tasks have ended, starts each part again with a new attempt, and the bytes
-    /// counted stay.
+    /// A pause stops the running parts' tasks, and drops the copies and the parts whose tasks don't run yet; a resume,
+    /// once the tasks have ended, starts each part again with a new attempt, and the bytes counted stay.
     ///
     /// - Given: an upload of three parts: part 1 running with 1 MiB sent, part 2 presigning, part 3 being copied
     /// - When:
     ///    - it is paused; part 3's copy comes back, and part 1's stopped task ends; it is resumed and given three slots
     /// - Then:
-    ///    - the pause asks to persist a paused record, stop task 1 and delete part 2's copy, and it shows paused with no
-    ///      deadline, holding the slots of parts 1 and 3 and wanting none; part 3's copy is deleted as it comes back;
-    ///      part 1's end deletes its copy; the resume asks to persist a waiting record; the slots copy parts 1, 2 and 3
-    ///      as attempt 2; 1 MiB stays counted
+    ///    - the pause asks to persist a paused record, stop task 1 and delete part 2's copy, and it shows paused with
+    ///      no deadline, holding only part 1's slot and wanting none; part 3's dropped copy comes back stale and is
+    ///      deleted; part 1's end deletes its copy; the resume asks to persist a waiting record; the slots copy parts
+    ///      1, 2 and 3 as attempt 2; 1 MiB stays counted
     ///
     func testAPauseStopsThePartsAndAResumeStartsThemAgain() {
         var machine = MultipartFixture.machine(parts: 3)
@@ -1346,7 +1345,7 @@ final class MultipartUploadMachineTests: XCTestCase {
         XCTAssertEqual(describe(machine.give([.command(.pause)])), ["persist paused", "stop task 1.1", "remove part-2.1"])
         XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: mebibyte, totalBytes: 15 * mebibyte, state: .paused))
         XCTAssertNil(machine.deadline)
-        XCTAssertEqual(machine.partSlots, 2)
+        XCTAssertEqual(machine.partSlots, 1)
         XCTAssertFalse(machine.wantsPartSlot)
         XCTAssertEqual(describe(machine.give([.partSliced(MultipartFixture.tag(3), MultipartFixture.file(3))])), ["remove part-3.1"])
         XCTAssertEqual(machine.partSlots, 1)
@@ -1359,41 +1358,56 @@ final class MultipartUploadMachineTests: XCTestCase {
         XCTAssertEqual(machine.progress.transferredBytes, mebibyte)
     }
 
-    /// A pause lets a part's copy in flight finish, holding its slot, so that a part is never copied twice at once: after
-    /// a resume the copy is presigned as it comes back, and one that comes back while paused is deleted.
+    /// A pause drops a part's copy in flight, as a stop does, so the paused upload holds no slot for it: the copy comes
+    /// back stale, deleted if it finished and ignored if it failed, and a resume copies the part again as its next
+    /// attempt.
     ///
     /// - Given: an upload of two parts, whose part 1 is being copied
     /// - When:
-    ///    - it is paused; then, afresh, it is resumed before the copy comes back, and the copy comes back before it is
-    ///      resumed; each is then given a slot
+    ///    - it is paused; then, afresh, the copy comes back while paused; it is resumed before the copy comes back; or
+    ///      the copy fails while paused, as for a file that changed
     /// - Then:
-    ///    - the pause asks only to persist a paused record, and part 1 is still being copied, holding its slot; resumed
-    ///      first, the copy is presigned as attempt 1 and the slot copies part 2; with the copy back first, it is deleted
-    ///      and its slot freed, and after the resume the slot copies part 1 again, as attempt 2
+    ///    - the pause asks only to persist a paused record; part 1 is pending, no slot is held and none is wanted
+    ///    - the copy back while paused is deleted, and after the resume the slot copies part 1 as attempt 2
+    ///    - resumed first, the slot copies part 1 as attempt 2; the old copy back then is deleted, and its failure
+    ///      changes nothing, leaving attempt 2's copy in flight, which is presigned as it comes back
+    ///    - the failure while paused asks for nothing, and the upload stays paused
     ///
-    func testAPauseLetsACopyInFlightFinish() {
+    func testAPauseDropsACopyInFlight() {
+        let old = MultipartFixture.tag(1)
         var paused = MultipartFixture.machine(parts: 2)
         paused.create()
         paused.give([.slotGranted])
 
         XCTAssertEqual(describe(paused.give([.command(.pause)])), ["persist paused"])
-        XCTAssertEqual(paused.parts[1]?.state, .slicing(MultipartFixture.tag(1)))
-        XCTAssertEqual(paused.partSlots, 1)
+        XCTAssertEqual(paused.parts[1]?.state, .pending)
+        XCTAssertEqual(paused.partSlots, 0)
+        XCTAssertFalse(paused.wantsPartSlot)
+
+        var backWhilePaused = paused
+        XCTAssertEqual(describe(backWhilePaused.give([.partSliced(old, MultipartFixture.file(1))])), ["remove part-1.1"])
+        XCTAssertEqual(describe(backWhilePaused.give([.command(.resume)])), ["persist waiting"])
+        XCTAssertEqual(describe(backWhilePaused.give([.slotGranted])), ["slice 1.2"])
 
         var resumed = paused
         XCTAssertEqual(describe(resumed.give([.command(.resume)])), ["persist waiting"])
-        XCTAssertEqual(describe(resumed.give([.partSliced(MultipartFixture.tag(1), MultipartFixture.file(1))])), ["presign 1.1"])
-        XCTAssertEqual(describe(resumed.give([.slotGranted])), ["slice 2.1"])
+        XCTAssertEqual(describe(resumed.give([.slotGranted])), ["slice 1.2"])
+        XCTAssertEqual(describe(resumed.give([.partSliced(old, MultipartFixture.file(1))])), ["remove part-1.1"])
+        XCTAssertEqual(resumed.parts[1]?.state, .slicing(MultipartFixture.tag(1, 2)))
+        XCTAssertEqual(describe(resumed.give([.sliceFailed(old, MultipartUploadMachine.cancelled)])), [])
+        XCTAssertEqual(resumed.parts[1]?.state, .slicing(MultipartFixture.tag(1, 2)))
+        let copy = MultipartFixture.file(1, 2)
+        XCTAssertEqual(describe(resumed.give([.partSliced(MultipartFixture.tag(1, 2), copy)])), ["presign 1.2"])
 
-        XCTAssertEqual(describe(paused.give([.partSliced(MultipartFixture.tag(1), MultipartFixture.file(1))])), ["remove part-1.1"])
-        XCTAssertEqual(paused.partSlots, 0)
-        paused.give([.command(.resume)])
-        XCTAssertEqual(describe(paused.give([.slotGranted])), ["slice 1.2"])
+        var failedWhilePaused = paused
+        XCTAssertEqual(describe(failedWhilePaused.give([.sliceFailed(old, UploadSource.Failure.changed)])), [])
+        XCTAssertEqual(failedWhilePaused.phase, .paused)
+        XCTAssertEqual(failedWhilePaused.progress.state, .paused)
     }
 
-    /// A copy that a pause let finish and that fails leaves its part to the resume instead of failing the paused
-    /// upload, whatever the error: the resume's copy checks the file again, and fails the upload if the file is still
-    /// not as the upload found it.
+    /// A copy that a pause dropped and that fails leaves its part to the resume instead of failing the paused upload,
+    /// whatever the error: the resume's copy checks the file again, and fails the upload if the file is still not as
+    /// the upload found it.
     ///
     /// - Given: two uploads of two parts, whose part 1 is being copied, paused
     /// - When:

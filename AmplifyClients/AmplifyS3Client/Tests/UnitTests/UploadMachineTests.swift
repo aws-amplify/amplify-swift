@@ -231,15 +231,16 @@ final class UploadMachineTests: XCTestCase {
     }
 
     /// The coordinator asks before each step of a part's copy whether it is still wanted: only the copy of the part's
-    /// current attempt is, while it is copied and through a pause, which lets it finish, and not once a cancel drops it.
+    /// current attempt is, while it is copied, and not once a pause or a cancel drops it.
     ///
     /// - Given: a multipart upload of a file of 101 bytes, with a threshold of 100, whose part 1's first attempt is
     ///   being copied
     /// - When:
     ///    - it is asked about that attempt's copy, another attempt's and another part's; then it is paused; then it is
-    ///      cancelled
+    ///      resumed and given a slot; then it is cancelled
     /// - Then:
-    ///    - only part 1's first attempt's copy is wanted, and still once paused; once cancelled, none is
+    ///    - only part 1's first attempt's copy is wanted, and none once paused; after the resume, the slot copies part
+    ///      1 as attempt 2, and only that attempt's copy is wanted; once cancelled, none is
     ///
     func testOnlyTheCopyOfAPartsCurrentAttemptIsWanted() {
         var machine = makeMachine(threshold: 100)
@@ -249,14 +250,20 @@ final class UploadMachineTests: XCTestCase {
         _ = machine.transition(.created(key: "public/photo.jpg", uploadId: "mpu-1"), context: context)
         XCTAssertEqual(describe(machine.transition(.slotGranted, context: context)), ["slice 1.1"])
         let copying = TaskTag(transfer: TransferID("upload-1"), part: 1, attempt: 1)
+        let again = TaskTag(transfer: TransferID("upload-1"), part: 1, attempt: 2)
 
         XCTAssertTrue(machine.wantsCopy(for: copying))
-        XCTAssertFalse(machine.wantsCopy(for: TaskTag(transfer: TransferID("upload-1"), part: 1, attempt: 2)))
+        XCTAssertFalse(machine.wantsCopy(for: again))
         XCTAssertFalse(machine.wantsCopy(for: TaskTag(transfer: TransferID("upload-1"), part: 2, attempt: 1)))
         _ = machine.transition(.command(.pause), context: context)
-        XCTAssertTrue(machine.wantsCopy(for: copying))
+        XCTAssertFalse(machine.wantsCopy(for: copying))
+        _ = machine.transition(.command(.resume), context: context)
+        XCTAssertEqual(describe(machine.transition(.slotGranted, context: context)), ["slice 1.2"])
+        XCTAssertFalse(machine.wantsCopy(for: copying))
+        XCTAssertTrue(machine.wantsCopy(for: again))
         _ = machine.transition(.command(.cancel), context: context)
         XCTAssertFalse(machine.wantsCopy(for: copying))
+        XCTAssertFalse(machine.wantsCopy(for: again))
     }
 
     /// A file that fails its checks fails the upload with `.localFile`, before its key resolves, and saves nothing.
