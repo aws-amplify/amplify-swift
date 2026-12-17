@@ -8,6 +8,7 @@
 @_spi(AmplifyExperimental) import AmplifyFoundation
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
+import ClientRuntime
 import SmithyHTTPAPI
 import XCTest
 
@@ -739,6 +740,42 @@ final class MultipartUploadFailureTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    /// A part URL the SDK can't build fails the upload with `.configuration`, pointing at `configureClient`, since a
+    /// retry can't help, and the upload S3 made is aborted.
+    ///
+    /// - Given: a client whose `configureClient` adds an interceptor that gives each presigned request a path without
+    ///   a leading "/", so the SDK has no URL for it, with S3's multipart calls scripted
+    /// - When:
+    ///    - it uploads a file of one part
+    /// - Then:
+    ///    - the value throws `.configuration`, saying the client could not create the URL, with a suggestion to check
+    ///      the endpoint and interceptors set in `configureClient`, and `Presigner.UnreadableURL` underneath; no task
+    ///      was made, and one AbortMultipartUpload was sent for `mpu-1`
+    ///
+    func testAPartURLTheSDKCannotBuildIsAConfigurationError() async throws {
+        let options = AmplifyS3ClientOptions(multipartUploadThreshold: 100, configureClient: { configuration in
+            configuration.httpInterceptorProviders = [RelativePathInterceptorProvider()]
+        })
+        let harness = try MultipartUploadHarness(for: self, options: options)
+        harness.scriptCreate()
+        harness.scriptAbort()
+        let operation = try startUpload(of: 101, with: harness)
+
+        let error = try await uploadFailure(of: operation)
+        await harness.coordinator.quiesce()
+
+        assertS3Error(error, ExpectedS3Error(
+            caseName: "configuration",
+            description: "The client could not create the URL.",
+            suggestion: "Check the endpoint and any HTTP interceptors set in configureClient: the S3 SDK could not build a "
+                + "URL with them."
+        ))
+        XCTAssertTrue(error.underlyingError is Presigner.UnreadableURL, "\(String(describing: error.underlyingError))")
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(harness.abortedUploads, ["mpu-1"])
+        harness.s3.assertConsumed()
+    }
+
     // MARK: - Retries
 
     /// A part's task that the system cancelled, which the coordinator didn't stop, is retried after a backoff, with a
@@ -1020,5 +1057,24 @@ private final class CopyDeletingCredentialsProvider: AWSCredentialsProvider, @un
         lock.lock()
         defer { lock.unlock() }
         return body()
+    }
+}
+
+// MARK: - An interceptor no URL can be built with
+
+/// Adds `RelativePathInterceptor` to every SDK operation.
+private struct RelativePathInterceptorProvider: HttpInterceptorProvider {
+    func create<InputType, OutputType>() -> any Interceptor<InputType, OutputType, HTTPRequest, HTTPResponse> {
+        RelativePathInterceptor<InputType, OutputType>()
+    }
+}
+
+/// Gives the signed request a path without a leading "/", which no URL with a host can have.
+private struct RelativePathInterceptor<InputType, OutputType>: Interceptor {
+    typealias RequestType = HTTPRequest
+    typealias ResponseType = HTTPResponse
+
+    func modifyBeforeTransmit(context: some MutableRequest<InputType, HTTPRequest>) async throws {
+        context.updateRequest(updated: context.getRequest().toBuilder().withPath("relative").build())
     }
 }

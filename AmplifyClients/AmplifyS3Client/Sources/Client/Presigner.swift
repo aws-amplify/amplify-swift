@@ -66,11 +66,12 @@ struct Presigner: Sendable {
         return url
     }
 
-    /// A URL for `request`'s UploadPart, normalised as `url(_:key:in:seconds:accelerate:metadata:)` normalises. It
-    /// carries none of the object's content type, metadata and server-side encryption, which only the Create sends.
+    /// A URL for `request`'s UploadPart, normalised by `normalized(_:)`. It carries none of the object's content type,
+    /// metadata and server-side encryption, which only the Create sends.
     ///
-    /// - Parameter seconds: How long the URL is valid, as for `url(_:key:in:seconds:accelerate:metadata:)`.
-    /// - Throws: What the SDK throws, or `UnreadableURL`.
+    /// - Parameter seconds: How long the URL is valid, as for
+    ///   `url(_:key:in:seconds:accelerate:responseContentEncoding:metadata:)`.
+    /// - Throws: What the SDK throws, or `unbuildableURL`.
     func partURL(for request: MultipartUploadMachine.PartRequest, seconds: TimeInterval) async throws -> URL {
         let configuration = clients.configuration(for: ServiceClientCache.Key(region: request.target.region, accelerate: request.accelerate))
         let input = UploadPartInput(
@@ -81,7 +82,7 @@ struct Presigner: Sendable {
         )
         guard let presigned = try await input.presignURL(config: configuration, expiration: seconds),
               let url = Self.normalized(presigned) else {
-            throw UnreadableURL()
+            throw Self.unbuildableURL
         }
         return url
     }
