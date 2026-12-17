@@ -53,45 +53,80 @@ final class StartupCleanupTransferTests: XCTestCase {
         XCTAssertEqual(log, ["upsert 4 failed", "delete"])
     }
 
-    /// A multipart upload that had not run for more than 7 days, with no task left, fails as it is linked, with the
-    /// abort underneath, and is aborted instead of being checked against S3's parts; its record keeps its upload ID
-    /// until the abort clears.
+    /// A multipart upload with an upload ID is never failed for its age: however long ago it was saved, it is checked
+    /// against S3's parts, as after any relaunch, and goes on with the part S3 lacks.
     ///
-    /// - Given: a multipart upload saved in progress 8 days ago with its upload ID `mpu-1`, with no task left, whose
-    ///   abort S3 confirms
+    /// - Given: a multipart upload of three parts saved in progress 8 days ago with its upload ID `mpu-1` and parts 1
+    ///   and 2 stored, its file unchanged, with no task left, whose S3 lists parts 1 and 2 and confirms the Complete
     /// - When:
-    ///    - the coordinator reattaches and cleans up, and then the transfers are listed
+    ///    - the transfers are listed, and then part 3's task completes
     /// - Then:
-    ///    - S3 got the abort of `mpu-1` and no ListParts; the record is saved failed with `mpu-1`, then without it; the
-    ///      list has it, failed with `.transfer`, saying its multipart upload is to be aborted, with
-    ///      `TransferFailure.multipartAborted` underneath, and deletes it
+    ///    - it is listed in progress, having made part 3's task alone; it completes with the Complete's ETag; S3 got
+    ///      ListParts and CompleteMultipartUpload, and no abort
     ///
-    func testAStaleMultipartUploadFailsAndIsAborted() async throws {
+    func testAStaleMultipartUploadWithAnUploadIDGoesOnAfterListParts() async throws {
+        let id = "upload-1"
         let harness = try ReattachHarness(for: self)
         let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
-        await harness.seed([try TransferRecord.upload("upload-1", of: local, partSize: partSize, uploadId: "mpu-1").written(ago: eightDays)])
-        harness.s3.abortsEveryUpload()
+        await harness.seed(
+            [try TransferRecord.upload(id, of: local, partSize: partSize, uploadId: "mpu-1").written(ago: eightDays)],
+            parts: [part(id, 1), part(id, 2)]
+        )
+        let parts = s3Parts([1, 2])
+        harness.s3.always("ListParts") { (_: ListPartsInput) in ListPartsOutput(isTruncated: false, parts: parts) }
+        harness.s3.always("CompleteMultipartUpload") { (input: CompleteMultipartUploadInput) in
+            CompleteMultipartUploadOutput(bucket: input.bucket, eTag: "\"etag-mpu\"", key: input.key)
+        }
         let client = try harness.makeClient()
-        let coordinator = client.coordinator()
-        await coordinator.finishReattach()
-        await coordinator.quiesce()
 
-        XCTAssertEqual(harness.s3.operations, ["AbortMultipartUpload"])
-        XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1"])
-        let upserts = await harness.store.upserts
-        XCTAssertEqual(upserts.map(\.state), [.failed, .failed])
-        XCTAssertEqual(upserts.map(\.uploadId), ["mpu-1", nil])
         let listed = try await client.listTransfers()
+        await client.coordinator().quiesce()
+
+        let operation = try XCTUnwrap(listed.first).uploadOperation()
+        XCTAssertEqual(operation.state, .inProgress)
+        XCTAssertEqual(harness.transport.madeTags, [earlierTag(id, part: 3)])
+        harness.transport.emit(.completed(earlierTag(id, part: 3), uploaded(headers: ["ETag": "\"etag-3\""])))
+        let result = try await boundedValue(of: operation)
+        XCTAssertEqual(result.item.eTag, "\"etag-mpu\"")
+        XCTAssertEqual(harness.s3.operations, ["ListParts", "CompleteMultipartUpload"])
+        harness.s3.assertConsumed()
+    }
+
+    /// A multipart upload with an upload ID that S3 no longer has isn't failed for its age either: HeadObject decides,
+    /// as after any relaunch, and with no object of it the upload fails with S3's `NoSuchUpload`, with nothing aborted.
+    ///
+    /// - Given: a multipart upload saved in progress 8 days ago with its upload ID `mpu-1` and part 1 stored, with no
+    ///   task left, whose ListParts gets S3's 404 `NoSuchUpload`, and whose HeadObject gets a 404
+    /// - When:
+    ///    - the transfers are listed
+    /// - Then:
+    ///    - it fails with `.notFound`, S3's code `NoSuchUpload`; no task was made; S3 got ListParts and HeadObject, and
+    ///      no abort
+    ///
+    func testAStaleMultipartUploadS3NoLongerHasFailsAsHeadObjectDecides() async throws {
+        let id = "upload-1"
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        await harness.seed(
+            [try TransferRecord.upload(id, of: local, partSize: partSize, uploadId: "mpu-1").written(ago: eightDays)],
+            parts: [part(id, 1)]
+        )
+        harness.s3.once("ListParts") { (_: ListPartsInput) -> ListPartsOutput in
+            throw TransferResponseFailure(statusCode: 404, s3ErrorCode: "NoSuchUpload")
+        }
+        harness.s3.once("HeadObject") { (_: HeadObjectInput) -> HeadObjectOutput in
+            throw TransferResponseFailure(statusCode: 404, s3ErrorCode: nil)
+        }
+        let client = try harness.makeClient()
+
+        let listed = try await client.listTransfers()
+
         let error = try await uploadFailure(of: try XCTUnwrap(listed.first).uploadOperation())
-        assertS3Error(error, ExpectedS3Error(
-            caseName: "transfer",
-            description: "The upload had not run for more than 7 days, so it was stopped, and its multipart upload is to be aborted.",
-            suggestion: "Start the upload again."
-        ))
-        XCTAssertEqual((error.underlyingError as? TransferFailure)?.reason, .multipartAborted)
-        await coordinator.quiesce()
-        let log = await harness.store.log
-        XCTAssertEqual(log, ["upsert 4 failed", "upsert 5 failed", "delete"])
+        XCTAssertEqual(error.caseName, "notFound")
+        XCTAssertEqual(error.s3ErrorCode, "NoSuchUpload")
+        await client.coordinator().quiesce()
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(harness.s3.operations, ["ListParts", "HeadObject"])
         harness.s3.assertConsumed()
     }
 
@@ -208,8 +243,9 @@ final class StartupCleanupTransferTests: XCTestCase {
         XCTAssertEqual(try listed[1].uploadOperation().state, .inProgress)
     }
 
-    /// A multipart upload that had not run for more than 7 days but has no upload ID, since it was creating it, fails
-    /// with nothing underneath, and nothing is aborted.
+    /// A multipart upload that had not run for more than 7 days but has no upload ID, since it was creating it, has
+    /// nothing in S3 to resume, so the age rule still applies: it fails with nothing underneath, and nothing is
+    /// aborted.
     ///
     /// - Given: a multipart upload saved in progress 8 days ago with no upload ID, with no task left
     /// - When:
@@ -236,8 +272,8 @@ final class StartupCleanupTransferTests: XCTestCase {
         XCTAssertEqual(harness.s3.operations, [])
     }
 
-    /// A multipart upload whose every part's ETag is stored needs only its Complete, so it is never failed by age: it is
-    /// checked against S3, as after any relaunch, and completes.
+    /// A multipart upload with an upload ID is never failed by age, so one whose every part's ETag is stored, which
+    /// needs only its Complete, is checked against S3, as after any relaunch, and completes.
     ///
     /// - Given: a multipart upload saved in progress 8 days ago with its upload ID `mpu-1` and its three parts stored,
     ///   with no task left, whose S3 lists the three parts
@@ -273,8 +309,8 @@ final class StartupCleanupTransferTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
-    /// A multipart upload with every part stored whose Complete S3 took before the app was gone isn't failed by age
-    /// either: S3 no longer has the upload, and HeadObject finds the object it made, which completes it.
+    /// A multipart upload with an upload ID whose Complete S3 took before the app was gone isn't failed by age either:
+    /// S3 no longer has the upload, and HeadObject finds the object it made, which completes it.
     ///
     /// - Given: a multipart upload saved in progress 8 days ago with `mpu-1` and its three parts stored, with no task
     ///   left, whose ListParts gets S3's 404 `NoSuchUpload`, and whose object has the multipart ETag of those parts and
@@ -311,52 +347,37 @@ final class StartupCleanupTransferTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
-    /// A multipart upload's age counts from its last part's write: one whose record was last written as it went on more
-    /// than 7 days ago, but which saved a part since, isn't stale at the next launch.
+    /// A part's write dates the multipart upload's record: `updatedAt` stays the record's last write.
     ///
-    /// - Given: a multipart upload saved in progress 6 days before the first launch, with its upload ID `mpu-1` and
-    ///   part 1 stored, whose S3 lists part 1, then parts 1 and 2
+    /// - Given: a multipart upload saved in progress 6 days ago, with its upload ID `mpu-1` and part 1 stored, whose S3
+    ///   lists part 1
     /// - When:
-    ///    - the first launch lists the transfers, which saves the record as the upload goes on; an hour later part 2's
-    ///      task completes; then the next launch, 7 days and 30 minutes after the first, whose session has none of the
-    ///      first's tasks, lists the transfers
+    ///    - the transfers are listed, which saves the record as the upload goes on; an hour later part 2's task
+    ///      completes
     /// - Then:
-    ///    - part 2's write dates the record an hour into the first launch; the next launch checks the upload with
-    ///      ListParts and aborts nothing, and the upload goes on, making part 3's task
+    ///    - part 2's write dates the stored record an hour into the launch
     ///
-    func testAPartsWriteRestartsAMultipartUploadsAge() async throws {
+    func testAPartsWriteDatesItsRecord() async throws {
         let id = "upload-1"
-        let store = RecordingTransferStore()
-        let first = try ReattachHarness(for: self, store: store)
-        let local = try first.locals.file("video.mov", size: 3 * partSize + 100)
-        await first.seed(
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("video.mov", size: 3 * partSize + 100)
+        await harness.seed(
             [try TransferRecord.upload(id, of: local, partSize: partSize, uploadId: "mpu-1").written(ago: 6 * 86_400)],
             parts: [part(id, 1)]
         )
-        let firstParts = Self.listedParts([1])
-        first.s3.always("ListParts") { (_: ListPartsInput) in ListPartsOutput(isTruncated: false, parts: firstParts) }
-        let clientA = try first.makeClient()
-        _ = try await clientA.listTransfers()
-        await clientA.coordinator().quiesce()
-        XCTAssertTrue(first.transport.madeTags.contains(earlierTag(id, part: 2)), "\(first.transport.madeTags)")
-        first.coordinators.clock.advance(by: 3_600 * 1_000_000_000)
-        first.transport.emit(.completed(earlierTag(id, part: 2), MultipartFixture.uploaded(2)))
-        await clientA.coordinator().quiesce()
-        let stored = await store.stored
+        let listedParts = Self.listedParts([1])
+        harness.s3.always("ListParts") { (_: ListPartsInput) in ListPartsOutput(isTruncated: false, parts: listedParts) }
+        let client = try harness.makeClient()
+        _ = try await client.listTransfers()
+        await client.coordinator().quiesce()
+        XCTAssertTrue(harness.transport.madeTags.contains(earlierTag(id, part: 2)), "\(harness.transport.madeTags)")
+
+        harness.coordinators.clock.advance(by: 3_600 * 1_000_000_000)
+        harness.transport.emit(.completed(earlierTag(id, part: 2), MultipartFixture.uploaded(2)))
+        await client.coordinator().quiesce()
+
+        let stored = await harness.store.stored
         XCTAssertEqual(stored.map(\.updatedAt), [Date(timeIntervalSinceReferenceDate: 3_600)])
-
-        let second = try ReattachHarness(for: self, store: store)
-        second.coordinators.clock.advance(by: UInt64(sevenDays + 1_800) * 1_000_000_000)
-        let secondParts = Self.listedParts([1, 2])
-        second.s3.always("ListParts") { (_: ListPartsInput) in ListPartsOutput(isTruncated: false, parts: secondParts) }
-        let clientB = try second.makeClient()
-        let listed = try await clientB.listTransfers()
-        await clientB.coordinator().quiesce()
-
-        XCTAssertEqual(second.s3.operations, ["ListParts"])
-        XCTAssertNotEqual(try XCTUnwrap(listed.first).uploadOperation().state, .failed)
-        XCTAssertTrue(second.transport.madeTags.contains(earlierTag(id, part: 3)), "\(second.transport.madeTags)")
-        withExtendedLifetime(clientA) {}
     }
 
     /// A transfer that starts over after a relaunch is saved as it does, so its age counts from that launch: one

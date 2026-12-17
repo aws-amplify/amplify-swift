@@ -52,10 +52,6 @@ protocol TransferMachine: Sendable {
     /// Whether it still waits for `uploadData`'s bytes to be written, which otherwise stop before their next step.
     var wantsStaging: Bool { get }
 
-    /// Whether S3 has every part of its multipart upload, by the ETags it holds: only a Complete, or the HeadObject of
-    /// an upload S3 no longer has, is left to send. Startup cleanup never fails such an upload by age.
-    var hasEveryPart: Bool { get }
-
     /// A machine rebuilt from a record, as it takes a client's context: an upload takes that client's stall watchdog,
     /// armed at `now` if its task runs and has sent some of its body but not all. Only uploads have one (D14).
     mutating func takeStallWatchdog(_ watchdog: StallWatchdog, now: UInt64)
@@ -85,10 +81,6 @@ extension TransferMachine {
     }
 
     var wantsStaging: Bool {
-        false
-    }
-
-    var hasEveryPart: Bool {
         false
     }
 

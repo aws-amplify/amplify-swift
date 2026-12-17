@@ -260,8 +260,7 @@ private extension MultipartUploadMachine {
     }
 
     /// The check is through: the upload completes if S3 has every part, and otherwise ends with the error startup
-    /// cleanup gave meanwhile, stays paused, or uploads its parts and saves the record, so startup cleanup counts its
-    /// age from this launch.
+    /// cleanup gave meanwhile, stays paused, or uploads its parts and saves the record, which dates it in this launch.
     mutating func reconciled(paused: Bool, _ context: TransferMachineContext) -> [Action] {
         guard !parts.allUploaded else {
             return complete()

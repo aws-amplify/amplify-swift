@@ -73,18 +73,16 @@ public extension AmplifyS3Client {
     ///   without its local file. A multipart upload's upload is aborted as the store is cleaned up, below, and its ID
     ///   stays in the store until the abort clears.
     /// - A transfer found in the store that isn't paused, has no task left to go on with, and was last saved more than 7
-    ///   days before fails with `S3Error.transfer` instead of starting again, and AbortMultipartUpload is sent for a
-    ///   multipart upload's parts, as for a cancel. A transfer is saved as it starts, pauses, resumes, starts again
-    ///   after a restart, and ends, and a multipart upload also as S3 takes each part. A paused transfer, one whose task
-    ///   still runs, and a multipart upload whose every part's ETag was saved are never failed for their age.
+    ///   days before fails with `S3Error.transfer` instead of starting again. A transfer is saved as it starts, pauses,
+    ///   resumes, starts again after a restart, and ends. A paused transfer, one whose task still runs, and a multipart
+    ///   upload S3 gave an upload ID, which the check with ListParts above decides, are never failed for their age.
     /// - Once the tasks are matched and there is a client whose credentials a transfer found in the store would take,
     ///   as above, the store is cleaned up, once each time it is read. AbortMultipartUpload is sent, at most 4 at a
     ///   time, for each failed or cancelled multipart upload whose record the store held as it was read, which needs
     ///   `s3:AbortMultipartUpload`, and a record that waits only for its abort then goes; one whose abort fails stays,
-    ///   for the next time. A multipart upload that fails for its file or its age has its abort sent as for a cancel,
-    ///   outside that limit. The client's staged files that no transfer needs, as those an ended launch left, are
-    ///   deleted, unless another process of the app, as a second copy of a Mac app, uses the bucket's staging directory
-    ///   then.
+    ///   for the next time. A multipart upload that fails for its file has its abort sent as for a cancel, outside that
+    ///   limit. The client's staged files that no transfer needs, as those an ended launch left, are deleted, unless
+    ///   another process of the app, as a second copy of a Mac app, uses the bucket's staging directory then.
     /// - The store is the process's: if another process has it open, as a second copy of a Mac app may, only this
     ///   launch's transfers are listed, and nothing is cleaned up. If it can't be read, as before the device is first
     ///   unlocked after a restart, only this launch's are listed too, and the next call, or the session's next opening,

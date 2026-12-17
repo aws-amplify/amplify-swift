@@ -8,15 +8,16 @@
 import Foundation
 
 /// Startup cleanup (§5.9): once per coordinator, what earlier launches, or earlier coordinators of the scope, left in a
-/// store that holds its file. It never fails, for its age, a transfer that is paused, runs a task or has every part's
-/// ETag stored, and fails one for its file only if the file is missing or changed, and never a multipart upload that
-/// ListParts finds S3 has every part of, or, if ListParts fails, whose every part's ETag is stored, unless a part's
-/// adopted task still runs once ListParts has answered and the file check has failed.
+/// store that holds its file. It never fails, for its age, a transfer that is paused, runs a task or has an upload ID:
+/// ListParts, HeadObject and the file check decide such an upload (Q18). It fails one for its file only if the file is
+/// missing or changed, and never a multipart upload that ListParts finds S3 has every part of, or, if ListParts fails,
+/// whose every part's ETag is stored, unless a part's adopted task still runs once ListParts has answered and the file
+/// check has failed.
 ///
-/// - **At the link.** A loaded transfer that isn't paused, adopts no task, hasn't every part's ETag and was last
-///   written more than `staleAge` ago fails with `S3Error.transfer` instead of starting over, and a multipart upload's
-///   abort follows. A part's ETag, a transfer that starts over after a relaunch, and a multipart upload that uploads
-///   again after ListParts write the record too; one that only goes on with an adopted task writes nothing.
+/// - **At the link.** A loaded transfer that isn't paused, has no upload ID, adopts no task and was last written more
+///   than `staleAge` ago fails with `S3Error.transfer` instead of starting over. It has no upload in S3, so nothing is
+///   aborted. A transfer that starts over after a relaunch writes its record; one that only goes on with an adopted
+///   task writes nothing.
 /// - **Once a client's context is available** after the link, as `context(for:)` takes one, it starts:
 ///   1. A finished multipart upload's record that is still to be aborted, delivered or not, has its upload aborted, at
 ///      most one abort per upload ID (T4) and `cleanupAbortLimit` at once. Once the abort clears, or S3 has no such
@@ -128,13 +129,13 @@ extension TransferCoordinator {
         cleanup = .due(work)
     }
 
-    /// The error loaded transfer `id` fails with in place of `.linked(tasks)`: a stale one's, which isn't paused, adopts
-    /// none of `tasks`, hasn't every part's ETag, as one only a Complete was left for, and was last written more than
-    /// `staleAge` ago; `nil` for any other, which links. A task that ended while the app was gone counts only if the
-    /// session listed it, or reported its end before the listing, an order Apple doesn't document; a stale transfer's
-    /// later end is dropped.
+    /// The error loaded transfer `id` fails with in place of `.linked(tasks)`: a stale one's, which isn't paused, has
+    /// no upload ID, adopts none of `tasks` and was last written more than `staleAge` ago; `nil` for any other, which
+    /// links. A task that ended while the app was gone counts only if the session listed it, or reported its end before
+    /// the listing, an order Apple doesn't document; a stale transfer's later end is dropped.
     func staleFailure(of id: TransferID, linking tasks: LinkedTasks) -> S3Error? {
-        guard let entry = transfers[id], let record = entry.record, record.state != .paused, !entry.machine.hasEveryPart else {
+        // A multipart upload S3 may still hold is left to ListParts and the file check.
+        guard let entry = transfers[id], let record = entry.record, record.state != .paused, record.uploadId == nil else {
             return nil
         }
         let context = TransferMachineContext(now: environment.clock.now(), date: environment.clock.date(), retryPolicy: environment.retryPolicy)
@@ -144,19 +145,10 @@ extension TransferCoordinator {
         return Self.staleFailure(of: record)
     }
 
-    /// `S3Error.transfer` for stale `record`'s transfer, with `TransferFailure(reason: .multipartAborted)` underneath
-    /// for a multipart upload with an upload to abort. It is given out as the abort is asked for, which may then wait
-    /// for a context, or fail.
+    /// `S3Error.transfer` for stale `record`'s transfer, which has nothing in S3 to resume or abort.
     static func staleFailure(of record: TransferRecord) -> S3Error {
         let kind = record.kind == .downloadFile ? "download" : "upload"
-        guard record.uploadId != nil else {
-            return .transfer("The \(kind) had not run for more than \(staleDays) days, so it was stopped.", "Start the \(kind) again.")
-        }
-        return .transfer(
-            "The upload had not run for more than \(staleDays) days, so it was stopped, and its multipart upload is to be aborted.",
-            "Start the upload again.",
-            TransferFailure(reason: .multipartAborted)
-        )
+        return .transfer("The \(kind) had not run for more than \(staleDays) days, so it was stopped.", "Start the \(kind) again.")
     }
 
     // MARK: - Once a client's context is available

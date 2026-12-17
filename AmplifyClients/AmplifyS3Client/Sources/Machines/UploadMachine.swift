@@ -146,10 +146,6 @@ struct UploadMachine: TransferMachine {
         kind == .uploadData ? local : nil
     }
 
-    var hasEveryPart: Bool {
-        multipart?.parts.allUploaded ?? false
-    }
-
     var deadline: UInt64? {
         if let multipart {
             return multipart.deadline

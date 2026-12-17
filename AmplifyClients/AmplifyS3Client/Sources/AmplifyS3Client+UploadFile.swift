@@ -35,11 +35,12 @@ public extension AmplifyS3Client {
     ///   memory only. Once its operation has the result, it is forgotten. While no operation of it is held it runs on,
     ///   and its result stays in the store for `listTransfers`, for 7 days after it was saved, also when a progress
     ///   stream outlives the operation: a stream ends with the final snapshot, but carries no value or error. After a
-    ///   restart, an upload that isn't paused, whose PUT or parts no longer run, and that was last saved more than 7
-    ///   days before fails with `S3Error.transfer` instead of starting again, unless its multipart upload saved every
-    ///   part's ETag; a paused one whose file is as it was isn't failed for its age and waits for `resume()`, but a
-    ///   paused multipart upload is still checked with ListParts and may complete, or fail as HeadObject decides, as
-    ///   `listTransfers` describes.
+    ///   restart, an upload that isn't paused and was last saved more than 7 days before fails with `S3Error.transfer`
+    ///   instead of starting again if it has nothing in S3 to go on with: a single-part upload whose PUT no longer
+    ///   runs, or a multipart upload that S3 hadn't given an upload ID. A multipart upload with an upload ID is never
+    ///   failed for its age: it is checked with ListParts and goes on with the parts S3 lacks, or completes or fails as
+    ///   HeadObject decides, paused or not, as `listTransfers` describes. A paused upload whose file is as it was waits
+    ///   for `resume()`.
     /// - A pause cancels the PUT, and a resume sends the whole file again, with a new URL. A pause can't stop a PUT
     ///   that URLSession has finished: the upload shows paused, and is saved as paused, until S3's response is handled,
     ///   then completes with it, and a PUT a resume started meanwhile is cancelled. A cancel in that time ends the
@@ -134,8 +135,9 @@ public extension AmplifyS3Client {
     /// paused, and the upload must start again, or if S3 answered its CompleteMultipartUpload with `NoSuchUpload` and
     /// HeadObject, which needs `s3:GetObject`, can't show that the upload made the object; `S3Error.service` for other
     /// S3 errors, such as an accelerated upload to a bucket without Transfer Acceleration; `S3Error.transfer` if the
-    /// upload stalled, or, after the app restarts, had not run for more than 7 days; `S3Error.cancelled` after
-    /// `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the last attempt.
+    /// upload stalled, or, after the app restarts, had not run for more than 7 days and had no multipart upload in S3;
+    /// `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the
+    /// last attempt.
     @discardableResult
     func uploadFile(path: S3Path, local: URL, options: S3UploadFileOptions = S3UploadFileOptions()) -> S3Operation<S3UploadResult> {
         core.upload(path, from: local, options: options)
