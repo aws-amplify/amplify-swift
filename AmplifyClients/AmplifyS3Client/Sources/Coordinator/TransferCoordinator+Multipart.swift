@@ -18,7 +18,7 @@ import Foundation
 ///   once an upload task is being made from it, is removed only after every task being made from it is made or
 ///   refused: a background session raises for an upload of a missing file.
 /// - **The abort (T4).** At most one AbortMultipartUpload is in flight per upload ID. A failed or cancelled upload's
-///   record keeps its upload ID until its abort clears.
+///   record keeps its upload ID until its abort clears, or S3 refuses it.
 extension TransferCoordinator {
     // MARK: - Actions
 
@@ -185,30 +185,36 @@ extension TransferCoordinator {
         launch(for: id, outlivesTransfer: true) { .multipart(.abort(request, $0)) }
     }
 
-    /// S3 answered the abort of `uploadId`: `cleared` if it aborted the upload or has no such upload. A record that
-    /// waits for it is settled once its transfer's result is delivered too, and a finished one startup cleanup aborted
-    /// at once.
-    func abortEnded(_ uploadId: String, cleared: Bool) {
+    /// S3 answered the abort of `uploadId` with `answer`. A record that waits for it is settled once its transfer's
+    /// result is delivered too, and a finished one startup cleanup aborted at once; a refused abort settles them as a
+    /// cleared one does, since a later try would be refused too.
+    func abortEnded(_ uploadId: String, _ answer: AbortAnswer) {
         abortsInFlight.remove(uploadId)
-        if !cleared {
-            // The upload ID, which is neither a key nor a path, so that the upload can be found.
+        // The upload ID, which is neither a key nor a path, so that the upload can be found.
+        switch answer {
+        case .cleared:
+            break
+        case .refused:
+            warn("was refused the abort of multipart upload \(uploadId) (AccessDenied): the credentials need "
+                + "s3:AbortMultipartUpload. No record keeps the upload; its parts stay until the bucket's lifecycle rule removes them.")
+        case .failed:
             warn("could not abort multipart upload \(uploadId), whose parts S3 keeps until a later launch aborts it, if its "
-                + "record was saved, or the bucket's lifecycle rule removes them.")
+                + "record was saved, for at most \(Self.staleDays) days, or the bucket's lifecycle rule removes them.")
         }
         let waiting = transfers.values.filter { $0.abort == .pending(uploadId: uploadId) }.map(\.id)
         for id in waiting {
-            transfers[id]?.abort = cleared ? .cleared : .failed
+            transfers[id]?.abort = answer == .failed ? .failed : .cleared
             closeRecord(of: id)
         }
-        cleanupAbortEnded(uploadId, cleared: cleared)
+        cleanupAbortEnded(uploadId, answer)
     }
 
     /// Settles a delivered transfer's record, then forgets the transfer. A record a handle got goes, and one none got
     /// stays, undelivered, for `listTransfers`, which this coordinator also keeps it for, in memory. A failed or
     /// cancelled multipart upload's record waits for its abort: until then it keeps the upload's ID, and is marked
     /// delivered if a handle got it, so a relaunch meanwhile aborts the upload and doesn't report it again. Once the
-    /// abort clears, a delivered record goes and an undelivered one loses the upload's ID; if it fails, the record keeps
-    /// the ID for a later launch's cleanup.
+    /// abort clears, or S3 refuses it, a delivered record goes and an undelivered one loses the upload's ID; if it
+    /// fails otherwise, the record keeps the ID for a later launch's cleanup.
     func closeRecord(of id: TransferID) {
         guard let entry = transfers[id], let delivered = entry.deliveredToHandle else {
             return

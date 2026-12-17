@@ -43,8 +43,8 @@ extension ScriptedS3ServiceClient {
         always("AbortMultipartUpload") { (_: AbortMultipartUploadInput) in AbortMultipartUploadOutput() }
     }
 
-    /// Answers every AbortMultipartUpload with S3's `status` and `code`.
-    func refusesEveryAbort(_ status: Int = 503, code: String = "SlowDown") {
+    /// Answers every AbortMultipartUpload with S3's `status` and `code`, by default a failure a later try may get past.
+    func failsEveryAbort(_ status: Int = 503, code: String = "SlowDown") {
         always("AbortMultipartUpload") { (_: AbortMultipartUploadInput) -> AbortMultipartUploadOutput in
             throw TransferResponseFailure(statusCode: status, s3ErrorCode: code)
         }

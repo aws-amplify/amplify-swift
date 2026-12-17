@@ -171,9 +171,9 @@ extension TransferCoordinator {
             }
             transfers[tag.transfer]?.createdTasks[tag] = task
         case .multipart(.aborted(let uploadId)):
-            return abortEnded(uploadId, cleared: true)
-        case .multipart(.abortFailed(let uploadId, _)):
-            return abortEnded(uploadId, cleared: false)
+            return abortEnded(uploadId, .cleared)
+        case .multipart(.abortFailed(let uploadId, let error)):
+            return abortEnded(uploadId, AbortAnswer(failure: error))
         case .cleanup(let outcome):
             return applyCleanup(outcome)
         default:

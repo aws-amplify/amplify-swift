@@ -130,6 +130,24 @@ enum MultipartOutcome: Sendable {
     }
 }
 
+extension TransferCoordinator {
+    /// How S3 answered an abort.
+    enum AbortAnswer {
+        /// S3 aborted the upload, or has no such upload.
+        case cleared
+        /// S3 refused it with `AccessDenied`, as without `s3:AbortMultipartUpload`; a later try would be refused too.
+        case refused
+        /// Any other failure, which a later try may get past, as a network failure or credentials S3 didn't take.
+        case failed
+
+        /// The answer of an abort that threw `error`: `.refused` only for S3's `AccessDenied` code, since the other
+        /// `S3Error.accessDenied`s, as expired credentials or a skewed clock, pass with new credentials or a set clock.
+        init(failure error: Error) {
+            self = (error as? S3Error)?.s3ErrorCode == "AccessDenied" ? .refused : .failed
+        }
+    }
+}
+
 // MARK: - SDK inputs
 
 extension MultipartUploadMachine.CreateRequest {

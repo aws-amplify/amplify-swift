@@ -56,8 +56,10 @@ public extension AmplifyS3Client {
     ///   `s3:AbortMultipartUpload`, is sent at the same time, and `value` doesn't wait for it. If it fails, the parts
     ///   stay in S3 until it is sent again, the next time the bucket's store is read, in a later launch or by a client
     ///   created once the store has closed, or until the bucket's lifecycle rule removes them, so give the bucket an
-    ///   AbortIncompleteMultipartUpload rule. A cancel while CreateMultipartUpload is in flight ends the upload only
-    ///   once the Create returns, which has no such bound, so that the upload it makes is aborted. A cancel while
+    ///   AbortIncompleteMultipartUpload rule. It isn't sent again once S3 has refused it with `AccessDenied`, as
+    ///   without `s3:AbortMultipartUpload`, nor once the upload was last saved more than 7 days before: the lifecycle
+    ///   rule removes what is left. A cancel while CreateMultipartUpload is in flight ends the upload only once the
+    ///   Create returns, which has no such bound, so that the upload it makes is aborted. A cancel while
     ///   CompleteMultipartUpload is in flight lets it decide, and the HeadObject that checks its `NoSuchUpload`: the
     ///   upload completes if it succeeds. A cancel while the Complete waits to be sent again ends the upload at once.
     /// - A failed attempt is retried after a backoff when S3, the network or the credentials provider may let the next

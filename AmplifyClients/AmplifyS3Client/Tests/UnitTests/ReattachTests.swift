@@ -402,7 +402,7 @@ final class ReattachTests: XCTestCase {
         let record = try TransferRecord.upload("upload-1", of: local, partSize: MultipartFixture.partSize, uploadId: "mpu-1")
             .finished(.cancelled, error: UploadMachine.cancelled)
         await harness.seed([record])
-        harness.s3.refusesEveryAbort()
+        harness.s3.failsEveryAbort()
         let client = try harness.makeClient()
 
         let listed = try await client.listTransfers()
@@ -438,7 +438,7 @@ final class ReattachTests: XCTestCase {
             .finished(.cancelled, error: UploadMachine.cancelled)
         record.delivered = true
         await harness.seed([record])
-        harness.s3.refusesEveryAbort()
+        harness.s3.failsEveryAbort()
         let client = try harness.makeClient()
 
         let listed = try await client.listTransfers()
@@ -477,7 +477,7 @@ final class ReattachTests: XCTestCase {
             [try .upload(id, of: local, partSize: partSize, uploadId: "mpu-1")],
             parts: [1, 2].map { PartRecord(transferID: TransferID(id), number: $0, size: partSize, eTag: "\"etag-\($0)\"") }
         )
-        harness.s3.refusesEveryAbort()
+        harness.s3.failsEveryAbort()
         let client = try harness.makeClient()
 
         let listed = try await client.listTransfers()

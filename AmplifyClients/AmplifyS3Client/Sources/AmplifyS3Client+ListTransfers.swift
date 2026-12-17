@@ -79,10 +79,12 @@ public extension AmplifyS3Client {
     /// - Once the tasks are matched and there is a client whose credentials a transfer found in the store would take,
     ///   as above, the store is cleaned up, once each time it is read. AbortMultipartUpload is sent, at most 4 at a
     ///   time, for each failed or cancelled multipart upload whose record the store held as it was read, which needs
-    ///   `s3:AbortMultipartUpload`, and a record that waits only for its abort then goes; one whose abort fails stays,
-    ///   for the next time. A multipart upload that fails for its file has its abort sent as for a cancel, outside that
-    ///   limit. The client's staged files that no transfer needs, as those an ended launch left, are deleted, unless
-    ///   another process of the app, as a second copy of a Mac app, uses the bucket's staging directory then.
+    ///   `s3:AbortMultipartUpload`, and a record that waits only for its abort then goes; one whose abort fails stays
+    ///   for the next time, unless S3 refused it with `AccessDenied` or the record was last saved more than 7 days
+    ///   before: it then lets go of the upload, whose parts the bucket's lifecycle rule removes. A multipart upload
+    ///   that fails for its file has its abort sent as for a cancel, outside that limit. The client's staged files that
+    ///   no transfer needs, as those an ended launch left, are deleted, unless another process of the app, as a second
+    ///   copy of a Mac app, uses the bucket's staging directory then.
     /// - The store is the process's: if another process has it open, as a second copy of a Mac app may, only this
     ///   launch's transfers are listed, and nothing is cleaned up. If it can't be read, as before the device is first
     ///   unlocked after a restart, only this launch's are listed too, and the next call, or the session's next opening,

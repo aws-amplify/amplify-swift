@@ -20,9 +20,11 @@ import Foundation
 ///   task writes nothing.
 /// - **Once a client's context is available** after the link, as `context(for:)` takes one, it starts:
 ///   1. A finished multipart upload's record that is still to be aborted, delivered or not, has its upload aborted, at
-///      most one abort per upload ID (T4) and `cleanupAbortLimit` at once. Once the abort clears, or S3 has no such
-///      upload, a delivered record goes and an undelivered one loses its upload ID, `undelivered`'s entry with it; an
-///      abort that fails leaves the record as it is, for a later launch.
+///      most one abort per upload ID (T4) and `cleanupAbortLimit` at once. Once the abort clears, S3 has no such
+///      upload, or S3 refuses it with `AccessDenied`, as without `s3:AbortMultipartUpload`, a delivered record goes and
+///      an undelivered one loses its upload ID, `undelivered`'s entry with it. An abort that fails otherwise leaves the
+///      record as it is, for a later launch, unless it was last written more than `staleAge` ago: it is then settled
+///      too, and the bucket's lifecycle rule is left to remove the parts.
 ///   2. A finished record no handle got, last written more than `staleAge` ago, goes, after its abort if it has one, and
 ///      `listTransfers` no longer returns it.
 ///   3. Each loaded upload's local file, a paused one's included, is checked on the blocking-I/O queue: an upload whose
@@ -218,8 +220,7 @@ extension TransferCoordinator {
     /// whose records an abort a transfer sent has settled is dropped, and one a transfer has in flight isn't sent again
     /// (T4): its records wait for that one.
     private func launchCleanupAborts() {
-        while cleanupAbortsInFlight.count < Self.cleanupAbortLimit, !queuedCleanupAborts.isEmpty {
-            let next = queuedCleanupAborts.removeFirst()
+        while cleanupAbortsInFlight.count < Self.cleanupAbortLimit, let next = queuedCleanupAborts.popFirst() {
             let uploadId = next.request.uploadId
             guard cleanupAborts[uploadId] != nil, abortsInFlight.insert(uploadId).inserted else {
                 continue
@@ -229,34 +230,44 @@ extension TransferCoordinator {
         }
     }
 
-    /// Settles the finished records whose upload's abort ended, after sending the next queued abort if it was one of
-    /// startup cleanup's. Once it clears, one that `removes` goes, and so does a kept one a list has handed out since;
-    /// any other loses its upload ID, and a kept one's entry is written with it, so a list's write follows it. Those
-    /// whose abort failed stay as they are, upload ID and all, for a later launch.
-    func cleanupAbortEnded(_ uploadId: String, cleared: Bool) {
+    /// Settles the finished records whose upload's abort ended with `answer`, after sending the next queued abort if it
+    /// was one of startup cleanup's: all of them once it clears or S3 refuses it, and once it fails otherwise, those
+    /// last written more than `staleAge` ago, whose abort it gives up on; the rest stay as they are, upload ID and all,
+    /// for a later launch.
+    func cleanupAbortEnded(_ uploadId: String, _ answer: AbortAnswer) {
         if cleanupAbortsInFlight.remove(uploadId) != nil {
             launchCleanupAborts()
         }
-        guard let ended = cleanupAborts.removeValue(forKey: uploadId), cleared else {
+        guard let ended = cleanupAborts.removeValue(forKey: uploadId) else {
             return
         }
-        for finished in ended {
-            let id = finished.record.id
-            let kept = undelivered[id]
-            if finished.removes || (finished.isKept && kept == nil) {
-                _ = enqueue(.delete, of: id)
-            } else if finished.isKept, let kept {
-                let record = writeWithoutUploadId(kept.record, after: kept.revision)
-                undelivered[id] = UndeliveredTransfer(
-                    record: record,
-                    outcome: kept.outcome,
-                    final: kept.final,
-                    revision: record.revision,
-                    sequence: kept.sequence
-                )
-            } else {
-                _ = writeWithoutUploadId(finished.record, after: finished.record.revision)
-            }
+        let now = environment.clock.date()
+        let settled = answer == .failed ? ended.filter { now.timeIntervalSince($0.record.updatedAt) > Self.staleAge } : ended
+        settled.forEach(settle)
+        if answer == .failed, !settled.isEmpty {
+            warn("gives up on the abort of a multipart upload that has failed for more than \(Self.staleDays) days, which "
+                + "\(settled.count) records named; its parts stay until the bucket's lifecycle rule removes them.")
+        }
+    }
+
+    /// Lets `finished`'s record go of its upload. One that `removes` goes, and so does a kept one a list has handed out
+    /// since; any other loses its upload ID, and a kept one's entry is written with it, so a list's write follows it.
+    private func settle(_ finished: FinishedAbort) {
+        let id = finished.record.id
+        let kept = undelivered[id]
+        if finished.removes || (finished.isKept && kept == nil) {
+            _ = enqueue(.delete, of: id)
+        } else if finished.isKept, let kept {
+            let record = writeWithoutUploadId(kept.record, after: kept.revision)
+            undelivered[id] = UndeliveredTransfer(
+                record: record,
+                outcome: kept.outcome,
+                final: kept.final,
+                revision: record.revision,
+                sequence: kept.sequence
+            )
+        } else {
+            _ = writeWithoutUploadId(finished.record, after: finished.record.revision)
         }
     }
 

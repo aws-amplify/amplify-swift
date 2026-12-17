@@ -24,7 +24,9 @@ public extension AmplifyS3Client {
     ///   operations before calling `close()`. A cancelled multipart upload still sends AbortMultipartUpload after its
     ///   `value` throws, signed with this client's credentials provider, retries included, and `close()` doesn't wait
     ///   for it. If that abort fails, it is sent again the next time the bucket's store is read, in a later launch or
-    ///   by a client created once the store has closed, with that client's credentials.
+    ///   by a client created once the store has closed, with that client's credentials, but not once S3 has refused it
+    ///   with `AccessDenied`, as without `s3:AbortMultipartUpload`, nor once the upload was last saved more than 7 days
+    ///   before: the bucket's lifecycle rule removes what is left.
     /// - A paused transfer whose operation and progress streams the app has released doesn't keep the bucket's store
     ///   and session open. Before iOS 15.4, macOS 12.3 and tvOS 15.4, one with a progress stream that was dropped or
     ///   broken out of still keeps them open until it ends, since that stream stays attached as if its consumer still

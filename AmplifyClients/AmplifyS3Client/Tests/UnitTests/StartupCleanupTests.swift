@@ -19,8 +19,8 @@ final class StartupCleanupTests: XCTestCase {
     /// Cleanup waits for a client's context, then runs once: a later bind sends nothing more, even for a record whose
     /// abort failed.
     ///
-    /// - Given: a delivered cancelled multipart upload's record still to be aborted, `mpu-1`, whose abort S3 refuses
-    ///   with a 503, a staged file of no transfer, and a coordinator no client is bound to
+    /// - Given: a delivered cancelled multipart upload's record still to be aborted, `mpu-1`, whose abort S3 fails with
+    ///   a 503, a staged file of no transfer, and a coordinator no client is bound to
     /// - When:
     ///    - it reattaches, then client A binds, then client B binds
     /// - Then:
@@ -31,7 +31,7 @@ final class StartupCleanupTests: XCTestCase {
         let harness = try ReattachHarness(for: self)
         let local = try harness.locals.file("video.mov", holding: objectBytes(100))
         await harness.seed([try TransferRecord.cancelledMultipart("upload-1", of: local).markedDelivered()])
-        harness.s3.refusesEveryAbort()
+        harness.s3.failsEveryAbort()
         let orphan = try stage("ghost.0.1.download", in: harness.staging)
         let coordinator = harness.makeUnboundCoordinator()
 
@@ -230,6 +230,114 @@ final class StartupCleanupTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    /// An abort S3 refuses with `AccessDenied`, as without `s3:AbortMultipartUpload`, would be refused at every later
+    /// launch too, so it settles the record as a cleared abort does: a delivered record goes, and no later launch
+    /// sends the abort again.
+    ///
+    /// - Given: a delivered cancelled multipart upload's record still to be aborted, `mpu-1`, whose abort S3 refuses
+    ///   once with 403 `AccessDenied`
+    /// - When:
+    ///    - client A lists the transfers and is closed, and its coordinator drains; then client B lists them
+    /// - Then:
+    ///    - after A, the record is deleted, with no other write, and the store is empty; B's coordinator sends nothing,
+    ///      so S3 got one abort of `mpu-1`
+    ///
+    func testAnAbortS3RefusesSettlesItsRecord() async throws {
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("video.mov", holding: objectBytes(100))
+        await harness.seed([try TransferRecord.cancelledMultipart("upload-1", of: local).markedDelivered()])
+        harness.s3.once("AbortMultipartUpload") { (_: AbortMultipartUploadInput) -> AbortMultipartUploadOutput in
+            throw TransferResponseFailure(statusCode: 403, s3ErrorCode: "AccessDenied")
+        }
+        try await listThenDrain(harness)
+        var writes = await harness.store.writes
+        XCTAssertEqual(writes, [.delete(TransferID("upload-1"))])
+        let stored = await harness.store.stored
+        XCTAssertEqual(stored, [])
+
+        let clientB = try harness.makeClient()
+        _ = try await clientB.listTransfers()
+        await clientB.coordinator().quiesce()
+
+        XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1"])
+        writes = await harness.store.writes
+        XCTAssertEqual(writes, [.delete(TransferID("upload-1"))])
+        harness.s3.assertConsumed()
+    }
+
+    /// Only S3's `AccessDenied` code settles a record whose abort fails: one refused for credentials S3 didn't take,
+    /// which new credentials or a corrected clock get past, though it is `S3Error.accessDenied` too, is kept and its
+    /// abort sent again at the next launch.
+    ///
+    /// - Given: a delivered cancelled multipart upload's record still to be aborted, `mpu-1`, whose first abort S3
+    ///   answers with 403 `ExpiredToken` and whose second it confirms
+    /// - When:
+    ///    - client A lists the transfers and is closed, and its coordinator drains; then client B lists them
+    /// - Then:
+    ///    - after A, the store holds the record unwritten, with its upload ID; B's coordinator aborts `mpu-1` again,
+    ///      and the record goes
+    ///
+    func testAnAbortWithRejectedCredentialsIsSentAgain() async throws {
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("video.mov", holding: objectBytes(100))
+        let record = try TransferRecord.cancelledMultipart("upload-1", of: local).markedDelivered()
+        await harness.seed([record])
+        harness.s3.once("AbortMultipartUpload") { (_: AbortMultipartUploadInput) -> AbortMultipartUploadOutput in
+            throw TransferResponseFailure(statusCode: 403, s3ErrorCode: "ExpiredToken")
+        }
+        harness.s3.once("AbortMultipartUpload") { (_: AbortMultipartUploadInput) in AbortMultipartUploadOutput() }
+        try await listThenDrain(harness)
+        var stored = await harness.store.stored
+        XCTAssertEqual(stored, [record])
+        var writes = await harness.store.writes
+        XCTAssertEqual(writes, [])
+
+        let clientB = try harness.makeClient()
+        _ = try await clientB.listTransfers()
+        await clientB.coordinator().quiesce()
+
+        XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1", "mpu-1"])
+        stored = await harness.store.stored
+        XCTAssertEqual(stored, [])
+        writes = await harness.store.writes
+        XCTAssertEqual(writes, [.delete(TransferID("upload-1"))])
+        harness.s3.assertConsumed()
+    }
+
+    /// An abort that keeps failing is given up once its record was last written more than 7 days ago, by the clock's
+    /// date, so no abort is sent at every launch for ever: the record goes, and the bucket's lifecycle rule is left to
+    /// remove the parts. One written exactly 7 days ago is kept for the next launch.
+    ///
+    /// - Given: two delivered cancelled multipart uploads' records still to be aborted, `mpu-1` last written 7 days and
+    ///   a millisecond before the clock's time, and `mpu-2` exactly 7 days before; S3 fails every abort with a 503
+    /// - When:
+    ///    - the coordinator reattaches and cleans up
+    /// - Then:
+    ///    - both aborts are sent; the first record is deleted, with no other write; the store still holds the second,
+    ///      unwritten, with `mpu-2`
+    ///
+    func testAnAbortThatKeepsFailingIsGivenUpAfterSevenDays() async throws {
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("video.mov", holding: objectBytes(100))
+        let kept = try TransferRecord.cancelledMultipart("upload-2", of: local, uploadId: "mpu-2").markedDelivered().written(ago: sevenDays)
+        await harness.seed([
+            try TransferRecord.cancelledMultipart("upload-1", of: local).markedDelivered().written(ago: sevenDays + 0.001),
+            kept
+        ])
+        harness.s3.failsEveryAbort()
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+
+        await coordinator.finishReattach()
+        await coordinator.quiesce()
+
+        XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1", "mpu-2"])
+        let writes = await harness.store.writes
+        XCTAssertEqual(writes, [.delete(TransferID("upload-1"))])
+        let stored = await harness.store.stored
+        XCTAssertEqual(stored, [kept])
+    }
+
     /// Cleanup sends at most `cleanupAbortLimit` of its aborts at once, so a store full of them doesn't hold up the
     /// client's other requests; each one that ends sends the next.
     ///
@@ -307,8 +415,8 @@ final class StartupCleanupTests: XCTestCase {
     /// A transfer this coordinator took in before it read the store settles its own record: cleanup leaves the record
     /// the load read alone, so its upload isn't aborted twice.
     ///
-    /// - Given: a multipart upload this coordinator runs, cancelled while its CreateMultipartUpload is held; S3 refuses
-    ///   its first abort with a 403, and would confirm another
+    /// - Given: a multipart upload this coordinator runs, cancelled while its CreateMultipartUpload is held; S3 fails
+    ///   its first abort with a 503, and would confirm another
     /// - When:
     ///    - its abort fails, which leaves its record delivered, with `mpu-1`; then the transfers are listed, which reads
     ///      the store and cleans up
@@ -325,7 +433,7 @@ final class StartupCleanupTests: XCTestCase {
             return CreateMultipartUploadOutput(uploadId: "mpu-1")
         }
         harness.s3.once("AbortMultipartUpload") { (_: AbortMultipartUploadInput) -> AbortMultipartUploadOutput in
-            throw TransferResponseFailure(statusCode: 403, s3ErrorCode: "AccessDenied")
+            throw TransferResponseFailure(statusCode: 503, s3ErrorCode: "SlowDown")
         }
         harness.s3.abortsEveryUpload()
         let client = try harness.makeClient()
@@ -390,6 +498,47 @@ final class StartupCleanupTests: XCTestCase {
         let again = try await client.listTransfers()
         XCTAssertEqual(again.map(\.transferID), [])
         XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1"])
+    }
+
+    /// An undelivered record whose abort S3 refuses with `AccessDenied` lets go of its upload as after a cleared abort:
+    /// it loses its upload ID, and a list then hands it out once and deletes it, with no other abort.
+    ///
+    /// - Given: a cancelled multipart upload's record no handle got, `mpu-1`, at revision 4, last written an hour ago,
+    ///   whose abort S3 refuses once with 403 `AccessDenied`
+    /// - When:
+    ///    - the coordinator reattaches and cleans up, and then the transfers are listed twice
+    /// - Then:
+    ///    - the record is written at revision 5, without its upload ID and undelivered, dated now; the first list has
+    ///      it, its `value` throwing `.cancelled`, and deletes the record; the second list is empty; S3 got one abort
+    ///
+    func testAnUndeliveredRecordWhoseAbortS3RefusesLosesItsUploadId() async throws {
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("video.mov", holding: objectBytes(100))
+        await harness.seed([try TransferRecord.cancelledMultipart("upload-1", of: local).written(ago: 3_600)])
+        harness.s3.once("AbortMultipartUpload") { (_: AbortMultipartUploadInput) -> AbortMultipartUploadOutput in
+            throw TransferResponseFailure(statusCode: 403, s3ErrorCode: "AccessDenied")
+        }
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        await coordinator.finishReattach()
+        await coordinator.quiesce()
+
+        let upserts = await harness.store.upserts
+        XCTAssertEqual(upserts.map(\.revision), [5])
+        XCTAssertEqual(upserts.map(\.uploadId), [nil])
+        XCTAssertEqual(upserts.map(\.delivered), [false])
+        XCTAssertEqual(upserts.map(\.updatedAt), [Date(timeIntervalSinceReferenceDate: 0)])
+        let listed = try await client.listTransfers()
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1"])
+        let error = try await uploadFailure(of: try XCTUnwrap(listed.first).uploadOperation())
+        XCTAssertEqual(error.caseName, "cancelled")
+        await coordinator.quiesce()
+        let log = await harness.store.log
+        XCTAssertEqual(log, ["upsert 5 cancelled", "delete"])
+        let again = try await client.listTransfers()
+        XCTAssertEqual(again.map(\.transferID), [])
+        XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1"])
+        harness.s3.assertConsumed()
     }
 
     /// A list that hands out an undelivered record while its abort is in flight marks it delivered, and the record goes
@@ -732,6 +881,19 @@ final class StartupCleanupTests: XCTestCase {
             }
         }
     }
+}
+
+/// Has a client of `harness` list the transfers, which cleans up its store, then closes it and waits until its
+/// coordinator has drained, so the store is closed for the next client.
+private func listThenDrain(_ harness: ReattachHarness, file: StaticString = #filePath, line: UInt = #line) async throws {
+    var client: AmplifyS3Client? = try harness.makeClient()
+    let coordinator = try XCTUnwrap(client).coordinator()
+    _ = try await XCTUnwrap(client).listTransfers()
+    await coordinator.quiesce()
+    await client?.close()
+    client = nil
+    let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
+    XCTAssertTrue(drained, file: file, line: line)
 }
 
 private extension S3Transfer.Kind {

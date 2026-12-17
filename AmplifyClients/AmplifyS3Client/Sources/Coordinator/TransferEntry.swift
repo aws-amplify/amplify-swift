@@ -14,9 +14,10 @@ struct TransferEntry {
     enum AbortState: Equatable {
         /// In flight.
         case pending(uploadId: String)
-        /// S3 aborted the upload, or has no such upload.
+        /// S3 aborted the upload, has no such upload, or refused it with `AccessDenied`, which a later try would be
+        /// too: the record lets go of the upload either way.
         case cleared
-        /// It failed; the record keeps the upload's ID for a later launch's cleanup.
+        /// It failed otherwise; the record keeps the upload's ID for a later launch's cleanup.
         case failed
     }
 

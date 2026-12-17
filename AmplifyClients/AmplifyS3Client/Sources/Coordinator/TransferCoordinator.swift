@@ -139,7 +139,7 @@ actor TransferCoordinator {
     /// The finished records startup cleanup aborts the multipart uploads of, by upload ID, until each abort ends.
     var cleanupAborts: [String: [FinishedAbort]] = [:]
     /// Startup cleanup's aborts that wait their turn, in order, and the upload IDs of those it has in flight.
-    var queuedCleanupAborts: [QueuedAbort] = []
+    var queuedCleanupAborts: ArraySlice<QueuedAbort> = []
     var cleanupAbortsInFlight: Set<String> = []
     private var settledWaiters: [CheckedContinuation<Void, Never>] = []
 

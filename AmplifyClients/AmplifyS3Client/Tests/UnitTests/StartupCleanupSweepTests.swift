@@ -19,7 +19,7 @@ final class StartupCleanupSweepTests: XCTestCase {
     /// stored record's files it doesn't name, and entries whose names aren't a staged file's.
     ///
     /// - Given: a store holding a paused upload, a completed upload no handle got, a delivered cancelled multipart
-    ///   upload whose abort S3 refuses, and an `uploadData` upload the coordinator can't resume, its record having lost
+    ///   upload whose abort S3 fails, and an `uploadData` upload the coordinator can't resume, its record having lost
     ///   its file's size; a staged file of each of the first two in the bucket's staging directory, a part copy of the
     ///   cancelled upload, the `uploadData` upload's copy of its data and a response of it, and beside them a part copy,
     ///   a data file and a download of no transfer, `notes.txt`, `.DS_Store`, a part copy's name without its attempt,
@@ -43,7 +43,7 @@ final class StartupCleanupSweepTests: XCTestCase {
             try TransferRecord.cancelledMultipart("aborting", of: video).markedDelivered(),
             unresumable
         ])
-        harness.s3.refusesEveryAbort()
+        harness.s3.failsEveryAbort()
         let kept = ["paused.0.1.response", "finished.0.1.response", "unresumable.data", "unresumable.0.1.response"]
         let deleted = ["aborting.1.1.part", "ghost.1.1.part", "ghost.data", "ghost.0.2.download", "notes.txt", ".DS_Store", "ghost.1.part"]
         for name in kept + deleted where name != "unresumable.data" {
