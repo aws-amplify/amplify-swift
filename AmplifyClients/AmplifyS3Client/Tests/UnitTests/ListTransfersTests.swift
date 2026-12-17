@@ -607,6 +607,58 @@ final class ListTransfersTests: XCTestCase {
         XCTAssertEqual(listedByShared.map(\.transferID), [])
     }
 
+    /// A paused `uploadData` whose resume reached its coordinator as it drained keeps its staged copy (#4472): the
+    /// store keeps its paused record, so a client lists it after the drain, paused, and its resume completes it from
+    /// that copy.
+    ///
+    /// - Given: a client the test releases, and an upload of 10 bytes to `public/notes.txt` whose PUT ran and which was
+    ///   paused, its paused record saved, on a session whose invalidation waits for the test
+    /// - When:
+    ///    - its operation is released, then its client, so the coordinator drains; the upload is resumed meanwhile,
+    ///      which the draining coordinator ends; the invalidation is let through, and another client lists the bucket's
+    ///      transfers, resumes the upload, and its new PUT completes
+    /// - Then:
+    ///    - the list has the upload, paused; its new PUT sends the staged copy's 10 bytes, and it completes
+    ///
+    func testAnUploadDataWhoseCopyOutlivedADrainIsResumedByAnotherClient() async throws {
+        let gate = Gate()
+        let store = RecordingTransferStore()
+        let harness = try MultipartUploadHarness(for: self, transport: FakeTransport(invalidationGate: gate), store: store)
+        var client: AmplifyS3Client? = try harness.releasableClient()
+        var operation = client?.uploadData(path: .fromString("public/notes.txt"), data: objectBytes(10))
+        // Only through this client, whose release then drains the coordinator.
+        let coordinator = try XCTUnwrap(client).coordinator()
+        let id = try TransferID(XCTUnwrap(operation).transferID)
+        await coordinator.quiesce()
+        operation?.pause()
+        await coordinator.quiesce()
+        await coordinator.quiesce()
+        operation = nil
+        client = nil
+        coordinator.control.send(.resume, for: id, from: ResumeSender())
+        let ended = await waitFor { await coordinator.transferCount == 0 }
+        XCTAssertTrue(ended)
+        await gate.open()
+        let drained = await waitUntil { harness.coordinators.registry.coordinatorCount == 0 }
+        XCTAssertTrue(drained)
+        await coordinator.blockingIO.flush()
+
+        let listed = try await harness.client.listTransfers()
+
+        XCTAssertEqual(listed.map(\.transferID), [id.stringValue])
+        let resumed = try XCTUnwrap(listed.first).uploadOperation()
+        XCTAssertEqual(resumed.state, .paused)
+        resumed.resume()
+        let made = await waitUntil { harness.transport.madeTags.count == 2 }
+        XCTAssertTrue(made, "\(harness.transport.madeTags)")
+        let tag = try XCTUnwrap(harness.transport.madeTags.last)
+        let sent = try XCTUnwrap(harness.transport.madeRequests.last?.upload?.file)
+        XCTAssertEqual(try Data(contentsOf: sent), objectBytes(10))
+        harness.transport.emit(.completed(tag, uploaded(headers: ["ETag": "\"etag-2\""])))
+        let result = try await boundedValue(of: resumed)
+        XCTAssertEqual(result.item.eTag, "\"etag-2\"")
+    }
+
     /// An app extension runs no transfer, so it lists none: `listTransfers` throws `.configuration`, which tells it to
     /// list them from the containing app.
     ///
@@ -673,3 +725,18 @@ final class ListTransfersTests: XCTestCase {
         XCTAssertTrue(drained)
     }
 }
+
+private extension MultipartUploadHarness {
+    /// A client on the harness's dependencies, built as `client` is, which the test can release; its coordinator drains
+    /// once it is released, unless `client` leased it too.
+    func releasableClient() throws -> AmplifyS3Client {
+        var dependencies = coordinators.dependencies
+        dependencies.baseDirectory = baseDirectory
+        let s3 = s3
+        dependencies.serviceClientOverride = { _ in s3 }
+        return try AmplifyS3Client.test(options: .uploads(threshold: 100), dependencies: dependencies)
+    }
+}
+
+/// A sender for a command the test sends as the app's handle would.
+private final class ResumeSender: Sendable {}
