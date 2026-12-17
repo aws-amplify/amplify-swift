@@ -59,6 +59,7 @@ public extension AmplifyS3Client {
     ///   launch's transfers are listed. If it can't be read, as before the device is first unlocked after a restart,
     ///   only this launch's are listed too, and the next call reads it again; an earlier launch's transfer whose task
     ///   ended while one of this launch's transfers ran then starts its attempt again.
+    /// - On tvOS the store is under Caches, which the system may purge: an earlier launch's transfers can be gone.
     ///
     /// An earlier launch's transfers go on once this launch first calls `listTransfers`, or starts a transfer, for their
     /// bucket, so call it at launch for each bucket the app transfers in, and handle the finished transfers it returns.
