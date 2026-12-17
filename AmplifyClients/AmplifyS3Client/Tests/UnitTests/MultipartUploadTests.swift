@@ -449,7 +449,7 @@ final class MultipartUploadTests: XCTestCase {
             default:
                 XCTFail("Unexpected \(outcome) when wanted for \(wanted)")
             }
-            coordinator.inbox.yield(.command(machine.id, .cancel))
+            coordinator.inbox.yield(.command(machine.id, .cancel, sender: handle))
             await harness.quiesce()
             withExtendedLifetime(handle) {}
         }
