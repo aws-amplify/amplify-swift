@@ -322,8 +322,8 @@ final class BucketInfoTests: XCTestCase {
     /// - When:
     ///    - the bucket is looked up while that connection is open, and again after it closes
     /// - Then:
-    ///    - the first answers `nil` after waiting out the lookup's tenth of a second, logging SQLite's busy code; the
-    ///      second answers
+    ///    - the first answers `nil` after waiting out the lookup's tenth of a second, and well under a second, as the
+    ///      public doc promises, logging SQLite's busy code; the second answers
     ///
     func testAWALStoreLockedAgainstReadingAnswersOnceTheLockIsGone() async throws {
         let sink = RecordingLogSink.shared
@@ -345,6 +345,8 @@ final class BucketInfoTests: XCTestCase {
 
         XCTAssertNil(locked)
         XCTAssertGreaterThanOrEqual(waited, 100_000_000)
+        // Far above 0.1 s, for a loaded machine, and below the store connection's 2 s.
+        XCTAssertLessThan(waited, 1_000_000_000)
         XCTAssertEqual(unlocked, S3BucketInfo(bucketName: scope.bucket, region: scope.region))
         XCTAssertEqual(
             sink.recorded.filter { $0.contains(scope.hash16) },
