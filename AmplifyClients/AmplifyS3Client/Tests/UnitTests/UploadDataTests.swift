@@ -985,6 +985,54 @@ final class UploadDataTests: XCTestCase {
         XCTAssertEqual(deferred, [])
     }
 
+    /// A pause and a resume while the PUT's task is being made leave two tasks being made from the staged file, and the
+    /// coordinator holds the file for each, so a cancel deletes it only once both are made.
+    ///
+    /// - Given: an upload of 10 bytes whose tasks are held while they are made
+    /// - When:
+    ///    - it is paused and resumed while its first task is being made, so a second one is made too; then it is
+    ///      cancelled, and the tasks are let go
+    /// - Then:
+    ///    - two tasks wait, and the coordinator holds the staged file for both; after the cancel the file is still
+    ///      there and its removal waits; once both are made, both are cancelled, the file is gone, and the coordinator
+    ///      holds no starting file and no removal
+    ///
+    func testAStagedFileThatTwoTasksAreBeingMadeFromStaysUntilBothAreMade() async throws {
+        let gate = Gate()
+        let harness = try MultipartUploadHarness(for: self, transport: FakeTransport(taskGate: gate))
+        let operation = harness.client.uploadData(path: .fromString("public/notes.txt"), data: objectBytes(10))
+        let first = await waitUntil { harness.transport.waitingTaskCount == 1 }
+        XCTAssertTrue(first)
+        operation.pause()
+        await harness.coordinator.barrier()
+        operation.resume()
+        let second = await waitUntil { harness.transport.waitingTaskCount == 2 }
+        XCTAssertTrue(second)
+        let staged = harness.staging.dataFile(for: TransferID(operation.transferID))
+        let starting = await harness.coordinator.startingUploadFiles
+        XCTAssertEqual(starting, [operation.tag(1): staged, operation.tag(2): staged])
+
+        operation.cancel()
+        let error = try await uploadFailure(of: operation)
+        // Not quiesce(): the two tasks' effects wait for the gate.
+        await harness.coordinator.barrier()
+        await harness.coordinator.blockingIO.flush()
+        XCTAssertEqual(error.caseName, "cancelled")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
+        let waiting = await harness.coordinator.deferredRemovals
+        XCTAssertEqual(waiting, [staged])
+        await gate.open()
+        await harness.quiesce()
+        await harness.coordinator.blockingIO.flush()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
+        XCTAssertEqual(Set(harness.transport.cancelledTags), [operation.tag(1), operation.tag(2)])
+        let left = await harness.coordinator.startingUploadFiles
+        XCTAssertEqual(left, [:])
+        let deferred = await harness.coordinator.deferredRemovals
+        XCTAssertEqual(deferred, [])
+    }
+
     /// A staged file two tasks are being made from, as a pause and a resume can leave two attempts of one upload, is
     /// released only once the last of them is made or refused.
     ///
