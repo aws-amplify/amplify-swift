@@ -25,9 +25,10 @@ import Foundation
 ///    (`+Confirm`): an object the upload made completes it with that ETag and version ID, paused or not; otherwise the
 ///    upload fails with S3's `NoSuchUpload`, or is cancelled if a cancel came meanwhile. No abort is sent either way.
 /// 5. Startup cleanup may end it with an error (`.fail`), in place of the link or later, as a cancel would. One that
-///    comes while ListParts is in flight waits for its answer: the upload then completes if S3 has every part, as
-///    step 3 finds, and no part's adopted task still runs, goes to step 4 if S3 no longer has the upload, and ends
-///    with the error otherwise.
+///    comes while ListParts is in flight waits for its answer, sent again for a failure that may pass only within
+///    ListParts' budget, past which the check is skipped: the upload then completes if S3 has every part, as step 3
+///    finds, and no part's adopted task still runs, goes to step 4 if S3 no longer has the upload, and ends with the
+///    error otherwise.
 extension MultipartUploadMachine {
     /// The ListParts of an upload found in the store.
     struct ListPartsRequest: Sendable, Equatable {
@@ -238,7 +239,9 @@ private extension MultipartUploadMachine {
     }
 
     /// ListParts failed. S3's `NoSuchUpload` leads to step 4, whose stopped parts' ends then count for nothing; a
-    /// failure that may pass sends it again after a backoff (`reconcilingDue`), and any other skips the check.
+    /// failure that may pass sends it again after a backoff (`reconcilingDue`), and any other skips the check. Once
+    /// startup cleanup has failed the upload, a spent budget skips the check too, so the upload ends with that error
+    /// unless every part's ETag is stored: the parts it lacks can't be sent without the file.
     mutating func listPartsFailed(_ error: Error, _ context: TransferMachineContext) -> [Action] {
         guard case .reconciling(let paused) = phase, var reattached else {
             return []
@@ -249,7 +252,9 @@ private extension MultipartUploadMachine {
             // HeadObject decides, as for a `.fail` while confirming, so S3's error replaces one startup cleanup gave.
             return confirmGone(error, paused: paused, cancelRequested: false, context)
         }
-        let decision = context.retryPolicy.checkDecision(afterSDKCallError: error, budget: &reattached.listPartsBudget)
+        let decision = ending == nil
+            ? context.retryPolicy.checkDecision(afterSDKCallError: error, budget: &reattached.listPartsBudget)
+            : context.retryPolicy.decision(afterSDKCallError: error, budget: &reattached.listPartsBudget)
         if case .retry(let delay) = decision {
             reattached.listPartsRetryAt = context.now.adding(saturating: delay.nanoseconds)
             self.reattached = reattached
@@ -278,10 +283,10 @@ private extension MultipartUploadMachine {
 
     /// Startup cleanup ends the upload with `error` as a cancel would: with its abort, once its parts' tasks have ended
     /// (T6), or once the Create in flight comes back (T8). While ListParts is in flight, `error` waits for its answer,
-    /// which decides as `reconciled(paused:_:)` says, so an upload S3 has every part of, as step 3 finds, completes
-    /// whichever comes first, unless a part's adopted task still runs when the later one comes. A Complete in flight,
-    /// or waiting to be sent again, or a HeadObject in flight decides instead, since S3 then has every part or no
-    /// upload, and an upload already ending keeps its own error.
+    /// or for its budget to be spent, which decides as `reconciled(paused:_:)` says, so an upload S3 has every part of,
+    /// as step 3 finds, completes whichever comes first, unless a part's adopted task still runs when the later one
+    /// comes. A Complete in flight, or waiting to be sent again, or a HeadObject in flight decides instead, since S3
+    /// then has every part or no upload, and an upload already ending keeps its own error.
     mutating func fail(with error: S3Error, _ context: TransferMachineContext) -> [Action] {
         switch phase {
         case .idle, .resolving:

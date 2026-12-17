@@ -364,6 +364,39 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         XCTAssertEqual(describe(refused.give([.listPartsFailed(Self.accessDenied)])), ["complete 1,2,3"])
     }
 
+    /// Once startup cleanup has failed a rebuilt upload, a ListParts that keeps failing for a reason that may pass is
+    /// sent again only within its budget: a spent budget ends the upload with the cleanup's error, as a refusal would,
+    /// instead of sending ListParts every 10 to 20 s, since the parts S3 lacks can't be sent without the file.
+    ///
+    /// - Given: an upload with parts 1 and 2 of three stored, checking its parts, whose ListParts has timed out
+    ///   `RetryPolicy.maximumAttempts` times, each followed by `.due` at its deadline, so its budget is spent
+    /// - When:
+    ///    - it is given `.fail` with `.localFile`, and ListParts then times out again
+    /// - Then:
+    ///    - the last wait before `.fail` is 15 s, past the budget; `.fail` asks for nothing; the timeout saves the
+    ///      upload failed, aborts `mpu-1` and finishes with `.localFile`
+    ///
+    func testFailWhileCheckingEndsTheUploadOnceListPartsSpendsItsBudget() throws {
+        let failure = UploadSource.failure(UploadSource.Failure.missing)
+        var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(2, eTag: "\"etag-2\"")])
+        machine.give([linked([])])
+        let timeout = S3ErrorMapper.map(URLError(.timedOut), action: "x")
+        var now: TimeInterval = 0
+        var waits: [TimeInterval] = []
+        for _ in 1 ... RetryPolicy.maximumAttempts {
+            XCTAssertEqual(describe(machine.give([.listPartsFailed(timeout)], at: now)), [])
+            let deadline = TimeInterval(try XCTUnwrap(machine.deadline)) / 1_000_000_000
+            waits.append(deadline - now)
+            now = deadline
+            XCTAssertEqual(describe(machine.give([.due], at: now)), ["list parts"])
+        }
+
+        XCTAssertEqual(waits.last, 15)
+        XCTAssertEqual(describe(machine.give([.fail(failure)], at: now)), [])
+        let ended = machine.give([.listPartsFailed(timeout)], at: now)
+        XCTAssertEqual(describe(ended), ["persist failed", "abort mpu-1", "finish localFile"])
+    }
+
     /// A pause while ListParts is checked keeps its retries, and bounds the stopped tasks as a paused upload does (T6):
     /// a stopped task that never reports its end is taken as ended after 30 s.
     ///
