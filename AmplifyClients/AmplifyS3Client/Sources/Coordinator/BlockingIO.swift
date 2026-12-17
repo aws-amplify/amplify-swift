@@ -30,7 +30,9 @@ struct BlockingIO: Sendable {
         }
     }
 
-    /// The attributes of `file`, an upload's local file, as `UploadSource.inspect` checks and reads them.
+    /// The attributes of `file`, an upload's local file, as `UploadSource.inspect` checks and reads them. It runs
+    /// before an upload's first attempt and each later one, after the work queued here before it, so it waits for a
+    /// download's copy to another volume, however large.
     func inspect(_ file: URL) async throws -> UploadSource.Attributes {
         try await run {
             try UploadSource.inspect(file)
