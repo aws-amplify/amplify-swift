@@ -24,9 +24,10 @@ extension AmplifyS3Client {
     ///    It binds no context itself: the coordinator's transfers take a registered client's, at once or once one
     ///    registers.
     /// 4. The coordinator reattaches, creating the store if it is missing, and opens its session, then waits for the
-    ///    end of the session's events and the work they started, all within the bound, and flushes its writer; a store
-    ///    whose records it can't reach opens no session and gives `.deferred`, unless the session is open or opening
-    ///    already, as does a session that can't open. See `TransferCoordinator.handleBackgroundEvents(startedAt:)`.
+    ///    end of the session's events and the work they started, all within the bound, and flushes its writer. A store
+    ///    it couldn't read is read again; one whose records it still can't reach opens no session and gives
+    ///    `.deferred`, unless the session is open or opening already, as does a session that can't open. See
+    ///    `TransferCoordinator.handleBackgroundEvents(startedAt:)`.
     /// 5. The lease goes, so a coordinator nothing else holds drains.
     static func handleBackgroundEvents(
         identifier: String,

@@ -121,8 +121,9 @@ actor TransferCoordinator {
     var deferredRemovals: Set<URL> = []
     /// How far reattaching to the store's transfers has come (§5.9).
     var reattach: Reattach
-    /// Whether a read of the store gave reattach no records, not even an empty store's: the store keeps its records in
-    /// memory, since another holder has its file, or it couldn't be opened or read.
+    /// Whether the last read of the store gave reattach no records, not even an empty store's: the store keeps its
+    /// records in memory, since another holder has its file, or it couldn't be opened or read. A later read that gives
+    /// the records clears it.
     var isStoreOutOfReach = false
     var loadWaiters: [CheckedContinuation<Void, Never>] = []
     /// The transfers taken in before the store's records were applied, whose records the load may have read: never

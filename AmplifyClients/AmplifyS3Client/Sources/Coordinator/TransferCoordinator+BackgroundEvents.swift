@@ -37,15 +37,17 @@ import Foundation
 ///   first. Startup cleanup's file work and aborts are effects too, so a call waits for them once a client's context
 ///   starts the cleanup. An effect that waits for a client's context isn't in flight, so a call with no client doesn't
 ///   wait for credentials.
-/// - **A store out of reach.** When the writer gave reattach `nil`, not records, since the store couldn't be opened or
-///   read, as before the device's first unlock, or keeps its records in memory, since another holder has its file, the
-///   call opens no session and returns `.deferred`, unless the session is open or opening already: the session's tasks
-///   would have no transfer here, so their ends would be dropped, and the drain after the call would cancel the rest.
-///   They wait until a coordinator of the scope that can read the store opens the session and links them: a later one
-///   of this process, once this one has drained, as it does when a call that alone leased it returns, or one of a later
-///   launch. A transfer started in the scope while this one lives opens the session with no link, so their ends are
-///   dropped then and the drain cancels the rest. Reattach reads the store once, so this lasts the coordinator's life.
-///   An empty store isn't out of reach.
+/// - **A store out of reach.** When the store's last read gave reattach no records, since the store couldn't be opened
+///   or read, as before the device's first unlock, or keeps its records in memory, since another holder has its file,
+///   the call opens no session and returns `.deferred`, unless the session is open or opening already: the session's
+///   tasks would have no transfer here, so their ends would be dropped, and the drain after the call would cancel the
+///   rest. A store that couldn't be read is read again by the next call, `listTransfers` or session opening, so once it
+///   can be read, a call opens the session and links its tasks; if a transfer opened the session first, that read
+///   links them then, and a transfer whose task ended before it starts its attempt again. A store that keeps its
+///   records in memory does so for the coordinator's life: the session's tasks wait for a coordinator of the scope that
+///   holds the store's file, a later one of this process, once this one has drained, as it does when a call that alone
+///   leased it returns, or one of a later launch; a transfer started in the scope meanwhile opens the session with no
+///   link, so their ends are dropped then and the drain cancels the rest. An empty store isn't out of reach.
 /// - **Bounded.** Every wait ends `backgroundEventsTimeout` after the call started, before its store lookup, on the
 ///   coordinator's clock, which the wake task watches, or once the calling task is cancelled, so the app's completion
 ///   handler runs even if the session never reports the end. Reattach and the session's opening run in a task of their
@@ -105,9 +107,8 @@ extension TransferCoordinator {
     ///
     /// - Parameter start: When the call started, before its store lookup, on the coordinator's clock.
     /// - Returns: `.deferred` if the session can't open, as in an app extension, so no event can come, and if the store
-    ///   is out of reach with no session open or opening, which then stays closed, for every call while this
-    ///   coordinator lives; otherwise `.handled`, also when a wait ended at the bound or on a cancel, never
-    ///   `.unrecognized`.
+    ///   is still out of reach once the call has read it again, or keeps its records in memory, with no session open or
+    ///   opening; otherwise `.handled`, also when a wait ended at the bound or on a cancel, never `.unrecognized`.
     func handleBackgroundEvents(startedAt start: UInt64) async -> S3BackgroundEventsResult {
         let deadline = start.adding(saturating: Self.backgroundEventsTimeout.nanoseconds)
         let arrival = environment.clock.continuousNow()

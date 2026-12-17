@@ -369,6 +369,93 @@ final class BackgroundRelaunchTests: XCTestCase {
         withExtendedLifetime(client) {}
     }
 
+    /// A store that couldn't be read when the bucket's transfers first read it is read again by a later call: once it
+    /// can be read, the call opens the session, links the earlier launch's task and handles the events.
+    ///
+    /// - Given: a store that can't be opened yet, as before the device's first unlock, holding an upload saved in
+    ///   progress whose PUT the session still runs; a client of the bucket, whose list then returns nothing
+    /// - When:
+    ///    - a call handles the bucket's events; the store becomes one that can be opened, and a second call handles
+    ///      them; once it waits, the PUT completes and the session reports the end of the events; the transfers are
+    ///      listed
+    /// - Then:
+    ///    - the first call returns `.deferred`, with no session opened; the second returns `.handled`, after one read
+    ///      of the store, on one session, where the upload adopted its PUT, with no task made, and saved its completed
+    ///      record; the list has the upload, completed
+    ///
+    func testACallReadsAStoreThatWasOutOfReachAgainOnceItCanBeRead() async throws {
+        let locked = Locked(true)
+        let transport = FakeTransport(earlierTasks: [earlierTag("upload-1").taskDescription])
+        let harness = try ReattachHarness(for: self, store: RecordingTransferStore(locked: locked), transport: transport)
+        let local = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        await harness.seed([try .upload("upload-1", of: local)])
+        let client = try harness.makeClient()
+        let listedWhileLocked = try await client.listTransfers()
+
+        let first = await BackgroundEventsCall(with: harness.dependencies).value()
+        let openedWhileLocked = harness.transport.openCount
+        locked.update { $0 = false }
+        let second = BackgroundEventsCall(with: harness.dependencies)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(waiting === client.coordinator())
+        harness.transport.emit(.completed(earlierTag("upload-1"), uploaded(headers: ["ETag": "\"etag-1\""])))
+        harness.transport.emit(.finishedBackgroundEvents)
+        let handled = await second.value()
+        let saved = await harness.store.log
+        let listed = try await client.listTransfers()
+
+        XCTAssertEqual(listedWhileLocked.map(\.transferID), [])
+        XCTAssertEqual(first, .deferred)
+        XCTAssertEqual(openedWhileLocked, 0)
+        XCTAssertEqual(handled, .handled)
+        let loads = await harness.store.loadCount
+        XCTAssertEqual(loads, 1)
+        XCTAssertEqual(harness.transport.openCount, 1)
+        XCTAssertEqual(harness.transport.resumedTags, [earlierTag("upload-1")])
+        XCTAssertEqual(harness.transport.madeTags, [])
+        XCTAssertEqual(saved, ["upsert 4 completed"])
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1"])
+        let result = try await boundedValue(of: try XCTUnwrap(listed.first).uploadOperation())
+        XCTAssertEqual(result.item.eTag, "\"etag-1\"")
+    }
+
+    /// Once a read gives the store's records, the store is no longer out of reach: a call after the system closed the
+    /// session opens it again.
+    ///
+    /// - Given: a store that can't be opened yet, as before the device's first unlock, and a client of the bucket,
+    ///   whose list then returns nothing
+    /// - When:
+    ///    - the store becomes one that can be opened, and the client lists again, which reads the store and opens the
+    ///      session; the system invalidates the session; a call handles the bucket's events, and once it waits, the
+    ///      session reports their end
+    /// - Then:
+    ///    - the call waits on the client's coordinator, on a second session, never two live, and returns `.handled`
+    ///
+    func testACallOpensTheSessionAgainOnceTheStoreWasRead() async throws {
+        let locked = Locked(true)
+        let harness = try ReattachHarness(for: self, store: RecordingTransferStore(locked: locked))
+        let client = try harness.makeClient()
+        let listedWhileLocked = try await client.listTransfers()
+        locked.update { $0 = false }
+        _ = try await client.listTransfers()
+        let openedByTheList = harness.transport.openCount
+        harness.transport.emit(.invalidated)
+        await client.coordinator().barrier()
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(waiting === client.coordinator())
+        harness.transport.emit(.finishedBackgroundEvents)
+        let handled = await call.value()
+
+        XCTAssertEqual(listedWhileLocked.map(\.transferID), [])
+        XCTAssertEqual(openedByTheList, 1)
+        XCTAssertEqual(handled, .handled)
+        XCTAssertEqual(harness.transport.openCount, 2)
+        XCTAssertEqual(harness.transport.twoLiveViolations, 0)
+        withExtendedLifetime(client) {}
+    }
+
     /// A call whose session can't open, as in an app extension, handles no events: it returns `.deferred` without
     /// waiting, since none could come.
     ///
