@@ -15,8 +15,8 @@ import Foundation
 ///   after it. One report lets every call that reached the coordinator before it go on: those waiting for it, and those
 ///   still reattaching or opening the session, which count the reports. With none waiting, the registry keeps it for
 ///   the scope, so it outlives a coordinator that drains before the call comes; one call takes it if it came at most
-///   `backgroundEventsTimeout` before the call reached a coordinator of the scope, and drops an older one, a past
-///   wake's. Task events leave it as it is.
+///   `backgroundEventsTimeout` before the call reached a coordinator of the scope, counting the time the device slept,
+///   and drops an older one, a past wake's. Task events leave it as it is.
 /// - **In order.** The report comes through the inbox after the events it follows, and a call waits only once the
 ///   session's tasks are linked, so a call it lets go on has had every earlier event applied, those held for the link
 ///   included.
@@ -98,7 +98,7 @@ extension TransferCoordinator {
     ///   `.unrecognized`.
     func handleBackgroundEvents(startedAt start: UInt64) async -> S3BackgroundEventsResult {
         let deadline = start.adding(saturating: Self.backgroundEventsTimeout.nanoseconds)
-        let arrival = environment.clock.now()
+        let arrival = environment.clock.continuousNow()
         let reportsBefore = backgroundEventsReports
         lastBackgroundEventsCall += 1
         let id = lastBackgroundEventsCall
@@ -156,8 +156,9 @@ extension TransferCoordinator {
         return true
     }
 
-    /// Whether this call, which reached the coordinator at `start`, takes the end of the session's events the registry
-    /// kept: one reported at most `backgroundEventsTimeout` before; an older one goes.
+    /// Whether this call, which reached the coordinator at `start` on the clock's continuous reading, takes the end of
+    /// the session's events the registry kept: one reported at most `backgroundEventsTimeout` before, counting the time
+    /// the device slept; an older one goes.
     private func takeFinishedBackgroundEvents(reachedAt start: UInt64) -> Bool {
         guard let reported = registry.takeFinishedBackgroundEvents(of: scope) else {
             return false
@@ -210,7 +211,7 @@ extension TransferCoordinator {
     func finishBackgroundEvents() {
         backgroundEventsReports += 1
         guard backgroundEventsWaiters.contains(where: { $0.stage == .events }) else {
-            registry.keepFinishedBackgroundEvents(of: scope, at: environment.clock.now())
+            registry.keepFinishedBackgroundEvents(of: scope, at: environment.clock.continuousNow())
             return
         }
         for index in backgroundEventsWaiters.indices where backgroundEventsWaiters[index].stage == .events {

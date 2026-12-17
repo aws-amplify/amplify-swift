@@ -192,6 +192,47 @@ final class BackgroundEventsTests: XCTestCase {
         withExtendedLifetime(client) {}
     }
 
+    /// A report kept before the device slept is a past wake's, though the uptime clock, which stops while the device
+    /// sleeps, says it came less than the bound before the next call: its age counts the sleep.
+    ///
+    /// - Given: a client that listed the bucket's transfers, so its coordinator's session is open, and a call that
+    ///   stopped waiting at its bound, 20 s, after which the session reported the end of the events
+    /// - When:
+    ///    - the device sleeps for an hour, with the uptime still at 20 s, and then a second call handles the events
+    /// - Then:
+    ///    - the report was kept; the second call drops it and waits until the session reports the end again, and then
+    ///      returns `.handled`, with the uptime still at 20 s
+    ///
+    func testAReportKeptBeforeTheDeviceSleptIsAPastWakes() async throws {
+        let harness = try ReattachHarness(for: self)
+        let client = try harness.makeClient()
+        _ = try await client.listTransfers()
+        let coordinator = client.coordinator()
+        let clock = harness.coordinators.clock
+        let first = BackgroundEventsCall(with: harness.dependencies)
+        let firstWaiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(firstWaiting === coordinator)
+        clock.advance(to: seconds(20))
+        let firstHandled = await first.value()
+        XCTAssertEqual(firstHandled, .handled)
+        harness.transport.emit(.finishedBackgroundEvents)
+        await coordinator.barrier()
+        XCTAssertEqual(harness.registry.keptFinishedBackgroundEvents(of: .test), seconds(20))
+
+        clock.deviceSleeps(for: seconds(3_600))
+        let second = BackgroundEventsCall(with: harness.dependencies)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(waiting === coordinator)
+        XCTAssertNil(second.result)
+        XCTAssertNil(harness.registry.keptFinishedBackgroundEvents(of: .test))
+        harness.transport.emit(.finishedBackgroundEvents)
+        let handled = await second.value()
+
+        XCTAssertEqual(handled, .handled)
+        XCTAssertEqual(clock.now(), seconds(20))
+        withExtendedLifetime(client) {}
+    }
+
     /// A report kept before the call outlives the coordinator it came to, which drains before the call comes: the call
     /// builds a new coordinator and returns at once.
     ///

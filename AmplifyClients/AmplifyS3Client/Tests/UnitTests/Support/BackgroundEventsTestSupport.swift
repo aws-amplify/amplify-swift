@@ -94,6 +94,10 @@ final class PriorityRecordingClock: TransferClock, Sendable {
         manual.now()
     }
 
+    func continuousNow() -> UInt64 {
+        manual.continuousNow()
+    }
+
     func date() -> Date {
         manual.date()
     }

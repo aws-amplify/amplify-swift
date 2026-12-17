@@ -53,7 +53,8 @@ final class CoordinatorRegistry: @unchecked Sendable {
     // holding `lock`.
     private let lock = NSLock()
     private var contexts: [TransferScope: [WeakContext]] = [:]
-    /// When each scope's session reported the end of its background events with no call waiting, on its clock.
+    /// When each scope's session reported the end of its background events with no call waiting, on its clock's
+    /// continuous reading.
     private var finishedBackgroundEvents: [TransferScope: UInt64] = [:]
     private var entries: [TransferScope: Entry] = [:]
     private var lastLeaseID: UInt64 = 0
@@ -237,8 +238,8 @@ final class CoordinatorRegistry: @unchecked Sendable {
 
     // MARK: - Background events
 
-    /// Keeps the end of `scope`'s background events, which its session reported at `time` with no call waiting, for the
-    /// next call, in place of an earlier one.
+    /// Keeps the end of `scope`'s background events, which its session reported at `time`, the clock's continuous
+    /// reading, with no call waiting, for the next call, in place of an earlier one.
     func keepFinishedBackgroundEvents(of scope: TransferScope, at time: UInt64) {
         lock.lock()
         defer { lock.unlock() }

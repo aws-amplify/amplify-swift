@@ -107,6 +107,59 @@ final class TransferClockTests: XCTestCase {
         XCTAssertEqual(ManualTransferClock(now: seconds(5)).date(), Date(timeIntervalSinceReferenceDate: 5))
     }
 
+    /// The manual clock's continuous reading counts the device's sleep, which moves neither its time nor its sleepers.
+    ///
+    /// - Given: the manual clock at 5 s, with a task asleep until 10 s
+    /// - When:
+    ///    - the device sleeps for an hour, then the clock is advanced to 10 s
+    /// - Then:
+    ///    - the sleep moves only the continuous reading, by the hour, and the task still sleeps; the advance moves both
+    ///      readings by 5 s, and the task wakes at 10 s
+    ///
+    func testTheManualClocksContinuousReadingCountsTheDevicesSleep() async throws {
+        let clock = ManualTransferClock(now: seconds(5))
+        XCTAssertEqual(clock.continuousNow(), seconds(5))
+        let woke = Counter()
+        let sleeper = Task {
+            try await clock.sleep(until: seconds(10))
+            woke.increment()
+        }
+        let asleep = await waitUntil { clock.deadlines == [seconds(10)] }
+        XCTAssertTrue(asleep)
+
+        clock.deviceSleeps(for: seconds(3_600))
+        XCTAssertEqual(clock.now(), seconds(5))
+        XCTAssertEqual(clock.continuousNow(), seconds(3_605))
+        XCTAssertEqual(clock.deadlines, [seconds(10)])
+        XCTAssertEqual(woke.value, 0)
+
+        clock.advance(to: seconds(10))
+        try await sleeper.value
+        XCTAssertEqual(woke.value, 1)
+        XCTAssertEqual(clock.now(), seconds(10))
+        XCTAssertEqual(clock.continuousNow(), seconds(3_610))
+    }
+
+    /// The live clock's continuous reading never goes back, and is never behind its uptime, which stops while the
+    /// device sleeps.
+    ///
+    /// - Given: the live clock
+    /// - When:
+    ///    - its uptime is read, then its continuous reading twice
+    /// - Then:
+    ///    - the second continuous reading isn't before the first, and the first isn't behind the uptime read before it,
+    ///      by more than a microsecond of rounding
+    ///
+    func testTheLiveClocksContinuousReadingNeverGoesBack() {
+        let clock = LiveTransferClock()
+        let uptime = clock.now()
+        let first = clock.continuousNow()
+        let second = clock.continuousNow()
+
+        XCTAssertGreaterThanOrEqual(second, first)
+        XCTAssertGreaterThanOrEqual(first + 1_000, uptime)
+    }
+
     /// The live clock reads uptime and the wall clock, returns at once for a deadline that has passed, and doesn't
     /// sleep in a task that is cancelled.
     ///
