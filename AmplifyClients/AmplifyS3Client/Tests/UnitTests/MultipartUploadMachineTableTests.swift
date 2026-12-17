@@ -10,7 +10,7 @@ import XCTest
 
 /// The multipart upload machine's whole state × event table: each phase is given each kind of event, and each cell's
 /// next phase and actions are checked. A cell the table leaves out must change nothing: no action, and the same phase,
-/// snapshot, deadline and slots.
+/// snapshot, deadline, slots, parts, key, upload ID and Complete's budget.
 final class MultipartUploadMachineTableTests: XCTestCase {
     private typealias Machine = MultipartUploadMachine
     private typealias Cell = (next: String, actions: [String])
@@ -408,7 +408,7 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             XCTAssertEqual(unknown, [], "\(name): cells for no event", file: file, line: line)
             for (event, input) in events {
                 var machine = fixture(name)
-                let before = (progress: machine.progress, deadline: machine.deadline, slots: machine.partSlots)
+                let before = machine
                 let actions = describe(machine.transition(input, context: MultipartFixture.at(times[event] ?? 0)))
                 let cell = expected[event]
                 let label = "\(name) × \(event)"
@@ -417,7 +417,11 @@ final class MultipartUploadMachineTableTests: XCTestCase {
                 if cell == nil {
                     XCTAssertEqual(machine.progress, before.progress, label, file: file, line: line)
                     XCTAssertEqual(machine.deadline, before.deadline, label, file: file, line: line)
-                    XCTAssertEqual(machine.partSlots, before.slots, label, file: file, line: line)
+                    XCTAssertEqual(machine.partSlots, before.partSlots, label, file: file, line: line)
+                    XCTAssertEqual(machine.parts, before.parts, label, file: file, line: line)
+                    XCTAssertEqual(machine.key, before.key, label, file: file, line: line)
+                    XCTAssertEqual(machine.uploadId, before.uploadId, label, file: file, line: line)
+                    XCTAssertEqual(machine.completeBudget, before.completeBudget, label, file: file, line: line)
                 }
             }
         }
