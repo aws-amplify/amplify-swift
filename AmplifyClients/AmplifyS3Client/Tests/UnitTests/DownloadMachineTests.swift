@@ -536,6 +536,8 @@ final class DownloadMachineTests: XCTestCase {
             .sliceFailed(tag(1), FixtureError()),
             .uploadCompleted(eTag: "\"etag-1\"", versionID: nil),
             .completeFailed(FixtureError()),
+            .objectHeaded(MultipartFixture.object(parts: 1, size: 1)),
+            .headFailed(FixtureError()),
             .due
         ]
         for event in events {
@@ -1245,7 +1247,8 @@ final class DownloadMachineTests: XCTestCase {
                 "finish completed"
             case .finish(.failure(let error)):
                 "finish \(error.caseName)"
-            case .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload, .persistPart:
+            case .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload, .persistPart,
+                 .headObject:
                 // Only a multipart upload asks for these.
                 "unexpected \(action)"
             }

@@ -7,6 +7,7 @@
 
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
+import SmithyHTTPAPI
 import XCTest
 
 /// How a multipart upload ends when it fails, is cancelled or is paused at the wrong time, on a fake transport and a
@@ -464,6 +465,156 @@ final class MultipartUploadFailureTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    /// A Complete that fails for a lost network connection is sent again from the Complete's own budget, after an
+    /// equal-jitter backoff, and the upload completes with no abort.
+    ///
+    /// - Given: an upload of two parts whose CompleteMultipartUpload fails twice with `NSURLErrorNotConnectedToInternet`
+    ///   and then succeeds, on a manual clock with a jitter of one half
+    /// - When:
+    ///    - both parts complete, and the clock moves to each backoff's end
+    /// - Then:
+    ///    - the Complete is sent again at 0.375 s, and again at 1.125 s, the upload waiting meanwhile; the value is the
+    ///      object, after three Completes and no abort
+    ///
+    func testACompleteThatFailsForANetworkDropIsSentAgain() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        harness.scriptCreate()
+        for _ in 1 ... 2 {
+            harness.s3.once("CompleteMultipartUpload") { (_: CompleteMultipartUploadInput) -> CompleteMultipartUploadOutput in
+                throw URLError(.notConnectedToInternet)
+            }
+        }
+        harness.scriptComplete()
+        let operation = try startUpload(of: 5 * mebibyte + 1, with: harness)
+        await harness.coordinator.quiesce()
+
+        harness.upload(1, of: operation)
+        harness.upload(2, of: operation)
+        try await tick(harness, at: 0.375)
+        XCTAssertEqual(harness.calls("CompleteMultipartUpload"), 2)
+        XCTAssertEqual(operation.state, .waiting)
+        try await tick(harness, at: 1.125)
+        let result = try await boundedValue(of: operation)
+
+        XCTAssertEqual(result.item.eTag, "\"etag-mpu\"")
+        XCTAssertEqual(harness.calls("CompleteMultipartUpload"), 3)
+        XCTAssertEqual(harness.calls("AbortMultipartUpload"), 0)
+        harness.s3.assertConsumed()
+    }
+
+    /// A Complete that S3 answers with `NoSuchUpload` may have completed, its first answer lost, so HeadObject decides:
+    /// the object this upload made, whose ETag is the one its parts' ETags make, completes it, with no abort.
+    ///
+    /// - Given: an upload of two parts that S3 takes with hex ETags, whose CompleteMultipartUpload S3 answers with 404
+    ///   `NoSuchUpload`, and whose HeadObject finds an object of the file's size, with the parts' multipart ETag, dated
+    ///   a minute after the upload started
+    /// - When:
+    ///    - both parts complete
+    /// - Then:
+    ///    - HeadObject is sent for the key in the bucket; the value has that object's ETag and version ID and the
+    ///      file's size; no abort was sent
+    ///
+    func testANoSuchUploadCompleteCompletesWithTheObjectHeadObjectFinds() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        let size = 5 * mebibyte + 1
+        let eTag = "\"\(MultipartFixture.multipartETag([MultipartFixture.hexETag(1), MultipartFixture.hexETag(2)]))\""
+        harness.scriptCreate()
+        scriptNoSuchUploadComplete(harness)
+        harness.s3.once("HeadObject") { (_: HeadObjectInput) in
+            HeadObjectOutput(
+                contentLength: Int(size),
+                eTag: eTag,
+                lastModified: Date(timeIntervalSinceReferenceDate: 60),
+                versionId: "version-9"
+            )
+        }
+        let operation = try startUpload(of: size, with: harness)
+        await harness.coordinator.quiesce()
+
+        uploadWithHexETags(harness, operation)
+        let result = try await boundedValue(of: operation)
+        await harness.coordinator.quiesce()
+
+        let head = try XCTUnwrap(harness.s3.inputs("HeadObject", as: HeadObjectInput.self).first)
+        XCTAssertEqual(head.bucket, "my-app-bucket")
+        XCTAssertEqual(head.key, "public/video.mov")
+        XCTAssertEqual(result.item.eTag, eTag)
+        XCTAssertEqual(result.item.versionID, "version-9")
+        XCTAssertEqual(result.item.size, size)
+        XCTAssertEqual(harness.calls("AbortMultipartUpload"), 0)
+        harness.s3.assertConsumed()
+    }
+
+    /// The size HeadObject's check compares is the response's own Content-Length, not the SDK's `Int`, which can't hold
+    /// 2 GiB or more on arm64_32 and gives 0 there. CI can't run arm64_32, so a scripted HeadObject stands in.
+    ///
+    /// - Given: an upload of two parts that S3 takes with hex ETags, whose CompleteMultipartUpload S3 answers with
+    ///   `NoSuchUpload`, and whose HeadObject records a response with the file's size as its Content-Length but returns
+    ///   an output whose `contentLength` is 0, as the SDK does on arm64_32 for a larger object
+    /// - When:
+    ///    - both parts complete
+    /// - Then:
+    ///    - the upload completes with the object, which has the file's size
+    ///
+    func testHeadObjectsSizeIsTheResponsesNotTheSDKsInt() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        let size = 5 * mebibyte + 1
+        let eTag = "\"\(MultipartFixture.multipartETag([MultipartFixture.hexETag(1), MultipartFixture.hexETag(2)]))\""
+        harness.scriptCreate()
+        scriptNoSuchUploadComplete(harness)
+        harness.s3.once("HeadObject") { (_: HeadObjectInput) in
+            HeadObjectRecorder.current?.record(HeadObjectHeaders(Headers(["Content-Length": "\(size)"])))
+            return HeadObjectOutput(contentLength: 0, eTag: eTag, lastModified: Date(timeIntervalSinceReferenceDate: 60))
+        }
+        let operation = try startUpload(of: size, with: harness)
+        await harness.coordinator.quiesce()
+
+        uploadWithHexETags(harness, operation)
+        let result = try await boundedValue(of: operation)
+
+        XCTAssertEqual(result.item.eTag, eTag)
+        XCTAssertEqual(result.item.size, size)
+        harness.s3.assertConsumed()
+    }
+
+    /// A Complete that S3 answers with `NoSuchUpload` fails the upload with that `.notFound` when HeadObject finds
+    /// another object, and sends no abort, since S3 has no upload to abort.
+    ///
+    /// - Given: an upload of two parts that S3 takes with hex ETags, whose CompleteMultipartUpload S3 answers with
+    ///   `NoSuchUpload`, and whose HeadObject finds an object of the file's size, dated after the upload started, with
+    ///   another ETag of two parts
+    /// - When:
+    ///    - both parts complete
+    /// - Then:
+    ///    - the value throws `.notFound` with 404 and `NoSuchUpload`; no abort was sent
+    ///
+    func testANoSuchUploadCompleteFailsWhenHeadObjectFindsAnotherObject() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        let size = 5 * mebibyte + 1
+        harness.scriptCreate()
+        scriptNoSuchUploadComplete(harness)
+        harness.s3.once("HeadObject") { (_: HeadObjectInput) in
+            HeadObjectOutput(
+                contentLength: Int(size),
+                eTag: "\"5d41402abc4b2a76b9719d911017c592-2\"",
+                lastModified: Date(timeIntervalSinceReferenceDate: 60),
+                versionId: "version-9"
+            )
+        }
+        let operation = try startUpload(of: size, with: harness)
+        await harness.coordinator.quiesce()
+
+        uploadWithHexETags(harness, operation)
+        let error = try await uploadFailure(of: operation)
+        await harness.coordinator.quiesce()
+
+        XCTAssertEqual(error.caseName, "notFound")
+        XCTAssertEqual(error.statusCode, 404)
+        XCTAssertEqual(error.s3ErrorCode, "NoSuchUpload")
+        XCTAssertEqual(harness.calls("AbortMultipartUpload"), 0)
+        harness.s3.assertConsumed()
+    }
+
     /// A path from the identity ID, on a client without an identity ID provider, fails the upload with
     /// `.configuration` before its Create.
     ///
@@ -704,6 +855,20 @@ final class MultipartUploadFailureTests: XCTestCase {
     private func startUpload(of size: Int64, with harness: MultipartUploadHarness) throws -> S3Operation<S3UploadResult> {
         let local = try harness.locals.file("video.mov", size: size)
         return harness.client.uploadFile(path: .fromString("public/video.mov"), local: local)
+    }
+
+    /// Answers each CompleteMultipartUpload with S3's 404 `NoSuchUpload`.
+    private func scriptNoSuchUploadComplete(_ harness: MultipartUploadHarness) {
+        harness.s3.always("CompleteMultipartUpload") { (_: CompleteMultipartUploadInput) -> CompleteMultipartUploadOutput in
+            throw TransferResponseFailure(statusCode: 404, s3ErrorCode: "NoSuchUpload", message: "The specified upload does not exist.")
+        }
+    }
+
+    /// Completes parts 1 and 2 with S3's 200 and the hex ETags `MultipartFixture.hexETag(_:)` gives.
+    private func uploadWithHexETags(_ harness: MultipartUploadHarness, _ operation: S3Operation<S3UploadResult>) {
+        for part in 1 ... 2 {
+            harness.transport.emit(.completed(operation.partTag(part), MultipartFixture.uploaded(part, hexETags: true)))
+        }
     }
 
     /// Waits for the wake to sleep until `expected` seconds, `time` if not given, then moves the clock to `time` and

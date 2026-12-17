@@ -193,7 +193,7 @@ struct DownloadMachine: TransferMachine {
              .readFailed, .fileMoved, .moveFailed:
             return attemptEvent(event, context: context)
         case .fileInspected, .inspectFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed,
-             .uploadCompleted, .completeFailed:
+             .uploadCompleted, .completeFailed, .objectHeaded, .headFailed:
             // Only an upload inspects a local file, and only a multipart upload has the rest.
             return []
         }

@@ -155,6 +155,10 @@ extension TransferEvent {
             .completeFailed(error)
         case .due:
             .due
+        case .objectHeaded(let object):
+            .objectHeaded(object)
+        case .headFailed(let error):
+            .headFailed(error)
         case .fileInspected, .inspectFailed, .taskPaused, .fileRead, .readFailed, .fileMoved, .moveFailed:
             nil
         }
@@ -191,6 +195,8 @@ extension MultipartUploadMachine.Action {
             .persistPart(part)
         case .finish(let outcome):
             .finish(outcome)
+        case .headObject(let request):
+            .headObject(request)
         }
     }
 }

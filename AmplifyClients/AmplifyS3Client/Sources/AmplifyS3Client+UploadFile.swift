@@ -46,12 +46,22 @@ public extension AmplifyS3Client {
     ///   most, and `value` throws then. AbortMultipartUpload, which frees the parts S3 has, is sent at the same time,
     ///   and `value` doesn't wait for it. If it fails, the parts stay in S3 until a later launch aborts them, or the
     ///   bucket's lifecycle rule removes them, so give the bucket an AbortIncompleteMultipartUpload rule. A cancel
-    ///   while CompleteMultipartUpload is in flight lets it decide: the upload completes if it succeeds.
+    ///   while CompleteMultipartUpload is in flight lets it decide, and the HeadObject that checks its `NoSuchUpload`:
+    ///   the upload completes if it succeeds. A cancel while the Complete waits to be sent again ends the upload at
+    ///   once.
     /// - A failed attempt is retried after a backoff when S3, the network or the credentials provider may let the next
     ///   one succeed: up to 3 times, up to 7 when S3 asks for fewer requests, and up to 9 over 45 to 90 seconds when
     ///   the device has no network connection or loses it; a resume starts the count again, and each part has a count
-    ///   of its own. An expired URL is presigned again at once. That isn't counted the first time, nor ever when the
-    ///   PUT waited longer than its URL's 50 minutes to be sent, as one URLSession holds back can.
+    ///   of its own, in which a part's presign that fails for a reason that may pass, such as a credentials provider
+    ///   error whose `disposition` is `.retryWithBackoff`, and a part's task the session refuses count too. An expired
+    ///   URL is presigned again at once. That isn't counted the first time, nor ever when the PUT waited longer than
+    ///   its URL's 50 minutes to be sent, as one URLSession holds back can.
+    /// - CompleteMultipartUpload has a count of its own: a failure that may pass, throttling and a lost connection
+    ///   included, sends it again up to 9 times over 45 to 90 seconds. S3 answers one whose first answer was lost with
+    ///   `NoSuchUpload`, so that answer is checked with HeadObject, which needs `s3:GetObject`: an object of the file's
+    ///   size whose ETag is the one S3 makes from this upload's part ETags, the MD5 of their digests then `-` and their
+    ///   count, and that S3 made no earlier than 15 minutes before the upload started, completes the upload; otherwise
+    ///   it fails with `S3Error.notFound`, with no abort, since S3 has no upload to abort.
     /// - With a stall timeout, the upload's `progressStallTimeout`, else the client's, an upload that sends no bytes
     ///   for that long, while a PUT, the upload's or a part's, has started sending and not sent its whole body, fails
     ///   with `S3Error.transfer`. A PUT that URLSession holds back, past the session's connections per host, or in a
@@ -81,9 +91,10 @@ public extension AmplifyS3Client {
     ///     bucket's default when `nil`; and the stall timeout, the client's when `nil`, none for `.disabled`.
     /// - Returns: The transfer's operation. Its `value` is the object as the upload made it: its key as `path`, the
     ///   file's size when the upload started, the ETag, quotes included, and the version ID from S3's response to the
-    ///   PUT or to CompleteMultipartUpload, and the content type and the metadata as sent. Its `lastModified` is
-    ///   `nil`, since S3's response has none. `getProperties` reads the object as S3 stores it: with its date, and the
-    ///   metadata names in lowercase.
+    ///   PUT or to CompleteMultipartUpload, or from the HeadObject that checked a Complete's `NoSuchUpload`, and the
+    ///   content type and the metadata as sent. Its `lastModified` is `nil`, since S3's response to the PUT or the
+    ///   Complete has none. `getProperties` reads the object as S3 stores it: with its date, and the metadata names in
+    ///   lowercase.
     ///
     /// Errors, including validation errors, arrive through the returned operation's `value`. The bucket is checked
     /// first, then the stall timeout, and one that is not valid fails the operation before it returns. `local` is
@@ -102,11 +113,12 @@ public extension AmplifyS3Client {
     /// `S3Error.credentials` if the identity ID provider fails, or the credentials provider does, after its retries
     /// when the provider's error says to retry with backoff; `S3Error.accessDenied` if the credentials may not write
     /// the object, or, with SSE-KMS and a customer managed key, may not use the key with `kms:GenerateDataKey` and
-    /// `kms:Decrypt`; `S3Error.notFound` if the bucket does not exist, or if S3 no longer has a multipart upload's
-    /// upload, as after a lifecycle rule aborted it while it was paused, and the upload must start again;
-    /// `S3Error.service` for other S3 errors, such as an accelerated upload to a bucket without Transfer Acceleration;
-    /// `S3Error.transfer` if the upload stalled; `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other
-    /// failures, such as a network failure on the last attempt.
+    /// `kms:Decrypt`; `S3Error.notFound` if the bucket does not exist, if S3 no longer has a multipart upload's upload,
+    /// as after a lifecycle rule aborted it while it was paused, and the upload must start again, or if S3 answered its
+    /// CompleteMultipartUpload with `NoSuchUpload` and HeadObject, which needs `s3:GetObject`, can't show that the
+    /// upload made the object; `S3Error.service` for other S3 errors, such as an accelerated upload to a bucket without
+    /// Transfer Acceleration; `S3Error.transfer` if the upload stalled; `S3Error.cancelled` after `cancel()`; and
+    /// `S3Error.unknown` for other failures, such as a network failure on the last attempt.
     @discardableResult
     func uploadFile(path: S3Path, local: URL, options: S3UploadFileOptions = S3UploadFileOptions()) -> S3Operation<S3UploadResult> {
         core.upload(path, from: local, options: options)

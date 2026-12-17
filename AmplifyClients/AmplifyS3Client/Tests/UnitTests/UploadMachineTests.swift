@@ -895,6 +895,8 @@ final class UploadMachineTests: XCTestCase {
             .sliceFailed(tag(1), FixtureError()),
             .uploadCompleted(eTag: "\"etag-1\"", versionID: nil),
             .completeFailed(FixtureError()),
+            .objectHeaded(MultipartFixture.object(parts: 1, size: 1)),
+            .headFailed(FixtureError()),
             .due
         ]
         for event in events {
@@ -1269,6 +1271,8 @@ final class UploadMachineTests: XCTestCase {
                 "abort \(request.uploadId)"
             case .persistPart(let part):
                 "persist part \(part.number)"
+            case .headObject:
+                "head object"
             }
         }
     }

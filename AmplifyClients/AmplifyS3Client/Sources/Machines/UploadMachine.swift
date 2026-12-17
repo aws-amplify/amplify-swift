@@ -183,7 +183,7 @@ struct UploadMachine: TransferMachine {
         case .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed, .taskPaused:
             return attemptEvent(event, context: context)
         case .fileRead, .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed,
-             .uploadCompleted, .completeFailed:
+             .uploadCompleted, .completeFailed, .objectHeaded, .headFailed:
             // Only a download stages a file, and only a multipart upload has these.
             return []
         }

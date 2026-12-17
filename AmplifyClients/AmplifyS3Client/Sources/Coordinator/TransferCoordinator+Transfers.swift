@@ -184,7 +184,7 @@ extension TransferCoordinator {
         case .stopTask, .removeFile, .persistPart, .abortUpload:
             carryOutMultipart(action, for: id)
         case .inspectFile, .resolveKey, .presign, .startTask, .readFile, .moveFile, .createUpload, .slicePart, .presignPart,
-             .completeUpload:
+             .completeUpload, .headObject:
             launchEffect(of: action, for: id)
         }
     }
@@ -207,7 +207,7 @@ extension TransferCoordinator {
             launch(.readFile(tag, file))
         case .moveFile(let tag, let file, let destination):
             launch(.moveFile(tag, file, destination: destination))
-        case .createUpload, .slicePart, .presignPart, .completeUpload:
+        case .createUpload, .slicePart, .presignPart, .completeUpload, .headObject:
             launchMultipartEffect(of: action, for: id)
         case .resumeTask, .cancelTask, .pauseTask, .persist, .finish, .stopTask, .removeFile, .persistPart, .abortUpload:
             // `carryOut` carries these out itself.

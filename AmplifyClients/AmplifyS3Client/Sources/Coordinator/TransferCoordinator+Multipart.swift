@@ -47,6 +47,8 @@ extension TransferCoordinator {
             launch(for: id) { .multipart(.presignPart(tag, request, $0)) }
         case .completeUpload(let request):
             launch(for: id) { .multipart(.complete(id, request, $0)) }
+        case .headObject(let request):
+            launch(for: id) { .multipart(.head(id, request, $0)) }
         default:
             // `launchEffect` launches the rest.
             break
@@ -231,6 +233,8 @@ extension TransferCoordinator {
             await complete(request, for: id, with: context)
         case .abort(let request, let context):
             await abort(request, with: context)
+        case .head(let id, let request, let context):
+            await head(request, for: id, with: context)
         }
     }
 
@@ -331,6 +335,34 @@ extension TransferCoordinator {
                 return .multipart(.aborted(uploadId: request.uploadId))
             }
             return .multipart(.abortFailed(uploadId: request.uploadId, error))
+        }
+    }
+
+    /// Reads the headers of the object the upload would have made. The size is the response's own Content-Length, as
+    /// getProperties reads it: the SDK's `Int` loses 2 GiB or more on arm64_32.
+    private nonisolated static func head(
+        _ request: MultipartUploadMachine.HeadRequest,
+        for id: TransferID,
+        with context: ServiceContext
+    ) async -> EffectOutcome {
+        do {
+            let recorder = HeadObjectRecorder()
+            let output = try await ClientCore.perform(MultipartEffect.headAction) {
+                try await HeadObjectRecorder.$current.withValue(recorder) {
+                    try await context.client(for: request.target).headObject(input: request.input)
+                }
+            }
+            // A service client that runs no interceptor, such as a test's, records nothing; its output is used then.
+            let size = if let recorded = recorder.headers { recorded.size } else { output.contentLength.map(Int64.init) }
+            let object = MultipartUploadMachine.HeadedObject(
+                eTag: output.eTag,
+                versionID: output.versionId,
+                size: size,
+                lastModified: output.lastModified
+            )
+            return .multipart(.headed(id, object))
+        } catch {
+            return .multipart(.headFailed(id, error))
         }
     }
 }

@@ -136,6 +136,10 @@ enum TransferEvent: Sendable {
     case uploadCompleted(eTag: String?, versionID: String?)
     /// CompleteMultipartUpload failed.
     case completeFailed(any Error)
+    /// HeadObject read the object a multipart upload S3 no longer has would have made.
+    case objectHeaded(MultipartUploadMachine.HeadedObject)
+    /// That HeadObject failed.
+    case headFailed(any Error)
     /// `deadline` has passed.
     case due
 }
@@ -190,6 +194,9 @@ enum TransferAction: Sendable {
     case abortUpload(MultipartUploadMachine.AbortRequest)
     /// Writes the record of a part S3 has, unless the transfer is not persisted.
     case persistPart(PartRecord)
+    /// Reads, with HeadObject, the object a multipart upload S3 no longer has would have made; `.objectHeaded` or
+    /// `.headFailed` follows.
+    case headObject(MultipartUploadMachine.HeadRequest)
 }
 
 extension TransferAction {
@@ -199,7 +206,8 @@ extension TransferAction {
         case .readFile(_, let taken), .moveFile(_, let taken, _):
             taken == file
         case .inspectFile, .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist, .finish,
-             .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload, .persistPart:
+             .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload, .persistPart,
+             .headObject:
             false
         }
     }

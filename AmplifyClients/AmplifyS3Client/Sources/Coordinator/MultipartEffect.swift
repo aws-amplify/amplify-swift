@@ -22,6 +22,9 @@ enum MultipartEffect: Sendable {
     case complete(TransferID, MultipartUploadMachine.CompleteRequest, ServiceContext)
     /// Sends AbortMultipartUpload with `context`, at most one per upload ID at a time (T4).
     case abort(MultipartUploadMachine.AbortRequest, ServiceContext)
+    /// Sends transfer `id`'s HeadObject with `context`, for the object a Complete S3 answered with `NoSuchUpload` would
+    /// have made.
+    case head(TransferID, MultipartUploadMachine.HeadRequest, ServiceContext)
 
     /// The result of an effect refused because the coordinator is draining.
     func refused(with error: Error) -> EffectOutcome {
@@ -36,6 +39,8 @@ enum MultipartEffect: Sendable {
             .multipart(.completeFailed(id, error))
         case .abort(let request, _):
             .multipart(.abortFailed(uploadId: request.uploadId, error))
+        case .head(let id, _, _):
+            .multipart(.headFailed(id, error))
         }
     }
 
@@ -43,6 +48,7 @@ enum MultipartEffect: Sendable {
     static let createAction = "create the multipart upload"
     static let completeAction = "complete the multipart upload"
     static let abortAction = "abort the multipart upload"
+    static let headAction = "read the uploaded object's properties"
 
     static let missingUploadId = S3Error.unknown(
         "S3 created the multipart upload without returning its upload ID.",
@@ -66,6 +72,9 @@ enum MultipartOutcome: Sendable {
     case aborted(uploadId: String)
     /// The abort of upload `uploadId` failed.
     case abortFailed(uploadId: String, any Error)
+    /// Transfer `id`'s HeadObject read `object`.
+    case headed(TransferID, MultipartUploadMachine.HeadedObject)
+    case headFailed(TransferID, any Error)
 
     /// The transfer the outcome is for, and the event its machine is given; `nil` for an abort's.
     var routed: (transfer: TransferID, event: TransferEvent)? {
@@ -82,6 +91,10 @@ enum MultipartOutcome: Sendable {
             (id, .uploadCompleted(eTag: eTag, versionID: versionID))
         case .completeFailed(let id, let error):
             (id, .completeFailed(error))
+        case .headed(let id, let object):
+            (id, .objectHeaded(object))
+        case .headFailed(let id, let error):
+            (id, .headFailed(error))
         case .aborted, .abortFailed:
             nil
         }
@@ -132,5 +145,11 @@ extension MultipartUploadMachine.CompleteRequest {
 extension MultipartUploadMachine.AbortRequest {
     var input: AbortMultipartUploadInput {
         AbortMultipartUploadInput(bucket: target.bucketName, key: key, uploadId: uploadId)
+    }
+}
+
+extension MultipartUploadMachine.HeadRequest {
+    var input: HeadObjectInput {
+        HeadObjectInput(bucket: target.bucketName, key: key)
     }
 }
