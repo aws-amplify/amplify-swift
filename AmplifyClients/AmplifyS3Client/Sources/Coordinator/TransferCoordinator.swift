@@ -19,6 +19,7 @@ import Foundation
 ///   tracks each effect until then. `ensureSession()` is one of those methods: it updates `session` on the actor
 ///   across its await.
 /// - **Writes.** `apply` enqueues each store write on the `StoreWriter`, which applies them in order.
+/// - **Files.** Staged downloads are read and deleted on `blockingIO`, off the cooperative pool.
 /// - **Time.** One wake task sleeps until the earliest deadline of any transfer. Each step arms it for an earlier one,
 ///   and a tick scans every deadline once for the next.
 /// - **Drain.** Once its scope has no lease and nothing else keeps it, the coordinator closes its store and session
@@ -52,6 +53,8 @@ actor TransferCoordinator {
     nonisolated let inbox: AsyncStream<CoordinatorInput>.Continuation
     /// The control the coordinator's handles send through.
     nonisolated let control: CoordinatorControl
+    /// Where the coordinator reads and deletes staged files, off the cooperative pool.
+    nonisolated let blockingIO: BlockingIO
 
     let environment: CoordinatorEnvironment
     /// The signal of the coordinator this one succeeds, which it waits for before it opens a session or its store.
@@ -91,6 +94,7 @@ actor TransferCoordinator {
         self.scope = scope
         self.inbox = inbox
         self.control = CoordinatorControl(inbox: inbox)
+        self.blockingIO = BlockingIO(label: "\(scope.sessionIdentifier).io")
         self.environment = environment
         self.predecessor = predecessor
         self.registry = registry
@@ -130,11 +134,11 @@ actor TransferCoordinator {
             acknowledge(token)
         case .tick(let generation, let now):
             applyTick(generation: generation, now: now)
-        case .handleReleased:
+        case .handleReleased(let id):
             // The weak slots already show whether a handle is alive, and a command's input holds its handle until it is
-            // applied, so this only lets `settle` decide a pending drain again. It never clears a slot, which a newer
-            // handle may fill.
-            break
+            // applied, so this never clears a slot, which a newer handle may fill. It cancels a transfer nothing could
+            // get the result of, and lets `settle` decide a pending drain again.
+            cancelIfUnobserved(id)
         case .drain(let generation):
             // `release` yields drains in generation order; keeping the newest also stops one that comes late from
             // replacing a newer one, since only the newest generation can still be current.

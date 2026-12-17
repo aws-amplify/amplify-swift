@@ -13,8 +13,8 @@ final class TransferCoordinatorRefusalTests: XCTestCase {
     /// A draining coordinator refuses the presigns and tasks its transfers ask for, so it makes nothing: each transfer
     /// hears that its effect failed, as it would have from the effect.
     ///
-    /// - Given: two transfers that ran and were paused, the first presigning each attempt, whose handles and client
-    ///   were then released, so their coordinator drains and waits for its session's invalidation
+    /// - Given: two persisted transfers that ran and were paused, the first presigning each attempt, whose handles and
+    ///   client were then released, so their coordinator drains and waits for its session's invalidation
     /// - When:
     ///    - each transfer is resumed through the inbox
     /// - Then:
@@ -27,9 +27,10 @@ final class TransferCoordinatorRefusalTests: XCTestCase {
         let harness = CoordinatorHarness(transport: FakeTransport(invalidationGate: invalidationGate))
         var client: AmplifyS3Client? = try harness.makeClient()
         var handles: [TransferHandle<S3UploadResult>] = []
-        // Built in a closure, so once `handles` lets go, only the coordinator holds the handles, weakly.
+        // Built in a closure, so once `handles` lets go, only the coordinator holds the handles, weakly. Persisted, so
+        // they wait in the store: one that isn't is cancelled once its handle is gone.
         let (coordinator, ids) = try { () throws -> (TransferCoordinator, [TransferID]) in
-            let transfers = try [harness.machine(presigns: true), harness.machine()].map { try XCTUnwrap(client).submit($0) }
+            let transfers = try [harness.machine(presigns: true), harness.machine()].map { try XCTUnwrap(client).submit($0, persisted: true) }
             handles = transfers.map(\.handle)
             return (transfers[0].coordinator, transfers.map(\.id))
         }()

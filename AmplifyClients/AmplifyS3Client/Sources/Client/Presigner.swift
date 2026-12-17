@@ -33,8 +33,11 @@ struct Presigner: Sendable {
     /// The credentials provider is asked in the calling task, so inside `ClientCore.perform` its failure is
     /// `.credentials`.
     ///
-    /// - Parameter seconds: How long the URL is valid, in whole seconds from 1 to 2^63. The signer drops a fraction,
-    ///   and traps on a negative or NaN value.
+    /// - Parameters:
+    ///   - seconds: How long the URL is valid, in whole seconds from 1 to 2^63. The signer drops a fraction, and traps
+    ///     on a negative or NaN value.
+    ///   - responseContentEncoding: For a GET, the `Content-Encoding` S3 answers with, signed into the URL as
+    ///     `response-content-encoding`; ignored for a PUT.
     /// - Throws: What the SDK throws, such as the credentials provider's error or an `EndpointError`, or
     ///   `unbuildableURL`.
     func url(
@@ -42,12 +45,13 @@ struct Presigner: Sendable {
         key: String,
         in target: BucketTarget,
         seconds: TimeInterval,
-        accelerate: Bool
+        accelerate: Bool,
+        responseContentEncoding: String? = nil
     ) async throws -> URL {
         let configuration = clients.configuration(for: ServiceClientCache.Key(region: target.region, accelerate: accelerate))
         let presigned: URL? = switch method {
         case .get:
-            try await GetObjectInput(bucket: target.bucketName, key: key)
+            try await GetObjectInput(bucket: target.bucketName, key: key, responseContentEncoding: responseContentEncoding)
                 .presignURL(config: configuration, expiration: seconds)
         case .put:
             try await PutObjectInput(bucket: target.bucketName, key: key)

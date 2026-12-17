@@ -20,6 +20,8 @@ import Foundation
 /// - An upload that URLSession ends with an error after S3's whole error response, as when S3 refuses it mid-body and
 ///   closes the connection, completes with that response, which V2 also reads first. Any other task that fails
 ///   reports its error, a download's even after a response, since its body may be cut short.
+/// - A download that fails with no response, or with the object's, after which URLSession kept its bytes as resume
+///   data in its error, reports a `ResumableDownloadFailure` with that data and its response's `ETag`.
 /// - An upload task's link to its file in the staging directory, which it sends, is deleted at its completion,
 ///   whatever the task ends with.
 /// - An upload's response body, which S3 sends only with an error, is collected in the staging directory, or in memory
@@ -146,7 +148,7 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
             if !isDownload, let response, !Self.isObject(response), body.flatMap(S3ErrorBody.init(xml:)) != nil {
                 return .success(TaskResponse(statusCode: response.statusCode, headers: Self.headers(of: response), body: body))
             }
-            return .failure(error)
+            return .failure(Self.failure(error, of: task))
         }
         guard let response else {
             return .failure(URLError(.badServerResponse))
@@ -156,12 +158,23 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
             return .success(TaskResponse(statusCode: response.statusCode, headers: headers, body: body))
         }
         let file = staging.downloadFile(for: tag)
-        guard FileManager.default.fileExists(atPath: file.path) else {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path) else {
             return .failure(StagingDirectory.missingDownload)
         }
         // An error status's body is S3's error, which the machine reads.
         let errorBody = Self.isObject(response) ? nil : StagingDirectory.start(of: file)
-        return .success(TaskResponse(statusCode: response.statusCode, headers: headers, body: errorBody, file: file))
+        let fileSize = (attributes[.size] as? NSNumber)?.int64Value
+        return .success(TaskResponse(statusCode: response.statusCode, headers: headers, body: errorBody, file: file, fileSize: fileSize))
+    }
+
+    /// `error`, wrapped as a `ResumableDownloadFailure` for a download of the object whose error holds resume data.
+    private static func failure(_ error: Error, of task: URLSessionTask) -> Error {
+        guard task is URLSessionDownloadTask, isObject(task.response),
+              let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data else {
+            return error
+        }
+        let eTag = (task.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
+        return ResumableDownloadFailure(error: error, resumeData: data, eTag: eTag)
     }
 
     /// Whether `response`'s body is the object: a 2xx status, or no response yet.

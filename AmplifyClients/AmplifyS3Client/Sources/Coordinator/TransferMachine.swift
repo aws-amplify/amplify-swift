@@ -55,6 +55,10 @@ enum TransferEvent: Sendable {
     case start
     /// Its handle paused, resumed or cancelled it.
     case command(TransferCommand)
+    /// The transfer's path resolved to `key`.
+    case resolved(key: String)
+    /// The transfer's path could not be resolved; the error is an `S3Error`.
+    case resolveFailed(any Error)
     /// The URL presigned for `tag`'s attempt.
     case presigned(TaskTag, URL)
     /// No URL could be presigned for `tag`; the error is an `S3Error`.
@@ -65,14 +69,26 @@ enum TransferEvent: Sendable {
     case taskFailed(TaskTag, any Error)
     /// A resumed task has moved `bytes` so far.
     case progress(TaskTag, bytes: Int64, total: Int64?)
-    /// A resumed task ended.
+    /// A resumed task ended, or one paused for its resume data had finished first, with a 2xx. A staged file the machine
+    /// doesn't take with `.readFile` is deleted. A download's failure after which URLSession kept its bytes is a
+    /// `ResumableDownloadFailure`.
     case completed(TaskTag, Result<TaskResponse, any Error>)
+    /// The task for `tag` was cancelled for a pause; `resumeData` is `nil` when URLSession kept none, and `eTag` is that
+    /// of its response. A task made from resume data has its own response, which names only the bytes it brought.
+    case taskPaused(TaskTag, resumeData: Data?, eTag: String?)
+    /// The file `tag`'s download staged was read into memory, then deleted.
+    case fileRead(TaskTag, Data)
+    /// The file `tag`'s download staged could not be read; it was deleted.
+    case readFailed(TaskTag, any Error)
     /// `deadline` has passed.
     case due
 }
 
 /// What a machine asks of the coordinator.
 enum TransferAction: Sendable {
+    /// Resolves `path` to its object key with the identity ID provider of the client that submitted the transfer;
+    /// `.resolved` or `.resolveFailed` follows.
+    case resolveKey(S3Path)
     /// Presigns `request` with the credentials of the client that submitted the transfer; `.presigned` or
     /// `.presignFailed` follows.
     case presign(TaskTag, PresignRequest)
@@ -82,10 +98,28 @@ enum TransferAction: Sendable {
     case resumeTask(TaskTag)
     /// Cancels a task; its later events are dropped.
     case cancelTask(TaskTag)
+    /// Cancels a task for its resume data; `.taskPaused` follows. Its later events are dropped, but for a 2xx completion
+    /// of a task that had finished.
+    case pauseTask(TaskTag)
+    /// Reads `file`, which `tag`'s download staged, into memory on the coordinator's blocking-I/O queue, then deletes
+    /// it; `.fileRead` or `.readFailed` follows.
+    case readFile(TaskTag, URL)
     /// Writes the transfer's record, unless it is not persisted; the coordinator sets its revision and its dates.
     case persist(TransferRecord)
     /// Ends the transfer. Its handle gets `outcome` once the transfer's writes so far are saved, or failed.
     case finish(TransferOutcome)
+}
+
+extension TransferAction {
+    /// Whether the action takes over `file`, a download's staged file, which the coordinator then leaves to it.
+    func takes(_ file: URL) -> Bool {
+        switch self {
+        case .readFile(_, let taken):
+            taken == file
+        case .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist, .finish:
+            false
+        }
+    }
 }
 
 /// An object URL an attempt presigns, valid for `TransferCoordinator.presignedURLLifetime`.
@@ -94,4 +128,6 @@ struct PresignRequest: Sendable, Equatable {
     let key: String
     let target: BucketTarget
     let accelerate: Bool
+    /// For a GET, the `Content-Encoding` S3 is to answer with, which the URL signs; `nil` for the stored one.
+    var responseContentEncoding: String?
 }

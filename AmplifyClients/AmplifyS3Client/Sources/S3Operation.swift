@@ -20,7 +20,9 @@ public final class S3Operation<Value: Sendable>: Sendable {
     ///
     /// Throws the transfer's `S3Error`, `S3Error.cancelled` if `cancel()` stops it before it finishes, or
     /// `CancellationError` if the awaiting task is cancelled before the result arrives; the transfer itself then
-    /// continues.
+    /// continues, unless nothing else holds this operation or one of its progress streams: a `downloadData`, as in
+    /// `try await client.downloadData(path:).value`, is then cancelled with its awaiting task, since nothing could get
+    /// its result.
     public var value: Value {
         get async throws {
             try await handle.value
@@ -80,7 +82,8 @@ public final class S3Operation<Value: Sendable>: Sendable {
         self.handle = handle
     }
 
-    // A handle that has already failed with `error`, for the transfer APIs that are not implemented yet.
+    // A handle that has already failed with `error`: a transfer that can't start, such as one whose bucket is not
+    // valid, or one of the transfer APIs that are not implemented yet.
     convenience init(failedWith error: S3Error) {
         let failed = S3TransferProgress(transferredBytes: 0, totalBytes: nil, state: .failed)
         let handle = TransferHandle<Value>(id: .new(), initial: failed, control: NoOpTransferControl())

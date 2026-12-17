@@ -50,6 +50,10 @@ protocol TransferTask: Sendable {
     /// Cancels the task as `cancel()` does, keeping what a download received: its resume data, or `nil` for an upload
     /// or a download that can't resume.
     func cancelProducingResumeData() async -> Data?
+
+    /// The `ETag` of the response the task got, `nil` before one arrives. A task made from resume data has its own
+    /// response, which names only the bytes it brought: URLSession doesn't check that they are of the kept ones' version.
+    var responseETag: String? { get }
 }
 
 /// Which attempt of which transfer a task runs, so that the coordinator drops the events of any other attempt (T5).
@@ -57,7 +61,7 @@ struct TaskTag: Hashable, Sendable {
     let transfer: TransferID
     /// The part of a multipart upload, from 1; 0 for a transfer with one request.
     let part: Int
-    /// From 1.
+    /// From 1; 0 only for a task made to discard resume data, which is never resumed.
     let attempt: Int
 }
 
@@ -83,10 +87,13 @@ struct TaskResponse: Sendable, Equatable {
     /// The headers, by lowercased name, for a reader of them all, such as of the `x-amz-meta-` ones; `header(_:)` looks
     /// one up.
     let headers: [String: String]
+    /// The staged file's size, as the transport found it when the task completed; `nil` for an upload, or when it
+    /// couldn't tell.
+    let fileSize: Int64?
 
     /// - Parameter headers: The response's headers. Of names that differ only in case, which URLSession never reports,
     ///   the first in sorted order keeps its value.
-    init(statusCode: Int, headers: [String: String] = [:], body: Data? = nil, file: URL? = nil) {
+    init(statusCode: Int, headers: [String: String] = [:], body: Data? = nil, file: URL? = nil, fileSize: Int64? = nil) {
         self.statusCode = statusCode
         self.headers = Dictionary(
             headers.sorted { $0.key < $1.key }.map { ($0.key.lowercased(), $0.value) },
@@ -94,6 +101,7 @@ struct TaskResponse: Sendable, Equatable {
         )
         self.body = body
         self.file = file
+        self.fileSize = fileSize
     }
 
     /// The value of header `name`, matched ignoring case, as HTTP matches names.
@@ -102,13 +110,25 @@ struct TaskResponse: Sendable, Equatable {
     }
 }
 
+/// A download's failure after which URLSession kept the bytes it had received, as resume data in its error. Only
+/// `DownloadMachine` reads it, and it passes `error` on, so `RetryPolicy` and `S3ErrorMapper` never see the wrapper.
+struct ResumableDownloadFailure: Error {
+    /// URLSession's error.
+    let error: any Error
+    let resumeData: Data
+    /// The `ETag` of the response the task had got, `nil` if none came. A task made from resume data names only the
+    /// bytes it brought.
+    let eTag: String?
+}
+
 /// What a session reports, in the order it happened.
 enum SessionEvent: Sendable {
     /// A task has sent or received `bytes` so far, of `total` when known. A download reports none for a response
     /// outside 2xx, whose body is S3's error, not the object.
     case progress(TaskTag, bytes: Int64, total: Int64?)
     /// A task ended with a response, whatever its status, or failed: with its error, but for an upload whose connection
-    /// failed after S3's whole error response, which reports that response. Only a task's first completion counts:
+    /// failed after S3's whole error response, which reports that response. A download's failure after which URLSession
+    /// kept its bytes is a `ResumableDownloadFailure`. Only a task's first completion counts:
     /// `LiveTransport` reports a download whose file it could not stage at once, and URLSession's own completion of
     /// that task follows, which the coordinator drops (T5).
     case completed(TaskTag, Result<TaskResponse, any Error>)

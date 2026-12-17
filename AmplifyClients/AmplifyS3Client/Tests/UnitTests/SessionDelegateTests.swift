@@ -106,6 +106,52 @@ final class SessionDelegateTests: XCTestCase {
         XCTAssertEqual(recorder.descriptions, ["completed 0.1 error NSURLErrorDomain -999", "completed 0.2 error NSURLErrorDomain -1011"])
     }
 
+    /// A download's failure carries the resume data URLSession put in its error, so the retry can continue from it;
+    /// any other failure passes on as it is.
+    ///
+    /// - Given: tagged download tasks that were never resumed, so they have no response, and a tagged upload task
+    /// - When:
+    ///    - a download completes with `NSURLErrorNetworkConnectionLost` holding resume data, another with that error
+    ///      holding none, and the upload with the error that holds resume data
+    /// - Then:
+    ///    - the first completion is a `ResumableDownloadFailure` with that data, no `ETag` and the -1005 error; the
+    ///      other two are the errors as they were, with no wrapper
+    ///
+    func testADownloadsFailureCarriesTheResumeDataURLSessionKept() throws {
+        let recorder = SessionEventRecorder()
+        let delegate = SessionDelegate(
+            staging: StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self)),
+            events: recorder.sink
+        )
+        let session = makeSession()
+        let transfer = TransferID.new()
+        let url = URL(string: "https://my-photos.s3.us-east-1.amazonaws.com/photo.jpg")!
+        let data = resumeData("lost at 50000")
+        let resumable = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost, userInfo: [NSURLSessionDownloadTaskResumeData: data])
+        let plain = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        let tasks: [(URLSessionTask, NSError)] = [
+            (session.downloadTask(with: url), resumable),
+            (session.downloadTask(with: url), plain),
+            (session.uploadTask(with: URLRequest(url: url), from: Data()), resumable)
+        ]
+
+        for (attempt, (task, error)) in tasks.enumerated() {
+            task.taskDescription = TaskTag(transfer: transfer, part: 0, attempt: attempt + 1).taskDescription
+            delegate.urlSession(session, task: task, didCompleteWithError: error)
+        }
+
+        XCTAssertEqual(recorder.descriptions, [
+            "completed 0.1 error NSURLErrorDomain -1005 resumable",
+            "completed 0.2 error NSURLErrorDomain -1005",
+            "completed 0.3 error NSURLErrorDomain -1005"
+        ])
+        let failure = try XCTUnwrap(recorder.error(of: TaskTag(transfer: transfer, part: 0, attempt: 1)) as? ResumableDownloadFailure)
+        XCTAssertEqual(failure.resumeData, data)
+        XCTAssertNil(failure.eTag)
+        XCTAssertEqual((failure.error as NSError).code, NSURLErrorNetworkConnectionLost)
+        XCTAssertFalse(recorder.error(of: TaskTag(transfer: transfer, part: 0, attempt: 3)) is ResumableDownloadFailure)
+    }
+
     /// Progress is reported in the cumulative bytes URLSession counts, never in a callback's increment, with the total
     /// when URLSession knows it.
     ///

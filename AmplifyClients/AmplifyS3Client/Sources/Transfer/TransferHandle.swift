@@ -78,7 +78,9 @@ final class TransferHandle<Value: Sendable>: @unchecked Sendable {
     /// The stored result at once, or the one `finish` stores. Every read goes through `addWaiter`, which looks for a
     /// stored result first, so a read that races `finish` takes the path a later read takes.
     ///
-    /// A task that is cancelled before the result arrives throws `CancellationError`; the transfer is untouched.
+    /// A task that is cancelled before the result arrives throws `CancellationError`, and the transfer runs on; but if
+    /// that task held the handle's last reference, a transfer that isn't persisted is then cancelled, since nothing
+    /// could get its result.
     var value: Value {
         get async throws {
             let token = reserveToken()

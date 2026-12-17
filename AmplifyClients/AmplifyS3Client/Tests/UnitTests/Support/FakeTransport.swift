@@ -24,10 +24,14 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
     private let invalidationGate: Gate?
     /// Holds every `makeTask` until it opens.
     fileprivate let taskGate: Gate?
+    /// Holds every `cancelProducingResumeData` until it opens.
+    fileprivate let pauseGate: Gate?
     /// The events a task reports as soon as it is resumed.
     private let onResume: @Sendable (TaskTag) -> [SessionEvent]
     /// The resume data an unfinished download gives when it is cancelled for it; none by default.
     fileprivate let resumeData: @Sendable (TaskTag) -> Data?
+    /// The `ETag` of the response a task got; none by default.
+    fileprivate let responseETag: @Sendable (TaskTag) -> String?
 
     private let lock = NSLock()
     private var live: [String: Int] = [:]
@@ -46,14 +50,18 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         openGate: Gate? = nil,
         invalidationGate: Gate? = nil,
         taskGate: Gate? = nil,
+        pauseGate: Gate? = nil,
         onResume: @escaping @Sendable (TaskTag) -> [SessionEvent] = { _ in [] },
-        resumeData: @escaping @Sendable (TaskTag) -> Data? = { _ in nil }
+        resumeData: @escaping @Sendable (TaskTag) -> Data? = { _ in nil },
+        responseETag: @escaping @Sendable (TaskTag) -> String? = { _ in nil }
     ) {
         self.openGate = openGate
         self.invalidationGate = invalidationGate
         self.taskGate = taskGate
+        self.pauseGate = pauseGate
         self.onResume = onResume
         self.resumeData = resumeData
+        self.responseETag = responseETag
     }
 
     /// A transport whose every task succeeds with HTTP 200 once it is resumed, as an upload does: with an ETag, and no
@@ -86,6 +94,12 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
     /// Reports `event` from the newest session, as its delegate would; `.invalidated` there is a system invalidation.
     func emit(_ event: SessionEvent) {
         sessions.last?.emit(event)
+    }
+
+    /// Finishes `tag`'s task in the newest session without reporting it, as URLSession has a task it hasn't reported
+    /// the completion of yet: cancelling it then gives no resume data, and reports nothing.
+    func finishWithoutReporting(_ tag: TaskTag) {
+        sessions.last?.finishWithoutReporting(tag)
     }
 
     /// The sessions opened, oldest first.
@@ -257,6 +271,12 @@ final class FakeSession: TransferSession, @unchecked Sendable {
         events(event)
     }
 
+    fileprivate func finishWithoutReporting(_ tag: TaskTag) {
+        lock.lock()
+        tasks[tag]?.markFinished()
+        lock.unlock()
+    }
+
     /// Keeps `task`, unless the session is being invalidated or is invalid.
     private func add(_ task: FakeTask) -> Bool {
         lock.lock()
@@ -270,6 +290,14 @@ final class FakeSession: TransferSession, @unchecked Sendable {
 
     fileprivate func resumeData(for tag: TaskTag) -> Data? {
         transport?.resumeData(tag)
+    }
+
+    fileprivate func waitForPauseGate() async {
+        await transport?.pauseGate?.wait()
+    }
+
+    fileprivate func responseETag(for tag: TaskTag) -> String? {
+        transport?.responseETag(tag)
     }
 
     fileprivate func resumed(_ task: FakeTask) {
@@ -312,12 +340,17 @@ final class FakeTask: TransferTask, @unchecked Sendable {
     }
 
     func cancelProducingResumeData() async -> Data? {
+        await session?.waitForPauseGate()
         guard markFinished() else {
             return nil
         }
         let data: Data? = if case .upload = request { nil } else { session?.resumeData(for: tag) }
         session?.cancelled(self)
         return data
+    }
+
+    var responseETag: String? {
+        session?.responseETag(for: tag)
     }
 
     /// Marks the task finished; `false` if it already was.

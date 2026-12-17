@@ -1,0 +1,55 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+import Foundation
+
+/// A coordinator's serial queue for blocking file work: mapping a staged download into memory, and deleting staged
+/// files. Work there waits for the disk on a dispatch thread, never on one of the cooperative pool's few threads, as
+/// in Cognito's `runBlocking`. It is the second of the two queues the client makes, beside each session's delegate
+/// queue.
+struct BlockingIO: Sendable {
+    let queue: DispatchQueue
+
+    init(label: String) {
+        self.queue = DispatchQueue(label: label)
+    }
+
+    /// Runs `work` on the queue; the caller suspends until it returns. A cancelled caller still waits for it.
+    func run<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                continuation.resume(with: Result { try work() })
+            }
+        }
+    }
+
+    /// Maps `file` into memory where the system allows, so its pages stay clean and file-backed and don't count toward
+    /// the app's footprint, then deletes it, whether or not it could be read; the mapping keeps the deleted file's
+    /// bytes, and its disk space, until the data is released.
+    func readAndRemove(_ file: URL) async throws -> Data {
+        try await run {
+            defer { try? FileManager.default.removeItem(at: file) }
+            return try Data(contentsOf: file, options: .mappedIfSafe)
+        }
+    }
+
+    /// Deletes `file`, if it exists, on the queue, and returns at once.
+    func remove(_ file: URL) {
+        queue.async {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    /// Returns once the work queued before the call has run; tests wait for deletions with it.
+    func flush() async {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume()
+            }
+        }
+    }
+}

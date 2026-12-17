@@ -129,6 +129,9 @@ struct TestTransferMachine: TransferMachine {
             return completed(result, context: context)
         case .due:
             return ignoresDue ? [] : due(context)
+        case .resolved, .resolveFailed, .taskPaused, .fileRead, .readFailed:
+            // It has a fixed key, never pauses for resume data and never reads a file.
+            return []
         }
     }
 
@@ -270,6 +273,8 @@ struct TestTransferMachine: TransferMachine {
             "completed \(tag.attempt) error \((error as NSError).code)"
         case .due:
             "due"
+        case .resolved, .resolveFailed, .taskPaused, .fileRead, .readFailed:
+            "unexpected \(event)"
         }
     }
 }
