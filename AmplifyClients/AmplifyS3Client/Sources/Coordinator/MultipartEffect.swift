@@ -7,6 +7,7 @@
 
 import AWSS3
 import Foundation
+import SmithySerialization
 
 /// A multipart upload's work that suspends: its SDK calls, and its parts' copies and presigns. It runs as every effect
 /// does, off the actor, with one result.
@@ -54,6 +55,19 @@ enum MultipartEffect: Sendable {
         "S3 created the multipart upload without returning its upload ID.",
         "Start the upload again."
     )
+
+    /// A Complete's 200 that names no object: S3 answers 200 before it has completed the upload, so a body cut short,
+    /// which the SDK reads as an output without an ETag, says nothing about it.
+    struct CompletedWithoutETag: Error {}
+
+    /// `output`, if it names the object with its ETag. Without one it is an unreadable response, which the Complete's
+    /// budget sends again: if S3 did complete the upload, the next Complete's `NoSuchUpload` goes to HeadObject.
+    static func completed(_ output: CompleteMultipartUploadOutput) throws -> CompleteMultipartUploadOutput {
+        guard let eTag = output.eTag, !eTag.isEmpty else {
+            throw ResponseDecodingError(wrapped: CompletedWithoutETag())
+        }
+        return output
+    }
 }
 
 /// What a multipart upload's SDK call or part copy came back with; a part's URL comes back as any presign's does.

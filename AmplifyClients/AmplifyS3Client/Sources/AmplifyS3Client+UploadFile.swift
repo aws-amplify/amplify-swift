@@ -60,12 +60,13 @@ public extension AmplifyS3Client {
     ///   error whose `disposition` is `.retryWithBackoff`, and a part's task the session refuses count too. An expired
     ///   URL is presigned again at once. That isn't counted the first time, nor ever when the PUT waited longer than
     ///   its URL's 50 minutes to be sent, as one URLSession holds back can.
-    /// - CompleteMultipartUpload has a count of its own: a failure that may pass, throttling and a lost connection
-    ///   included, sends it again up to 9 times over 45 to 90 seconds. S3 answers one whose first answer was lost with
-    ///   `NoSuchUpload`, so that answer is checked with HeadObject, which needs `s3:GetObject`: an object of the file's
-    ///   size whose ETag is the one S3 makes from this upload's part ETags, the MD5 of their digests then `-` and their
-    ///   count, and that S3 made no earlier than 15 minutes before the upload started, completes the upload; otherwise
-    ///   it fails with `S3Error.notFound`, with no abort, since S3 has no upload to abort.
+    /// - CompleteMultipartUpload has a count of its own: a failure that may pass, throttling, a lost connection and a
+    ///   200 that names no object included, sends it again up to 9 times over 45 to 90 seconds. S3 answers one whose
+    ///   first answer was lost with `NoSuchUpload`, so that answer is checked with HeadObject, which needs
+    ///   `s3:GetObject`: an object of the file's size whose ETag is the one S3 makes from this upload's part ETags, the
+    ///   MD5 of their digests then `-` and their count, and that S3 made no earlier than 15 minutes before the upload
+    ///   started, completes the upload; otherwise it fails with `S3Error.notFound`, with no abort, since S3 has no
+    ///   upload to abort.
     /// - With a stall timeout, the upload's `progressStallTimeout`, else the client's, an upload that sends no bytes
     ///   for that long, while a PUT, the upload's or a part's, has started sending and not sent its whole body, fails
     ///   with `S3Error.transfer`. A PUT that URLSession holds back, past the session's connections per host, or in a

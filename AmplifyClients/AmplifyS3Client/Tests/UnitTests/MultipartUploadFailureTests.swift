@@ -601,6 +601,45 @@ final class MultipartUploadFailureTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    /// A Complete whose 200 names no object, as when its body was cut short after S3 answered 200, doesn't complete the
+    /// upload: it is an unreadable response, sent again from the Complete's own budget, and the upload completes with
+    /// the object of the answer that has its ETag.
+    ///
+    /// - Given: an upload of two parts whose CompleteMultipartUpload answers 200 first without an ETag, then with an
+    ///   empty one, then with the object's, on a manual clock with a jitter of one half
+    /// - When:
+    ///    - both parts complete, and the clock moves to each backoff's end
+    /// - Then:
+    ///    - the Complete is sent again at 0.375 s, and again at 1.125 s, the upload waiting meanwhile; the value has the
+    ///      third answer's ETag and version ID, after three Completes and no abort
+    ///
+    func testACompleteWhose200NamesNoObjectIsSentAgain() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        harness.scriptCreate()
+        for eTag in [nil, ""] {
+            harness.s3.once("CompleteMultipartUpload") { (input: CompleteMultipartUploadInput) in
+                CompleteMultipartUploadOutput(bucket: input.bucket, eTag: eTag, key: input.key)
+            }
+        }
+        harness.scriptComplete(eTag: "\"etag-mpu\"", versionID: "version-3")
+        let operation = try startUpload(of: 5 * mebibyte + 1, with: harness)
+        await harness.coordinator.quiesce()
+
+        harness.upload(1, of: operation)
+        harness.upload(2, of: operation)
+        try await tick(harness, at: 0.375)
+        XCTAssertEqual(harness.calls("CompleteMultipartUpload"), 2)
+        XCTAssertEqual(operation.state, .waiting)
+        try await tick(harness, at: 1.125)
+        let result = try await boundedValue(of: operation)
+
+        XCTAssertEqual(result.item.eTag, "\"etag-mpu\"")
+        XCTAssertEqual(result.item.versionID, "version-3")
+        XCTAssertEqual(harness.calls("CompleteMultipartUpload"), 3)
+        XCTAssertEqual(harness.calls("AbortMultipartUpload"), 0)
+        harness.s3.assertConsumed()
+    }
+
     /// A Complete that S3 answers with `NoSuchUpload` may have completed, its first answer lost, so HeadObject decides:
     /// the object this upload made, whose ETag is the one its parts' ETags make, completes it, with no abort.
     ///

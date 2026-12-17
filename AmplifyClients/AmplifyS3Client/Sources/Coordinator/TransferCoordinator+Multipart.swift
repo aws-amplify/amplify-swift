@@ -325,7 +325,7 @@ extension TransferCoordinator {
     ) async -> EffectOutcome {
         do {
             let output = try await ClientCore.perform(MultipartEffect.completeAction) {
-                try await context.client(for: request.target).completeMultipartUpload(input: request.input)
+                try await MultipartEffect.completed(context.client(for: request.target).completeMultipartUpload(input: request.input))
             }
             return .multipart(.completed(id, eTag: output.eTag, versionID: output.versionId))
         } catch {
