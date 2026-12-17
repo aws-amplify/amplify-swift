@@ -1130,6 +1130,41 @@ final class BackgroundEventsTests: XCTestCase {
         withExtendedLifetime(client) {}
     }
 
+    /// A backoff that its machine keeps past the wake's `.due`, as a machine that ignores it does, is no retry the call
+    /// waits for: the call returns at that backoff's tick, not at its bound.
+    ///
+    /// - Given: a client's test transfer whose machine ignores `.due`, and whose task runs
+    /// - When:
+    ///    - a call handles the events and waits; the task gets S3's 503 `SlowDown`, so the machine backs off, and the
+    ///      session reports the end of the events; then the clock reaches the backoff's end, 0.25 s
+    /// - Then:
+    ///    - the call waits for the backoff, with the wake armed for its end; at 0.25 s the `.due` the machine ignores
+    ///      leaves it no retry to wait for, and the call returns `.handled`, with the clock at 0.25 s
+    ///
+    func testACallDoesNotWaitForABackoffItsMachineKeepsPastItsDue() async throws {
+        let harness = CoordinatorHarness()
+        let client = try harness.makeClient()
+        let transfer = client.submit(harness.machine(ignoresDue: true))
+        await transfer.coordinator.quiesce()
+        XCTAssertEqual(harness.transport.resumedTags, [transfer.tag()])
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(waiting === transfer.coordinator)
+        harness.transport.emit(.completed(transfer.tag(), slowDown))
+        harness.transport.emit(.finishedBackgroundEvents)
+        let settling = await waitFor { await transfer.coordinator.settlingWaiterCount == 1 }
+        XCTAssertTrue(settling)
+        let armed = await transfer.coordinator.wakeDeadline
+        XCTAssertEqual(armed, seconds(0.25))
+        harness.clock.advance(to: seconds(0.25))
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, .handled)
+        XCTAssertEqual(harness.clock.now(), seconds(0.25))
+        withExtendedLifetime(client) {}
+    }
+
     /// With a client registered at launch, a multipart upload rebuilt after a relaunch sends ListParts, and the call
     /// waits for it and for the remaining parts' tasks.
     ///
