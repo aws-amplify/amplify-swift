@@ -15,7 +15,8 @@ public struct S3UploadFileOptions: Sendable, Equatable {
     /// its UTF-8, for S3 to decode. S3 takes at most 2 KB of metadata, its names and its values as sent: one PUT counts
     /// the UTF-8, and on a multipart upload an encoded value counts at about 4/3 of its UTF-8 bytes plus 12. A
     /// multipart upload fails with `S3Error.validation`, before any request, for metadata over 2 KB counted that way,
-    /// and for a name with a character an HTTP header's name can't hold. ASCII is the portable choice.
+    /// for a name with a character an HTTP header's name can't hold, and for two names equal but for case, which it
+    /// would send as one header. ASCII is the portable choice.
     public let metadata: [String: String]
     /// The bucket; `nil` means `clientConfiguration.bucket`.
     public let bucket: S3Bucket?

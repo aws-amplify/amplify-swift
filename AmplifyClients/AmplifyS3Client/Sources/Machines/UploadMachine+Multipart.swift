@@ -71,9 +71,11 @@ extension UploadMachine.Request {
 
     /// `S3Error.validation` for what CreateMultipartUpload can't send: a metadata name with a character an HTTP
     /// header's name can't hold, or a content type with one that isn't printable ASCII, since URLSession would send
-    /// other bytes than the signature covers; or metadata over S3's 2 KB as the Create sends it. A metadata value is
-    /// RFC 2047-encoded instead (`MultipartEffect`).
+    /// other bytes than the signature covers; two metadata names equal but for case, of which the SDK sends only one;
+    /// or metadata over S3's 2 KB as the Create sends it. A metadata value is RFC 2047-encoded instead
+    /// (`MultipartEffect`).
     var headerFailure: S3Error? {
+        var lowercased: Set<String> = []
         // Sorted, so the same metadata always reports the same name.
         for name in metadata.keys.sorted() {
             if let scalar = name.unicodeScalars.first(where: { !$0.isHeaderNameCharacter }) {
@@ -81,6 +83,13 @@ extension UploadMachine.Request {
                     "A metadata name has the character \(Self.codePoint(scalar)), which an HTTP header's name can't "
                         + "hold, and a multipart upload sends its metadata as headers.",
                     "Use metadata names of ASCII letters, digits and hyphens, such as \"camera-model\"."
+                )
+            }
+            if !lowercased.insert(name.lowercased()).inserted {
+                return .validation(
+                    "Two metadata names differ only in case, and a multipart upload sends its metadata as headers, "
+                        + "whose names ignore case, so it would send only one of them.",
+                    "Use metadata names that differ in more than case: S3 stores them in lowercase."
                 )
             }
         }

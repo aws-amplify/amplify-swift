@@ -313,6 +313,41 @@ final class UploadMachineTests: XCTestCase {
         XCTAssertEqual(describe(single.transition(.fileInspected(attributes(size: 10)), context: context)), ["resolve key"])
     }
 
+    /// The SDK sends a multipart upload's metadata as headers, and keeps only one of two names equal but for case,
+    /// which one varying with the dictionary's order, so such names fail a multipart upload with `.validation` once the
+    /// file is inspected. One PUT, which sends each name as a query item of its own, goes on.
+    ///
+    /// - Given: machines with a threshold of 100 bytes and the metadata `Camera: X100` and `camera: Z9`
+    /// - When:
+    ///    - the file is inspected at 101 bytes, at 10 bytes with `.aes256`, and at 10 bytes without encryption
+    /// - Then:
+    ///    - both multipart uploads finish with `.validation`, which says the names differ only in case; the one PUT
+    ///      resolves its key
+    ///
+    func testAMultipartUploadFailsForMetadataNamesEqualButForCase() {
+        let metadata = ["Camera": "X100", "camera": "Z9"]
+        let routes: [(Int64, S3ServerSideEncryption?)] = [(101, nil), (10, .aes256)]
+        for (size, encryption) in routes {
+            var machine = makeMachine(threshold: 100, metadata: metadata, encryption: encryption)
+            _ = machine.transition(.start, context: context)
+
+            let actions = machine.transition(.fileInspected(attributes(size: size)), context: context)
+
+            XCTAssertEqual(describe(actions), ["finish validation"], "\(size) bytes")
+            guard case .finish(.failure(let error))? = actions.last else {
+                continue
+            }
+            XCTAssertEqual(
+                error.errorDescription,
+                "Two metadata names differ only in case, and a multipart upload sends its metadata as headers, whose "
+                    + "names ignore case, so it would send only one of them."
+            )
+        }
+        var single = makeMachine(threshold: 100, metadata: metadata)
+        _ = single.transition(.start, context: context)
+        XCTAssertEqual(describe(single.transition(.fileInspected(attributes(size: 10)), context: context)), ["resolve key"])
+    }
+
     /// The coordinator asks before each step of a part's copy whether it is still wanted: only the copy of the part's
     /// current attempt is, while it is copied, and not once a pause or a cancel drops it.
     ///
