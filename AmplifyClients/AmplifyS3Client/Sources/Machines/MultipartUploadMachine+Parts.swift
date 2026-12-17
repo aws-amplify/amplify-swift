@@ -167,7 +167,7 @@ private extension MultipartUploadMachine {
 
     /// Retries the part as `RetryPolicy` says, from its own budget, or ends the upload with the last attempt's error.
     mutating func attemptFailed(_ number: Int, _ file: URL, _ error: Error, _ context: TransferMachineContext) -> [Action] {
-        switch parts.decision(after: error, ofPart: number, policy: context.retryPolicy) {
+        switch parts.decision(after: error, ofPart: number, context: context) {
         case .represign?:
             // At once, with the part's copy and its slot.
             guard let tag = parts.beginAttempt(of: number, transfer: id), let request = partRequest(for: tag) else {
