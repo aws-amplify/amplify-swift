@@ -487,27 +487,36 @@ final class StartupCleanupTransferTests: XCTestCase {
 
     /// An upload whose local file changed fails with `.localFile` as the store is cleaned up, paused ones included,
     /// without waiting for a resume; a multipart upload is aborted, its record keeping its upload ID until the abort
-    /// clears.
+    /// clears. Another file put in the file's place, of its size and modification date, is a changed file too.
     ///
-    /// - Given: a single-part upload saved paused whose file has grown since, and a multipart upload saved paused with
-    ///   its upload ID `mpu-1` whose file has a new modification date since, whose ListParts S3 answers with no part
-    ///   and whose abort S3 confirms
+    /// - Given: a single-part upload saved paused whose file has grown since, a multipart upload saved paused with its
+    ///   upload ID `mpu-1` whose file has a new modification date since, whose ListParts S3 answers with no part and
+    ///   whose abort S3 confirms, and a single-part upload saved paused whose file another of the same size and
+    ///   modification date, so another inode number, has replaced
     /// - When:
     ///    - the coordinator reattaches and cleans up, and then the transfers are listed
     /// - Then:
-    ///    - both fail naming a changed file; no task was made; S3 got the abort of `mpu-1`; the multipart upload's
-    ///      record is saved failed with `mpu-1`, then without it
+    ///    - all three fail naming a changed file; no task was made; S3 got the abort of `mpu-1`; the multipart
+    ///      upload's record is saved failed with `mpu-1`, then without it
     ///
     func testAPausedUploadWhoseFileChangedFails() async throws {
         let harness = try ReattachHarness(for: self)
         let photo = try harness.locals.file("photo.jpg", holding: objectBytes(100))
         let video = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        let replaced = try harness.locals.file("replaced.jpg", holding: objectBytes(100))
+        let replacement = try harness.locals.file("replaced.jpg.new", holding: objectBytes(100))
+        let modified = Date(timeIntervalSince1970: 1_700_000_000)
+        for url in [replaced, replacement] {
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        }
         await harness.seed([
             try TransferRecord.upload("upload-1", of: photo, state: .paused, created: 1),
-            try TransferRecord.upload("upload-2", of: video, state: .paused, partSize: partSize, uploadId: "mpu-1", created: 2)
+            try TransferRecord.upload("upload-2", of: video, state: .paused, partSize: partSize, uploadId: "mpu-1", created: 2),
+            try TransferRecord.upload("upload-3", of: replaced, state: .paused, created: 3)
         ])
         try objectBytes(120).write(to: photo)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_000)], ofItemAtPath: video.path)
+        XCTAssertEqual(rename(replacement.path, replaced.path), 0, "\(errno)")
         harness.s3.always("ListParts") { (_: ListPartsInput) in ListPartsOutput(isTruncated: false, parts: []) }
         harness.s3.abortsEveryUpload()
         let client = try harness.makeClient()
@@ -517,14 +526,15 @@ final class StartupCleanupTransferTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferID), ["upload-1", "upload-2"])
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1", "upload-2", "upload-3"])
         let changed = ExpectedS3Error(
             caseName: "localFile",
             description: "The file to upload changed after the upload started.",
             suggestion: "Start the upload again once nothing is writing to the file."
         )
-        assertS3Error(try await uploadFailure(of: listed[0].uploadOperation()), changed)
-        assertS3Error(try await uploadFailure(of: listed[1].uploadOperation()), changed)
+        for transfer in listed {
+            assertS3Error(try await uploadFailure(of: transfer.uploadOperation()), changed)
+        }
         XCTAssertEqual(harness.transport.madeTags, [])
         XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1"])
         let multipart = await harness.store.upserts.filter { $0.id == TransferID("upload-2") }
