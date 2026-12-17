@@ -539,6 +539,61 @@ final class BackgroundRelaunchTests: XCTestCase {
         withExtendedLifetime(client) {}
     }
 
+    /// A relaunch for a `cacheIdentifier`'s session waits for a client with that identifier: the saved upload's calls
+    /// take no credentials of the bucket's other clients, another user's or one with no identifier, and a client with
+    /// the identifier, created later, signs them.
+    ///
+    /// - Given: clients of the bucket with the `cacheIdentifier` "user-b" and with none, and a multipart upload of three
+    ///   parts saved in progress in the store of "user-a", with part 1 stored, of which S3 has part 1
+    /// - When:
+    ///    - a call handles the events of user-a's session, and the session reports their end; then a client of the
+    ///      bucket with "user-a" is created
+    /// - Then:
+    ///    - while the call waits, no client is bound to user-a's coordinator and the upload's ListParts waits for
+    ///      credentials, with nothing sent; the call returns `.handled`, still with nothing sent or made; once user-a's
+    ///      client is created, ListParts of `mpu-1` is sent, and parts 2 and 3 start, signed with that client's key
+    ///      alone
+    ///
+    func testACacheIdentifiersSessionWaitsForAClientWithThatIdentifier() async throws {
+        let partSize = MultipartFixture.partSize
+        let userA = TransferScope(bucket: "my-app-bucket", region: "us-east-1", cacheIdentifier: "user-a")
+        let harness = try ReattachHarness(for: self, storeScope: userA)
+        let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        await harness.seed(
+            [try .upload("upload-1", of: local, partSize: partSize, uploadId: "mpu-1")],
+            parts: [PartRecord(transferID: TransferID("upload-1"), number: 1, size: partSize, eTag: "\"etag-1\"")]
+        )
+        harness.s3.always("ListParts") { (_: ListPartsInput) in
+            ListPartsOutput(isTruncated: false, parts: [S3ClientTypes.Part(eTag: "\"etag-1\"", partNumber: 1, size: Int(partSize))])
+        }
+        let clientB = try harness.makeClient(accessKeyId: "AKIDCLIENTB", options: AmplifyS3ClientOptions(cacheIdentifier: "user-b"))
+        let shared = try harness.makeClient(accessKeyId: "AKIDSHARED")
+
+        let call = BackgroundEventsCall(of: userA, with: harness.dependencies, knowing: [userA])
+        let waiting = await harness.registry.coordinator(of: userA, onceWaiting: 1)
+        let coordinator = try XCTUnwrap(waiting)
+        let bound = await coordinator.liveBoundContexts
+        let waitingForCredentials = await coordinator.effectsWaitingForContext
+        XCTAssertTrue(bound.isEmpty)
+        XCTAssertEqual(waitingForCredentials, 1)
+        XCTAssertEqual(harness.s3.operations, [])
+        harness.transport.emit(.finishedBackgroundEvents)
+        let handled = await call.value()
+        await coordinator.quiesce()
+        XCTAssertEqual(handled, .handled)
+        XCTAssertEqual(harness.s3.operations, [])
+        XCTAssertEqual(harness.transport.madeTags, [])
+
+        let clientA = try harness.makeClient(accessKeyId: "AKIDCLIENTA", options: AmplifyS3ClientOptions(cacheIdentifier: "user-a"))
+        await coordinator.quiesce()
+
+        XCTAssertEqual(harness.s3.inputs("ListParts", as: ListPartsInput.self).map(\.uploadId), ["mpu-1"])
+        let remaining: Set = [earlierTag("upload-1", part: 2), earlierTag("upload-1", part: 3)]
+        XCTAssertEqual(Set(harness.transport.madeTags), remaining)
+        XCTAssertEqual(credentials(harness.transport), ["AKIDCLIENTA", "AKIDCLIENTA"])
+        withExtendedLifetime((clientA, clientB, shared)) {}
+    }
+
     /// A call that leases the bucket while its coordinator drains builds a successor, which waits for the predecessor's
     /// session to be invalid before it opens its own, so one identifier never has two live sessions.
     ///
