@@ -19,7 +19,9 @@ public extension AmplifyS3Client {
     /// system can purge it between launches. It needs that much room on the device: if the device reports less, the
     /// upload fails before anything is written. A multipart upload then copies each part's bytes from that file, as
     /// `uploadFile`'s copies them from the app's. From then on the upload is `uploadFile`'s upload of that file: its
-    /// requests, its retries, its stall timeout, pause, resume and cancel, and what it saves.
+    /// requests, its retries, its stall timeout, pause, resume and cancel, and what it saves. The stall timeout counts
+    /// from a PUT's first bytes sent, so a PUT that URLSession holds back, past the session's connections per host, or
+    /// in a background session that starts it later or waits until the device is online, isn't a stall.
     ///
     /// - The client's file is excluded from backup and, off macOS, has the protection class
     ///   `completeUntilFirstUserAuthentication`, whatever the app's default, so the upload can run while the device is
