@@ -82,8 +82,8 @@ final class UploadDataMachineTests: XCTestCase {
     /// - Then:
     ///    - the first shows 0 of 100 bytes paused while its bytes are written, and still wants them written; it asks to
     ///      inspect the staged file, to resolve the key and then only to persist a paused record, and on the resume to
-    ///      persist a waiting record and presign a PUT; the second shows waiting once resumed, and asks to inspect its
-    ///      staged file
+    ///      persist a waiting record and check the staged file again, then, as it is unchanged, to presign a PUT; the
+    ///      second shows waiting once resumed, and asks to inspect its staged file
     ///
     func testAPauseWhileTheBytesAreWrittenCarriesOverToTheUpload() {
         var paused = makeMachine(size: 100)
@@ -96,7 +96,8 @@ final class UploadDataMachineTests: XCTestCase {
         XCTAssertEqual(paused.progress.state, .paused)
         XCTAssertEqual(describe(paused.transition(.fileInspected(attributes(size: 100)), context: context)), ["resolve key"])
         XCTAssertEqual(describe(paused.transition(.resolved(key: "public/notes.txt"), context: context)), ["persist paused"])
-        XCTAssertEqual(describe(paused.transition(.command(.resume), context: context)), ["persist waiting", "presign 1"])
+        XCTAssertEqual(describe(paused.transition(.command(.resume), context: context)), ["persist waiting", "inspect file"])
+        XCTAssertEqual(describe(paused.transition(.fileInspected(attributes(size: 100)), context: context)), ["presign 1"])
 
         var resumed = makeMachine(size: 100)
         _ = resumed.transition(.start, context: context)

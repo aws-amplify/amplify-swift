@@ -249,7 +249,7 @@ final class UploadDataTests: XCTestCase {
             default:
                 XCTFail("Unexpected \(outcome) when wanted for \(wanted)")
             }
-            coordinator.inbox.yield(.command(id, .cancel))
+            coordinator.inbox.yield(.command(id, .cancel, sender: handle))
             await harness.quiesce()
             withExtendedLifetime(handle) {}
         }
