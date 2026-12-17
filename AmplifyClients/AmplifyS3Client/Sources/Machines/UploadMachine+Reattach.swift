@@ -63,9 +63,15 @@ extension UploadMachine {
 
     /// Adopts the task of the latest attempt if the session still has it, or reported its end; otherwise starts the next
     /// attempt, past every one seen, with the check of the local file. A pause meanwhile then applies. A paused upload
-    /// adopts nothing.
+    /// adopts that task only to pause it again: its pause may not have reached the task before the app went away, so a
+    /// 2xx the task reports completes the upload (T7). The record is already saved paused.
     mutating func linked(_ tasks: LinkedTasks, context: TransferMachineContext) -> [TransferAction] {
         attempt = max(attempt, tasks.lastAttempts[0] ?? 0)
+        if phase == .paused, let tag = tasks.current(ofPart: 0) {
+            pausedTasks.insert(tag)
+            phase = .pausing(tag, resumes: false)
+            return [.resumeTask(tag), .pauseTask(tag)]
+        }
         guard case .reattaching(let paused) = phase else {
             return []
         }

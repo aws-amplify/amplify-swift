@@ -272,6 +272,40 @@ final class ReattachTests: XCTestCase {
         XCTAssertEqual(result.item.eTag, "\"etag-2\"")
     }
 
+    /// A paused upload whose earlier launch's pause didn't stop its task before the app went away takes that task's
+    /// 200, which the session reports at the relaunch, as within a launch (T7): S3 has the object, so it completes.
+    ///
+    /// - Given: an upload saved paused, whose attempt 1's task finished while the app was gone, so the session doesn't
+    ///   list it, and a session that holds its listing
+    /// - When:
+    ///    - the transfers are listed, the task's 200 arrives while the listing is held, and the listing goes on
+    /// - Then:
+    ///    - the upload completes with that response's ETag, with no task made; its record is saved completed, then
+    ///      deleted
+    ///
+    func testAPausedUploadTakesThe200OfATaskItsPauseDidNotStop() async throws {
+        let id = "upload-1"
+        let listGate = Gate()
+        let harness = try ReattachHarness(for: self, transport: FakeTransport(listGate: listGate))
+        let local = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        await harness.seed([try .upload(id, of: local, state: .paused)])
+        let client = try harness.makeClient()
+        let listing = Task { try await client.listTransfers() }
+        let held = await waitUntil { harness.transport.waitingListingCount == 1 }
+        XCTAssertTrue(held)
+
+        harness.transport.emit(.completed(earlierTag(id), uploaded(headers: ["ETag": "\"etag-1\""])))
+        await listGate.open()
+        let listed = try await listing.value
+
+        let result = try await boundedValue(of: try XCTUnwrap(listed.first).uploadOperation())
+        XCTAssertEqual(result.item.eTag, "\"etag-1\"")
+        XCTAssertEqual(harness.transport.madeTags, [])
+        await client.coordinator().quiesce()
+        let log = await harness.store.log
+        XCTAssertEqual(log, ["upsert 4 completed", "delete"])
+    }
+
     // MARK: - A finished record
 
     /// A finished upload no handle got is listed once, its result at once, its old task cancelled, and its record then

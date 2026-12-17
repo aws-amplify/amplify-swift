@@ -37,7 +37,9 @@ public extension AmplifyS3Client {
     ///   S3 doesn't have. Any other task of the session is cancelled.
     /// - A paused transfer stays paused until its operation's `resume()`, but a paused multipart upload of an earlier
     ///   launch is still checked, as the next item says: it completes if S3 has every part, and if S3 no longer has the
-    ///   upload, it completes or fails as the HeadObject decides.
+    ///   upload, it completes or fails as the HeadObject decides. A paused upload, or a paused download saved without
+    ///   resume data, whose earlier task finished before the pause could stop it completes with that task's result, as
+    ///   within a launch.
     /// - A multipart upload of an earlier launch is first checked against S3 with ListParts, which needs
     ///   `s3:ListMultipartUploadParts`; without it, or if the check fails, the parts saved in the store stand. If S3 no
     ///   longer has the upload, a HeadObject tells whether it completed: an object whose ETag names as many parts, of

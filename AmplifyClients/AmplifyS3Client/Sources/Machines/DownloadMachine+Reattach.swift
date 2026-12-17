@@ -37,9 +37,15 @@ extension DownloadMachine {
 
     /// Adopts the task of the latest attempt if the session still has it, or reported its end; otherwise starts the next
     /// attempt, past every one seen, from its first byte with `If-Match` on the pinned `ETag`. A pause meanwhile then
-    /// applies. A paused download adopts nothing.
+    /// applies. A paused download with resume data adopts nothing. One without adopts that task only to pause it again:
+    /// its pause may have found the task finished, or not reached it before the app went away, so a 2xx the task
+    /// reports completes the download (T7), and a task still running gives its resume data.
     mutating func linked(_ tasks: LinkedTasks, context: TransferMachineContext) -> [TransferAction] {
         attempt = max(attempt, tasks.lastAttempts[0] ?? 0)
+        if phase == .paused, resumeData == nil, let tag = tasks.current(ofPart: 0) {
+            phase = .pausing(tag, resumes: false)
+            return [.resumeTask(tag), .pauseTask(tag)]
+        }
         guard case .reattaching(let paused) = phase else {
             return []
         }

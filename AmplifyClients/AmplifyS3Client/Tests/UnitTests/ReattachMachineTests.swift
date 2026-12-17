@@ -136,23 +136,63 @@ final class ReattachMachineTests: XCTestCase {
         XCTAssertEqual(error.errorDescription, "The file to upload changed after the upload started.")
     }
 
-    /// An upload saved paused adopts nothing and stays paused; a resume checks its file first, then starts past the
-    /// attempts seen.
+    /// An upload saved paused adopts its latest attempt's task only to pause it again, since its pause may not have
+    /// reached the task before the app went away: a 2xx the task reports completes it (T7). Otherwise it stays paused,
+    /// and a resume checks its file first, then starts past the attempts seen. With no task it adopts nothing.
     ///
-    /// - Given: an upload saved paused
+    /// - Given: three uploads saved paused
     /// - When:
-    ///    - it is linked with its attempt 1's task, then resumed, and its file is found as the record has it
+    ///    - two are linked with their attempt 1's task, and one with none; the first's task then ends cancelled, its
+    ///      pause is through, it is resumed, and its file is found as the record has it; the second's task reports a
+    ///      200
     /// - Then:
-    ///    - the link asks for nothing, so the coordinator cancels the task, and it stays paused; the resume saves it
-    ///      waiting and checks the file, then presigns attempt 2
+    ///    - the links resume each task and pause it, with no write, and the third's asks for nothing; all stay paused.
+    ///      The first's resume saves it waiting and checks the file, then presigns attempt 2; the second completes
+    ///      with the 200's ETag
     ///
-    func testAPausedRebuiltUploadAdoptsNothingAndChecksItsFileOnResume() throws {
+    func testAPausedRebuiltUploadPausesItsTaskAgainAndChecksItsFileOnResume() throws {
         var machine = try rebuiltUpload(state: .paused)
+        var finished = try rebuiltUpload(state: .paused)
+        var idle = try rebuiltUpload(state: .paused)
 
-        XCTAssertEqual(describe(machine.transition(.linked(linked(tag(uploadId, 1))), context: context)), [])
+        XCTAssertEqual(describe(machine.transition(.linked(linked(tag(uploadId, 1))), context: context)), ["resume task 1", "pause task 1"])
+        XCTAssertEqual(describe(finished.transition(.linked(linked(tag(uploadId, 1))), context: context)), ["resume task 1", "pause task 1"])
+        XCTAssertEqual(describe(idle.transition(.linked(linked(lastAttempt: 1)), context: context)), [])
+        XCTAssertEqual([machine, finished, idle].map(\.progress.state), [.paused, .paused, .paused])
+        XCTAssertEqual(describe(machine.transition(.completed(tag(uploadId, 1), .failure(URLError(.cancelled))), context: context)), [])
+        XCTAssertEqual(describe(machine.transition(.taskPaused(tag(uploadId, 1), resumeData: nil, eTag: nil), context: context)), [])
         XCTAssertEqual(machine.progress.state, .paused)
         XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "inspect file"])
         XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 100, modified: 7)), context: context)), ["presign 2"])
+        let completed = finished.transition(.completed(tag(uploadId, 1), uploaded(headers: ["ETag": "\"etag-1\""])), context: context)
+        XCTAssertEqual(describe(completed), ["persist completed", "finish completed"])
+    }
+
+    /// A download saved paused without resume data adopts its latest attempt's task only to pause it again, since its
+    /// pause may have found the task finished: a 2xx the task reports completes it (T7). One saved with resume data
+    /// adopts nothing, and resumes from that data.
+    ///
+    /// - Given: two downloads saved paused, one without resume data and one with it
+    /// - When:
+    ///    - each is linked with its attempt 1's task, and the first's task reports a 200 with its file
+    /// - Then:
+    ///    - the first's link resumes the task and pauses it, and its 200 moves the file to the local file; the second's
+    ///      link asks for nothing; both are paused until then
+    ///
+    func testAPausedRebuiltDownloadPausesItsTaskAgainUnlessItHasResumeData() throws {
+        var paused = downloadRecord()
+        paused.state = .paused
+        var withData = paused
+        withData.resumeData = Data([1, 2, 3])
+        var finished = try XCTUnwrap(DownloadMachine(reattaching: paused, target: target))
+        var resumable = try XCTUnwrap(DownloadMachine(reattaching: withData, target: target))
+
+        XCTAssertEqual(describe(finished.transition(.linked(linked(tag(downloadId, 1))), context: context)), ["resume task 1", "pause task 1"])
+        XCTAssertEqual(describe(resumable.transition(.linked(linked(tag(downloadId, 1))), context: context)), [])
+        XCTAssertEqual([finished, resumable].map(\.progress.state), [.paused, .paused])
+        let file = URL(fileURLWithPath: "/tmp/staging/download-1.0.1.download")
+        let response = TaskResponse(statusCode: 200, headers: ["ETag": "\"etag-1\"", "Content-Length": "10"], file: file)
+        XCTAssertEqual(describe(finished.transition(.completed(tag(downloadId, 1), .success(response)), context: context)), ["move file 1"])
     }
 
     /// A rebuilt upload takes the stall watchdog of the client whose context it takes, armed if its task runs; it keeps

@@ -77,6 +77,40 @@ final class ReattachDownloadTests: XCTestCase {
         XCTAssertEqual(harness.transport.madeTags, [])
     }
 
+    /// A paused download whose earlier launch's pause found its task finished takes that task's 200, which the session
+    /// reports at the relaunch, as within a launch (T7): it completes with the file instead of downloading it again.
+    ///
+    /// - Given: a download saved paused without resume data, whose attempt 1's task finished while the app was gone,
+    ///   and a session that holds its listing
+    /// - When:
+    ///    - the transfers are listed, the task's 200 with its file arrives while the listing is held, and the listing
+    ///      goes on
+    /// - Then:
+    ///    - the download completes with that file at its local file, and no task was made
+    ///
+    func testAPausedDownloadTakesThe200OfATaskItsPauseFoundFinished() async throws {
+        let listGate = Gate()
+        let harness = try ReattachHarness(for: self, transport: FakeTransport(listGate: listGate))
+        let files = try StagedFiles(for: self)
+        let destination = harness.locals.url("video.mp4")
+        await harness.seed([TransferRecord.download(id, to: destination, state: .paused)])
+        let client = try harness.makeClient()
+        let listing = Task { try await client.listTransfers() }
+        let held = await waitUntil { harness.transport.waitingListingCount == 1 }
+        XCTAssertTrue(held)
+
+        let file = try files.stage(objectBytes(10))
+        harness.transport.emit(.completed(earlierTag(id), downloaded(headers: ["ETag": "\"etag-1\"", "Content-Length": "10"], file: file)))
+        await listGate.open()
+        let listed = try await listing.value
+
+        let result = try await boundedValue(of: try XCTUnwrap(listed.first).downloadOperation())
+        XCTAssertEqual(result.localURL, destination)
+        XCTAssertEqual(result.item.eTag, "\"etag-1\"")
+        XCTAssertEqual(try Data(contentsOf: destination), objectBytes(10))
+        XCTAssertEqual(harness.transport.madeTags, [])
+    }
+
     /// The late end of an earlier launch's download task that the session neither listed nor reported before the link
     /// is stale, though the restart repeats its tag, and the file it staged stays: the restart stages its own under
     /// the same name, which its end then brings.
