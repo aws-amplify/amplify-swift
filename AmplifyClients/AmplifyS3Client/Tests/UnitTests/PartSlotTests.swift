@@ -312,6 +312,6 @@ private extension TransferCoordinator {
 
     /// The stopped tasks of `operation`'s upload whose ends the coordinator still waits for.
     func stoppingTasks(of operation: S3Operation<S3UploadResult>) -> Set<TaskTag> {
-        transfers[TransferID(operation.transferID)]?.stoppingTasks ?? []
+        transfers[TransferID(operation.transferID)].map { Set($0.stoppingTasks.keys) } ?? []
     }
 }

@@ -285,6 +285,58 @@ final class MultipartReattachTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    /// The late end of an earlier launch's part task that the session neither listed nor reported before the link is
+    /// stale, though the part's restart repeats its attempt: their `taskIdentifier`s differ.
+    ///
+    /// - Given: an upload saved in progress with parts 1 and 3 stored, whose S3 lists both, and whose part 2's attempt
+    ///   1 task finished without reporting its end, on a session that holds its listing, which then doesn't name it
+    /// - When:
+    ///    - the transfers are listed, part 2's restart, its attempt 1, is made, and then the earlier task's progress
+    ///      and its 200 with the ETag "old" are reported, with its identifier
+    /// - Then:
+    ///    - neither changes the upload: its progress stays, no Complete is sent, and no task is cancelled; the
+    ///      restart's own 200 then completes it, and CompleteMultipartUpload names part 2 by the restart's ETag
+    ///
+    func testAnEarlierLaunchsPartEndingAfterTheLinkDoesNotTakeTheRestartsPlace() async throws {
+        let tag = earlierTag(id, part: 2)
+        let listGate = Gate()
+        let harness = try ReattachHarness(for: self, transport: FakeTransport(listGate: listGate, earlierTasks: [tag.taskDescription]))
+        let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        await harness.seed(
+            [try .upload(id, of: local, partSize: partSize, uploadId: "mpu-1")],
+            parts: [part(1, eTag: "\"etag-1\""), part(3, eTag: "\"etag-3\"")]
+        )
+        scriptListParts(harness, [(1, "\"etag-1\"", partSize), (3, "\"etag-3\"", 100)])
+        scriptComplete(harness)
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let listing = Task { try await client.listTransfers() }
+        let held = await waitUntil { harness.transport.waitingListingCount == 1 }
+        XCTAssertTrue(held)
+        harness.transport.finishWithoutReporting(tag)
+        await listGate.open()
+        let listed = try await listing.value
+        let operation = try XCTUnwrap(listed.first).uploadOperation()
+        let made = await waitUntil { harness.transport.madeTags == [tag] }
+        XCTAssertTrue(made, "Part 2's restart should repeat attempt 1: \(harness.transport.madeTags)")
+        await coordinator.quiesce()
+        let before = operation.handle.snapshot
+        let earlier = try XCTUnwrap(harness.transport.earlierLaunchTasks.first)
+
+        harness.transport.emit(.progress(tag, bytes: partSize, total: partSize, task: earlier.identifier))
+        harness.transport.emit(.completed(tag, .success(TaskResponse(statusCode: 200, headers: ["ETag": "\"old\""])), task: earlier.identifier))
+        await coordinator.quiesce()
+
+        XCTAssertEqual(operation.handle.snapshot, before)
+        XCTAssertFalse(harness.s3.operations.contains("CompleteMultipartUpload"))
+        XCTAssertEqual(harness.transport.cancelledTags, [])
+        harness.transport.emit(.completed(tag, .success(TaskResponse(statusCode: 200, headers: ["ETag": "\"new\""]))))
+        _ = try await boundedValue(of: operation)
+        let completed = harness.s3.inputs("CompleteMultipartUpload", as: CompleteMultipartUploadInput.self)
+        XCTAssertEqual(completed.first?.multipartUpload?.parts?.map(\.eTag), ["\"etag-1\"", "\"new\"", "\"etag-3\""])
+        harness.s3.assertConsumed()
+    }
+
     /// A paused multipart upload is checked, stays paused, and resumes with the part S3 lacks.
     ///
     /// - Given: an upload saved paused with parts 1 and 2 stored, whose S3 lists both

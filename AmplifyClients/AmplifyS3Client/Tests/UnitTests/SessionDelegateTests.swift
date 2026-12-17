@@ -197,6 +197,52 @@ final class SessionDelegateTests: XCTestCase {
         ])
     }
 
+    /// Every event carries the `taskIdentifier` of the URLSession task it is of, so that the coordinator tells apart
+    /// two tasks with one tag, such as an earlier launch's and its restart's.
+    ///
+    /// - Given: a tagged upload task and a tagged download task of one session, and a delegate whose staging directory
+    ///   can't be made
+    /// - When:
+    ///    - the upload sends body data, then fails; the download resumes at an offset, writes data, then finishes, and
+    ///      its file can't be staged
+    /// - Then:
+    ///    - the two tasks have different identifiers, and each of the five events carries its own task's
+    ///
+    func testEveryEventCarriesItsTasksIdentifier() throws {
+        let base = try makeTemporaryDirectory(for: self).appendingPathComponent("base", isDirectory: false)
+        try Data().write(to: base)
+        let recorder = SessionEventRecorder()
+        let delegate = SessionDelegate(staging: StagingDirectory(scope: .photos, baseDirectory: base), events: recorder.sink)
+        let session = makeSession()
+        let transfer = TransferID.new()
+        let upload = session.uploadTask(with: URLRequest(url: URL(string: "https://example.com/part")!), from: Data())
+        upload.taskDescription = TaskTag(transfer: transfer, part: 1, attempt: 1).taskDescription
+        let download = session.downloadTask(with: URL(string: "https://example.com/object")!)
+        download.taskDescription = TaskTag(transfer: transfer, part: 0, attempt: 1).taskDescription
+
+        delegate.urlSession(session, task: upload, didSendBodyData: 10, totalBytesSent: 10, totalBytesExpectedToSend: 100)
+        delegate.urlSession(session, task: upload, didCompleteWithError: URLError(.timedOut))
+        delegate.urlSession(session, downloadTask: download, didResumeAtOffset: 5, expectedTotalBytes: 50)
+        delegate.urlSession(session, downloadTask: download, didWriteData: 5, totalBytesWritten: 10, totalBytesExpectedToWrite: 50)
+        delegate.urlSession(session, downloadTask: download, didFinishDownloadingTo: try makeDownloadedFile(Data("bytes".utf8)))
+
+        XCTAssertNotEqual(upload.taskIdentifier, download.taskIdentifier)
+        XCTAssertEqual(recorder.descriptions, [
+            "progress 1.1 10/100",
+            "completed 1.1 error NSURLErrorDomain -1001",
+            "progress 0.1 5/50",
+            "progress 0.1 10/50",
+            "completed 0.1 localFile"
+        ])
+        XCTAssertEqual(recorder.events.map(\.taskIdentifier), [
+            upload.taskIdentifier,
+            upload.taskIdentifier,
+            download.taskIdentifier,
+            download.taskIdentifier,
+            download.taskIdentifier
+        ])
+    }
+
     /// An upload's response body is deleted from the staging directory whatever the task ends with.
     ///
     /// - Given: a tagged upload task that received its response body in two pieces, and has no response

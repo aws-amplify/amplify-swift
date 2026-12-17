@@ -204,6 +204,10 @@ struct LiveTask: TransferTask {
     var responseETag: String? {
         (task.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
     }
+
+    var taskIdentifier: Int? {
+        task.taskIdentifier
+    }
 }
 
 /// Whether a session may still make tasks. While a session invalidates, URLSession raises for a new task on a local

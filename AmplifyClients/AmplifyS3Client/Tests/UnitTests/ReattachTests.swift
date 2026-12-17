@@ -192,6 +192,51 @@ final class ReattachTests: XCTestCase {
         XCTAssertEqual(result.item.eTag, "\"etag-4\"")
     }
 
+    /// The late end of an earlier launch's task that the session neither listed nor reported before the link is stale,
+    /// though the restart repeats its attempt, and so its tag: their `taskIdentifier`s differ.
+    ///
+    /// - Given: an upload saved in progress, whose attempt 1's task finished without reporting its end, and a session
+    ///   that holds its listing, which then doesn't name that task
+    /// - When:
+    ///    - the transfers are listed, the restart's attempt 1 task is made, and then that earlier task's progress and
+    ///      its 200 with the ETag "old" are reported, with its identifier
+    /// - Then:
+    ///    - neither changes the upload: its progress stays, and no task is cancelled; the restart's own 200, with the
+    ///      ETag "new", then completes it with that ETag
+    ///
+    func testAnEarlierLaunchsTaskEndingAfterTheLinkIsNotTakenAsTheRestarts() async throws {
+        let id = "upload-1"
+        let listGate = Gate()
+        let harness = try ReattachHarness(for: self, transport: FakeTransport(listGate: listGate, earlierTasks: [earlierTag(id).taskDescription]))
+        let local = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        await harness.seed([try .upload(id, of: local)])
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let listing = Task { try await client.listTransfers() }
+        let held = await waitUntil { harness.transport.waitingListingCount == 1 }
+        XCTAssertTrue(held)
+        harness.transport.finishWithoutReporting(earlierTag(id))
+        await listGate.open()
+        let listed = try await listing.value
+        let operation = try XCTUnwrap(listed.first).uploadOperation()
+        let made = await waitUntil { harness.transport.madeTags == [earlierTag(id)] }
+        XCTAssertTrue(made, "The restart should repeat attempt 1: \(harness.transport.madeTags)")
+        await coordinator.quiesce()
+        let before = operation.handle.snapshot
+        let earlier = try XCTUnwrap(harness.transport.earlierLaunchTasks.first)
+
+        harness.transport.emit(.progress(earlierTag(id), bytes: 100, total: 100, task: earlier.identifier))
+        harness.transport.emit(.completed(earlierTag(id), uploaded(headers: ["ETag": "\"old\""]), task: earlier.identifier))
+        await coordinator.quiesce()
+
+        XCTAssertEqual(operation.handle.snapshot, before)
+        XCTAssertEqual(operation.state, .inProgress)
+        XCTAssertEqual(harness.transport.cancelledTags, [])
+        harness.transport.emit(.completed(earlierTag(id), uploaded(headers: ["ETag": "\"new\""])))
+        let result = try await boundedValue(of: operation)
+        XCTAssertEqual(result.item.eTag, "\"new\"")
+    }
+
     // MARK: - A paused record
 
     /// A paused upload stays paused, its stale task cancelled, and resumes from its record when told.

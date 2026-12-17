@@ -10,8 +10,8 @@ import Foundation
 
 /// The delegate of a scope's URLSession, which calls it on the session's serial queue. It holds only `let`s of
 /// `Sendable` types, so the compiler checks that it is `Sendable`. Each callback reports what happened at once, as one
-/// `SessionEvent`, and never starts a `Task`, which could reorder the events (V2 starts one per progress update).
-/// Tasks without a transfer's tag are ignored.
+/// `SessionEvent`, with the task's `taskIdentifier`, and never starts a `Task`, which could reorder the events (V2
+/// starts one per progress update). Tasks without a transfer's tag are ignored.
 ///
 /// - A download's file is moved into the staging directory before `didFinishDownloadingTo` returns, since URLSession
 ///   deletes it then, and the task's completion carries the staged file. A move that fails is reported at once, as
@@ -52,7 +52,7 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
         guard let tag = TaskTag(taskDescription: task.taskDescription) else {
             return
         }
-        events(.progress(tag, bytes: totalBytesSent, total: Self.total(totalBytesExpectedToSend)))
+        events(.progress(tag, bytes: totalBytesSent, total: Self.total(totalBytesExpectedToSend), task: task.taskIdentifier))
     }
 
     func urlSession(
@@ -65,7 +65,12 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
         guard let tag = TaskTag(taskDescription: downloadTask.taskDescription), Self.isObject(downloadTask.response) else {
             return
         }
-        events(.progress(tag, bytes: totalBytesWritten, total: Self.total(totalBytesExpectedToWrite)))
+        events(.progress(
+            tag,
+            bytes: totalBytesWritten,
+            total: Self.total(totalBytesExpectedToWrite),
+            task: downloadTask.taskIdentifier
+        ))
     }
 
     func urlSession(
@@ -77,7 +82,7 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
         guard let tag = TaskTag(taskDescription: downloadTask.taskDescription), Self.isObject(downloadTask.response) else {
             return
         }
-        events(.progress(tag, bytes: fileOffset, total: Self.total(expectedTotalBytes)))
+        events(.progress(tag, bytes: fileOffset, total: Self.total(expectedTotalBytes), task: downloadTask.taskIdentifier))
     }
 
     // MARK: - Bodies
@@ -113,7 +118,7 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
             _ = try staging.stageDownload(from: location, for: tag)
         } catch {
             log("could not stage a downloaded file", error)
-            events(.completed(tag, .failure(StagingDirectory.stagingFailure(error))))
+            events(.completed(tag, .failure(StagingDirectory.stagingFailure(error)), task: downloadTask.taskIdentifier))
         }
     }
 
@@ -123,7 +128,7 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloa
         guard let tag = TaskTag(taskDescription: task.taskDescription) else {
             return
         }
-        events(.completed(tag, completion(of: task, tag: tag, error: error)))
+        events(.completed(tag, completion(of: task, tag: tag, error: error), task: task.taskIdentifier))
     }
 
     func urlSession(_ session: URLSession, didBecomeInvalidWithError error: (any Error)?) {

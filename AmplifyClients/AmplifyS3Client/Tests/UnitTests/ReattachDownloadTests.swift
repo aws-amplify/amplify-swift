@@ -77,6 +77,57 @@ final class ReattachDownloadTests: XCTestCase {
         XCTAssertEqual(harness.transport.madeTags, [])
     }
 
+    /// The late end of an earlier launch's download task that the session neither listed nor reported before the link
+    /// is stale, though the restart repeats its tag, and the file it staged stays: the restart stages its own under
+    /// the same name, which its end then brings.
+    ///
+    /// - Given: a download saved in progress, whose attempt 1's task finished without reporting its end, and a session
+    ///   that holds its listing, which then doesn't name that task
+    /// - When:
+    ///    - the transfers are listed, the restart's attempt 1 is made, and then the earlier task's 200 is reported,
+    ///      with its identifier, and its bytes staged under the attempt's name; then the restart's bytes are staged
+    ///      there, and its 200 is reported
+    /// - Then:
+    ///    - the earlier end changes nothing, and its file is left for the restart's; the download completes with the
+    ///      restart's bytes at its local file
+    ///
+    func testAnEarlierLaunchsDownloadEndingAfterTheLinkLeavesTheRestartsFile() async throws {
+        let tag = earlierTag(id)
+        let listGate = Gate()
+        let harness = try ReattachHarness(for: self, transport: FakeTransport(listGate: listGate, earlierTasks: [tag.taskDescription]))
+        let destination = harness.locals.url("video.mp4")
+        await harness.seed([TransferRecord.download(id, to: destination)])
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let listing = Task { try await client.listTransfers() }
+        let held = await waitUntil { harness.transport.waitingListingCount == 1 }
+        XCTAssertTrue(held)
+        harness.transport.finishWithoutReporting(tag)
+        await listGate.open()
+        let listed = try await listing.value
+        let operation = try XCTUnwrap(listed.first).downloadOperation()
+        let made = await waitUntil { harness.transport.madeTags == [tag] }
+        XCTAssertTrue(made, "The restart should repeat attempt 1: \(harness.transport.madeTags)")
+        let staging = StagingDirectory(scope: .test, baseDirectory: harness.baseDirectory)
+        try staging.create()
+        let file = staging.downloadFile(for: tag)
+        try objectBytes(10).write(to: file)
+        let earlier = try XCTUnwrap(harness.transport.earlierLaunchTasks.first)
+
+        let headers = ["ETag": "\"etag-1\"", "Content-Length": "10"]
+        harness.transport.emit(.completed(tag, downloaded(headers: headers, file: file), task: earlier.identifier))
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+
+        XCTAssertEqual(operation.state, .inProgress)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        try objectBytes(20).write(to: file)
+        harness.transport.emit(.completed(tag, downloaded(headers: ["ETag": "\"etag-2\"", "Content-Length": "20"], file: file)))
+        let result = try await boundedValue(of: operation)
+        XCTAssertEqual(result.item.eTag, "\"etag-2\"")
+        XCTAssertEqual(try Data(contentsOf: destination), objectBytes(20))
+    }
+
     /// Of a download's two tasks, the older attempt's is stale and cancelled, and the latest's adopted.
     ///
     /// - Given: a download saved in progress, and a session that runs its attempts 1 and 2

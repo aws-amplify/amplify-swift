@@ -53,7 +53,7 @@ extension TransferCoordinator {
     private func settleTasks(of id: TransferID) {
         // A stop the machine took as ended after 30 s is forgotten, so it no longer keeps the coordinator (T6).
         if let entry = transfers[id], !entry.stoppingTasks.isEmpty {
-            transfers[id]?.stoppingTasks = entry.stoppingTasks.filter { entry.machine.awaitsStop(of: $0) }
+            transfers[id]?.stoppingTasks = entry.stoppingTasks.filter { entry.machine.awaitsStop(of: $0.key) }
         }
         // From its machine's state, not its kind: a multipart upload is an UploadMachine too.
         if let machine = transfers[id]?.machine, machine.wantsPartSlot || machine.partSlots > 0 {
@@ -99,9 +99,11 @@ extension TransferCoordinator {
     }
 
     /// Routes a session event to the transfer whose live task it is from, the completion of a task a multipart upload
-    /// stopped, whatever it is (T6), and a 2xx completion of a task paused for its resume data, which had finished first
-    /// (T7); any other task's is stale. An event of a transfer loaded from the store waits until its tasks are linked,
-    /// since the session reports the ends of tasks that finished while the app was gone as soon as it opens.
+    /// stopped, whatever it is (T6), and a 2xx completion of a task paused for its resume data, which had finished
+    /// first (T7); any other task's is stale. The task is the one kept for the event's tag only if their
+    /// `taskIdentifier`s match, so a late event of an earlier launch's task never takes the place of a restart that
+    /// repeats its tag. An event of a transfer loaded from the store waits until its tasks are linked, since the
+    /// session reports the ends of tasks that finished while the app was gone as soon as it opens.
     func apply(_ event: SessionEvent) {
         if let tag = event.tag, awaitingLink.contains(tag.transfer) {
             heldEvents.append(event)
@@ -109,24 +111,35 @@ extension TransferCoordinator {
         }
         let now = environment.clock.now()
         switch event {
-        case .progress(let tag, let bytes, let total):
-            guard transfers[tag.transfer]?.liveTasks[tag] != nil else {
+        case .progress(let tag, let bytes, let total, let task):
+            guard let live = transfers[tag.transfer]?.liveTasks[tag], TransferEntry.isTask(live, identifiedBy: task) else {
                 return
             }
             step(.progress(tag, bytes: bytes, total: total), for: tag.transfer, now: now)
-        case .completed(let tag, let result):
-            if transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) != nil
-                || transfers[tag.transfer]?.stoppingTasks.remove(tag) != nil {
+        case .completed(let tag, let result, let task):
+            switch transfers[tag.transfer]?.takeTask(endedBy: tag, identifier: task) {
+            case .live?, .stopping?:
                 step(.completed(tag, result), for: tag.transfer, now: now)
-            } else if transfers[tag.transfer]?.pausedTasks.remove(tag) != nil, case .success(let response) = result,
-                      (200 ..< 300).contains(response.statusCode) {
+            case .paused? where result.isSuccess:
                 step(.completed(tag, result), for: tag.transfer, now: now)
-            } else {
-                deleteStagedFile(of: result)
+            case .paused?, nil:
+                dropStale(tag, result, task: task)
             }
         case .invalidated:
             sessionDidBecomeInvalid()
         }
+    }
+
+    /// Drops a stale completion, and the file it staged, unless the transfer keeps another task of its tag, such as a
+    /// restart that repeats an earlier launch's attempt: that task stages its own download under the same name.
+    private func dropStale(_ tag: TaskTag, _ result: Result<TaskResponse, any Error>, task: Int?) {
+        guard let kept = transfers[tag.transfer]?.keptTask(for: tag) else {
+            deleteStagedFile(of: result)
+            return
+        }
+        let ended = task.map(String.init) ?? "unknown"
+        let own = kept.taskIdentifier.map(String.init) ?? "unknown"
+        log("drops the end of task \(ended) of transfer \(tag.transfer.stringValue): its task for that attempt is task \(own).")
     }
 
     /// Deletes the file a stale download staged, which no transfer takes, on the blocking-I/O queue. Each attempt
@@ -271,8 +284,8 @@ extension TransferCoordinator {
     private func pauseTask(_ tag: TaskTag) {
         let live = transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag)
         let created = transfers[tag.transfer]?.createdTasks.removeValue(forKey: tag)
-        if live != nil {
-            transfers[tag.transfer]?.pausedTasks.insert(tag)
+        if let live {
+            transfers[tag.transfer]?.pausedTasks[tag] = live
         }
         launch(.pauseTask(tag, live ?? created))
     }
@@ -322,7 +335,7 @@ extension TransferCoordinator {
         entry.createdTasks = [:]
         entry.liveTasks = [:]
         // Cancelled when they were stopped.
-        entry.stoppingTasks = []
+        entry.stoppingTasks = [:]
         entry.outcome = outcome
         transfers[id] = entry
         if entry.unacknowledgedWrite == nil {
@@ -358,5 +371,15 @@ extension TransferCoordinator {
         }
         transfers[id]?.reported = entry.machine.progress
         entry.handle?.update(entry.machine.progress)
+    }
+}
+
+private extension Result where Success == TaskResponse {
+    /// Whether it is a response with a 2xx status.
+    var isSuccess: Bool {
+        guard case .success(let response) = self else {
+            return false
+        }
+        return (200 ..< 300).contains(response.statusCode)
     }
 }

@@ -22,7 +22,8 @@ import Foundation
 ///    The rest are cancelled: one with no tag, and one whose transfer isn't live or whose attempt isn't current, checked
 ///    against the live transfers, so one submitted meanwhile is never cancelled. The session reports the ends of tasks
 ///    that finished while the app was gone as soon as it opens, so until the link a loaded transfer's events wait, and
-///    are applied after it, in order. `ensureSession()` returns to no caller before.
+///    are applied after it, in order. `ensureSession()` returns to no caller before. A later event of a task the
+///    session neither listed nor reported is stale by its `taskIdentifier`, even if a restart repeats its tag.
 ///
 /// A loaded transfer takes a client's context the first time an effect of it needs credentials: the first open client
 /// bound to the coordinator, then the first registered for the scope; never a closed or released client's. It keeps
@@ -242,6 +243,7 @@ extension TransferCoordinator {
     /// Gives transfer `id` the tasks the session listed for it, and those whose end the session reported before it
     /// listed them, each as made: the step cancels any its machine doesn't adopt. A part's task sends the newest copy of
     /// its part staged for its attempt or an earlier one, since an attempt that presigns its URL again keeps the copy.
+    /// A restart still goes past every attempt seen, since staged files are named by tag.
     private func link(
         _ id: TransferID,
         listed: [(tag: TaskTag, task: any TransferTask)],
@@ -273,12 +275,14 @@ extension TransferCoordinator {
             lastAttempts[tag.part] = max(lastAttempts[tag.part] ?? 0, tag.attempt)
             if case .completed = event, !tags.contains(tag) {
                 // It ended before the listing, which no longer names it; its completion comes after the link.
-                add(tag, EndedTask())
+                add(tag, EndedTask(taskIdentifier: event.taskIdentifier))
             }
         }
         for tag in tags {
             lastAttempts[tag.part] = max(lastAttempts[tag.part] ?? 0, tag.attempt)
         }
+        let identifiers = tags.compactMap { transfers[id]?.createdTasks[$0]?.taskIdentifier }.sorted().map(String.init)
+        log("links transfer \(id.stringValue) to the earlier launch's tasks [\(identifiers.joined(separator: ", "))].")
         step(.linked(LinkedTasks(tags: tags, lastAttempts: lastAttempts, partFiles: partFiles)), for: id, now: environment.clock.now())
         takeContextForAdoptedTask(of: id)
     }
@@ -390,6 +394,9 @@ extension TransferCoordinator.UndeliveredTransfer {
 /// Stands in for a task whose end the session reported before it listed its tasks, which then no longer named it, until
 /// that end is applied.
 private struct EndedTask: TransferTask {
+    /// The ended task's, from its completion.
+    let taskIdentifier: Int?
+
     func resume() {}
 
     func cancel() {}

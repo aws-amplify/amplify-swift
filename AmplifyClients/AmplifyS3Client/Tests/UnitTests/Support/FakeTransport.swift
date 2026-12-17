@@ -16,9 +16,11 @@ import Foundation
 /// `LiveSession` does, with its errors: once it is being invalidated, which URLSession would raise for and the fake
 /// counts (probe C2), or has reported `.invalidated`; and for the resume data and upload files `LiveSession` refuses.
 ///
-/// As a background session after a relaunch, the first session opened can have an earlier launch's tasks, which it lists
-/// with the ones it made; a test reports their events with `emit(_:)`, before or after the listing, which `listGate`
-/// holds.
+/// As a background session after a relaunch, the first session opened can have an earlier launch's tasks, which it
+/// lists with the ones it made; a test reports their events with `emit(_:)`, before or after the listing, which
+/// `listGate` holds. Each task has a `taskIdentifier` of its own, counted across the transport's sessions from 1, an
+/// earlier launch's tasks first, so an earlier task and a restart that repeats its tag are told apart, as URLSession
+/// tells them.
 ///
 /// - Note: `@unchecked Sendable`: every `var` is only touched while holding `lock`.
 final class FakeTransport: TransferTransport, @unchecked Sendable {
@@ -57,6 +59,7 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
     private var listings = 0
     private var waitingListings = 0
     private var priorities: [TaskPriority] = []
+    private var lastTaskIdentifier = 0
 
     /// - Parameter earlierTasks: The `taskDescription`s of the tasks the first session opened has, as a background
     ///   session keeps an earlier launch's. One with no tag of `TaskTag`'s format gets a tag of its own, of no
@@ -118,6 +121,7 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
                     tag: tag ?? TaskTag(transfer: TransferID("untagged-\(index)"), part: 0, attempt: 1),
                     request: .download(URLRequest(url: URL(string: "https://my-app-bucket.s3.amazonaws.com/earlier")!)),
                     session: session,
+                    identifier: makeTaskIdentifier(),
                     taskDescription: description,
                     reportsEvents: tag != nil
                 )
@@ -219,6 +223,14 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         locked { madeOnInvalid }
     }
 
+    /// The next task's `taskIdentifier`.
+    fileprivate func makeTaskIdentifier() -> Int {
+        locked {
+            lastTaskIdentifier += 1
+            return lastTaskIdentifier
+        }
+    }
+
     fileprivate func recordMade(_ task: FakeTask) {
         locked {
             made.append(task.tag)
@@ -275,7 +287,8 @@ final class FakeSession: TransferSession, @unchecked Sendable {
     private let events: @Sendable (SessionEvent) -> Void
     private weak var transport: FakeTransport?
     private let lock = NSLock()
-    private var tasks: [TaskTag: FakeTask] = [:]
+    /// By `taskIdentifier`: an earlier launch's task and a restart's can share a tag.
+    private var tasks: [Int: FakeTask] = [:]
     private var isCancelling = false
     private var hasReportedInvalidation = false
 
@@ -294,7 +307,7 @@ final class FakeSession: TransferSession, @unchecked Sendable {
         if let refusal = LiveSession.refusal(of: request) {
             throw refusal
         }
-        let task = FakeTask(tag: tag, request: request, session: self)
+        let task = FakeTask(tag: tag, request: request, session: self, identifier: transport?.makeTaskIdentifier() ?? 0)
         guard add(task) else {
             transport?.recordMadeOnInvalidSession()
             throw LiveSession.closing
@@ -309,7 +322,7 @@ final class FakeSession: TransferSession, @unchecked Sendable {
         await transport?.listGate?.wait()
         transport?.recordListing(waiting: -1)
         return unfinishedTasks()
-            .sorted { ($0.tag.transfer.stringValue, $0.tag.part, $0.tag.attempt) < ($1.tag.transfer.stringValue, $1.tag.part, $1.tag.attempt) }
+            .sorted { ($0.tag.transfer.stringValue, $0.tag.part, $0.tag.attempt, $0.identifier) < ($1.tag.transfer.stringValue, $1.tag.part, $1.tag.attempt, $1.identifier) }
             .map { SessionTask(taskDescription: $0.taskDescription, task: $0) }
     }
 
@@ -323,7 +336,7 @@ final class FakeSession: TransferSession, @unchecked Sendable {
     fileprivate func adopt(_ earlier: [FakeTask]) {
         lock.lock()
         for task in earlier {
-            tasks[task.tag] = task
+            tasks[task.identifier] = task
         }
         lock.unlock()
     }
@@ -339,14 +352,19 @@ final class FakeSession: TransferSession, @unchecked Sendable {
         transport?.invalidate(self)
     }
 
-    /// Reports `event`, as the session's delegate would. A completion finishes its task, so cancelling it later
-    /// reports nothing. `.invalidated` ends the session: it stops being live and makes no more tasks.
+    /// Reports `event`, as the session's delegate would, with the `taskIdentifier` of the newest task of its tag if it
+    /// names none. A completion finishes its task, so cancelling it later reports nothing. `.invalidated` ends the
+    /// session: it stops being live and makes no more tasks.
     func emit(_ event: SessionEvent) {
         lock.lock()
         let isOver = hasReportedInvalidation
+        var event = event
+        if event.taskIdentifier == nil, let tag = event.tag, let newest = newestTask(tagged: tag) {
+            event = event.from(newest.identifier)
+        }
         switch event {
-        case .completed(let tag, _):
-            tasks[tag]?.markFinished()
+        case .completed(_, _, let identifier):
+            identifier.flatMap { tasks[$0] }?.markFinished()
         case .invalidated:
             hasReportedInvalidation = true
         case .progress:
@@ -364,8 +382,13 @@ final class FakeSession: TransferSession, @unchecked Sendable {
 
     fileprivate func finishWithoutReporting(_ tag: TaskTag) {
         lock.lock()
-        tasks[tag]?.markFinished()
+        newestTask(tagged: tag)?.markFinished()
         lock.unlock()
+    }
+
+    /// The task of `tag` made last. Call it holding `lock`.
+    private func newestTask(tagged tag: TaskTag) -> FakeTask? {
+        tasks.values.filter { $0.tag == tag }.max { $0.identifier < $1.identifier }
     }
 
     /// Keeps `task`, unless the session is being invalidated or is invalid.
@@ -375,7 +398,7 @@ final class FakeSession: TransferSession, @unchecked Sendable {
         guard !isCancelling, !hasReportedInvalidation else {
             return false
         }
-        tasks[task.tag] = task
+        tasks[task.identifier] = task
         return true
     }
 
@@ -391,20 +414,21 @@ final class FakeSession: TransferSession, @unchecked Sendable {
         transport?.responseETag(tag)
     }
 
+    /// Reports the scripted events of `task`, those of its tag with its `taskIdentifier`.
     fileprivate func resumed(_ task: FakeTask) {
         let scripted = transport?.recordResumed(task.tag) ?? []
         guard task.reportsEvents else {
             return
         }
         for event in scripted {
-            emit(event)
+            emit(event.taskIdentifier == nil && event.tag == task.tag ? event.from(task.identifier) : event)
         }
     }
 
     fileprivate func cancelled(_ task: FakeTask) {
         transport?.recordCancelled(task.tag)
         if task.reportsEvents {
-            emit(.completed(task.tag, .failure(URLError(.cancelled))))
+            emit(.completed(task.tag, .failure(URLError(.cancelled)), task: task.identifier))
         }
     }
 }
@@ -416,6 +440,8 @@ final class FakeSession: TransferSession, @unchecked Sendable {
 final class FakeTask: TransferTask, @unchecked Sendable {
     let tag: TaskTag
     let request: TransportRequest
+    /// Its `taskIdentifier`, unique among the transport's tasks.
+    let identifier: Int
     /// Its `tag`'s, unless an earlier launch made it with another.
     let taskDescription: String?
     /// Whether its events reach the session's delegate: not for one with no tag of the format, which it ignores.
@@ -425,10 +451,18 @@ final class FakeTask: TransferTask, @unchecked Sendable {
     private var finished = false
     private var cancels = 0
 
-    init(tag: TaskTag, request: TransportRequest, session: FakeSession, taskDescription: String? = nil, reportsEvents: Bool = true) {
+    init(
+        tag: TaskTag,
+        request: TransportRequest,
+        session: FakeSession,
+        identifier: Int,
+        taskDescription: String? = nil,
+        reportsEvents: Bool = true
+    ) {
         self.tag = tag
         self.request = request
         self.session = session
+        self.identifier = identifier
         self.taskDescription = taskDescription ?? tag.taskDescription
         self.reportsEvents = reportsEvents
     }
@@ -473,6 +507,10 @@ final class FakeTask: TransferTask, @unchecked Sendable {
         session?.responseETag(for: tag)
     }
 
+    var taskIdentifier: Int? {
+        identifier
+    }
+
     private func countCancel() {
         lock.lock()
         cancels += 1
@@ -487,5 +525,19 @@ final class FakeTask: TransferTask, @unchecked Sendable {
         let wasFinished = finished
         finished = true
         return !wasFinished
+    }
+}
+
+extension SessionEvent {
+    /// The event, as of the task with `identifier`.
+    func from(_ identifier: Int) -> SessionEvent {
+        switch self {
+        case .progress(let tag, let bytes, let total, _):
+            .progress(tag, bytes: bytes, total: total, task: identifier)
+        case .completed(let tag, let result, _):
+            .completed(tag, result, task: identifier)
+        case .invalidated:
+            .invalidated
+        }
     }
 }

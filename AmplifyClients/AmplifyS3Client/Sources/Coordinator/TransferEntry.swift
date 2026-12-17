@@ -39,12 +39,13 @@ struct TransferEntry {
     let sequence: UInt64
     /// Tasks just made and not resumed yet, by tag.
     var createdTasks: [TaskTag: any TransferTask] = [:]
-    /// Its resumed tasks, by tag. Events of any other task are stale, and dropped (T5).
+    /// Its resumed tasks, by tag. Events of any other task are stale, and dropped (T5), an earlier launch's task of the
+    /// same tag included, which its `taskIdentifier` tells apart.
     var liveTasks: [TaskTag: any TransferTask] = [:]
     /// Its tasks paused for their resume data whose completion hasn't come: a 2xx one still reaches the machine (T7).
-    var pausedTasks: Set<TaskTag> = []
+    var pausedTasks: [TaskTag: any TransferTask] = [:]
     /// Its multipart upload's stopped tasks whose completion hasn't come: each still reaches the machine (T6).
-    var stoppingTasks: Set<TaskTag> = []
+    var stoppingTasks: [TaskTag: any TransferTask] = [:]
     /// The progress its handle was last given.
     var reported: S3TransferProgress
     /// The revision of its latest record write.
@@ -94,7 +95,44 @@ struct TransferEntry {
 
     /// Whether `tag`'s task is one the coordinator keeps for it: made, resumed, paused or stopped.
     func has(_ tag: TaskTag) -> Bool {
-        createdTasks[tag] != nil || liveTasks[tag] != nil || pausedTasks.contains(tag) || stoppingTasks.contains(tag)
+        keptTask(for: tag) != nil
+    }
+
+    /// The task the coordinator keeps for `tag`: made, resumed, paused or stopped.
+    func keptTask(for tag: TaskTag) -> (any TransferTask)? {
+        createdTasks[tag] ?? liveTasks[tag] ?? pausedTasks[tag] ?? stoppingTasks[tag]
+    }
+
+    /// Where the task a completion ends was kept.
+    enum KeptTask {
+        case live, stopping, paused
+    }
+
+    /// Takes the running, stopping or paused task kept for `tag` that a completion from the task with `identifier`
+    /// ends; `nil`, taking nothing, if no task is kept for `tag` or the kept one is another task, such as an earlier
+    /// launch's with the same tag, whose completion is stale (T5).
+    mutating func takeTask(endedBy tag: TaskTag, identifier: Int?) -> KeptTask? {
+        if let task = liveTasks[tag], Self.isTask(task, identifiedBy: identifier) {
+            liveTasks[tag] = nil
+            return .live
+        }
+        if let task = stoppingTasks[tag], Self.isTask(task, identifiedBy: identifier) {
+            stoppingTasks[tag] = nil
+            return .stopping
+        }
+        if let task = pausedTasks[tag], Self.isTask(task, identifiedBy: identifier) {
+            pausedTasks[tag] = nil
+            return .paused
+        }
+        return nil
+    }
+
+    /// Whether `task` is the task with `identifier`: an unknown identifier, of either, matches by tag alone.
+    static func isTask(_ task: any TransferTask, identifiedBy identifier: Int?) -> Bool {
+        guard let identifier, let own = task.taskIdentifier else {
+            return true
+        }
+        return own == identifier
     }
 
     /// Whether it keeps the coordinator from draining: it has a result to deliver or an abort to wait for, work left

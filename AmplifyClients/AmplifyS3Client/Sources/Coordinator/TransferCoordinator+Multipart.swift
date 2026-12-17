@@ -69,7 +69,7 @@ extension TransferCoordinator {
         guard let task = transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) else {
             return
         }
-        transfers[tag.transfer]?.stoppingTasks.insert(tag)
+        transfers[tag.transfer]?.stoppingTasks[tag] = task
         task.cancel()
     }
 

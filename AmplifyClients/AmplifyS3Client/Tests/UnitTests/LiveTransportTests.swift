@@ -361,7 +361,7 @@ final class LiveTransportTests: XCTestCase {
         _ = await waitUntil { recorder.descriptions.count(where: { $0.hasPrefix("completed") }) == 2 }
 
         let completions = recorder.events.compactMap { event -> Error? in
-            guard case .completed(tag, .failure(let error)) = event else {
+            guard case .completed(tag, .failure(let error), _) = event else {
                 return nil
             }
             return error
@@ -1022,7 +1022,8 @@ final class LiveTransportTests: XCTestCase {
     ///    - the session lists its tasks, and the listed task is cancelled
     /// - Then:
     ///    - it lists the download alone, with its tag's description, which reads back as that tag, around the same
-    ///      URLSession task; the download then completes with `NSURLErrorCancelled`
+    ///      URLSession task, with the made task's `taskIdentifier`; the download then completes with
+    ///      `NSURLErrorCancelled`, of that identifier
     ///
     func testASessionListsItsTasksWithTheirDescriptions() async throws {
         let recorder = SessionEventRecorder()
@@ -1040,9 +1041,12 @@ final class LiveTransportTests: XCTestCase {
         XCTAssertEqual(listed.map(\.taskDescription), [tag(part: 0).taskDescription])
         XCTAssertEqual(listed.first.flatMap { TaskTag(taskDescription: $0.taskDescription) }, tag(part: 0))
         XCTAssertTrue(listed.first?.task.urlSessionTask === running.urlSessionTask)
+        XCTAssertNotNil(running.taskIdentifier)
+        XCTAssertEqual(listed.first?.task.taskIdentifier, running.taskIdentifier)
         listed.first?.task.cancel()
         let cancelled = await recorder.wait(for: "completed 0.1 error NSURLErrorDomain -999")
         XCTAssertTrue(cancelled)
+        XCTAssertEqual(recorder.events.last?.taskIdentifier, running.taskIdentifier)
     }
 
     // MARK: - Helpers

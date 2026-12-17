@@ -65,6 +65,10 @@ protocol TransferTask: Sendable {
     /// The `ETag` of the response the task got, `nil` before one arrives. A task made from resume data has its own
     /// response, which names only the bytes it brought: URLSession doesn't check that they are of the kept ones' version.
     var responseETag: String? { get }
+
+    /// URLSession's `taskIdentifier`, unique among its session's tasks, an earlier launch's included, so it tells apart
+    /// two tasks with one tag; `nil` for a stand-in that doesn't know it.
+    var taskIdentifier: Int? { get }
 }
 
 /// Which attempt of which transfer a task runs, so that the coordinator drops the events of any other attempt (T5).
@@ -132,25 +136,36 @@ struct ResumableDownloadFailure: Error {
     let eTag: String?
 }
 
-/// What a session reports, in the order it happened.
+/// What a session reports, in the order it happened. A task's event carries the task's `taskIdentifier`, so the
+/// coordinator applies it only to the task it keeps for the tag; `nil`, as a test may script, matches by tag alone.
 enum SessionEvent: Sendable {
     /// A task has sent or received `bytes` so far, of `total` when known. A download reports none for a response
     /// outside 2xx, whose body is S3's error, not the object.
-    case progress(TaskTag, bytes: Int64, total: Int64?)
+    case progress(TaskTag, bytes: Int64, total: Int64?, task: Int? = nil)
     /// A task ended with a response, whatever its status, or failed: with its error, but for an upload whose connection
     /// failed after S3's whole error response, which reports that response. A download's failure after which URLSession
     /// kept its bytes is a `ResumableDownloadFailure`. Only a task's first completion counts:
     /// `LiveTransport` reports a download whose file it could not stage at once, and URLSession's own completion of
     /// that task follows, which the coordinator drops (T5).
-    case completed(TaskTag, Result<TaskResponse, any Error>)
+    case completed(TaskTag, Result<TaskResponse, any Error>, task: Int? = nil)
     /// The session is invalid; it reports nothing more.
     case invalidated
 
     /// The task the event is of; `nil` for `.invalidated`.
     var tag: TaskTag? {
         switch self {
-        case .progress(let tag, _, _), .completed(let tag, _):
+        case .progress(let tag, _, _, _), .completed(let tag, _, _):
             tag
+        case .invalidated:
+            nil
+        }
+    }
+
+    /// The `taskIdentifier` of the task the event is of; `nil` for `.invalidated`, or if it isn't known.
+    var taskIdentifier: Int? {
+        switch self {
+        case .progress(_, _, _, let task), .completed(_, _, let task):
+            task
         case .invalidated:
             nil
         }
