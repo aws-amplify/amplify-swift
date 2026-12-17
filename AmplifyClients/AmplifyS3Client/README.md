@@ -167,12 +167,17 @@ The samples here use paths under `media/<identity ID>/`, which the access rule i
 other paths, change the samples' paths to match: with a `public/*` rule, for example, use
 `.fromString("public/photo.jpg")`.
 
-Only an empty key and one that starts with "/" are refused, with `S3Error.validation`. `removeMany` also refuses a key
-with a character that XML 1.0 can't carry, such as U+0001, since it sends its keys as XML: remove that object with
-`remove(path:)`.
+A key is used as given, never trimmed, and is refused, with `S3Error.validation`, only if it is empty, starts with "/"
+or is longer than 1,024 bytes in UTF-8, S3's limit. A key that ends in "/", such as a folder marker the S3 console
+creates, reaches S3 with its "/". `removeMany` also refuses a key with a character that XML 1.0 can't carry, such as
+U+0001, since it sends its keys as XML, and in a directory bucket, whose name ends in "--x-s3", or through its access
+point, "--xa-s3", one that is all whitespace or has a control character other than a tab, line feed or carriage
+return, since S3 then refuses the whole batch: remove that object with `remove(path:)`.
 
 A call uses `clientConfiguration.bucket` unless its options name another: `S3Bucket.fromOutputs(name: "archive")` for
-one in `clientConfiguration.buckets`, or `S3Bucket.fromBucketInfo(S3BucketInfo(bucketName:region:))` for any other.
+one in `clientConfiguration.buckets`, or `S3Bucket.fromBucketInfo(S3BucketInfo(bucketName:region:))` for any other. A
+bucket name is 3 to 255 letters, digits, periods, hyphens and underscores: name an access point by its alias, not its
+ARN, which is refused with `S3Error.validation`.
 
 ## Uploads and downloads
 
