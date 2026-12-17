@@ -671,6 +671,39 @@ final class StartupCleanupTests: XCTestCase {
         XCTAssertEqual(writes.count, 3)
     }
 
+    /// A stale result doesn't take one of the 1,000 slots the coordinator keeps results in for `listTransfers`: startup
+    /// cleanup removes it anyway, so a fresh one past it is listed in this launch, before it goes stale too.
+    ///
+    /// - Given: 1,000 completed uploads' records no handle got, last written 10 days ago, then two last written an hour
+    ///   ago
+    /// - When:
+    ///    - the transfers are listed
+    /// - Then:
+    ///    - the list has the two recent ones; the 1,000 stale records are deleted, and so are the two the list handed
+    ///      out
+    ///
+    func testAStaleResultLeavesItsListSlotToAFreshOne() async throws {
+        let harness = try ReattachHarness(for: self)
+        let local = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        let limit = TransferCoordinator.undeliveredLimit
+        var records = try (1 ... limit).map { index in
+            try TransferRecord.upload("stale-\(index)", of: local, created: TimeInterval(index)).finished(.completed).written(ago: 10 * 86_400)
+        }
+        records += try (1 ... 2).map { index in
+            try TransferRecord.upload("recent-\(index)", of: local, created: TimeInterval(limit + index)).finished(.completed).written(ago: 3_600)
+        }
+        await harness.seed(records)
+        let client = try harness.makeClient()
+
+        let listed = try await client.listTransfers()
+        await client.coordinator().quiesce()
+
+        XCTAssertEqual(listed.map(\.transferID), ["recent-1", "recent-2"])
+        let deletes = await harness.store.deletes
+        XCTAssertEqual(Set(deletes), Set((1 ... limit).map { "stale-\($0)" } + ["recent-1", "recent-2"]))
+        XCTAssertEqual(deletes.count, limit + 2)
+    }
+
     /// A finished multipart upload no list had for more than 7 days is aborted, and its record goes once the abort
     /// clears; a list meanwhile no longer has it.
     ///

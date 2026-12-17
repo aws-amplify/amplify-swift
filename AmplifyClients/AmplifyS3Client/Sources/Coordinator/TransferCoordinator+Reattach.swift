@@ -97,8 +97,9 @@ extension TransferCoordinator {
 
     /// Applies a read of the store (step 2), oldest first. A memory-only store leaves nothing to reattach to; after one
     /// that failed, the next read reattaches, sparing the transfers taken in until then. Past `undeliveredLimit` kept
-    /// results, a finished record stays in the store alone. An unfinished record it can't rebuild fails, and only a
-    /// finished one with no result to give is skipped.
+    /// results, a finished record stays in the store alone, and one last written more than `staleAge` ago is left to
+    /// startup cleanup, which removes it. An unfinished record it can't rebuild fails, and only a finished one with no
+    /// result to give is skipped.
     func reattach(_ loaded: StoreWriter.Loaded) {
         guard reattach == .loading else {
             return
@@ -127,6 +128,7 @@ extension TransferCoordinator {
         takenInBeforeLoad = []
         reattach = .linking
         let target = scope.target
+        let now = environment.clock.date()
         var skipped = 0
         var failed = 0
         var left = 0
@@ -135,8 +137,8 @@ extension TransferCoordinator {
             && undelivered[stored.record.id] == nil {
             let record = stored.record
             if record.isTerminal {
-                // A delivered one only waits for its abort, which startup cleanup sends.
-                guard !record.delivered else {
+                // A delivered one only waits for its abort, and a stale one goes: startup cleanup sees to both.
+                guard !record.delivered, now.timeIntervalSince(record.updatedAt) <= Self.staleAge else {
                     continue
                 }
                 guard undelivered.count < Self.undeliveredLimit else {
