@@ -712,6 +712,31 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(records(failed).first?.lastError, StoredError(error))
     }
 
+    /// A download to a local file whose paused task had finished first moves that task's file once its 2xx completion
+    /// comes, even after a resume started the next attempt, whose running task is then cancelled, as one into memory
+    /// does when it reads the file.
+    ///
+    /// - Given: a machine downloading to a local file whose task was paused, resumed, then cancelled without resume
+    ///   data on `ETag: "etag-1"`, so its next attempt's task runs
+    /// - When:
+    ///    - the first task's 200 of `"etag-1"` comes
+    /// - Then:
+    ///    - it cancels the second task and moves the first task's file
+    ///
+    func testAFileDownloadTakesAFinishedTasksResultOverItsNewerAttempt() {
+        var machine = runningMachine(destination: .file(URL(fileURLWithPath: "/tmp/photo.jpg")))
+        _ = machine.transition(.command(.pause), context: context)
+        _ = machine.transition(.command(.resume), context: context)
+        let resumed = machine.transition(.taskPaused(tag(1), resumeData: nil, eTag: "\"etag-1\""), context: context)
+        XCTAssertEqual(describe(resumed), ["persist waiting", "presign 2"])
+        _ = machine.transition(.presigned(tag(2), url), context: context)
+        XCTAssertEqual(describe(machine.transition(.taskCreated(tag(2)), context: context)), ["resume task 2"])
+        let done = TaskResponse(statusCode: 200, headers: ["ETag": "\"etag-1\""], file: URL(fileURLWithPath: "/tmp/done.download"))
+
+        XCTAssertEqual(describe(machine.transition(.completed(tag(1), .success(done)), context: context)), ["cancel task 2", "move file 1"])
+        XCTAssertEqual(machine.progress.state, .inProgress)
+    }
+
     /// A download to a local file paused before its task runs saves its paused record: at once while it presigns or
     /// waits to retry, and once the resume data comes while it makes its task from resume data, which is then cancelled
     /// for its data as a running task is; that record keeps the new data.

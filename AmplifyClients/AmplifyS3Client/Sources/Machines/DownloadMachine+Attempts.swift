@@ -162,7 +162,7 @@ private extension DownloadMachine {
     mutating func finishedTaskCompleted(_ tag: TaskTag, _ result: Result<TaskResponse, any Error>) -> [TransferAction] {
         let newer: TaskTag? = if case .running(let running, _) = phase { running } else { nil }
         let actions = pausedTaskFinished(tag, result)
-        guard case .reading = phase, let newer else {
+        guard let newer, phase == .reading(tag) || phase == .moving(tag) else {
             return actions
         }
         return [.cancelTask(newer)] + actions
