@@ -673,8 +673,9 @@ the calls. So **the provider must be safe to call concurrently.** An `AmplifyCog
 
 A transfer keeps the provider of the client that started it until it ends, also once that client is closed, while the
 process holds the bucket's transfers. A transfer read back from the store takes the provider of an open client of its
-bucket, as [above](#transfers-across-launches): one of an earlier launch, and a paused one whose operation the app let
-go of, once the process no longer holds the bucket's transfers (see [Signing a user out](#signing-a-user-out)).
+bucket with its `cacheIdentifier`, as [above](#transfers-across-launches): one of an earlier launch, and a paused one
+whose operation the app let go of, once the process no longer holds the bucket's transfers (see
+[Signing a user out](#signing-a-user-out)).
 
 The identity ID provider is asked once per call that has a `fromIdentityID` path, so calls that run at the same time
 can ask it at the same time too.
