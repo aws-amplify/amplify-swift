@@ -17,15 +17,16 @@ public extension AmplifyS3Client {
 
     /// The bucket and region a background `URLSession` identifier belongs to, or `nil`.
     ///
-    /// The identifier names its bucket only by a hash. The bucket comes from memory if a client in the process was
-    /// created for it, as its `bucket` or one of its `buckets`, or the process runs its transfers; otherwise it is read
-    /// from the bucket's transfer store. So it works before any client is created, as when the system relaunches the
-    /// app for a session's events. The store is read without the lock a client holds on it, in this process or another.
-    /// The read changes no store data, protection class or backup flag, and creates no file, except that an older
-    /// system SQLite may create the store's write-ahead log files while a client turns its log on, as the client then
-    /// does anyway; like any SQLite reader, it may rewrite the store's shared-memory (`-shm`) file. No store is opened
-    /// for writing, no session is started, and the call waits for another connection's lock on the store for at most a
-    /// tenth of a second at a time.
+    /// The identifier names its bucket only by a hash. A client with a `cacheIdentifier` has a session of its own in
+    /// each of its buckets, whose identifier maps to the bucket too. The bucket comes from memory if a client in the
+    /// process was created for it, as its `bucket` or one of its `buckets`, with the session's `cacheIdentifier`, or
+    /// the process runs the session's transfers; otherwise it is read from the transfer store that saves them. So it
+    /// works before any client is created, as when the system relaunches the app for a session's events. The store is
+    /// read without the lock a client holds on it, in this process or another. The read changes no store data,
+    /// protection class or backup flag, and creates no file, except that an older system SQLite may create the store's
+    /// write-ahead log files while a client turns its log on, as the client then does anyway; like any SQLite reader,
+    /// it may rewrite the store's shared-memory (`-shm`) file. No store is opened for writing, no session is started,
+    /// and the call waits for another connection's lock on the store for at most a tenth of a second at a time.
     ///
     /// - `nil` means the identifier isn't an `AmplifyS3Client`'s: it isn't `com.amazonaws.amplify.storage.` followed by
     ///   16 lowercase hex characters (`isBackgroundSessionIdentifier(_:)` checks only the prefix), or no client or
@@ -33,9 +34,10 @@ public extension AmplifyS3Client {
     ///   be created, as on a full disk, has none either, though its transfers ran on its session: they weren't saved,
     ///   so none can resume.
     /// - `nil` also means the bucket's store can't be read now: before the device's first unlock after a restart, while
-    ///   another connection holds the store locked against reading for longer than that, or if its file is damaged or is
-    ///   another bucket's store. A later call can answer once the device is unlocked or the lock is gone. A store that a
-    ///   newer version of AmplifyS3Client wrote is not read, until the app uses that version again.
+    ///   another connection holds the store locked against reading for longer than that, or if its file is damaged or
+    ///   is another bucket's or `cacheIdentifier`'s store. A later call can answer once the device is unlocked or the
+    ///   lock is gone. A store that a newer version of AmplifyS3Client wrote is not read, until the app uses that
+    ///   version again.
     ///
     /// A store that can't be read is logged, without the bucket or a path.
     static func bucketInfo(forBackgroundSessionIdentifier identifier: String) async -> S3BucketInfo? {

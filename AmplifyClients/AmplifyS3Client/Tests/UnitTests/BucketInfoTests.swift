@@ -272,7 +272,10 @@ final class BucketInfoTests: XCTestCase {
         XCTAssertNil(info)
         XCTAssertEqual(
             sink.recorded.filter { $0.contains(scope.hash16) },
-            ["warn AmplifyS3Client: Transfer store \(scope.hash16) of a background session could not be read: it is another bucket's or region's store."]
+            [
+                "warn AmplifyS3Client: Transfer store \(scope.hash16) of a background session could not be read: it is another bucket's, "
+                    + "region's or cacheIdentifier's store."
+            ]
         )
         XCTAssertFalse(sink.recorded.contains { $0.contains(other) })
         await store.close()
@@ -523,7 +526,10 @@ final class BucketInfoTests: XCTestCase {
         XCTAssertNil(otherInfo)
         XCTAssertEqual(
             sink.recorded.filter { $0.contains(scope.hash16) },
-            ["warn AmplifyS3Client: Transfer store \(scope.hash16) of a background session could not be read: it is another bucket's or region's store."]
+            [
+                "warn AmplifyS3Client: Transfer store \(scope.hash16) of a background session could not be read: it is another bucket's, "
+                    + "region's or cacheIdentifier's store."
+            ]
         )
         XCTAssertEqual(sink.recorded.count(where: { $0.contains(other.hash16) }), 1)
         XCTAssertFalse(sink.recorded.contains { $0.contains(scope.bucket) || $0.contains(other.bucket) })
@@ -897,6 +903,66 @@ final class BucketInfoTests: XCTestCase {
         XCTAssertEqual(fromStore.map { Array($0.bucketName.utf8) }, Array(decomposed.bucket.utf8))
         XCTAssertEqual(fromClient.map { Array($0.bucketName.utf8) }, Array(composed.bucket.utf8))
         XCTAssertEqual(fromStore, fromClient)
+        withExtendedLifetime(client) {}
+    }
+
+    /// A client with a cacheIdentifier has a session of its own in its bucket, which maps to the bucket from the store
+    /// of that identifier or from such a client, and no other store or client answers for it.
+    ///
+    /// - Given: a bucket's store for one cacheIdentifier, closed, and no client in the process; then, in another
+    ///   registry, a client of the bucket with that identifier, and no store; then the store's `meta` row changed to
+    ///   name a second identifier
+    /// - When:
+    ///    - the identifier's session is looked up from the store, and from the client's registry, where the bucket's
+    ///      session without an identifier is looked up too; then from the store again
+    /// - Then:
+    ///    - the store and the client answer with the bucket and region, the store with the identifier's scope, and the
+    ///      session without one answers `nil`; once the row names the second identifier, the store answers `nil` and
+    ///      logs that it is another bucket's, region's or cacheIdentifier's store, naming neither identifier nor the
+    ///      bucket
+    ///
+    func testACacheIdentifiersSessionMapsToItsBucket() async throws {
+        let sink = RecordingLogSink.shared
+        let base = try makeTemporaryDirectory(for: self)
+        let shared = uniqueScope()
+        let userA = "user-a-\(UUID().uuidString.lowercased())"
+        let userB = "user-b-\(UUID().uuidString.lowercased())"
+        let scope = TransferScope(bucket: shared.bucket, region: shared.region, cacheIdentifier: userA)
+        XCTAssertNotEqual(scope.sessionIdentifier, shared.sessionIdentifier)
+        let location = try await writeStore(scope, in: base)
+        let registry = CoordinatorRegistry()
+        let client = try AmplifyS3Client.test(
+            configuration: AmplifyS3ClientConfiguration(region: scope.region, bucket: scope.bucket),
+            options: AmplifyS3ClientOptions(cacheIdentifier: userA),
+            dependencies: .test(registry: registry)
+        )
+        let noStores = try makeTemporaryDirectory(for: self).appendingPathComponent("amplify-s3", isDirectory: true)
+
+        let fromStore = await lookUp(scope.sessionIdentifier, in: base)
+        let scopeFromStore = await TransferStoreLookup.scope(
+            forBackgroundSessionIdentifier: scope.sessionIdentifier,
+            dependencies: .test(baseDirectory: base)
+        )
+        let fromClient = await lookUp(scope.sessionIdentifier, in: noStores, registry: registry)
+        let sharedFromClient = await lookUp(shared.sessionIdentifier, in: noStores, registry: registry)
+        try Connection(location.storeFile.path).run("UPDATE meta SET cache_identifier = ? WHERE id = 1", TransferRows.blob(userB))
+        let otherIdentifiers = await lookUp(scope.sessionIdentifier, in: base)
+
+        let info = S3BucketInfo(bucketName: scope.bucket, region: scope.region)
+        XCTAssertEqual(fromStore, info)
+        XCTAssertEqual(scopeFromStore, scope)
+        XCTAssertEqual(fromClient, info)
+        XCTAssertNil(sharedFromClient)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: noStores.path))
+        XCTAssertNil(otherIdentifiers)
+        XCTAssertEqual(
+            sink.recorded.filter { $0.contains(scope.hash16) },
+            [
+                "warn AmplifyS3Client: Transfer store \(scope.hash16) of a background session could not be read: it is another bucket's, "
+                    + "region's or cacheIdentifier's store."
+            ]
+        )
+        XCTAssertFalse(sink.recorded.contains { $0.contains(userA) || $0.contains(userB) || $0.contains(scope.bucket) })
         withExtendedLifetime(client) {}
     }
 

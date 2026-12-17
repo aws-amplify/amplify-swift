@@ -123,7 +123,7 @@ enum TransferStoreLookup {
         guard version >= 1 else {
             throw LookupFailure.notAStore
         }
-        guard let row = try connection.prepare("SELECT bucket, region FROM meta WHERE id = 1").failableNext() else {
+        guard let row = try connection.prepare("SELECT bucket, region, cache_identifier FROM meta WHERE id = 1").failableNext() else {
             throw LookupFailure.notCreated
         }
         guard let bucket = row[0] as? String else {
@@ -132,7 +132,9 @@ enum TransferStoreLookup {
         guard let region = row[1] as? String else {
             throw UnreadableValue(column: "region")
         }
-        let scope = TransferScope(bucket: bucket, region: region, cacheIdentifier: nil)
+        // As `TransferStoreSchema.checkMeta` reads it, so the scope is the one a coordinator opens the store for.
+        let cacheIdentifier = (row[2] as? Blob).map { String(decoding: $0.bytes, as: UTF8.self) }
+        let scope = TransferScope(bucket: bucket, region: region, cacheIdentifier: cacheIdentifier)
         guard scope.hash16 == hash16 else {
             throw LookupFailure.otherScope
         }
@@ -224,7 +226,7 @@ enum TransferStoreLookup {
         case .notCreated: "it isn't created yet"
         case .notAStore: "its file is damaged, or is not a transfer store"
         case .newerVersion: "a newer version of AmplifyS3Client wrote it"
-        case .otherScope: "it is another bucket's or region's store"
+        case .otherScope: "it is another bucket's, region's or cacheIdentifier's store"
         case nil: SQLiteTransferStore.describe(error) ?? "an error"
         }
     }
