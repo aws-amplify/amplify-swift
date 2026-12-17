@@ -307,7 +307,13 @@ final class FakeSession: TransferSession, @unchecked Sendable {
         if let refusal = LiveSession.refusal(of: request) {
             throw refusal
         }
-        let task = FakeTask(tag: tag, request: request, session: self, identifier: transport?.makeTaskIdentifier() ?? 0)
+        let task = FakeTask(
+            tag: tag,
+            request: request,
+            session: self,
+            identifier: transport?.makeTaskIdentifier() ?? 0,
+            taskDescription: tag.taskDescription
+        )
         guard add(task) else {
             transport?.recordMadeOnInvalidSession()
             throw LiveSession.closing
@@ -442,7 +448,8 @@ final class FakeTask: TransferTask, @unchecked Sendable {
     let request: TransportRequest
     /// Its `taskIdentifier`, unique among the transport's tasks.
     let identifier: Int
-    /// Its `tag`'s, unless an earlier launch made it with another.
+    /// The one it was made with: its `tag`'s, or for an earlier launch's task, whatever that launch gave, `nil`
+    /// included.
     let taskDescription: String?
     /// Whether its events reach the session's delegate: not for one with no tag of the format, which it ignores.
     let reportsEvents: Bool
@@ -456,14 +463,14 @@ final class FakeTask: TransferTask, @unchecked Sendable {
         request: TransportRequest,
         session: FakeSession,
         identifier: Int,
-        taskDescription: String? = nil,
+        taskDescription: String?,
         reportsEvents: Bool = true
     ) {
         self.tag = tag
         self.request = request
         self.session = session
         self.identifier = identifier
-        self.taskDescription = taskDescription ?? tag.taskDescription
+        self.taskDescription = taskDescription
         self.reportsEvents = reportsEvents
     }
 
