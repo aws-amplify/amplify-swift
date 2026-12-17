@@ -542,7 +542,7 @@ final class UploadFileFailureTests: XCTestCase {
             caseName: "transfer",
             description: "The upload made no progress for 60 seconds, so it was stopped.",
             suggestion: "Check the network connection, then upload again. progressStallTimeout sets how long an upload "
-                + "may go without progress."
+                + "may go without progress while it is sending."
         ))
         XCTAssertEqual((error?.underlyingError as? TransferFailure)?.reason, .stall)
         XCTAssertEqual(operation.handle.snapshot.state, .failed)
@@ -702,7 +702,7 @@ final class UploadFileFailureTests: XCTestCase {
             caseName: "transfer",
             description: "The upload made no progress for 30 seconds, so it was stopped.",
             suggestion: "Check the network connection, then upload again. progressStallTimeout sets how long an upload "
-                + "may go without progress."
+                + "may go without progress while it is sending."
         ))
         XCTAssertEqual((error?.underlyingError as? TransferFailure)?.reason, .stall)
         XCTAssertEqual(harness.transport.cancelledTags, [held.tag()])
