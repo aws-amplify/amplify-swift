@@ -313,6 +313,30 @@ final class StoreWriterTests: XCTestCase {
         XCTAssertEqual(calls, ["upsert a 1", "delete a", "close"])
     }
 
+    /// A load that read the store's records counts as a call that succeeded: from then on the store holds what this
+    /// writer wrote, so a cleanup delete that fails is tried again before the store closes.
+    ///
+    /// - Given: a store that fails transfer a's upsert at revision 1 and a's first delete
+    /// - When:
+    ///    - the writer loads the store's records, a is written at revision 1, and the writer is closed
+    /// - Then:
+    ///    - the load gives the store's records, none; after the failed upsert and its delete, the delete is tried once
+    ///      more before the store closes
+    ///
+    func testALoadThatReadTheStoreCountsAsOpen() async {
+        let store = ScriptedTransferStore(failing: ["a@1"], failingDeletes: ["a": 1])
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        let loaded = await withCheckedContinuation { continuation in
+            writer.load { continuation.resume(returning: $0) }
+        }
+        XCTAssertTrue(writer.enqueue(.upsert(.make("a", revision: 1)), token: StoreToken(transfer: TransferID("a"), write: 1)))
+        await writer.close()
+
+        XCTAssertEqual(loaded, .records([]))
+        let calls = await store.calls
+        XCTAssertEqual(calls, ["upsert a 1", "delete a", "delete a", "close"])
+    }
+
     /// `close` finishes the queued writes, closes the store, and refuses later writes.
     ///
     /// - Given: a writer with a write queued
