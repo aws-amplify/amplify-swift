@@ -615,7 +615,8 @@ final class BackgroundEventsTests: XCTestCase {
     /// A waiting call's bound wakes the coordinator before a transfer's later deadline, and the transfer's deadline
     /// stays armed after the call.
     ///
-    /// - Given: a client with a 60 s stall timeout, whose 10-byte upload's PUT runs, so its watchdog decides at 50 s
+    /// - Given: a client with a 60 s stall timeout, whose 10-byte upload's PUT runs and reports its first byte sent at
+    ///   0 s, so its watchdog decides at 50 s
     /// - When:
     ///    - a call handles the events, and the clock reaches 20 s
     /// - Then:
@@ -628,6 +629,9 @@ final class BackgroundEventsTests: XCTestCase {
         let local = try harness.locals.file("photo.jpg", holding: objectBytes(10))
         let upload = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
         let coordinator = client.coordinator()
+        await coordinator.quiesce()
+        let tag = TaskTag(transfer: TransferID(upload.transferID), part: 0, attempt: 1)
+        harness.transport.emit(.progress(tag, bytes: 1, total: 10))
         await coordinator.quiesce()
         let armedForTheUpload = await coordinator.wakeDeadline
         XCTAssertEqual(armedForTheUpload, seconds(50))

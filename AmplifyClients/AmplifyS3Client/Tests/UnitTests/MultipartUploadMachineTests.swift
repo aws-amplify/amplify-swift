@@ -1803,8 +1803,8 @@ final class MultipartUploadMachineTests: XCTestCase {
     /// The retry deadline, which a `handleBackgroundEvents` call waits for, is the end of a backoff after which a
     /// request is sent again, a part's or the Complete's: never the watchdog's deadline, nor a stopped task's bound.
     ///
-    /// - Given: an upload of three parts with a 60 s stall timeout, whose parts 1 to 3 run from 0 s, and an upload of
-    ///   two parts, completing
+    /// - Given: an upload of three parts with a 60 s stall timeout, whose parts 1 to 3 run from 0 s, each part's task
+    ///   sending a byte as it starts, and an upload of two parts, completing
     /// - When:
     ///    - part 2 gets S3's 503 `SlowDown` at 1 s, and part 1 at 2 s; the upload is paused at 2 s, which stops part
     ///      3's task until 32 s, and resumed at 2 s; the other upload's Complete fails with
@@ -1818,9 +1818,9 @@ final class MultipartUploadMachineTests: XCTestCase {
     func testTheRetryDeadlineIsAPartsOrTheCompletesBackoff() {
         var machine = MultipartFixture.machine(parts: 3, watchdog: StallWatchdog(timeout: 60))
         machine.create()
-        machine.run(1)
-        machine.run(2)
-        machine.run(3)
+        machine.runSending(1)
+        machine.runSending(2)
+        machine.runSending(3)
         XCTAssertEqual(machine.deadline, seconds(50))
         XCTAssertNil(machine.retryDeadline)
         let slowDown = uploadFailed(503, code: "SlowDown", message: "Slow down.")
