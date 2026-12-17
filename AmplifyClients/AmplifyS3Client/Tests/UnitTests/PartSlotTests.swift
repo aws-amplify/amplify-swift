@@ -168,9 +168,13 @@ final class PartSlotTests: XCTestCase {
         harness.coordinator.blockingIO.queue.async {
             _ = hold.wait(timeout: .now() + 10)
         }
+        let steps = await harness.coordinator.wantedCopySteps
         harness.upload(1, of: first)
-        let copying = await waitFor { await harness.coordinator.partSlots(of: second) == 1 }
+        // B's copy was told it is wanted, so its step waits for the queue and comes back after the pause.
+        let copying = await waitFor { await harness.coordinator.wantedCopySteps == steps + 1 }
         XCTAssertTrue(copying)
+        let held = await harness.coordinator.partSlots(of: second)
+        XCTAssertEqual(held, 1)
 
         second.pause()
         // Not `quiesce()`: the copy in flight waits for the held queue.

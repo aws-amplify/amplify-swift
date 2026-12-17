@@ -284,7 +284,8 @@ final class MultipartUploadFailureTests: XCTestCase {
             _ = hold.wait(timeout: .now() + 10)
         }
         await gate.open()
-        let copying = await waitFor { await harness.coordinator.partSlotsHeld == 2 }
+        // Both copies were told they are wanted, so their steps wait for the queue and come back after the cancel.
+        let copying = await waitFor { await harness.coordinator.wantedCopySteps == 2 }
         XCTAssertTrue(copying)
 
         operation.cancel()

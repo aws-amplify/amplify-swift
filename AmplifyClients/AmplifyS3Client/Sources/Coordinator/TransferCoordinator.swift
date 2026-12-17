@@ -89,6 +89,8 @@ actor TransferCoordinator {
     var tickCount = 0
     var staleTickCount = 0
     var wakeScanCount = 0
+    /// The copy steps `wantsCopy(for:)` let run; tests wait on it for copies to reach the blocking-I/O queue.
+    var wantedCopySteps = 0
     var lastWrite: UInt64 = 0
     /// Writes enqueued and not acknowledged yet.
     var pendingWrites = 0

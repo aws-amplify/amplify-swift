@@ -75,10 +75,11 @@ extension TransferCoordinator {
 
     /// Whether the copy of `tag`'s part is still wanted: its transfer hasn't ended, and its machine still waits for it.
     func wantsCopy(for tag: TaskTag) -> Bool {
-        guard let entry = transfers[tag.transfer], entry.outcome == nil else {
+        guard let entry = transfers[tag.transfer], entry.outcome == nil, entry.machine.wantsCopy(for: tag) else {
             return false
         }
-        return entry.machine.wantsCopy(for: tag)
+        wantedCopySteps += 1
+        return true
     }
 
     /// Forgets the part file of the task `outcome` made or refused, and returns it if its removal waited for the task.
