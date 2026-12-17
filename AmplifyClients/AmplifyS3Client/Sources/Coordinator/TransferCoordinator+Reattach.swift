@@ -355,9 +355,9 @@ extension TransferCoordinator {
         awaitingContext.append(wait)
     }
 
-    /// Launches, in order, the effects that waited for a context, once there is one.
+    /// Launches, in order, the effects that waited for a context, once there is one, unless the coordinator drains.
     func launchEffectsWaitingForContext() {
-        guard !awaitingContext.isEmpty, availableContext != nil else {
+        guard phase == .live, !awaitingContext.isEmpty, availableContext != nil else {
             return
         }
         let waiting = awaitingContext

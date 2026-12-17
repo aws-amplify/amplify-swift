@@ -1121,6 +1121,57 @@ final class ReattachTests: XCTestCase {
         withExtendedLifetime((closedClient, openClient)) {}
     }
 
+    /// A client's bind that reaches the coordinator once it has decided to drain launches none of the effects waiting
+    /// for a client's context: the drain would refuse them, failing their transfer, whose record stays for the
+    /// successor.
+    ///
+    /// - Given: a paused multipart upload saved with its upload ID, listed by a client that is closed while the session
+    ///   lists its tasks, so that its ListParts waits for an open client; its operation is then released, and the
+    ///   coordinator drains, its session's invalidation held
+    /// - When:
+    ///    - an open client's bind reaches the coordinator, and then the drain ends
+    /// - Then:
+    ///    - ListParts still waits, and S3 got no call; a successor lists the upload, paused
+    ///
+    func testABindAfterTheDrainDecisionLaunchesNoWaitingEffect() async throws {
+        let listGate = Gate()
+        let invalidationGate = Gate()
+        let transport = FakeTransport(invalidationGate: invalidationGate, listGate: listGate)
+        let harness = try ReattachHarness(for: self, transport: transport)
+        let partSize = MultipartFixture.partSize
+        let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+        await harness.seed([try .upload("upload-1", of: local, state: .paused, partSize: partSize, uploadId: "mpu-1")])
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        // The task keeps only the IDs, so the listed operation goes with it.
+        let listing = Task { try await client.listTransfers().map(\.transferID) }
+        let held = await waitUntil { transport.waitingListingCount == 1 }
+        XCTAssertTrue(held)
+        await client.close()
+        await listGate.open()
+        let listed = try await listing.value
+        XCTAssertEqual(listed, ["upload-1"])
+        let waitingAtTheList = await coordinator.effectsWaitingForContext
+        XCTAssertEqual(waitingAtTheList, 1)
+        let draining = await waitUntil { harness.registry.state(of: .test)?.isInvalidating == true }
+        XCTAssertTrue(draining)
+
+        let openClient = try harness.makeClient(accessKeyId: "AKIDOPEN")
+        coordinator.inbox.yield(.bind(openClient.core.context))
+        await coordinator.barrier()
+
+        let waiting = await coordinator.effectsWaitingForContext
+        XCTAssertEqual(waiting, 1)
+        XCTAssertEqual(harness.s3.operations, [])
+        await invalidationGate.open()
+        let drained = await waitUntil { harness.registry.state(of: .test) == nil }
+        XCTAssertTrue(drained)
+        let successor = try await openClient.listTransfers()
+        XCTAssertEqual(successor.map(\.transferID), ["upload-1"])
+        XCTAssertEqual(try XCTUnwrap(successor.first).uploadOperation().state, .paused)
+        withExtendedLifetime(openClient) {}
+    }
+
     /// With no client bound, a transfer found in the store takes the first open client registered for its bucket,
     /// skipping a closed one registered before it.
     ///
