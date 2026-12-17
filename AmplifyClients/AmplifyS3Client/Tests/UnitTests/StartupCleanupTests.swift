@@ -187,6 +187,56 @@ final class StartupCleanupTests: XCTestCase {
 
     // MARK: - Pending aborts
 
+    /// A multipart upload found in the store that reattach can't rebuild is failed and kept for a list as its failed
+    /// copy, which startup cleanup sees: once a client's context is available, its upload is aborted, and once the abort
+    /// clears, or S3 refuses it with `AccessDenied`, the kept record loses its upload ID, so the list that hands it out
+    /// deletes it.
+    ///
+    /// - Given: for each answer, an upload saved in progress at revision 3 with a 4 MiB part size, where the plan keeps
+    ///   5 MiB, as upload `mpu-1`, on a coordinator no client is bound to; S3 confirms the abort, or refuses it with
+    ///   403 `AccessDenied`
+    /// - When:
+    ///    - the coordinator reattaches and settles; a client then binds, the coordinator settles, and it lists the
+    ///      transfers
+    /// - Then:
+    ///    - before the bind, S3 got no call; after it, one abort of `mpu-1`; the record was written failed at revision 4
+    ///      with `mpu-1`, then at 5 without it; the list has it, failed with `.transfer`, and deletes it
+    ///
+    func testAnUnrebuiltMultipartRecordIsAbortedOnceAClientCanAndLosesItsUploadId() async throws {
+        for refuses in [false, true] {
+            let harness = try ReattachHarness(for: self)
+            let local = try harness.locals.file("video.mov", size: 2 * MultipartFixture.partSize + 100)
+            await harness.seed([try .upload("upload-1", of: local, partSize: 4 * 1_024 * 1_024, uploadId: "mpu-1")])
+            if refuses {
+                harness.s3.failsEveryAbort(403, code: "AccessDenied")
+            } else {
+                harness.s3.abortsEveryUpload()
+            }
+            let coordinator = harness.makeUnboundCoordinator()
+            await coordinator.finishReattach()
+            await coordinator.quiesce()
+            XCTAssertEqual(harness.s3.operations, [], "\(refuses)")
+
+            let client = try harness.makeClient()
+            coordinator.inbox.yield(.bind(client.core.context))
+            await coordinator.quiesce()
+            XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1"], "\(refuses)")
+            let upserts = await harness.store.upserts
+            XCTAssertEqual(upserts.map(\.revision), [4, 5], "\(refuses)")
+            XCTAssertEqual(upserts.map(\.state), [.failed, .failed], "\(refuses)")
+            XCTAssertEqual(upserts.map(\.uploadId), ["mpu-1", nil], "\(refuses)")
+
+            let listed = try await coordinator.listTransfers()
+            XCTAssertEqual(listed.map(\.transferID), ["upload-1"], "\(refuses)")
+            let error = try await uploadFailure(of: try XCTUnwrap(listed.first).uploadOperation())
+            XCTAssertEqual(error.caseName, "transfer", "\(refuses)")
+            await coordinator.quiesce()
+            let log = await harness.store.log
+            XCTAssertEqual(log, ["upsert 4 failed", "upsert 5 failed", "delete"], "\(refuses)")
+            harness.s3.assertConsumed()
+        }
+    }
+
     /// A delivered failed or cancelled multipart upload's record has its upload aborted, and goes once S3 confirms the
     /// abort, or has no such upload.
     ///
