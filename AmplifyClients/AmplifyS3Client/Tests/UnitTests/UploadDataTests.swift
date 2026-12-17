@@ -912,8 +912,8 @@ final class UploadDataTests: XCTestCase {
     /// - When:
     ///    - its staged file is deleted, and it is resumed
     /// - Then:
-    ///    - the session refuses the new task, and the value throws `.localFile`, "The client's copy of the data to
-    ///      upload is missing.", "Start the upload again."
+    ///    - the check of the staged file before the resumed attempt finds it gone, so no new task is made, and the
+    ///      value throws `.localFile`, "The client's copy of the data to upload is missing.", "Start the upload again."
     ///
     func testAPausedUploadWhoseStagedFileWentFailsOnResumeAsTheClientsCopy() async throws {
         let harness = try MultipartUploadHarness(for: self)
