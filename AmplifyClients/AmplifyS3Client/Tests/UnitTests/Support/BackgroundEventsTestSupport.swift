@@ -10,7 +10,7 @@ import Foundation
 
 /// A `handleBackgroundEvents` call through the internal entry, in a task of its own, by default as on a platform whose
 /// transfers run on a background session. A test reads its result without awaiting it, so a call that never returns
-/// fails the test instead of hanging it, and its task isn't escalated.
+/// fails the test instead of hanging it, and its task isn't escalated. A call the test lets go of is cancelled.
 final class BackgroundEventsCall: Sendable {
     private let returned: Locked<S3BackgroundEventsResult?>
     private let task: Task<Void, Never>
@@ -48,6 +48,11 @@ final class BackgroundEventsCall: Sendable {
         self.init(identifier: scope.sessionIdentifier, with: dependencies, priority: priority) { identifier, _ in
             scopes.first { $0.sessionIdentifier == identifier }
         }
+    }
+
+    /// Cancels the call if it still runs: a test that stopped early leaves no call waiting for the rest of the run.
+    deinit {
+        task.cancel()
     }
 
     /// What it returned; `nil` while it runs.

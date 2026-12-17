@@ -467,6 +467,9 @@ final class BackgroundRelaunchTests: XCTestCase {
     ///
     func testACallThatBuildsASuccessorWaitsForItsPredecessorsSession() async throws {
         let invalidationGate = Gate()
+        addTeardownBlock {
+            Task { await invalidationGate.open() }
+        }
         let harness = CoordinatorHarness(transport: .completingEveryTask(invalidationGate: invalidationGate)) { _, _ in
             InMemoryTransferStore(mode: .persistent)
         }

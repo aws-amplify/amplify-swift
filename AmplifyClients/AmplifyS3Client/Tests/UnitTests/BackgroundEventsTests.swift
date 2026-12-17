@@ -126,6 +126,9 @@ final class BackgroundEventsTests: XCTestCase {
     ///
     func testEventsReportedAsTheSessionOpensReachTheirTransferBeforeTheCallReturns() async throws {
         let listGate = Gate()
+        addTeardownBlock {
+            Task { await listGate.open() }
+        }
         let harness = try ReattachHarness(for: self, transport: FakeTransport(listGate: listGate))
         let local = try harness.locals.file("photo.jpg", holding: objectBytes(100))
         await harness.seed([try .upload("upload-1", of: local)])
@@ -382,6 +385,9 @@ final class BackgroundEventsTests: XCTestCase {
     ///
     func testAReportWhileCallsOpenTheSessionLetsThemAllReturn() async throws {
         let listGate = Gate()
+        addTeardownBlock {
+            Task { await listGate.open() }
+        }
         let harness = try ReattachHarness(for: self, transport: FakeTransport(listGate: listGate))
 
         let first = BackgroundEventsCall(with: harness.dependencies)
@@ -465,6 +471,9 @@ final class BackgroundEventsTests: XCTestCase {
     ///
     func testTheWaitEndsAtItsBoundCountedFromTheCallsStart() async throws {
         let openGate = Gate()
+        addTeardownBlock {
+            Task { await openGate.open() }
+        }
         let harness = try ReattachHarness(for: self, transport: FakeTransport(openGate: openGate))
         let clock = harness.coordinators.clock
         XCTAssertEqual(TransferCoordinator.backgroundEventsTimeout, 20)
