@@ -581,6 +581,31 @@ final class BucketInfoTests: XCTestCase {
         await store.close()
     }
 
+    /// With no base directory, as the live dependencies have, the lookup reads the store where a coordinator keeps it.
+    ///
+    /// - Given: the live dependencies, which name no base directory, and a bucket of the test's own
+    /// - When:
+    ///    - the lookup makes the location of the bucket's store, and a coordinator's environment built from the same
+    ///      dependencies makes the bucket's store and staging directory
+    /// - Then:
+    ///    - the lookup's location is the store's, in `TransferStoreLocation.defaultBaseDirectory`, which also holds the
+    ///      staging directory; nothing is created there
+    ///
+    func testWithNoBaseDirectoryTheLookupReadsWhereACoordinatorKeepsTheStore() throws {
+        let dependencies = ClientDependencies.live
+        XCTAssertNil(dependencies.baseDirectory)
+        let scope = uniqueScope()
+        let environment = CoordinatorEnvironment(dependencies)
+        let store = try XCTUnwrap(environment.makeStore(scope) as? SQLiteTransferStore)
+
+        let location = TransferStoreLookup.storeLocation(of: TransferScope.Hash16(of: scope), dependencies: dependencies)
+
+        XCTAssertEqual(location, store.location)
+        XCTAssertEqual(location, TransferStoreLocation(scope: scope, baseDirectory: TransferStoreLocation.defaultBaseDirectory))
+        XCTAssertEqual(environment.stagingDirectory(scope).url.deletingLastPathComponent().path, location.directory.path)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: location.storeFile.path))
+    }
+
     // MARK: - The registry
 
     /// A scope with a coordinator in the process answers with no store, and the lookup takes no lease.

@@ -35,11 +35,14 @@ enum TransferStoreLookup {
         if let scope = dependencies.registry.scope(withHash16: hash16.stringValue) {
             return scope
         }
-        let location = TransferStoreLocation(
-            hash16: hash16,
-            baseDirectory: dependencies.baseDirectory ?? TransferStoreLocation.defaultBaseDirectory
-        )
+        let location = storeLocation(of: hash16, dependencies: dependencies)
         return readScope(of: location.storeFile, hash16: hash16.stringValue)
+    }
+
+    /// Where the store `hash16` names is: in `dependencies.baseDirectory`, or in the default base directory if it is
+    /// `nil`, as a coordinator built from the same dependencies keeps it.
+    static func storeLocation(of hash16: TransferScope.Hash16, dependencies: ClientDependencies) -> TransferStoreLocation {
+        TransferStoreLocation(hash16: hash16, baseDirectory: dependencies.baseDirectory ?? TransferStoreLocation.defaultBaseDirectory)
     }
 
     /// The 16 lowercase hex characters after this client's prefix, if `identifier` is exactly those two.
