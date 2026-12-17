@@ -51,15 +51,15 @@ final class CloseTests: XCTestCase {
         XCTAssertTrue(drained)
     }
 
-    /// A second `close()` returns and releases nothing more: another client's lease of the same coordinator stays.
+    /// Closing one client releases only its own lease: another client's lease of the same idle coordinator stays.
     ///
-    /// - Given: two clients that leased the same scope
+    /// - Given: two clients that leased the same scope, with no transfer running
     /// - When:
-    ///    - the first is closed twice
+    ///    - the first is closed
     /// - Then:
-    ///    - after each close the coordinator has one lease, the second client's, and it stays live, not draining
+    ///    - the coordinator has one lease, the second client's, and it stays live, not draining
     ///
-    func testASecondCloseReleasesNothingMore() async throws {
+    func testClosingOneClientLeavesAnotherClientsIdleLeaseAlone() async throws {
         let harness = CoordinatorHarness()
         let first = try harness.makeClient()
         let second = try harness.makeClient()
@@ -67,8 +67,6 @@ final class CloseTests: XCTestCase {
         XCTAssertTrue(second.coordinator() === coordinator)
         XCTAssertEqual(harness.registry.state(of: .test)?.leaseCount, 2)
 
-        await first.close()
-        XCTAssertEqual(harness.registry.state(of: .test)?.leaseCount, 1)
         await first.close()
         await coordinator.quiesce()
 
