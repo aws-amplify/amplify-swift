@@ -47,7 +47,8 @@ struct CheckedSource: Sendable {
     /// The upload's `S3Error.localFile` if its file is missing, but for one that `waitsForResume`, is no regular file,
     /// or has other attributes than the record's, with the texts the upload's own check gives; `nil` if it has them, or
     /// can't be reached now, which the upload's own check then meets as it reads the file. Run it on the blocking-I/O
-    /// queue.
+    /// queue. On a network volume that stops answering, its `stat(2)` holds that queue, and so the bucket's other file
+    /// work, until the volume gives up.
     func check() -> SourceFailure? {
         let failure: UploadSource.Failure
         do {
