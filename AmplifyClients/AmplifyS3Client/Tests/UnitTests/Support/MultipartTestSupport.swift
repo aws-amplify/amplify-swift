@@ -21,7 +21,7 @@ enum MultipartFixture {
     static let partSize = 5 * mebibyte
 
     /// A machine for a file of `parts` parts of 5 MiB, the last `lastPart` bytes long if given, modified 7 s after the
-    /// reference date.
+    /// reference date, with inode number 42.
     static func machine(
         parts: Int = 6,
         lastPart: Int64? = nil,
@@ -56,7 +56,7 @@ enum MultipartFixture {
             id: id,
             path: .fromString(key),
             local: local,
-            attributes: attributes(size: size, modified: 7),
+            attributes: attributes(size: size, modified: 7, inode: 42),
             request: UploadMachine.Request(
                 target: target,
                 contentType: contentType,

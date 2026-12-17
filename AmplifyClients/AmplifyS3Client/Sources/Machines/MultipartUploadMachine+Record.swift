@@ -11,8 +11,8 @@ import Foundation
 
 extension MultipartUploadMachine {
     /// A write of the transfer's record as it stands now, once its key is known; nothing before. It holds what a
-    /// single-part upload's does, the source's size and modification date included, and the part size, and S3's upload
-    /// ID once it is created. A failed or cancelled upload's keeps that ID until its abort clears. Its parts' records
+    /// single-part upload's does, the source's size, modification date and inode number included, and the part size,
+    /// and S3's upload ID once it is created. A failed or cancelled upload's keeps that ID until its abort clears. Its parts' records
     /// are written apart, as S3 gets each part.
     ///
     /// - Parameters:
@@ -39,6 +39,7 @@ extension MultipartUploadMachine {
         record.source = local
         record.size = attributes.size
         record.sourceModificationDate = attributes.modificationDate
+        record.sourceInode = attributes.inode
         record.uploadId = uploadId
         record.partSize = plan?.partSize
         record.eTag = item?.eTag

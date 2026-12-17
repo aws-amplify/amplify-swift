@@ -126,7 +126,7 @@ final class MultipartUploadMachineTests: XCTestCase {
                 source: MultipartFixture.local,
                 offset: offset,
                 length: length,
-                attributes: attributes(size: 11 * mebibyte, modified: 7)
+                attributes: attributes(size: 11 * mebibyte, modified: 7, inode: 42)
             ))
             XCTAssertEqual(machine.partSlots, part)
         }
@@ -1125,12 +1125,13 @@ final class MultipartUploadMachineTests: XCTestCase {
 
     // MARK: - The records
 
-    /// Its records hold what a relaunch needs: the key, the local file with its size and modification date, the content
-    /// type, the metadata, the encryption, acceleration and the part size, and S3's upload ID once created; each part's
-    /// record has its number, size and ETag, and the completed record the object's ETag and version ID.
+    /// Its records hold what a relaunch needs: the key, the local file with its size, modification date and inode
+    /// number, the content type, the metadata, the encryption, acceleration and the part size, and S3's upload ID once
+    /// created; each part's record has its number, size and ETag, and the completed record the object's ETag and version
+    /// ID.
     ///
-    /// - Given: an upload of a 5 MiB part and a 1 MiB one, as `video/quicktime` with `camera: X100`, SSE-KMS with a key,
-    ///   accelerated
+    /// - Given: an upload of a 5 MiB part and a 1 MiB one, from a file with inode number 42, as `video/quicktime` with
+    ///   `camera: X100`, SSE-KMS with a key, accelerated
     /// - When:
     ///    - its key resolves, the upload is created, it is paused and resumed, S3 takes both parts, and the Complete
     ///      returns
@@ -1166,6 +1167,7 @@ final class MultipartUploadMachineTests: XCTestCase {
             XCTAssertEqual(record.source, MultipartFixture.local)
             XCTAssertEqual(record.size, 6 * mebibyte)
             XCTAssertEqual(record.sourceModificationDate, Date(timeIntervalSinceReferenceDate: 7))
+            XCTAssertEqual(record.sourceInode, 42)
             XCTAssertEqual(record.contentType, "video/quicktime")
             XCTAssertEqual(record.metadata, ["camera": "X100"])
             XCTAssertEqual(record.serverSideEncryption, .awsKMS(keyID: "key-1"))
