@@ -16,6 +16,10 @@ import Foundation
 /// `LiveSession` does, with its errors: once it is being invalidated, which URLSession would raise for and the fake
 /// counts (probe C2), or has reported `.invalidated`; and for the resume data and upload files `LiveSession` refuses.
 ///
+/// As a background session after a relaunch, the first session opened can have an earlier launch's tasks, which it lists
+/// with the ones it made; a test reports their events with `emit(_:)`, before or after the listing, which `listGate`
+/// holds.
+///
 /// - Note: `@unchecked Sendable`: every `var` is only touched while holding `lock`.
 final class FakeTransport: TransferTransport, @unchecked Sendable {
     /// Holds every `openSession` until it opens.
@@ -26,6 +30,10 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
     fileprivate let taskGate: Gate?
     /// Holds every `cancelProducingResumeData` until it opens.
     fileprivate let pauseGate: Gate?
+    /// Holds every `allTasks()` until it opens.
+    fileprivate let listGate: Gate?
+    /// The descriptions of the earlier launch's tasks the first session has.
+    private let earlierTasks: [String?]
     /// The events a task reports as soon as it is resumed.
     private let onResume: @Sendable (TaskTag) -> [SessionEvent]
     /// The resume data an unfinished download gives when it is cancelled for it; none by default.
@@ -45,12 +53,22 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
     private var cancelled: [TaskTag] = []
     private var waiting = 0
     private var madeOnInvalid = 0
+    private var earlier: [FakeTask] = []
+    private var listings = 0
+    private var waitingListings = 0
+    private var priorities: [TaskPriority] = []
 
+    /// - Parameter earlierTasks: The `taskDescription`s of the tasks the first session opened has, as a background
+    ///   session keeps an earlier launch's. One with no tag of `TaskTag`'s format gets a tag of its own, of no
+    ///   transfer, and reports nothing, as the delegate ignores it. Each runs until it is cancelled or its completion is
+    ///   emitted.
     init(
         openGate: Gate? = nil,
         invalidationGate: Gate? = nil,
         taskGate: Gate? = nil,
         pauseGate: Gate? = nil,
+        listGate: Gate? = nil,
+        earlierTasks: [String?] = [],
         onResume: @escaping @Sendable (TaskTag) -> [SessionEvent] = { _ in [] },
         resumeData: @escaping @Sendable (TaskTag) -> Data? = { _ in nil },
         responseETag: @escaping @Sendable (TaskTag) -> String? = { _ in nil }
@@ -59,6 +77,8 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         self.invalidationGate = invalidationGate
         self.taskGate = taskGate
         self.pauseGate = pauseGate
+        self.listGate = listGate
+        self.earlierTasks = earlierTasks
         self.onResume = onResume
         self.resumeData = resumeData
         self.responseETag = responseETag
@@ -79,16 +99,57 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
     ) async throws -> any TransferSession {
         await openGate?.wait()
         let session = FakeSession(identifier: scope.sessionIdentifier, events: events, transport: self)
-        locked {
+        let priority = Task.currentPriority
+        let isFirst = locked {
             opened += 1
+            priorities.append(priority)
             stagings.append(staging)
             live[session.identifier, default: 0] += 1
             if live[session.identifier, default: 0] > 1 {
                 violations += 1
             }
             allSessions.append(session)
+            return opened == 1
+        }
+        if isFirst {
+            let tasks = earlierTasks.enumerated().map { index, description in
+                let tag = TaskTag(taskDescription: description)
+                return FakeTask(
+                    tag: tag ?? TaskTag(transfer: TransferID("untagged-\(index)"), part: 0, attempt: 1),
+                    request: .download(URLRequest(url: URL(string: "https://my-app-bucket.s3.amazonaws.com/earlier")!)),
+                    session: session,
+                    taskDescription: description,
+                    reportsEvents: tag != nil
+                )
+            }
+            session.adopt(tasks)
+            locked { earlier = tasks }
         }
         return session
+    }
+
+    /// The tasks of the earlier launch the first session had, in the order given.
+    var earlierLaunchTasks: [FakeTask] {
+        locked { earlier }
+    }
+
+    /// How many times a session listed its tasks.
+    var listingCount: Int {
+        locked { listings }
+    }
+
+    /// The `allTasks()` calls the list gate holds.
+    var waitingListingCount: Int {
+        locked { waitingListings }
+    }
+
+    fileprivate func recordListing(waiting change: Int) {
+        locked {
+            waitingListings += change
+            if change < 0 {
+                listings += 1
+            }
+        }
     }
 
     /// Reports `event` from the newest session, as its delegate would; `.invalidated` there is a system invalidation.
@@ -109,6 +170,11 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
 
     var openCount: Int {
         locked { opened }
+    }
+
+    /// The priority each `openSession` ran at, oldest first.
+    var openPriorities: [TaskPriority] {
+        locked { priorities }
     }
 
     /// The staging directory each session was opened with, oldest first.
@@ -237,6 +303,31 @@ final class FakeSession: TransferSession, @unchecked Sendable {
         return task
     }
 
+    /// Its tasks that haven't finished, by tag, once the list gate opens; a background session lists suspended ones too.
+    func allTasks() async -> [SessionTask] {
+        transport?.recordListing(waiting: 1)
+        await transport?.listGate?.wait()
+        transport?.recordListing(waiting: -1)
+        return unfinishedTasks()
+            .sorted { ($0.tag.transfer.stringValue, $0.tag.part, $0.tag.attempt) < ($1.tag.transfer.stringValue, $1.tag.part, $1.tag.attempt) }
+            .map { SessionTask(taskDescription: $0.taskDescription, task: $0) }
+    }
+
+    private func unfinishedTasks() -> [FakeTask] {
+        lock.lock()
+        defer { lock.unlock() }
+        return tasks.values.filter { !$0.isFinished }
+    }
+
+    /// Keeps `earlier`, an earlier launch's tasks.
+    fileprivate func adopt(_ earlier: [FakeTask]) {
+        lock.lock()
+        for task in earlier {
+            tasks[task.tag] = task
+        }
+        lock.unlock()
+    }
+
     func invalidateAndCancel() {
         lock.lock()
         let unfinished = isCancelling ? [] : Array(tasks.values)
@@ -301,32 +392,59 @@ final class FakeSession: TransferSession, @unchecked Sendable {
     }
 
     fileprivate func resumed(_ task: FakeTask) {
-        for event in transport?.recordResumed(task.tag) ?? [] {
+        let scripted = transport?.recordResumed(task.tag) ?? []
+        guard task.reportsEvents else {
+            return
+        }
+        for event in scripted {
             emit(event)
         }
     }
 
     fileprivate func cancelled(_ task: FakeTask) {
         transport?.recordCancelled(task.tag)
-        emit(.completed(task.tag, .failure(URLError(.cancelled))))
+        if task.reportsEvents {
+            emit(.completed(task.tag, .failure(URLError(.cancelled))))
+        }
     }
 }
 
 /// A fake task: resuming it reports the transport's scripted events, and cancelling an unfinished one reports its
 /// completion with `NSURLErrorCancelled`; an unfinished download cancelled for its resume data gives the transport's.
 ///
-/// - Note: `@unchecked Sendable`: `isFinished` is only touched while holding `lock`.
+/// - Note: `@unchecked Sendable`: `finished` and `cancels` are only touched while holding `lock`.
 final class FakeTask: TransferTask, @unchecked Sendable {
     let tag: TaskTag
     let request: TransportRequest
+    /// Its `tag`'s, unless an earlier launch made it with another.
+    let taskDescription: String?
+    /// Whether its events reach the session's delegate: not for one with no tag of the format, which it ignores.
+    let reportsEvents: Bool
     private weak var session: FakeSession?
     private let lock = NSLock()
-    private var isFinished = false
+    private var finished = false
+    private var cancels = 0
 
-    init(tag: TaskTag, request: TransportRequest, session: FakeSession) {
+    init(tag: TaskTag, request: TransportRequest, session: FakeSession, taskDescription: String? = nil, reportsEvents: Bool = true) {
         self.tag = tag
         self.request = request
         self.session = session
+        self.taskDescription = taskDescription ?? tag.taskDescription
+        self.reportsEvents = reportsEvents
+    }
+
+    /// Whether it has finished: its completion came, or it was cancelled.
+    var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finished
+    }
+
+    /// Whether `cancel()` or `cancelProducingResumeData()` was called, finished or not.
+    var wasCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancels > 0
     }
 
     func resume() {
@@ -334,6 +452,7 @@ final class FakeTask: TransferTask, @unchecked Sendable {
     }
 
     func cancel() {
+        countCancel()
         if markFinished() {
             session?.cancelled(self)
         }
@@ -341,6 +460,7 @@ final class FakeTask: TransferTask, @unchecked Sendable {
 
     func cancelProducingResumeData() async -> Data? {
         await session?.waitForPauseGate()
+        countCancel()
         guard markFinished() else {
             return nil
         }
@@ -353,13 +473,19 @@ final class FakeTask: TransferTask, @unchecked Sendable {
         session?.responseETag(for: tag)
     }
 
+    private func countCancel() {
+        lock.lock()
+        cancels += 1
+        lock.unlock()
+    }
+
     /// Marks the task finished; `false` if it already was.
     @discardableResult
     fileprivate func markFinished() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        let wasFinished = isFinished
-        isFinished = true
+        let wasFinished = finished
+        finished = true
         return !wasFinished
     }
 }

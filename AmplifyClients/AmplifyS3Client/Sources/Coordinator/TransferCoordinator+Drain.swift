@@ -16,10 +16,11 @@ import Foundation
 /// and only then resolves its own signal, so that a successor never runs beside a live session or an open store
 /// (probes C1 and C8).
 extension TransferCoordinator {
-    /// Whether anything keeps the coordinator from draining: an effect in flight, its session opening, or a transfer
-    /// with a result to deliver, still running, with a live handle, or with a paused task whose completion hasn't come.
+    /// Whether anything keeps the coordinator from draining: an effect in flight, its store's records still loading, its
+    /// session opening, or a transfer with a result to deliver, still running, with a live handle, or with a paused task
+    /// whose completion hasn't come. A finished transfer no handle got doesn't: its record stays for a later one.
     var isRetained: Bool {
-        if !effects.isEmpty {
+        if !effects.isEmpty || reattach == .loading {
             return true
         }
         if case .opening = session {
@@ -100,8 +101,10 @@ extension TransferCoordinator {
         step(.completed(tag, .failure(URLError(.backgroundSessionWasDisconnected))), for: tag.transfer, now: environment.clock.now())
     }
 
-    /// The scope's session, opened on first use once the predecessor's is invalid. Concurrent callers share one opening;
-    /// after a failed one, or one whose session reported `.invalidated` as it opened, the next call tries again.
+    /// The scope's session, opened on first use once the predecessor's is invalid and the store's records are loaded.
+    /// The first opening after records were loaded lists the session's tasks and links them, and returns the session to
+    /// no caller until that is applied (§5.9, step 5). Concurrent callers share one opening; after a failed one, or one
+    /// whose session reported `.invalidated` as it opened, the next call tries again, and links if this one didn't.
     ///
     /// - Throws: `stoppedTransfers` once the coordinator is draining, `appExtensionTransfers` in an app extension,
     ///   which opens no session, what opening threw, or `LiveSession.closing` if the session it opened is gone by the
@@ -135,15 +138,29 @@ extension TransferCoordinator {
         return open
     }
 
+    /// The opening, at `taskPriority`, whatever the priority of the first caller, which may be the app's own task.
     private func makeOpening() -> Task<any TransferSession, Error> {
         let transport = environment.transport
         let target = scope
         let staging = environment.stagingDirectory(scope)
         let previous = predecessor
         let events = inbox
-        return Task {
+        let blockingIO = blockingIO
+        return Task(priority: Self.taskPriority) {
             await previous?.wait()
-            return try await transport.openSession(for: target, staging: staging) { events.yield(.session($0)) }
+            // The loaded transfers come first: the session reports their tasks' ends as soon as it opens.
+            let links = await self.waitForLoad()
+            let session = try await transport.openSession(for: target, staging: staging) { events.yield(.session($0)) }
+            if links {
+                let tasks = await session.allTasks()
+                let copies = (try? await blockingIO.run { staging.partCopies() }) ?? []
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    if case .terminated = events.yield(.listed(tasks, partCopies: copies, applied: { continuation.resume() })) {
+                        continuation.resume()
+                    }
+                }
+            }
+            return session
         }
     }
 

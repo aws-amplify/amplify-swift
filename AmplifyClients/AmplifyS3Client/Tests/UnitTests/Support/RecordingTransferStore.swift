@@ -22,9 +22,22 @@ actor RecordingTransferStore: TransferStore {
     private var table = TransferTable()
     private let failing: @Sendable (TransferRecord) -> Bool
     private(set) var writes: [Write] = []
+    /// How many times its records were read.
+    private(set) var loadCount = 0
 
     init(failing: @escaping @Sendable (TransferRecord) -> Bool = { _ in false }) {
         self.failing = failing
+    }
+
+    /// Holds `records` and their `parts`, as an earlier launch left them, without logging them as writes.
+    func seed(_ records: [TransferRecord], parts: [PartRecord] = []) {
+        for record in records {
+            _ = table.upsert(record)
+        }
+        for part in parts {
+            let revision = (table.load().first { $0.record.id == part.transferID }?.record.revision ?? 0) + 1
+            _ = table.upsert(part, revision: revision)
+        }
     }
 
     /// The records upserted, in order.
@@ -56,7 +69,8 @@ actor RecordingTransferStore: TransferStore {
     }
 
     func load() throws -> [StoredTransfer] {
-        table.load()
+        loadCount += 1
+        return table.load()
     }
 
     func upsert(_ record: TransferRecord) throws -> Bool {

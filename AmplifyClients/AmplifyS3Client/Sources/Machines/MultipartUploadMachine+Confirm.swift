@@ -13,7 +13,8 @@ import Foundation
 /// S3 answers a Complete with `NoSuchUpload` once it has no such upload, which it has also when it completed the upload
 /// and its first answer was lost. So the machine asks HeadObject whether the object is there: an object the upload made
 /// completes it, and anything else fails it with the `NoSuchUpload`, or cancels it if a cancel came meanwhile. No
-/// abort is sent either way, since S3 has no upload to abort.
+/// abort is sent either way, since S3 has no upload to abort. After a relaunch, ListParts' `NoSuchUpload` leads here too
+/// (`+Reattach`).
 extension MultipartUploadMachine {
     /// How much earlier than the upload's start, by the device's clock, S3 may date the object the upload made: the
     /// clock skew S3 allows a signed request.

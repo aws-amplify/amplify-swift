@@ -75,6 +75,12 @@ struct LiveSession: TransferSession {
         return LiveTask(task: task)
     }
 
+    /// URLSession's `getAllTasks`, each task with its `taskDescription`. A background session lists its suspended tasks
+    /// too; a default one lists only those resumed.
+    func allTasks() async -> [SessionTask] {
+        await session.allTasks.map { SessionTask(taskDescription: $0.taskDescription, task: LiveTask(task: $0)) }
+    }
+
     func invalidateAndCancel() {
         validity.invalidate()
         session.invalidateAndCancel()

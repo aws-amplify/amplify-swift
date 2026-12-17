@@ -555,6 +555,10 @@ private struct HeldTaskSession: TransferSession {
         return task
     }
 
+    func allTasks() async -> [SessionTask] {
+        await base.allTasks()
+    }
+
     func invalidateAndCancel() {
         base.invalidateAndCancel()
     }

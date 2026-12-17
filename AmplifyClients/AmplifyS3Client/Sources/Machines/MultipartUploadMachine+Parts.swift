@@ -202,9 +202,13 @@ private extension MultipartUploadMachine {
         }
     }
 
-    /// S3 has part `number`: its record is saved and its file deleted, and once S3 has every part the upload completes.
+    /// S3 has part `number`: its record is saved and its file deleted, and once S3 has every part the upload completes;
+    /// after a relaunch, only once ListParts is through, whose answer then leaves the part as its task left it.
     mutating func uploaded(_ number: Int, eTag: String, file: URL, _ context: TransferMachineContext) -> [Action] {
         parts.set(.uploaded(eTag: eTag), of: number)
+        if case .reconciling = phase {
+            reattached?.uploadedWhileListing.insert(number)
+        }
         countProgress()
         if parts.isSending {
             watchdog?.arm(now: context.now)
@@ -212,19 +216,20 @@ private extension MultipartUploadMachine {
             watchdog?.disarm()
         }
         let actions = persistPart(number, eTag: eTag) + [.removeFile(file)]
-        return parts.allUploaded ? actions + complete() : actions
+        return parts.allUploaded && (phase == .uploading || phase == .paused) ? actions + complete() : actions
     }
 
-    /// A stopped task's end. While uploading or paused, a task that finished first leaves S3 its part, which counts,
-    /// and once S3 has every part the upload completes (T7). While aborting, the abort waits for the last one (T6).
+    /// A stopped task's end. While uploading, paused or reconciling, paused or not, a task that finished first leaves S3
+    /// its part, which counts, and once S3 has every part the upload completes (T7), after a relaunch once ListParts is
+    /// through. While aborting, the abort waits for the last one (T6).
     mutating func stopEnded(
         _ number: Int,
         _ file: URL,
         _ result: Result<TaskResponse, any Error>,
         _ context: TransferMachineContext
     ) -> [Action] {
-        if phase == .uploading || phase == .paused, case .success(let response) = result,
-           (200 ..< 300).contains(response.statusCode), let eTag = response.header("ETag"), !eTag.isEmpty {
+        if takesStoppedParts, case .success(let response) = result, (200 ..< 300).contains(response.statusCode),
+           let eTag = response.header("ETag"), !eTag.isEmpty {
             return uploaded(number, eTag: eTag, file: file, context)
         }
         parts.set(.pending, of: number)
@@ -232,6 +237,16 @@ private extension MultipartUploadMachine {
             return [.removeFile(file)]
         }
         return [.removeFile(file)] + finish(.failure(ending ?? Self.cancelled))
+    }
+
+    /// Whether a stopped task's 2xx counts: unless the upload is ending, or waits for its Create or HeadObject.
+    var takesStoppedParts: Bool {
+        switch phase {
+        case .uploading, .paused, .reconciling:
+            true
+        case .idle, .resolving, .creating, .completing, .completingBackoff, .aborting, .finished, .reattaching, .confirming:
+            false
+        }
     }
 }
 
