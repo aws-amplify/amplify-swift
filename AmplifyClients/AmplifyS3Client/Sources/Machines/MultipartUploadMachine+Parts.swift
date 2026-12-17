@@ -77,7 +77,12 @@ private extension MultipartUploadMachine {
         guard parts[tag.part]?.state == .slicing(tag) else {
             return []
         }
-        // Such as for a file that changed or went missing since the upload started; while paused too.
+        guard phase != .paused else {
+            // A copy a pause let finish: the part starts again after a resume, whose copy checks the file again.
+            parts.set(.pending, of: tag.part)
+            return []
+        }
+        // Such as for a file that changed or went missing since the upload started.
         return end(with: UploadSource.copyFailure(error), context)
     }
 

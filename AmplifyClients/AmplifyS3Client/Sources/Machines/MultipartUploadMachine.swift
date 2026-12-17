@@ -23,8 +23,8 @@ import Foundation
 ///   backoff that a pause doesn't stop and a cancel ends. One that S3 answers with `NoSuchUpload` may have completed
 ///   with its answer lost, so HeadObject decides, and nothing is aborted (`+Confirm`).
 /// - A pause stops the running parts' tasks; one whose task finished first keeps its ETag. It lets a copy in flight
-///   finish, holding its slot, so that no part is copied twice at once. Once S3 has every part, the upload completes,
-///   and a pause is then a no-op (T7).
+///   finish, holding its slot, so that no part is copied twice at once, and a copy that fails meanwhile leaves its part
+///   to the resume. Once S3 has every part, the upload completes, and a pause is then a no-op (T7).
 /// - A cancel, a stall or a failure stops the running parts' tasks too, and the upload is aborted once each has
 ///   reported its end, or after 30 s (T6); the coordinator sees the abort through (T4). A cancel while the Create is in
 ///   flight waits for its result: a Create result outside `creating` becomes an abort (T8). A cancel while completing

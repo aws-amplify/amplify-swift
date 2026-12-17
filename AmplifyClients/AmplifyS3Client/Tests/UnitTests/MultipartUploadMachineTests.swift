@@ -1372,6 +1372,43 @@ final class MultipartUploadMachineTests: XCTestCase {
         XCTAssertEqual(describe(paused.give([.slotGranted])), ["slice 1.2"])
     }
 
+    /// A copy that a pause let finish and that fails leaves its part to the resume instead of failing the paused
+    /// upload, whatever the error: the resume's copy checks the file again, and fails the upload if the file is still
+    /// not as the upload found it.
+    ///
+    /// - Given: two uploads of two parts, whose part 1 is being copied, paused
+    /// - When:
+    ///    - the copies fail, with `EPERM`, as for a file its protection keeps closed while the device is locked, and
+    ///      with the file changed; each upload is then resumed and given a slot; the second's new copy fails the same
+    ///      way
+    /// - Then:
+    ///    - each failure asks for nothing: the upload stays paused, and part 1 is pending, holding no slot; the resume
+    ///      asks to persist a waiting record, and the slot copies part 1 again as attempt 2; the second's failure while
+    ///      uploading persists a failed record, aborts `mpu-1` and finishes with `.localFile`
+    ///
+    func testACopyThatFailsWhilePausedLeavesItsPartToTheResume() {
+        var paused = MultipartFixture.machine(parts: 2)
+        paused.create()
+        paused.give([.slotGranted, .command(.pause)])
+        var locked = paused
+        var changed = paused
+
+        XCTAssertEqual(describe(locked.give([.sliceFailed(MultipartFixture.tag(1), POSIXError(.EPERM))])), [])
+        XCTAssertEqual(describe(changed.give([.sliceFailed(MultipartFixture.tag(1), UploadSource.Failure.changed)])), [])
+        for (name, machine) in [("locked", locked), ("changed", changed)] {
+            XCTAssertEqual(machine.phase, .paused, name)
+            XCTAssertEqual(machine.parts[1]?.state, .pending, name)
+            XCTAssertEqual(machine.partSlots, 0, name)
+        }
+        XCTAssertEqual(describe(locked.give([.command(.resume)])), ["persist waiting"])
+        XCTAssertEqual(describe(locked.give([.slotGranted])), ["slice 1.2"])
+        changed.give([.command(.resume), .slotGranted])
+
+        let failed = changed.give([.sliceFailed(MultipartFixture.tag(1, 2), UploadSource.Failure.changed)])
+
+        XCTAssertEqual(describe(failed), ["persist failed", "abort mpu-1", "finish localFile"])
+    }
+
     /// A part whose stopped task outlives a resume stays stopped, holding its slot, until its task reports its end or
     /// its 30 s run out (T6): a 200 still counts, and a failure, the 30 s, or a resume after them start the part again.
     ///
