@@ -171,6 +171,36 @@ final class BucketInfoTests: XCTestCase {
         await store.close()
     }
 
+    /// The lookup leaves the locks this process holds on a store's file as they were, though it reads the file's header
+    /// through a descriptor of its own. Closing a descriptor of a file drops every classic POSIX lock the process holds
+    /// on it, but the system SQLite's locks are not lost when another descriptor closes.
+    ///
+    /// - Given: a store open in this process, whose connection holds SQLite's shared lock on the store's file, as a
+    ///   connection to a store in WAL mode does while it is open
+    /// - When:
+    ///    - its bucket is looked up
+    /// - Then:
+    ///    - it answers, and the shared lock is still held, as another process would see it, until the store closes
+    ///
+    func testTheLookupKeepsThisProcesssLocksOnTheStore() async throws {
+        let base = try makeTemporaryDirectory(for: self)
+        let scope = uniqueScope()
+        let store = SQLiteTransferStore(scope: scope, baseDirectory: base, homeDirectory: testHome)
+        try await store.upsert(.make("upload"))
+        // Open until the store is closed, so its own close can't change what the test sees.
+        let probe = open(store.location.storeFile.path, O_RDONLY)
+        XCTAssertGreaterThanOrEqual(probe, 0)
+        XCTAssertTrue(try isLockedForReading(probe))
+
+        let info = await lookUp(scope.sessionIdentifier, in: base)
+
+        XCTAssertEqual(info, S3BucketInfo(bucketName: scope.bucket, region: scope.region))
+        XCTAssertTrue(try isLockedForReading(probe))
+        await store.close()
+        XCTAssertFalse(try isLockedForReading(probe))
+        close(probe)
+    }
+
     /// A lock file that another holder has locked doesn't stop the lookup, which never takes it.
     ///
     /// - Given: a closed store whose lock file another holder has locked with `flock`
@@ -807,6 +837,21 @@ final class BucketInfoTests: XCTestCase {
         }
         await store.close()
         return location
+    }
+
+    /// Whether a connection holds SQLite's shared lock on the file `descriptor` is open on, as another process would
+    /// see it: an open file description's lock conflicts with every process's POSIX locks, this one's included.
+    private func isLockedForReading(_ descriptor: Int32) throws -> Bool {
+        var lock = flock()
+        lock.l_type = Int16(F_WRLCK)
+        lock.l_whence = Int16(SEEK_SET)
+        // SQLite's shared byte range: 510 bytes from 2 past its pending byte, at 1 GiB.
+        lock.l_start = 0x40000002
+        lock.l_len = 510
+        guard fcntl(descriptor, F_OFD_GETLK, &lock) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EINVAL)
+        }
+        return lock.l_type == Int16(F_RDLCK)
     }
 
     /// The read version in a database's header: 1 for a rollback journal, 2 for WAL.
