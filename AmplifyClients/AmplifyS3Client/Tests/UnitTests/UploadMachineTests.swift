@@ -168,6 +168,38 @@ final class UploadMachineTests: XCTestCase {
         }
     }
 
+    /// A file over the threshold is split with the client's part size, which its plan and its records keep; an upload
+    /// with server-side encryption at or below the threshold is still one part of up to 5 GiB.
+    ///
+    /// - Given: machines with a threshold of 100 bytes and a part size of 6 MiB
+    /// - When:
+    ///    - the first's file is inspected at 12 MiB, its key resolves, and S3 creates upload `mpu-1`; the second's,
+    ///      with `.aes256`, is inspected at 100 bytes
+    /// - Then:
+    ///    - the first plans two parts of 6 MiB, and its record with the upload ID has the part size 6 MiB; the second
+    ///      plans one part of 5 GiB
+    ///
+    func testAFileOverTheThresholdIsSplitWithTheClientsPartSize() throws {
+        let mebibyte: Int64 = 1_024 * 1_024
+        var machine = makeMachine(threshold: 100, partSize: 6 * mebibyte)
+        _ = machine.transition(.start, context: context)
+        _ = machine.transition(.fileInspected(attributes(size: 12 * mebibyte)), context: context)
+        _ = machine.transition(.resolved(key: "public/photo.jpg"), context: context)
+
+        let created = machine.transition(.created(key: "public/photo.jpg", uploadId: "mpu-1"), context: context)
+
+        XCTAssertEqual(machine.multipart?.plan?.partSize, 6 * mebibyte)
+        XCTAssertEqual(machine.multipart?.plan?.count, 2)
+        let record = try XCTUnwrap(records(created).first)
+        XCTAssertEqual(record.uploadId, "mpu-1")
+        XCTAssertEqual(record.partSize, 6 * mebibyte)
+        var encrypted = makeMachine(threshold: 100, partSize: 6 * mebibyte, encryption: .aes256)
+        _ = encrypted.transition(.start, context: context)
+        _ = encrypted.transition(.fileInspected(attributes(size: 100)), context: context)
+        XCTAssertEqual(encrypted.multipart?.plan?.partSize, 5 * 1_024 * mebibyte)
+        XCTAssertEqual(encrypted.multipart?.plan?.count, 1)
+    }
+
     /// A pause while the file is inspected carries over to the multipart upload: it saves the record paused once the
     /// key is known, and sends the Create only after a resume.
     ///
@@ -1198,6 +1230,7 @@ final class UploadMachineTests: XCTestCase {
     private func makeMachine(
         local: URL? = nil,
         threshold: Int64 = 5 * 1_024 * 1_024,
+        partSize: Int64 = 5 * 1_024 * 1_024,
         metadata: [String: String] = [:],
         contentType: String = "image/jpeg",
         accelerate: Bool = false,
@@ -1216,7 +1249,7 @@ final class UploadMachineTests: XCTestCase {
                 serverSideEncryption: encryption
             ),
             multipartUploadThreshold: threshold,
-            multipartUploadPartSize: 5 * 1_024 * 1_024,
+            multipartUploadPartSize: partSize,
             watchdog: watchdog
         )
     }

@@ -394,6 +394,50 @@ final class MultipartUploadTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    /// The client's part size splits the file: a threshold of 100 bytes with parts of 6 MiB makes a 12 MiB file two
+    /// parts, not the three of the default 5 MiB, and the records keep the part size.
+    ///
+    /// - Given: a client whose threshold is 100 bytes and part size 6 MiB, a store that records its writes, and a local
+    ///   file of 12 MiB in a pattern whose period divides no mebibyte
+    /// - When:
+    ///    - it uploads the file, and both parts' tasks complete
+    /// - Then:
+    ///    - the tasks are parts 1 and 2 only, whose copies hold the file's first and last 6 MiB; the Complete names
+    ///      parts 1 and 2; every record has the part size 6 MiB; the item has 12 MiB
+    ///
+    func testTheClientsPartSizeSplitsTheFile() async throws {
+        let store = RecordingTransferStore()
+        let harness = try MultipartUploadHarness(
+            for: self,
+            options: AmplifyS3ClientOptions(multipartUploadThreshold: 100, multipartUploadPartSize: 6 * mebibyte),
+            store: store
+        )
+        harness.scriptCreate()
+        harness.scriptComplete()
+        let bytes = offsetPattern(Int(12 * mebibyte))
+        let local = try harness.locals.file("video.mov", holding: bytes)
+
+        let operation = harness.client.uploadFile(path: .fromString("public/video.mov"), local: local)
+        await harness.coordinator.quiesce()
+
+        XCTAssertEqual(Set(harness.transport.madeTags), [operation.partTag(1), operation.partTag(2)])
+        let first = try XCTUnwrap(harness.requests[operation.partTag(1)]?.upload?.file)
+        let second = try XCTUnwrap(harness.requests[operation.partTag(2)]?.upload?.file)
+        XCTAssertEqual(try Data(contentsOf: first), bytes.prefix(Int(6 * mebibyte)))
+        XCTAssertEqual(try Data(contentsOf: second), bytes.suffix(Int(6 * mebibyte)))
+        harness.upload(1, of: operation)
+        harness.upload(2, of: operation)
+        let result = try await boundedValue(of: operation)
+
+        let complete = try XCTUnwrap(harness.s3.inputs("CompleteMultipartUpload", as: CompleteMultipartUploadInput.self).first)
+        XCTAssertEqual(complete.multipartUpload?.parts?.map(\.partNumber), [1, 2])
+        let records = await store.upserts
+        XCTAssertFalse(records.isEmpty)
+        XCTAssertEqual(Set(records.map(\.partSize)), [6 * mebibyte])
+        XCTAssertEqual(result.item.size, 12 * mebibyte)
+        harness.s3.assertConsumed()
+    }
+
     // MARK: - The parts
 
     /// Each part's task sends a copy of its own bytes of the file, staged in the scope's staging directory, and each
