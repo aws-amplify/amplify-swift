@@ -373,6 +373,58 @@ final class UploadDataMachineTests: XCTestCase {
         }
     }
 
+    /// A multipart upload's part that fails for good has the data's texts too: when the session refuses its task, as
+    /// for a copy it can't find, and when URLSession found no file to send. Each counts in the part's budget, since
+    /// the next attempt copies the part again, so the fourth attempt's fails the upload.
+    ///
+    /// - Given: two machines uploading 101 staged bytes over a threshold of 100, as multipart upload `mpu-1`: one whose
+    ///   part 1's task is being made, and one whose part 1's task runs
+    /// - When:
+    ///    - each attempt's task of the first is refused with the session's missing file, and each of the second's
+    ///      completes with URLSession's missing file; after each of the first three, the backoff is waited out, a slot
+    ///      granted and the part copied, presigned and its task made again
+    /// - Then:
+    ///    - each of the first three asks only to delete that attempt's copy; the fourth deletes the copy, persists a
+    ///      failed record, aborts `mpu-1` and finishes with `.localFile`, "A part of the data to upload could not be
+    ///      read from the transfer's staging directory." and "Start the upload again.", the second with the URL error
+    ///      underneath
+    ///
+    func testAPartsFailuresHaveTheTextsOfTheData() throws {
+        for running in [false, true] {
+            var machine = partMachine(running: running)
+            var time: TimeInterval = 0
+            var actions: [TransferAction] = []
+            for attempt in 1 ... 4 {
+                let part = TaskTag(transfer: TransferID("upload-1"), part: 1, attempt: attempt)
+                if attempt > 1 {
+                    time = TimeInterval(try XCTUnwrap(machine.deadline)) / 1_000_000_000
+                    _ = machine.transition(.due, context: at(time))
+                    XCTAssertEqual(describe(machine.transition(.slotGranted, context: at(time))), ["slice 1.\(attempt)"])
+                    _ = machine.transition(.partSliced(part, URL(fileURLWithPath: "/tmp/staging/upload-1.1.\(attempt).part")), context: at(time))
+                    _ = machine.transition(.presigned(part, url), context: at(time))
+                    if running {
+                        XCTAssertEqual(describe(machine.transition(.taskCreated(part), context: at(time))), ["resume task \(attempt)"])
+                    }
+                }
+                actions = running
+                    ? machine.transition(.completed(part, .failure(URLError(.fileDoesNotExist))), context: at(time))
+                    : machine.transition(.taskFailed(part, LiveSession.missingUploadFile), context: at(time))
+                if attempt < 4 {
+                    XCTAssertEqual(describe(actions), ["remove upload-1.1.\(attempt).part"], "\(running)")
+                }
+            }
+
+            XCTAssertEqual(describe(actions), ["remove upload-1.1.4.part", "persist failed", "abort", "finish localFile"], "\(running)")
+            let error = try XCTUnwrap(finishError(actions))
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "localFile",
+                description: "A part of the data to upload could not be read from the transfer's staging directory.",
+                suggestion: "Start the upload again."
+            ))
+            XCTAssertEqual((error.underlyingError as NSError?)?.code, running ? NSURLErrorFileDoesNotExist : nil)
+        }
+    }
+
     /// A failure the error mapper knows nothing of names the data, which the app never had as a file, when the staged
     /// file's PUT fails, or a part's last attempt does.
     ///
@@ -639,8 +691,8 @@ final class UploadDataMachineTests: XCTestCase {
     }
 
     /// Each action as "stage data", "inspect file", "resolve key", "presign 1", "start task 1", "resume task 1",
-    /// "persist <state>", "create", "slice 1.1" (part 1's attempt 1), "finish completed" or "finish <S3Error case>"; any
-    /// other as "other <action>".
+    /// "persist <state>", "create", "slice 1.1" (part 1's attempt 1), "remove <file name>", "abort", "finish completed"
+    /// or "finish <S3Error case>"; any other as "other <action>".
     private func describe(_ actions: [TransferAction]) -> [String] {
         actions.map { action in
             switch action {
@@ -662,12 +714,16 @@ final class UploadDataMachineTests: XCTestCase {
                 "create"
             case .slicePart(let tag, _):
                 "slice \(tag.part).\(tag.attempt)"
+            case .removeFile(let file):
+                "remove \(file.lastPathComponent)"
+            case .abortUpload:
+                "abort"
             case .finish(.success):
                 "finish completed"
             case .finish(.failure(let error)):
                 "finish \(error.caseName)"
-            case .cancelTask, .pauseTask, .readFile, .moveFile, .presignPart, .stopTask, .removeFile, .completeUpload,
-                 .abortUpload, .persistPart, .headObject:
+            case .cancelTask, .pauseTask, .readFile, .moveFile, .presignPart, .stopTask, .completeUpload, .persistPart,
+                 .headObject:
                 "other \(action)"
             }
         }
