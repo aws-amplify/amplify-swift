@@ -722,7 +722,8 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         .linked(LinkedTasks(
             tags: Set(tags),
             lastAttempts: lastAttempts ?? Dictionary(tags.map { ($0.part, $0.attempt) }, uniquingKeysWith: max),
-            partFiles: Dictionary(uniqueKeysWithValues: tags.map { ($0, MultipartFixture.file($0.part, $0.attempt)) })
+            partFiles: Dictionary(uniqueKeysWithValues: tags.map { ($0, MultipartFixture.file($0.part, $0.attempt)) }),
+            bytesSent: [:]
         ))
     }
 

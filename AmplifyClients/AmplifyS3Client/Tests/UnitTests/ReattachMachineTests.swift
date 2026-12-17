@@ -358,7 +358,7 @@ final class ReattachMachineTests: XCTestCase {
     /// The link to `tags`, the earlier launch's tasks, whose latest attempt is theirs, or `lastAttempt` with none.
     private func linked(_ tags: TaskTag..., lastAttempt: Int? = nil) -> LinkedTasks {
         let last = tags.map(\.attempt).max() ?? lastAttempt
-        return LinkedTasks(tags: Set(tags), lastAttempts: last.map { [0: $0] } ?? [:], partFiles: [:])
+        return LinkedTasks(tags: Set(tags), lastAttempts: last.map { [0: $0] } ?? [:], partFiles: [:], bytesSent: [:])
     }
 
     /// Each action as "inspect file", "resolve key", "presign 1", "start task 1", "resume task 1", "pause task 1",

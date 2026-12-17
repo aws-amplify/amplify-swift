@@ -190,6 +190,10 @@ struct LinkedTasks: Sendable, Equatable {
     let lastAttempts: [Int: Int]
     /// The staged file each multipart upload's part task sends.
     let partFiles: [TaskTag: URL]
+    /// The bytes of its body each task had sent as it was linked, as URLSession counts them; 0, or none, for one whose
+    /// end the session reported before it listed it. An adopted upload task is watched for a stall only once it has
+    /// sent some.
+    let bytesSent: [TaskTag: Int64]
 
     /// The task of `part`'s latest attempt, if it may adopt it; an older attempt's is stale.
     func current(ofPart part: Int) -> TaskTag? {

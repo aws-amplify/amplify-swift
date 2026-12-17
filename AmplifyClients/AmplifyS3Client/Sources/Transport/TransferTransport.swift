@@ -69,6 +69,10 @@ protocol TransferTask: Sendable {
     /// URLSession's `taskIdentifier`, unique among its session's tasks, an earlier launch's included, so it tells apart
     /// two tasks with one tag; `nil` for a stand-in that doesn't know it.
     var taskIdentifier: Int? { get }
+
+    /// URLSession's `countOfBytesSent`, the bytes of its request's body the task has sent, or
+    /// `NSURLSessionTransferSizeUnknown` if it can't tell, which counts as none; 0 for a stand-in that doesn't know it.
+    var bytesSent: Int64 { get }
 }
 
 /// Which attempt of which transfer a task runs, so that the coordinator drops the events of any other attempt (T5).

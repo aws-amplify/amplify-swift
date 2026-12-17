@@ -45,6 +45,8 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
     fileprivate let resumeData: @Sendable (TaskTag) -> Data?
     /// The `ETag` of the response a task got; none by default.
     fileprivate let responseETag: @Sendable (TaskTag) -> String?
+    /// The bytes of its body a task has sent, as URLSession's `countOfBytesSent` counts them; none by default.
+    fileprivate let bytesSent: @Sendable (TaskTag) -> Int64
 
     private let lock = NSLock()
     private var live: [String: Int] = [:]
@@ -80,7 +82,8 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         earlierTasks: [String?] = [],
         onResume: @escaping @Sendable (TaskTag) -> [SessionEvent] = { _ in [] },
         resumeData: @escaping @Sendable (TaskTag) -> Data? = { _ in nil },
-        responseETag: @escaping @Sendable (TaskTag) -> String? = { _ in nil }
+        responseETag: @escaping @Sendable (TaskTag) -> String? = { _ in nil },
+        bytesSent: @escaping @Sendable (TaskTag) -> Int64 = { _ in 0 }
     ) {
         self.openGate = openGate
         self.invalidationGate = invalidationGate
@@ -93,6 +96,7 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         self.onResume = onResume
         self.resumeData = resumeData
         self.responseETag = responseETag
+        self.bytesSent = bytesSent
     }
 
     /// A transport whose every task succeeds with HTTP 200 once it is resumed, as an upload does: with an ETag, and no
@@ -442,6 +446,10 @@ final class FakeSession: TransferSession, @unchecked Sendable {
         transport?.responseETag(tag)
     }
 
+    fileprivate func bytesSent(for tag: TaskTag) -> Int64 {
+        transport?.bytesSent(tag) ?? 0
+    }
+
     /// Reports the scripted events of `task`, those of its tag with its `taskIdentifier`.
     fileprivate func resumed(_ task: FakeTask) {
         let scripted = transport?.recordResumed(task.tag) ?? []
@@ -538,6 +546,10 @@ final class FakeTask: TransferTask, @unchecked Sendable {
 
     var taskIdentifier: Int? {
         identifier
+    }
+
+    var bytesSent: Int64 {
+        session?.bytesSent(for: tag) ?? 0
     }
 
     private func countCancel() {

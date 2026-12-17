@@ -251,9 +251,11 @@ extension TransferCoordinator {
         var tags: Set<TaskTag> = []
         var lastAttempts: [Int: Int] = [:]
         var partFiles: [TaskTag: URL] = [:]
+        var bytesSent: [TaskTag: Int64] = [:]
         func add(_ tag: TaskTag, _ task: any TransferTask) {
             transfers[id]?.createdTasks[tag] = task
             tags.insert(tag)
+            bytesSent[tag] = task.bytesSent
             if tag.part > 0 {
                 partFiles[tag] = staging.partFile(sentBy: tag, among: partCopies) ?? staging.partFile(for: tag)
             }
@@ -276,7 +278,8 @@ extension TransferCoordinator {
         }
         let identifiers = tags.compactMap { transfers[id]?.createdTasks[$0]?.taskIdentifier }.sorted().map(String.init)
         log("links transfer \(id.stringValue) to the earlier launch's tasks [\(identifiers.joined(separator: ", "))].")
-        step(.linked(LinkedTasks(tags: tags, lastAttempts: lastAttempts, partFiles: partFiles)), for: id, now: environment.clock.now())
+        let linked = LinkedTasks(tags: tags, lastAttempts: lastAttempts, partFiles: partFiles, bytesSent: bytesSent)
+        step(.linked(linked), for: id, now: environment.clock.now())
         takeContextForAdoptedTask(of: id)
     }
 
@@ -307,5 +310,9 @@ private struct EndedTask: TransferTask {
 
     var responseETag: String? {
         nil
+    }
+
+    var bytesSent: Int64 {
+        0
     }
 }

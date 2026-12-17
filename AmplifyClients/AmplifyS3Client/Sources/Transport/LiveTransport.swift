@@ -208,6 +208,11 @@ struct LiveTask: TransferTask {
     var taskIdentifier: Int? {
         task.taskIdentifier
     }
+
+    // Atomic, as `response` is.
+    var bytesSent: Int64 {
+        task.countOfBytesSent
+    }
 }
 
 /// Whether a session may still make tasks. While a session invalidates, URLSession raises for a new task on a local
