@@ -31,9 +31,11 @@ import Foundation
 ///   their writes are acknowledged, so a finished download is in its file, with its record, and a multipart upload's
 ///   next parts have their tasks, before the app's completion handler runs. A retry whose backoff ends before the
 ///   call's bound is work too, until its task is made; but a part that then finds every part slot held waits for one,
-///   and the call doesn't wait for that: the parts holding them have their tasks. Startup cleanup's file work and
-///   aborts are effects too, so a call waits for them once a client's context starts the cleanup. An effect that waits
-///   for a client's context isn't in flight, so a call with no client doesn't wait for credentials.
+///   and the call doesn't wait for that: the parts holding them have their tasks. A task a transfer stopped is work
+///   until its end comes, so a multipart upload that failed while other parts ran has its abort sent first. Startup
+///   cleanup's file work and aborts are effects too, so a call waits for them once a client's context starts the
+///   cleanup. An effect that waits for a client's context isn't in flight, so a call with no client doesn't wait for
+///   credentials.
 /// - **A store out of reach.** When the writer gave reattach `nil`, not records, since the store couldn't be opened or
 ///   read, as before the device's first unlock, or keeps its records in memory, since another holder has its file, the
 ///   call opens no session and returns `.deferred`, unless the session is open or opening already: the session's tasks
