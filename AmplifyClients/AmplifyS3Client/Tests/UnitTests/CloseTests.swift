@@ -610,70 +610,96 @@ final class CloseTests: XCTestCase {
 
     // MARK: - A transfer racing close
 
-    /// A transfer API call racing `close()` is either admitted, and runs to its end, or fails with the closed error,
-    /// and is never lost: the client's lifecycle lock orders each submit against the close.
+    /// A transfer API call racing `close()` on another thread is either admitted, and runs to its end, or fails with
+    /// the closed error, and is never lost: the client's lifecycle lock orders each submit against the close.
     ///
-    /// - Given: 200 rounds, each with a new client on a transport that completes every task; in half of them the
-    ///   client has already leased the bucket, in the others the race's first submit leases it
+    /// - Given: 200 rounds, each with a new client on a transport that completes every task with a 200 and, for a
+    ///   download, a staged body; in half of them the client has already leased the bucket, in the others the race's
+    ///   first submit leases it
     /// - When:
-    ///    - in each round, 5 tasks are let go at once: one closes the client and the others each start an upload. The
-    ///      closing task is made first in some rounds, last in others and in between in the rest, so that a pool that
-    ///      runs its tasks in turn, as the strict one does, sees every order
+    ///    - in each round, 4 threads each call one transfer API, `uploadFile`, `uploadData` of 10 bytes, `downloadFile`
+    ///      and `downloadData`, at a time the round shares, and the test closes the client 0 to 38 microseconds after
+    ///      it, 2 more in each of 20 rounds in turn, so that some closes come between an API's first closed check and
+    ///      its submit. Threads, not tasks, so that under the strict pool too the calls and the close run at once
     /// - Then:
-    ///    - each upload either completed, or had already failed with the closed error when it returned; none failed
+    ///    - each transfer either completed, or had already failed with the closed error when it returned, its progress
+    ///      one failed snapshot at 0 bytes, of 10 for `uploadData` and of no total for the others; none failed
     ///      otherwise or hung, and both outcomes happened; every round's coordinator drained, so no lease leaked, and
-    ///      its transport made exactly one task for each upload that completed and none other, so no upload that failed
-    ///      closed ran. The test stops at the first round that fails, since each such round waits out a bound
+    ///      its transport made exactly one task for each transfer that completed and none other, so no transfer that
+    ///      failed closed ran. The test stops at the first round that fails, since each such round waits out a bound
     ///
     func testATransferRacingCloseIsAdmittedOrFailsClosedAndNeverLost() async throws {
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let destinations = try LocalFiles(for: self)
+        let staged = try StagedFiles(for: self)
+        let base = try makeTemporaryDirectory(for: self)
         var outcomes = (admitted: 0, refused: 0)
         for round in 0 ..< 200 {
-            let harness = CoordinatorHarness(transport: .completingEveryTask())
-            let client = try harness.makeClient()
-            if (round / 5).isMultiple(of: 2) {
+            // An upload's coordinator deletes the staged file; a download takes it as its body.
+            let transport = FakeTransport(onResume: { tag in
+                let file = try? staged.stage(objectBytes(10))
+                return [.completed(tag, .success(TaskResponse(statusCode: 200, headers: ["ETag": "\"etag\""], file: file)))]
+            })
+            let harness = CoordinatorHarness(transport: transport)
+            let client = try AmplifyS3Client.test(
+                dependencies: .test(
+                    registry: harness.registry,
+                    baseDirectory: base.appendingPathComponent("\(round)", isDirectory: true),
+                    transport: transport,
+                    clock: harness.clock
+                )
+            )
+            if (round / 20).isMultiple(of: 2) {
                 _ = client.coordinator()
             }
-            let closer = round % 5
-            let start = Gate()
-            let started = await withTaskGroup(of: (S3Operation<S3UploadResult>, S3TransferState)?.self) { group in
-                for index in 0 ..< 5 {
-                    group.addTask {
-                        await start.wait()
-                        guard index != closer else {
-                            await client.close()
-                            return nil
-                        }
-                        let operation = client.uploadFile(path: .fromString("public/\(index).jpg"), local: local)
-                        return (operation, operation.state)
-                    }
+            let destination = destinations.url("\(round).jpg")
+            let calls: [@Sendable () -> RacedCall] = [
+                { RacedCall("uploadFile", client.uploadFile(path: .fromString("public/a.jpg"), local: local)) },
+                { RacedCall("uploadData", client.uploadData(path: .fromString("public/b.jpg"), data: objectBytes(10)), refusedTotal: 10) },
+                { RacedCall("downloadFile", client.downloadFile(path: .fromString("public/c.jpg"), local: destination)) },
+                { RacedCall("downloadData", client.downloadData(path: .fromString("public/d.jpg"))) }
+            ]
+            let started = Locked<[RacedCall]>([])
+            let threads = DispatchGroup()
+            let start = DispatchTime.now().uptimeNanoseconds + 200_000
+            threads.enter()
+            // Threads, not tasks: under the strict pool, tasks would run one after another.
+            DispatchQueue.global().async {
+                DispatchQueue.concurrentPerform(iterations: calls.count) { index in
+                    while DispatchTime.now().uptimeNanoseconds < start {}
+                    let call = calls[index]()
+                    started.update { $0.append(call) }
                 }
-                await start.open()
-                return await group.reduce(into: [(S3Operation<S3UploadResult>, S3TransferState)]()) { started, next in
-                    if let next {
-                        started.append(next)
-                    }
-                }
+                threads.leave()
+            }
+            let closeAt = start + UInt64(round % 20) * 2_000
+            while DispatchTime.now().uptimeNanoseconds < closeAt {}
+            await client.close()
+            await withCheckedContinuation { continuation in
+                threads.notify(queue: .global()) { continuation.resume() }
             }
 
             var admitted: [TaskTag] = []
-            for (operation, stateOnReturn) in started {
+            for call in started.value {
+                let label = "\(call.api) in round \(round)"
                 do {
-                    _ = try await boundedValue(of: operation)
-                    XCTAssertNotEqual(stateOnReturn, .failed, "round \(round)")
-                    admitted.append(operation.tag())
+                    try await call.value()
+                    XCTAssertNotEqual(call.stateOnReturn, .failed, label)
+                    admitted.append(call.tag)
                     outcomes.admitted += 1
                 } catch {
-                    assertClosed(error, "uploadFile in round \(round)")
-                    XCTAssertEqual(stateOnReturn, .failed, "round \(round)")
+                    assertClosed(error, label)
+                    XCTAssertEqual(call.stateOnReturn, .failed, label)
+                    let snapshots = await call.snapshots()
+                    XCTAssertEqual(snapshots, [S3TransferProgress(transferredBytes: 0, totalBytes: call.refusedTotal, state: .failed)], label)
                     outcomes.refused += 1
                 }
             }
             let drained = await waitUntil { harness.registry.coordinatorCount == 0 }
             XCTAssertTrue(drained, "round \(round)")
-            // A refused operation's ID is new: an upload that ran though refused shows only as an extra task.
-            XCTAssertEqual(Set(harness.transport.madeTags), Set(admitted), "round \(round)")
-            XCTAssertEqual(harness.transport.madeTags.count, admitted.count, "round \(round)")
+            // A refused operation's ID is new: a transfer that ran though refused shows only as an extra task.
+            XCTAssertEqual(Set(transport.madeTags), Set(admitted), "round \(round)")
+            XCTAssertEqual(transport.madeTags.count, admitted.count, "round \(round)")
             // A regression fails many rounds, each after a bounded wait, so stop at the first.
             if (testRun?.totalFailureCount ?? 0) > 0 {
                 return
@@ -720,6 +746,35 @@ final class CloseTests: XCTestCase {
             XCTFail("Expected \(api) to fail", file: file, line: line)
         } catch {
             assertClosed(error, api, file: file, line: line)
+        }
+    }
+}
+
+/// A transfer API's operation from the race with `close()`, with its state when the API returned.
+private struct RacedCall: Sendable {
+    let api: String
+    let stateOnReturn: S3TransferState
+    /// The tag of its first task.
+    let tag: TaskTag
+    /// The total of its one snapshot if it failed closed.
+    let refusedTotal: Int64?
+    /// Waits for its value within `boundedValue`'s bound.
+    let value: @Sendable () async throws -> Void
+    /// Its progress, to the end.
+    let snapshots: @Sendable () async -> [S3TransferProgress]
+
+    init<Value: Sendable>(_ api: String, _ operation: S3Operation<Value>, refusedTotal: Int64? = nil) {
+        self.api = api
+        self.stateOnReturn = operation.state
+        self.tag = operation.tag()
+        self.refusedTotal = refusedTotal
+        self.value = { _ = try await boundedValue(of: operation) }
+        self.snapshots = {
+            var snapshots: [S3TransferProgress] = []
+            for await snapshot in operation.progress {
+                snapshots.append(snapshot)
+            }
+            return snapshots
         }
     }
 }
