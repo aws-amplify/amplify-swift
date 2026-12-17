@@ -26,7 +26,8 @@ import Foundation
 ///   stall. A stall fails the upload with reason `.stall`.
 /// - It is persisted (D15): its record is written once its key is known, then when it pauses, when it resumes, and when
 ///   it ends, before its handle gets the result (T3). `uploadData`'s upload of its staged file owns that file.
-/// - After a relaunch it goes on from its record (`UploadMachine+Reattach.swift`).
+/// - After a relaunch it goes on from its record (`UploadMachine+Reattach.swift`). A task it adopts that has already
+///   sent some of its body, but not all, is watched from the link.
 struct UploadMachine: TransferMachine {
     /// What the upload asks S3 to store with the file's bytes, and where. A multipart upload sends the content type,
     /// the metadata and the server-side encryption only as headers of its CreateMultipartUpload (D19).
