@@ -44,6 +44,10 @@ extension TransferCoordinator {
         for action in actions {
             carryOut(action, for: id, date: date)
         }
+        // A stop the machine took as ended after 30 s is forgotten, so it no longer keeps the coordinator (T6).
+        if let entry = transfers[id], !entry.stoppingTasks.isEmpty {
+            transfers[id]?.stoppingTasks = entry.stoppingTasks.filter { entry.machine.awaitsStop(of: $0) }
+        }
         // A task just made that the machine didn't resume is unwanted.
         if let unwanted = transfers[id]?.createdTasks.values, !unwanted.isEmpty {
             transfers[id]?.createdTasks = [:]

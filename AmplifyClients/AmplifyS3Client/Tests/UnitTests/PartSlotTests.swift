@@ -150,8 +150,8 @@ final class PartSlotTests: XCTestCase {
     /// - When:
     ///    - A is paused, so its stopped tasks report nothing; then the clock reaches 30 s
     /// - Then:
-    ///    - after the pause, B started no part and the wake waits for 30 s; then A holds no slot and stays paused, and
-    ///      B's two parts run; both uploads are aborted once cancelled
+    ///    - after the pause, B started no part and the wake waits for 30 s; then A holds no slot and stays paused, the
+    ///      coordinator keeps none of its stopped tasks, and B's two parts run; both uploads are aborted once cancelled
     ///
     func testAPausedUploadsStopsThatNeverEndFreeTheirSlotsAt30Seconds() async throws {
         let harness = try MultipartUploadHarness(for: self)
@@ -180,6 +180,8 @@ final class PartSlotTests: XCTestCase {
         XCTAssertEqual(Set(harness.madeTags(of: second)), [second.partTag(1), second.partTag(2)])
         let slots = await harness.coordinator.partSlots(of: first)
         XCTAssertEqual(slots, 0)
+        let stopping = await harness.coordinator.stoppingTasks(of: first)
+        XCTAssertEqual(stopping, [])
         XCTAssertEqual(first.state, .paused)
         first.cancel()
         second.cancel()
@@ -258,5 +260,10 @@ private extension TransferCoordinator {
     /// The part slots `operation`'s upload holds.
     func partSlots(of operation: S3Operation<S3UploadResult>) -> Int {
         transfers[TransferID(operation.transferID)]?.machine.partSlots ?? 0
+    }
+
+    /// The stopped tasks of `operation`'s upload whose ends the coordinator still waits for.
+    func stoppingTasks(of operation: S3Operation<S3UploadResult>) -> Set<TaskTag> {
+        transfers[TransferID(operation.transferID)]?.stoppingTasks ?? []
     }
 }

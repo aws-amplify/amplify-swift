@@ -42,6 +42,9 @@ protocol TransferMachine: Sendable {
     /// Whether it still waits for the copy of `tag`'s part, which otherwise stops before its next step.
     func wantsCopy(for tag: TaskTag) -> Bool
 
+    /// Whether it still waits for the end of `tag`'s stopped task, which it takes as ended after 30 s (T6).
+    func awaitsStop(of tag: TaskTag) -> Bool
+
     mutating func transition(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction]
 }
 
@@ -59,6 +62,10 @@ extension TransferMachine {
     }
 
     func wantsCopy(for tag: TaskTag) -> Bool {
+        false
+    }
+
+    func awaitsStop(of tag: TaskTag) -> Bool {
         false
     }
 }

@@ -60,6 +60,14 @@ extension UploadMachine {
     func wantsCopy(for tag: TaskTag) -> Bool {
         multipart?.parts[tag.part]?.state == .slicing(tag)
     }
+
+    /// Whether `tag`'s part still waits for the end of that stopped task, which is taken as ended after 30 s (T6).
+    func awaitsStop(of tag: TaskTag) -> Bool {
+        guard case .stopping(let stopped, _, _)? = multipart?.parts[tag.part]?.state else {
+            return false
+        }
+        return stopped == tag
+    }
 }
 
 // MARK: - The Create's headers
