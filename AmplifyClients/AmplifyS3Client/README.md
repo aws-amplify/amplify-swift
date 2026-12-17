@@ -759,29 +759,51 @@ without the request's URL.
 ## Escape hatch and logging
 
 `s3Client` is the SDK's `S3Client` for `clientConfiguration.region`, which signs with the client's credentials
-provider: the instance the client's own requests to that region use when they aren't accelerated. Use it for what the
-client doesn't wrap, such as listing a whole bucket:
+provider, unless `configureClient` replaced the resolver: the instance the client's own requests to that region use
+when they aren't accelerated. Its requests keep a key's trailing "/", which a plain `S3Client` drops, so pass a key
+such as "photos/" as it is, without doubling the "/". Use it for what the client doesn't wrap, such as listing a whole
+bucket, page by page:
 
 ```swift
 import AWSS3
 
-let output = try await storage.s3Client.listObjectsV2(input: ListObjectsV2Input(bucket: "my-app-media"))
+var keys: [String] = []
+for try await page in storage.s3Client.listObjectsV2Paginated(input: ListObjectsV2Input(bucket: "my-app-media")) {
+    keys += page.contents?.compactMap(\.key) ?? []
+}
 ```
 
-(`ListObjectsV2Input` needs `import AWSS3`, from the `aws-sdk-swift` package.) `s3Client` keeps working after
-`close()`.
+That works only for a bucket in `clientConfiguration.region`, and with credentials that may list it without a prefix,
+which Amplify's storage access rules never grant: they allow `s3:ListBucket` only for the prefixes of their paths.
+`ListObjectsV2Input` needs `import AWSS3`. `AmplifyS3Client` brings in the `aws-sdk-swift` package, at the exact
+version amplify-swift pins, so an app that adds that package itself, to declare the dependency, needs a requirement
+that allows that version. `s3Client` keeps working after `close()`.
 
 `configureClient` customizes the SDK configuration once, in `init`, after the region, signing region and credentials
 are set, and after S3 Express session auth is turned off, so that directory buckets are signed with SigV4. Changing
-the region, or turning on acceleration, there throws `S3Error.validation`. The SDK reads some settings before it runs:
-to change retries, set `retryStrategyOptions`, and to change timeouts, replace `httpClientEngine`.
+the region or the signing region, or turning on acceleration, there throws `S3Error.validation`. The configuration
+ignores endpoint URLs from the shared AWS config files and the environment, so requests go to S3 unless
+`configureClient` sets `endpoint`. Amplify wraps the credentials resolver and the HTTP engine after it runs, so a
+resolver it sets is the client's credentials, whose failures are `S3Error.credentials`. An HTTP interceptor it adds
+also runs when a URL is presigned, so a header it adds before signing is signed into the URL: a transfer's URLSession
+request doesn't send that header, so S3 refuses it.
+
+The SDK reads some settings before `configureClient` runs: to change retries, set `retryStrategyOptions`, and to
+change timeouts, replace `httpClientEngine`. Both apply only to the requests the SDK client sends, such as `list`'s,
+or a multipart upload's CreateMultipartUpload. The transfers move an object's bytes with the client's own URLSession,
+which keeps its own timeouts, proxy and TLS trust, whatever the engine does, and retry as
+[Uploads and downloads](#uploads-and-downloads) says.
 
 The client logs through AmplifyFoundation's logging, under the category `AmplifyS3Client`. No line holds an object
 key, a local path, an identity ID or S3's message: a line about a bucket's transfers names the bucket by its `<hash>`.
-Most lines are `debug`. Warnings mark what the app may want to know about: a URL signed for longer than S3 accepts, a
-transfer store that can't be read or written, parts a multipart upload left in S3 when its abort failed, a downloaded
-file whose protection class or backup flag couldn't be set, as for a download that ends while the device is locked,
-or a staging directory that couldn't be locked, which startup cleanup then leaves alone. Add a sink to see them:
+Most lines are `debug`. Warnings mark what the app may want to know about: a URL signed, or a `defaultURLExpiration`
+set, for longer than S3 accepts; a transfer store that can't be read or written, one that another process holds or
+that can't be locked on its file system, so that the client keeps its transfers in memory, one that was damaged and
+replaced with an empty store, a record in it that couldn't be read and was dropped, or one that can't use WAL; parts a
+multipart upload left in S3 when its abort failed or S3 refused it, or that the client stopped trying to abort after
+7 days; a downloaded file whose backup flag couldn't be set, or whose directory's protection class couldn't be read;
+or a staging directory that couldn't be locked, which startup cleanup then leaves alone, and where a transfer then
+stages nothing: it fails with `S3Error.localFile`. Add a sink to see them:
 
 ```swift
 import AmplifyFoundation
