@@ -731,6 +731,48 @@ final class MultipartUploadMachineTests: XCTestCase {
         XCTAssertEqual(describe(actions), ["remove part-1.4", "persist failed", "abort mpu-1", "finish localFile"])
     }
 
+    /// A part whose task can't read its staged copy, gone or unreadable, is copied again from the file for its next
+    /// attempt, from the part's own budget, as a refused task is: the file itself was checked as the copy was made.
+    ///
+    /// - Given: an upload of two parts, whose part 1 runs
+    /// - When:
+    ///    - its task ends with `NSURLErrorFileDoesNotExist`, then its next ones with
+    ///      `NSURLErrorNoPermissionsToReadFile` and `NSURLErrorFileIsDirectory`, each after its backoff; its fourth
+    ///      attempt's task ends with `NSURLErrorFileDoesNotExist`
+    /// - Then:
+    ///    - each of the first three asks only to delete that attempt's copy and waits 0.25, 0.5 and 1 s, and the next
+    ///      slot copies part 1 again as attempt 2, 3, then 4; the fourth deletes the copy, persists a failed record,
+    ///      aborts `mpu-1` and finishes with `.localFile`, the URL error underneath
+    ///
+    func testAPartWhoseCopyIsLostIsCopiedAgain() throws {
+        var machine = MultipartFixture.machine(parts: 2)
+        machine.create()
+        var time: TimeInterval = 0
+        var waits: [TimeInterval] = []
+        for (index, code) in [URLError.Code.fileDoesNotExist, .noPermissionsToReadFile, .fileIsDirectory].enumerated() {
+            let attempt = index + 1
+            machine.run(1, attempt: attempt, at: time)
+            let ended = machine.give([.completed(MultipartFixture.tag(1, attempt), .failure(URLError(code)))], at: time)
+            XCTAssertEqual(describe(ended), ["remove part-1.\(attempt)"], "\(code)")
+            let until = TimeInterval(try XCTUnwrap(machine.deadline)) / 1_000_000_000
+            waits.append(until - time)
+            time = until
+            machine.give([.due], at: time)
+        }
+        XCTAssertEqual(waits, [0.25, 0.5, 1])
+        XCTAssertEqual(describe(machine.give([.slotGranted], at: time)), ["slice 1.4"])
+        machine.give([
+            .partSliced(MultipartFixture.tag(1, 4), MultipartFixture.file(1, 4)),
+            .presigned(MultipartFixture.tag(1, 4), MultipartFixture.url(1)),
+            .taskCreated(MultipartFixture.tag(1, 4))
+        ], at: time)
+
+        let actions = machine.give([.completed(MultipartFixture.tag(1, 4), .failure(URLError(.fileDoesNotExist)))], at: time)
+
+        XCTAssertEqual(describe(actions), ["remove part-1.4", "persist failed", "abort mpu-1", "finish localFile"])
+        XCTAssertEqual((try XCTUnwrap(finishedError(actions)).underlyingError as? URLError)?.code, .fileDoesNotExist)
+    }
+
     /// A part that fails for good fails the upload with its error: the other parts' tasks stop, its record is saved
     /// as failed with the upload's ID for the abort, and once they end the upload is aborted.
     ///

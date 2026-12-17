@@ -173,9 +173,13 @@ private extension MultipartUploadMachine {
         }
     }
 
-    /// Retries the part as `RetryPolicy` says, from its own budget, or ends the upload with the last attempt's error.
+    /// Retries the part as `RetryPolicy` says, from its own budget, or ends the upload with the last attempt's error. A
+    /// task that couldn't read the part's copy counts as a refusal, since the next attempt copies the part again.
     mutating func attemptFailed(_ number: Int, _ file: URL, _ error: Error, _ context: TransferMachineContext) -> [Action] {
-        switch parts.decision(after: error, ofPart: number, context: context) {
+        let decision = UploadSource.sendFailure(error) == nil
+            ? parts.decision(after: error, ofPart: number, context: context)
+            : parts.decision(afterRefusal: error, ofPart: number, policy: context.retryPolicy)
+        switch decision {
         case .represign?:
             // At once, with the part's copy and its slot.
             guard let tag = parts.beginAttempt(of: number, transfer: id), let request = partRequest(for: tag) else {
