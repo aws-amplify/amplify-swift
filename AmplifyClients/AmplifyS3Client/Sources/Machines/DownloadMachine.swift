@@ -44,9 +44,9 @@ import Foundation
 ///   give the file its directory's protection class changes nothing, and is tried again every 10 s; a cancel wins
 ///   while it waits.
 /// - Only a download to a local file is persisted (D15): its record is written once its key is known, then when it
-///   pauses, at once and again with the resume data and the pinned `ETag`, when it resumes, when it starts again for a
-///   changed object, without the pin, and when it ends, before its handle gets the result (T3). A result in memory has
-///   no one to go to after a relaunch.
+///   pauses, at once and again with the resume data and the pinned `ETag`, when it resumes, when a failure first pins
+///   its version, when it starts again for a changed object, without the pin, and when it ends, before its handle gets
+///   the result (T3). A result in memory has no one to go to after a relaunch.
 struct DownloadMachine: TransferMachine {
     /// Where a finished download goes.
     enum Destination: Equatable {

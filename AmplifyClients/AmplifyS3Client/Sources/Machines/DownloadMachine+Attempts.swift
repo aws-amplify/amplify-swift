@@ -208,11 +208,18 @@ private extension DownloadMachine {
                 // background): download it again at once, uncounted.
                 return (resumable.map { [discarding($0.resumeData)] } ?? []) + beginAttempt()
             }
+            let pinned = eTag
             var discards: [TransferAction] = []
             if let resumable {
                 discards = keepResumeData(of: resumable)
             }
-            return discards + failed(error, context: context)
+            let next = failed(error, context: context)
+            let finished = if case .finished = phase { true } else { false }
+            guard eTag != pinned, !finished else {
+                return discards + next
+            }
+            // Saved with the version this failure pinned, so a relaunch during the backoff asks S3 for that version.
+            return discards + persist() + next
         }
     }
 

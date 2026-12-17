@@ -324,17 +324,17 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(Array(log.suffix(2)), ["upsert 6 completed", "delete"])
     }
 
-    /// A download whose task fails with resume data, as a lost connection's does, and that is paused while its retry
-    /// waits, saves a paused record with the failure's resume data and the failed response's `ETag` pinned, so a
-    /// relaunch resumes from those bytes, of that version.
+    /// A download whose task fails with resume data, as a lost connection's does, saves its record with the version
+    /// the failure pinned; paused while its retry waits, it saves a paused record with the failure's resume data and
+    /// that `ETag`, so a relaunch resumes from those bytes, of that version.
     ///
     /// - Given: a store that records its writes, on a manual clock
     /// - When:
     ///    - a download to a local file receives 900 bytes of 1,000, and its task fails as a lost connection does, with
     ///      resume data and its response's `ETag: "etag-1"`; while the retry waits, the download is paused
     /// - Then:
-    ///    - the store got the first record, then the paused one, with the failure's resume data and `ETag: "etag-1"`;
-    ///      no task was made after the first
+    ///    - the store got the first record; the waiting one at the failure, with `ETag: "etag-1"` and no resume data;
+    ///      then the paused one, with the failure's resume data and that `ETag`; no task was made after the first
     ///
     func testAPauseWhileAFailureWaitsToRetrySavesTheFailuresResumeData() async throws {
         let store = RecordingTransferStore()
@@ -351,8 +351,10 @@ final class DownloadFilePersistenceTests: XCTestCase {
         await coordinator.quiesce()
 
         let log = await store.log
-        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused"])
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 waiting", "upsert 3 paused"])
         let upserts = await store.upserts
+        XCTAssertEqual(upserts.map(\.eTag), [nil, "\"etag-1\"", "\"etag-1\""])
+        XCTAssertEqual(upserts.map(\.resumeData), [nil, nil, resumeData("failure 1")])
         let paused = try XCTUnwrap(upserts.last)
         XCTAssertEqual(paused.state, .paused)
         XCTAssertEqual(paused.resumeData, resumeData("failure 1"))

@@ -929,6 +929,39 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(machine.progress.state, .failed)
     }
 
+    /// A download to a local file whose failure first pins a version, as a lost connection's resume data does, saves
+    /// its record with that pin, so a relaunch during the backoff resumes for that version; a later failure of the same
+    /// version saves nothing, and a download into memory never does.
+    ///
+    /// - Given: machines downloading to a local file and into memory, never paused, on a context whose retry jitter is
+    ///   one half
+    /// - When:
+    ///    - each task fails as a lost connection does, with resume data and its response's `ETag: "etag-1"`; then the
+    ///      file download's retry, from that data, fails the same way
+    /// - Then:
+    ///    - the file download asks to persist a waiting record with `ETag: "etag-1"` and no resume data, and waits to
+    ///      retry; its second failure asks for nothing; the download into memory asks for nothing
+    ///
+    func testAFileDownloadsPinFromAFailureIsSaved() throws {
+        var file = runningMachine(destination: .file(URL(fileURLWithPath: "/tmp/photo.jpg")))
+        var memory = runningMachine()
+        let lost = interrupted(.networkConnectionLost, resumeData: resumeData("failure 1"), eTag: "\"etag-1\"")
+
+        let saved = file.transition(.completed(tag(1), lost), context: context)
+        XCTAssertEqual(describe(memory.transition(.completed(tag(1), lost), context: context)), [])
+
+        XCTAssertEqual(describe(saved), ["persist waiting"])
+        let record = try XCTUnwrap(records(saved).first)
+        XCTAssertEqual(record.eTag, "\"etag-1\"")
+        XCTAssertNil(record.resumeData)
+        let retry = try XCTUnwrap(file.deadline)
+        XCTAssertEqual(describe(file.transition(.due, context: at(retry))), ["start task 2 from resume data"])
+        XCTAssertEqual(describe(file.transition(.taskCreated(tag(2)), context: at(retry))), ["resume task 2"])
+        let again = interrupted(.networkConnectionLost, resumeData: resumeData("failure 2"), eTag: "\"etag-1\"")
+        XCTAssertEqual(describe(file.transition(.completed(tag(2), again), context: at(retry))), [])
+        XCTAssertNotNil(file.deadline)
+    }
+
     /// A download to a local file that starts over because the object changed saves its record without the pin, so a
     /// relaunch doesn't check the new version against the old one; a download into memory saves nothing.
     ///
