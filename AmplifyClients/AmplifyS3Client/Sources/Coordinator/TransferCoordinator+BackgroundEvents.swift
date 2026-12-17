@@ -52,8 +52,10 @@ import Foundation
 /// - A waiting call keeps the coordinator from draining, as its lease does, and so do the reattach and opening a call
 ///   started, until they end.
 extension TransferCoordinator {
-    /// How long a call waits, from its start, before its store lookup: 20 s, well within the about 30 s the system
-    /// gives a relaunched app, so that the final flush and the app's own handler after it fit too.
+    /// How long a call waits, from its start, before its store lookup: 20 s on every platform. iOS gives an app it
+    /// relaunches for a session's events about 30 s, which leaves time for the final flush and the app's own handler.
+    /// watchOS documents no budget for a `WKURLSessionRefreshBackgroundTask`, which a device check is to measure (spike
+    /// item 7); a watch app whose task has less time cancels the call from the task's `expirationHandler`.
     static let backgroundEventsTimeout: TimeInterval = 20
 
     /// What a waiting call waits for.
