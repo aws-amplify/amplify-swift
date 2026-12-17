@@ -552,6 +552,10 @@ private struct HeldTaskSession: TransferSession {
     let base: any TransferSession
     let made: Gate
 
+    var keepsEarlierLaunchesTasks: Bool {
+        base.keepsEarlierLaunchesTasks
+    }
+
     func makeTask(for request: TransportRequest, tag: TaskTag) async throws -> any TransferTask {
         let task = try await base.makeTask(for: request, tag: tag)
         await made.wait()

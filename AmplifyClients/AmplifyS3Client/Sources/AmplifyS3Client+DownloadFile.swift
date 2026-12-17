@@ -20,9 +20,11 @@ public extension AmplifyS3Client {
     ///   restarts. If the store can't save it, it runs on in memory only. Once its operation has the result, it is
     ///   forgotten. While no operation of it is held it runs on, and its result stays in the store for `listTransfers`,
     ///   for 7 days after it was saved, also when a progress stream outlives the operation: a stream ends with the
-    ///   final snapshot, but carries no value or error. After a restart, a download that isn't paused, whose task no
-    ///   longer runs, and that was last saved more than 7 days before fails with `S3Error.transfer` instead of starting
-    ///   again, as `listTransfers` describes; a paused one waits for `resume()`, however long.
+    ///   final snapshot, but carries no value or error. After a restart on macOS or visionOS, a download that isn't
+    ///   paused, whose task no longer runs, and that was last saved more than 7 days before fails with
+    ///   `S3Error.transfer` instead of starting again, as `listTransfers` describes. On iOS, tvOS and watchOS, whose
+    ///   background session may report an earlier launch's task's end only after it lists its tasks, such a download
+    ///   starts again. A paused one waits for `resume()`, however long.
     /// - `local` is written only once every byte has arrived, and a file there is replaced in one step, so a failed
     ///   download leaves it as it was. On another volume than the client's staging directory, such as a Mac's external
     ///   drive, the download is first copied to a hidden file beside `local`, named after the transfer, or, where the
@@ -76,9 +78,9 @@ public extension AmplifyS3Client {
     /// that isn't the range asked for, or S3's 412 `PreconditionFailed` for an object that changed again after the
     /// download started over for it; `S3Error.localFile` if the device has no storage left for the download, `local`'s
     /// directory does not exist or is not a directory, a directory is at `local`, or the downloaded file can't be moved
-    /// there; `S3Error.transfer` if, after the app restarts, the download had not run for more than 7 days;
-    /// `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the
-    /// last attempt.
+    /// there; `S3Error.transfer` if, after the app restarts on macOS or visionOS, the download had not run
+    /// for more than 7 days; `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a
+    /// network failure on the last attempt.
     @discardableResult
     func downloadFile(path: S3Path, local: URL, options: S3DownloadFileOptions = S3DownloadFileOptions()) -> S3Operation<S3DownloadResult> {
         core.download(

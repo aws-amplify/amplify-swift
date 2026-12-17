@@ -79,7 +79,9 @@ public extension AmplifyS3Client {
     ///   7 days before fails with `S3Error.transfer` instead of starting again. A transfer is saved as it starts,
     ///   pauses, resumes, starts again after a restart, and ends. A paused transfer, one whose task still runs, and a
     ///   multipart upload S3 gave an upload ID, which the check with ListParts above decides, are never failed for
-    ///   their age.
+    ///   their age. On iOS, tvOS and watchOS, whose background session may report an earlier launch's task's end only
+    ///   after it lists its tasks, only a multipart upload S3 never gave an upload ID fails for its age; any other
+    ///   transfer starts again.
     /// - Once the tasks are matched and there is a client whose credentials a transfer found in the store would take,
     ///   as above, the store is cleaned up, once each time it is read. AbortMultipartUpload is sent, at most 4 at a
     ///   time, for each failed or cancelled multipart upload whose record the store held as it was read, which needs

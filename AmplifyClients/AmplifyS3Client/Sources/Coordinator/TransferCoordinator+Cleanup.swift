@@ -16,8 +16,10 @@ import Foundation
 ///
 /// - **At the link.** A loaded transfer that isn't paused, has no upload ID, adopts no task and was last written more
 ///   than `staleAge` ago fails with `S3Error.transfer` instead of starting over. It has no upload in S3, so nothing is
-///   aborted. A transfer that starts over after a relaunch writes its record; one that only goes on with an adopted
-///   task writes nothing.
+///   aborted. On a session that keeps an earlier launch's tasks, whose end of such a task may come only after it has
+///   stopped listing it, only a multipart upload fails so: any other starts over, and that task's late end is dropped.
+///   A transfer that starts over after a relaunch writes its record; one that only goes on with an adopted task writes
+///   nothing.
 /// - **Once a client's context is available** after the link, as `context(for:)` takes one, it starts:
 ///   1. A finished multipart upload's record that is still to be aborted, delivered or not, has its upload aborted, at
 ///      most one abort per upload ID (T4) and `cleanupAbortLimit` at once. Once the abort clears, S3 has no such
@@ -124,10 +126,13 @@ extension TransferCoordinator {
     /// The error loaded transfer `id` fails with in place of `.linked(tasks)`: a stale one's, which isn't paused, has
     /// no upload ID, adopts none of `tasks` and was last written more than `staleAge` ago; `nil` for any other, which
     /// links. A task that ended while the app was gone counts only if the session listed it, or reported its end before
-    /// the listing, an order Apple doesn't document; a stale transfer's later end is dropped.
-    func staleFailure(of id: TransferID, linking tasks: LinkedTasks) -> S3Error? {
+    /// the listing, an order Apple doesn't document; a stale transfer's later end is dropped. On a session that
+    /// `keepsEarlierLaunchesTasks`, whose earlier task may end only after the listing, only a multipart upload can be
+    /// stale: any other starts over.
+    func staleFailure(of id: TransferID, linking tasks: LinkedTasks, keepsEarlierLaunchesTasks: Bool) -> S3Error? {
         // A multipart upload S3 may still hold is left to ListParts and the file check.
-        guard let entry = transfers[id], let record = entry.record, record.state != .paused, record.uploadId == nil else {
+        guard let entry = transfers[id], let record = entry.record, record.state != .paused, record.uploadId == nil,
+              !keepsEarlierLaunchesTasks || record.partSize != nil else {
             return nil
         }
         let context = TransferMachineContext(now: environment.clock.now(), date: environment.clock.date(), retryPolicy: environment.retryPolicy)

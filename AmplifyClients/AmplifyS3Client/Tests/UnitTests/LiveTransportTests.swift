@@ -1049,6 +1049,26 @@ final class LiveTransportTests: XCTestCase {
         XCTAssertEqual(recorder.events.last?.taskIdentifier, running.taskIdentifier)
     }
 
+    /// Only a background session keeps an earlier launch's tasks, so startup cleanup's age rule knows whether such a
+    /// task's end may still come after the listing: a session of the stub's ephemeral configuration doesn't, and a
+    /// background configuration, which a test process may not open a session of, does.
+    ///
+    /// - Given: a live session of an ephemeral configuration, a background configuration, a default one and an
+    ///   ephemeral one
+    /// - When:
+    ///    - each is asked whether it keeps an earlier launch's tasks
+    /// - Then:
+    ///    - the background configuration does, and the session and the other two don't
+    ///
+    func testOnlyABackgroundSessionKeepsAnEarlierLaunchesTasks() async throws {
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: SessionEventRecorder(), answers: false)
+
+        XCTAssertFalse(session.keepsEarlierLaunchesTasks)
+        XCTAssertTrue(LiveSession.keepsEarlierLaunchesTasks(TransferSessionConfiguration.make(for: .photos, background: true)))
+        XCTAssertFalse(LiveSession.keepsEarlierLaunchesTasks(TransferSessionConfiguration.make(for: .photos, background: false)))
+        XCTAssertFalse(LiveSession.keepsEarlierLaunchesTasks(.ephemeral))
+    }
+
     // MARK: - Helpers
 
     /// The resume data of a download of `url` cancelled for it once half of its 100,000 bytes arrived: the stub sends

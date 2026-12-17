@@ -37,12 +37,13 @@ public extension AmplifyS3Client {
     ///   stream outlives the operation: a stream ends with the final snapshot, but carries no value or error. After a
     ///   restart, an upload that isn't paused and was last saved more than 7 days before fails with `S3Error.transfer`
     ///   instead of starting again if it has nothing in S3 to go on with: a single-part upload whose PUT no longer
-    ///   runs, or a multipart upload that S3 hadn't given an upload ID. A multipart upload with an upload ID is never
-    ///   failed for its age: it is checked with ListParts and goes on with the parts S3 lacks, or completes or fails as
-    ///   HeadObject decides, paused or not, as `listTransfers` describes. A paused upload waits for `resume()`, also
-    ///   when its file is missing, as on a drive that isn't connected: `resume()` then fails it with
-    ///   `S3Error.localFile`, and aborts its multipart upload, if the file is still missing. One whose file changed
-    ///   fails when the store is read.
+    ///   runs, or a multipart upload that S3 hadn't given an upload ID. On iOS, tvOS and watchOS, whose background
+    ///   session may report an earlier launch's PUT's end only after it lists its tasks, only the multipart upload
+    ///   fails so, and a single-part upload starts again. A multipart upload with an upload ID is never failed for its
+    ///   age: it is checked with ListParts and goes on with the parts S3 lacks, or completes or fails as HeadObject
+    ///   decides, paused or not, as `listTransfers` describes. A paused upload waits for `resume()`, also when its file
+    ///   is missing, as on a drive that isn't connected: `resume()` then fails it with `S3Error.localFile`, and aborts
+    ///   its multipart upload, if the file is still missing. One whose file changed fails when the store is read.
     /// - A pause cancels the PUT, and a resume sends the whole file again, with a new URL. A pause can't stop a PUT
     ///   that URLSession has finished: the upload shows paused, and is saved as paused, until S3's response is handled,
     ///   then completes with it, and a PUT a resume started meanwhile is cancelled. A cancel in that time ends the

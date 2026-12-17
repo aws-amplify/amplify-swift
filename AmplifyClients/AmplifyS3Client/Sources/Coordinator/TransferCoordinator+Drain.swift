@@ -184,8 +184,8 @@ extension TransferCoordinator {
         relinking = nil
     }
 
-    /// Lists `session`'s tasks and the part copies staged now, yields them for the link (§5.9, step 5), and returns
-    /// once the link is applied.
+    /// Lists `session`'s tasks and the part copies staged now, yields them for the link (§5.9, step 5), with whether
+    /// the session keeps an earlier launch's tasks, and returns once the link is applied.
     private nonisolated static func listTasks(
         of session: any TransferSession,
         staging: StagingDirectory,
@@ -194,8 +194,10 @@ extension TransferCoordinator {
     ) async {
         let tasks = await session.allTasks()
         let copies = (try? await blockingIO.run { staging.partCopies() }) ?? []
+        let keeps = session.keepsEarlierLaunchesTasks
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            if case .terminated = events.yield(.listed(tasks, partCopies: copies, applied: { continuation.resume() })) {
+            let listed = CoordinatorInput.listed(tasks, partCopies: copies, keepsEarlierLaunchesTasks: keeps) { continuation.resume() }
+            if case .terminated = events.yield(listed) {
                 continuation.resume()
             }
         }

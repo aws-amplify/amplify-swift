@@ -39,6 +39,10 @@ protocol TransferSession: Sendable {
     /// relaunch, a background session's include those an earlier launch made, which may report their ends first.
     func allTasks() async -> [SessionTask]
 
+    /// Whether it keeps an earlier launch's tasks, as a background session does: one of those may report its end only
+    /// after `allTasks()` has stopped listing it, an order Apple doesn't document.
+    var keepsEarlierLaunchesTasks: Bool { get }
+
     /// Cancels every task and invalidates the session; `.invalidated` follows once it is invalid.
     /// Not while a `makeTask` call on the session is in flight: one past its check would still reach URLSession.
     func invalidateAndCancel()

@@ -53,8 +53,8 @@ extension TransferCoordinator {
             bind(context)
         case .loaded(let records):
             reattach(records)
-        case .listed(let tasks, let partCopies, let applied):
-            link(tasks, partCopies: partCopies)
+        case .listed(let tasks, let partCopies, let keeps, let applied):
+            link(tasks, partCopies: partCopies, keepsEarlierLaunchesTasks: keeps)
             applied()
         case .list(let reply):
             reply(listedTransfers())
@@ -205,8 +205,8 @@ extension TransferCoordinator {
 
     /// Links the session's tasks to the loaded transfers (step 5), cancels the rest, applies the events that waited for
     /// the link, in order, and then starts startup cleanup if a client's context is available. `partCopies` names the
-    /// part copies staged as the session opened.
-    func link(_ tasks: [SessionTask], partCopies: Set<String>) {
+    /// part copies staged as the session opened; `keeps` whether the session keeps an earlier launch's tasks.
+    func link(_ tasks: [SessionTask], partCopies: Set<String>, keepsEarlierLaunchesTasks keeps: Bool) {
         guard reattach == .linking else {
             return
         }
@@ -234,7 +234,7 @@ extension TransferCoordinator {
         awaitingLink = []
         var stale = 0
         for id in linking {
-            stale += link(id, listed: listed[id] ?? [], held: held, partCopies: partCopies) ? 1 : 0
+            stale += link(id, listed: listed[id] ?? [], held: held, partCopies: partCopies, keeps: keeps) ? 1 : 0
         }
         for event in held {
             apply(event)
@@ -255,7 +255,8 @@ extension TransferCoordinator {
         _ id: TransferID,
         listed: [(tag: TaskTag, task: any TransferTask)],
         held: [SessionEvent],
-        partCopies: Set<String>
+        partCopies: Set<String>,
+        keeps: Bool
     ) -> Bool {
         guard transfers[id]?.outcome == nil, transfers[id] != nil else {
             listed.forEach { $0.task.cancel() }
@@ -293,7 +294,7 @@ extension TransferCoordinator {
         let identifiers = tags.compactMap { transfers[id]?.createdTasks[$0]?.taskIdentifier }.sorted().map(String.init)
         log("links transfer \(id.stringValue) to the earlier launch's tasks [\(identifiers.joined(separator: ", "))].")
         let linked = LinkedTasks(tags: tags, lastAttempts: lastAttempts, partFiles: partFiles, bytesSent: bytesSent)
-        let stale = staleFailure(of: id, linking: linked)
+        let stale = staleFailure(of: id, linking: linked, keepsEarlierLaunchesTasks: keeps)
         step(stale.map(TransferEvent.fail) ?? .linked(linked), for: id, now: environment.clock.now())
         takeContextForAdoptedTask(of: id)
         return stale != nil

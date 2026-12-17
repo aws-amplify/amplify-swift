@@ -18,8 +18,9 @@ enum CoordinatorInput: Sendable {
     /// (§5.9), and again after a read that failed: the records, or why there are none.
     case loaded(StoreWriter.Loaded)
     /// The tasks the scope's session listed as it first opened, to link to the loaded transfers, with the names of the
-    /// part copies staged then; the opening returns the session to no caller until `applied` runs.
-    case listed([SessionTask], partCopies: Set<String>, applied: @Sendable () -> Void)
+    /// part copies staged then and whether the session keeps an earlier launch's tasks; the opening returns the session
+    /// to no caller until `applied` runs.
+    case listed([SessionTask], partCopies: Set<String>, keepsEarlierLaunchesTasks: Bool, applied: @Sendable () -> Void)
     /// `listTransfers`: the scope's persisted transfers, each with its operation, for `reply`.
     case list(@Sendable ([S3Transfer]) -> Void)
     /// A handle's pause, resume or cancel, in the order the app called them. It holds `sender`, the handle, until it is

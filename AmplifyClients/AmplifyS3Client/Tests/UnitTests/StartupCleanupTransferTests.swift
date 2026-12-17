@@ -244,32 +244,100 @@ final class StartupCleanupTransferTests: XCTestCase {
     }
 
     /// A multipart upload that had not run for more than 7 days but has no upload ID, since it was creating it, has
-    /// nothing in S3 to resume, so the age rule still applies: it fails with nothing underneath, and nothing is
-    /// aborted.
+    /// nothing in S3 to resume, so the age rule still applies, on a session that keeps an earlier launch's tasks too:
+    /// it fails with nothing underneath, and nothing is aborted.
     ///
-    /// - Given: a multipart upload saved in progress 8 days ago with no upload ID, with no task left
+    /// - Given: a multipart upload saved in progress 8 days ago with no upload ID, with no task left, on a default
+    ///   session and on one that keeps an earlier launch's tasks, as a background one does
     /// - When:
     ///    - the transfers are listed
     /// - Then:
-    ///    - it fails with `.transfer`, saying it was stopped, with nothing underneath; S3 got no call
+    ///    - on each, it fails with `.transfer`, saying it was stopped, with nothing underneath; S3 got no call
     ///
     func testAStaleMultipartUploadWithNoUploadIDHasNothingToAbort() async throws {
-        let harness = try ReattachHarness(for: self)
-        let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
-        await harness.seed([try TransferRecord.upload("upload-1", of: local, partSize: partSize).written(ago: eightDays)])
+        for keeps in [false, true] {
+            let harness = try ReattachHarness(for: self, transport: FakeTransport(keepsEarlierLaunchesTasks: keeps))
+            let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
+            await harness.seed([try TransferRecord.upload("upload-1", of: local, partSize: partSize).written(ago: eightDays)])
+            let client = try harness.makeClient()
+
+            let listed = try await client.listTransfers()
+
+            let error = try await uploadFailure(of: try XCTUnwrap(listed.first).uploadOperation())
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "transfer",
+                description: "The upload had not run for more than 7 days, so it was stopped.",
+                suggestion: "Start the upload again."
+            ))
+            XCTAssertNil(error.underlyingError, "\(keeps)")
+            await client.coordinator().quiesce()
+            XCTAssertEqual(harness.s3.operations, [], "\(keeps)")
+        }
+    }
+
+    /// On a session that keeps an earlier launch's tasks, as the background session of iOS, tvOS and watchOS does, the
+    /// end of an earlier task may come only after the session has stopped listing it, so a download or a single-part
+    /// upload is never failed for its age there: one with no task listed starts over, as a recent one does, and the
+    /// earlier task's late end, which shares the restart's tag, is dropped by its `taskIdentifier`.
+    ///
+    /// - Given: a session that keeps an earlier launch's tasks and holds its listing, and a download and a single-part
+    ///   upload saved in progress 8 days ago, whose attempt 1's tasks finish without reporting their ends, so the
+    ///   listing names neither
+    /// - When:
+    ///    - the transfers are listed, and the coordinator settles; then the earlier tasks' 200s are reported, with their
+    ///      identifiers, the download's with a staged file and the upload's with the ETag "old"; then the restarts'
+    ///      tasks complete
+    /// - Then:
+    ///    - both are listed in progress, having made their attempt 1's tasks again; the late ends change neither, and
+    ///      cancel no task; the download then completes into its file from its restart's bytes, and the upload with its
+    ///      restart's ETag
+    ///
+    func testAStaleTransferOnABackgroundSessionStartsOverThoughItsEarlierTaskEndsLate() async throws {
+        let listGate = Gate()
+        let earlier = [earlierTag("download-1"), earlierTag("upload-1")]
+        let transport = FakeTransport(listGate: listGate, earlierTasks: earlier.map(\.taskDescription), keepsEarlierLaunchesTasks: true)
+        let harness = try ReattachHarness(for: self, transport: transport)
+        let photo = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        let video = harness.locals.url("video.mp4")
+        await harness.seed([
+            TransferRecord.download("download-1", to: video, eTag: "\"etag-1\"", created: 1).written(ago: eightDays),
+            try TransferRecord.upload("upload-1", of: photo, created: 2).written(ago: eightDays)
+        ])
         let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let listing = Task { try await client.listTransfers() }
+        let held = await waitUntil { harness.transport.waitingListingCount == 1 }
+        XCTAssertTrue(held)
+        earlier.forEach(harness.transport.finishWithoutReporting)
+        await listGate.open()
+        let listed = try await listing.value
+        await coordinator.quiesce()
 
-        let listed = try await client.listTransfers()
+        XCTAssertEqual(listed.map(\.transferID), ["download-1", "upload-1"])
+        let download = try listed[0].downloadOperation()
+        let upload = try listed[1].uploadOperation()
+        XCTAssertEqual(download.state, .inProgress)
+        XCTAssertEqual(upload.state, .inProgress)
+        XCTAssertEqual(Set(harness.transport.madeTags), Set(earlier))
+        let before = (download.handle.snapshot, upload.handle.snapshot)
+        let identifiers = harness.transport.earlierLaunchTasks.map(\.identifier)
+        let headers = ["ETag": "\"etag-1\"", "Content-Length": "10"]
+        let late = try StagedFiles(for: self).stage(Data(repeating: 7, count: 10))
+        harness.transport.emit(.completed(earlier[0], downloaded(headers: headers, file: late), task: identifiers[0]))
+        harness.transport.emit(.completed(earlier[1], uploaded(headers: ["ETag": "\"old\""]), task: identifiers[1]))
+        await coordinator.quiesce()
+        XCTAssertEqual(download.handle.snapshot, before.0)
+        XCTAssertEqual(upload.handle.snapshot, before.1)
+        XCTAssertEqual(harness.transport.cancelledTags, [])
 
-        let error = try await uploadFailure(of: try XCTUnwrap(listed.first).uploadOperation())
-        assertS3Error(error, ExpectedS3Error(
-            caseName: "transfer",
-            description: "The upload had not run for more than 7 days, so it was stopped.",
-            suggestion: "Start the upload again."
-        ))
-        XCTAssertNil(error.underlyingError)
-        await client.coordinator().quiesce()
-        XCTAssertEqual(harness.s3.operations, [])
+        let staged = try StagedFiles(for: self).stage(objectBytes(10))
+        harness.transport.emit(.completed(earlier[0], downloaded(headers: headers, file: staged)))
+        harness.transport.emit(.completed(earlier[1], uploaded(headers: ["ETag": "\"etag-new\""])))
+        let downloadResult = try await boundedValue(of: download)
+        XCTAssertEqual(downloadResult.localURL, video)
+        XCTAssertEqual(try Data(contentsOf: video), objectBytes(10))
+        let uploadResult = try await boundedValue(of: upload)
+        XCTAssertEqual(uploadResult.item.eTag, "\"etag-new\"")
     }
 
     /// A multipart upload with an upload ID is never failed by age, so one whose every part's ETag is stored, which
