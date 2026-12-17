@@ -93,7 +93,7 @@ final class MultipartUploadTests: XCTestCase {
             throw XCTSkip("The upload finished before it paused.")
         }
         operation.resume()
-        let result = try await operation.value
+        let result = try await boundedValue(of: operation)
         let downloaded = try await client.downloadData(path: .fromString(key)).value
 
         XCTAssertEqual(result.item.size, Int64(bytes.count))
@@ -124,7 +124,7 @@ final class MultipartUploadTests: XCTestCase {
         }
         operation.cancel()
         do {
-            let result = try await operation.value
+            let result = try await boundedValue(of: operation)
             // A cancel while CompleteMultipartUpload is in flight lets it decide.
             throw XCTSkip("The upload completed before the cancel could stop it: \(result.item.path)")
         } catch let error as S3Error {
@@ -451,6 +451,26 @@ final class MultipartUploadTests: XCTestCase {
         return nil
     }
 
+    /// `operation`'s value, or a test failure once `timeout` seconds pass without it, so that an upload a regression
+    /// leaves paused or waiting fails its test instead of holding the job until CI stops it.
+    private func boundedValue(of operation: S3Operation<S3UploadResult>, timeout: TimeInterval = 300) async throws -> S3UploadResult {
+        try await withThrowingTaskGroup(of: S3UploadResult?.self) { group in
+            group.addTask {
+                try await operation.value
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                return nil
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next(), let value = first else {
+                XCTFail("The upload had no result after \(timeout) s")
+                throw TimedOut()
+            }
+            return value
+        }
+    }
+
     /// `operation`'s last snapshot, once it has ended.
     private func finalSnapshot(of operation: S3Operation<S3UploadResult>) async -> S3TransferProgress? {
         var last: S3TransferProgress?
@@ -472,3 +492,6 @@ final class MultipartUploadTests: XCTestCase {
         return data
     }
 }
+
+/// A bounded wait ran out.
+private struct TimedOut: Error {}
