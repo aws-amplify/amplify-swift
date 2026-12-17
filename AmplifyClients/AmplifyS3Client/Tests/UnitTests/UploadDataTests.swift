@@ -255,6 +255,34 @@ final class UploadDataTests: XCTestCase {
         }
     }
 
+    /// The coordinator's staging writes in steps of the parts' copies' 8 MiB when it is given no step: a larger write
+    /// would hold the bucket's file queue longer, and one of 2 GiB or more would fail.
+    ///
+    /// - Given: a transfer whose staging is wanted for every ask, and 8 MiB and 1 byte
+    /// - When:
+    ///    - the coordinator stages them with its default step
+    /// - Then:
+    ///    - it asks twice, once before each step, and the file holds the bytes
+    ///
+    func testTheCoordinatorStagesInStepsOfEightMebibytes() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        let coordinator = harness.coordinator
+        let bytes = offsetPattern(8 * mebibyte + 1)
+        let machine = StagingMachine(id: .new(), wanted: .max) { _ in }
+        let handle = await submit(machine, to: harness)
+
+        let outcome = await TransferCoordinator.stage(bytes, of: machine.id, in: harness.staging, on: coordinator)
+
+        XCTAssertEqual(machine.asks.value, 2)
+        guard case .dataStaged(_, let file) = outcome else {
+            return XCTFail("Expected the bytes staged: \(outcome)")
+        }
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+        coordinator.inbox.yield(.command(machine.id, .cancel, sender: handle))
+        await harness.quiesce()
+        withExtendedLifetime(handle) {}
+    }
+
     /// A write that fails, here in a staging directory the app can't write in, fails the upload with `.localFile`,
     /// whose texts name no path, with the file system's error underneath. Nothing is saved or sent; the key resolved
     /// before the write.
@@ -1139,6 +1167,23 @@ private extension UploadDataTests {
         held.signal()
         await harness.coordinator.quiesce()
         return operation
+    }
+
+    /// Submits the transfer `machine` drives, not persisted, to `harness.coordinator`, and returns its handle once the
+    /// coordinator has it, for the test to keep.
+    func submit(_ machine: StagingMachine, to harness: MultipartUploadHarness) async -> TransferHandle<S3UploadResult> {
+        let coordinator = harness.coordinator
+        let handle = TransferHandle<S3UploadResult>(id: machine.id, initial: machine.progress, control: coordinator.control)
+        coordinator.inbox.yield(.submit(TransferRequest(
+            id: machine.id,
+            machine: machine,
+            handle: handle,
+            operation: nil,
+            context: harness.client.core.context,
+            isPersisted: false
+        )))
+        await coordinator.barrier()
+        return handle
     }
 
     /// What `key(for:)` throws for `path` on a resolver of `harness.client`'s; fails the test if it returns a key.
