@@ -81,7 +81,8 @@ public extension AmplifyS3Client {
     ///   multipart upload S3 gave an upload ID, which the check with ListParts above decides, are never failed for
     ///   their age. On iOS, tvOS and watchOS, whose background session may report an earlier launch's task's end only
     ///   after it lists its tasks, only a multipart upload S3 never gave an upload ID fails for its age; any other
-    ///   transfer starts again.
+    ///   transfer starts again. These 7 days, and the 7 days a result or a failing abort is kept for, follow the
+    ///   device's clock: setting it forward ages what the store holds, and setting it back keeps it longer.
     /// - Once the tasks are matched and there is a client whose credentials a transfer found in the store would take,
     ///   as above, the store is cleaned up, once each time it is read. AbortMultipartUpload is sent, at most 4 at a
     ///   time, for each failed or cancelled multipart upload whose record the store held as it was read, which needs
