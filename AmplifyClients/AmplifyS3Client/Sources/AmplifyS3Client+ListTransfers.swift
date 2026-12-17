@@ -58,16 +58,18 @@ public extension AmplifyS3Client {
     ///   retries and abort, even once that client is closed, and an upload takes that client's `progressStallTimeout`,
     ///   since its own isn't saved. An upload that goes on with its earlier task takes them as soon as there is such a
     ///   client, so that timeout watches the task.
-    /// - An upload found in the store whose local file, or `uploadData`'s staged copy, is missing, or has another size
-    ///   or modification date than when the upload started, fails with `S3Error.localFile` when it next reads the file.
+    /// - An upload found in the store whose local file, or `uploadData`'s staged copy, is missing, is another file, or
+    ///   has another size or modification date than when the upload started, fails with `S3Error.localFile` when it
+    ///   next reads the file.
     /// - A transfer found in the store that this client can't go on from fails with `S3Error.transfer`, and is listed
     ///   once as a finished one: for example, a multipart upload saved with a part size this version would plan
     ///   otherwise, an upload saved without its file's size, modification date or inode number, or a download saved
     ///   without its local file. A multipart upload's ID stays in the store until its upload is aborted.
     /// - The store is the process's: if another process has it open, as a second copy of a Mac app may, only this
     ///   launch's transfers are listed. If it can't be read, as before the device is first unlocked after a restart,
-    ///   only this launch's are listed too, and the next call reads it again; an earlier launch's transfer whose task
-    ///   ended while one of this launch's transfers ran then starts its attempt again.
+    ///   only this launch's are listed too, and the next call, or the session's next opening, reads it again; an
+    ///   earlier launch's transfer whose task ended while one of this launch's transfers ran then starts its attempt
+    ///   again.
     /// - On tvOS the store is under Caches, which the system may purge: an earlier launch's transfers can be gone.
     ///
     /// An earlier launch's transfers go on once this launch first calls `listTransfers`, or starts a transfer, for
