@@ -107,9 +107,9 @@ final class MultipartUploadTests: XCTestCase {
     /// - When:
     ///    - `uploadFile` starts, and is cancelled once its progress shows bytes
     /// - Then:
-    ///    - the value throws `.cancelled`; S3 soon lists no multipart upload under the test's prefix, and
-    ///      `getProperties` throws `.notFound`. The test is skipped if the upload completed before the cancel, or if
-    ///      the test role may not list multipart uploads, as under the Gen1 backend
+    ///    - the value throws `.cancelled`; `getProperties` throws `.notFound`, and S3 soon lists no multipart upload
+    ///      under the test's prefix. The test is skipped if the upload completed before the cancel; a test role that
+    ///      may not list multipart uploads, as under the Gen1 backend, skips only the last check
     ///
     func testACancelledMultipartUploadLeavesNoUpload() async throws {
         let client = try makeClient()
@@ -133,8 +133,6 @@ final class MultipartUploadTests: XCTestCase {
             }
         }
 
-        let left = try await uploadsLeft(under: prefix, with: client)
-        XCTAssertEqual(left, [], "S3 still lists the cancelled upload, so its abort failed; can the test role s3:AbortMultipartUpload?")
         do {
             let item = try await client.getProperties(path: .fromString(key))
             XCTFail("Expected .notFound, not \(item)")
@@ -143,6 +141,9 @@ final class MultipartUploadTests: XCTestCase {
                 return XCTFail("Expected .notFound, not \(error)")
             }
         }
+        // Last: a role that may not list multipart uploads skips here.
+        let left = try await uploadsLeft(under: prefix, with: client)
+        XCTAssertEqual(left, [], "S3 still lists the cancelled upload, so its abort failed; can the test role s3:AbortMultipartUpload?")
     }
 
     // MARK: - Server-side encryption
