@@ -288,8 +288,9 @@ the SDK's retry strategy says, twice by default, which `retryStrategyOptions` in
 
 On iOS, tvOS and watchOS, the background session holds a request until the device has a network connection, for up
 to 7 days, so a transfer started offline waits there, where on macOS and visionOS it fails after its retries. To fail
-sooner, cancel the operation on a timer of the app's own, or, for an upload, set `progressStallTimeout`. Each API's
-documentation says what it sends, what it saves and what it throws.
+sooner, cancel the operation on a timer of the app's own. An upload waiting there isn't a stall, since
+`progressStallTimeout` counts from a request's first bytes sent. Each API's documentation says what it sends, what it
+saves and what it throws.
 
 ## URLs, properties, lists, removal and copy
 
