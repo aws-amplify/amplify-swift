@@ -91,8 +91,8 @@ final class ClientLifecycle: @unchecked Sendable {
     }
 
     /// Closes the client, and returns once its leases are released. Concurrent calls share one teardown; a call after
-    /// it has finished returns at once. It waits for no transfer and no coordinator: each coordinator drains, or not,
-    /// as its last release decides.
+    /// it has finished returns at once. It waits for no transfer and no coordinator: a scope's last release sends its
+    /// coordinator `.drain`, and the coordinator drains once nothing keeps it (`drainIfIdle`).
     func close() async {
         await closing().value
     }
