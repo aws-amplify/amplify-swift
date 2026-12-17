@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+@_spi(AmplifyExperimental) import AmplifyFoundation
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
 import SmithyHTTPAPI
@@ -269,37 +270,106 @@ final class MultipartUploadFailureTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
-    /// A part's task the session refuses, as for a copy gone while its task was made, ends the upload with that error,
-    /// and the upload is aborted.
+    /// A part's task the session refuses, as for a copy gone while its task was made, counts in the part's budget: the
+    /// part backs off, is copied again for its next attempt, and the upload completes with no abort.
     ///
-    /// - Given: an upload of two parts whose tasks are held while they are made
+    /// - Given: an upload of two parts whose tasks are held while they are made, on a manual clock with a jitter of one
+    ///   half
     /// - When:
-    ///    - part 1's copy is deleted, and the tasks are let go
+    ///    - part 1's copy is deleted, the tasks are let go, the clock moves to 0.25 s, and both parts then complete
     /// - Then:
-    ///    - the value throws `.localFile`, "The file to upload is missing."; one AbortMultipartUpload was sent for
-    ///      `mpu-1`, and no copy is left
+    ///    - part 1's first task was refused, and its second attempt sends a new copy of its own; the value is the
+    ///      object, no abort was sent, and no copy is left
     ///
-    func testAPartsTaskTheSessionRefusesEndsTheUploadAndAbortsIt() async throws {
+    func testAPartsTaskTheSessionRefusesIsCopiedAgain() async throws {
         let gate = Gate()
         let harness = try MultipartUploadHarness(for: self, transport: FakeTransport(taskGate: gate))
         harness.scriptCreate()
-        harness.scriptAbort()
+        harness.scriptComplete()
         let operation = try startUpload(of: 5 * mebibyte + 1, with: harness)
         let held = await waitUntil { harness.transport.waitingTaskCount == 2 }
         XCTAssertTrue(held)
 
         try FileManager.default.removeItem(at: harness.staging.partFile(for: operation.partTag(1)))
         await gate.open()
+        try await tick(harness, at: 0.25)
+
+        XCTAssertEqual(Set(harness.transport.madeTags), [operation.partTag(2), operation.partTag(1, 2)])
+        XCTAssertEqual(harness.requests[operation.partTag(1, 2)]?.upload?.file, harness.staging.partFile(for: operation.partTag(1, 2)))
+        harness.upload(1, attempt: 2, of: operation)
+        harness.upload(2, of: operation)
+        _ = try await boundedValue(of: operation)
+        await harness.quiesce()
+        await harness.coordinator.blockingIO.flush()
+
+        XCTAssertEqual(harness.calls("AbortMultipartUpload"), 0)
+        XCTAssertEqual(harness.stagedFiles, [])
+        harness.s3.assertConsumed()
+    }
+
+    /// A part whose every task the session refuses ends the upload once its budget is spent, after 1 + 3 attempts,
+    /// with the staging directory's error, since the part's copy checked the file, and the upload is aborted.
+    ///
+    /// - Given: a client whose credentials provider deletes the staged part copies as each presign asks it, so that the
+    ///   session refuses each part task, on a manual clock with a jitter of one half, and a file of one part
+    /// - When:
+    ///    - it uploads the file, and the clock moves to each backoff's end, at 0.25, 0.75 and 1.75 s
+    /// - Then:
+    ///    - the part is copied once per attempt, four times, and no task is made; the value throws `.localFile`, "A part
+    ///      of the file to upload could not be read from the transfer's staging directory."; one AbortMultipartUpload
+    ///      was sent for `mpu-1`
+    ///
+    func testAPartWhoseTasksTheSessionKeepsRefusingEndsTheUpload() async throws {
+        let credentials = CopyDeletingCredentialsProvider()
+        let harness = try MultipartUploadHarness(for: self, credentialsProvider: credentials)
+        credentials.directory = harness.staging.url
+        harness.scriptCreate()
+        harness.scriptAbort()
+        let operation = try startUpload(of: 101, with: harness)
+
+        for time in [0.25, 0.75, 1.75] {
+            try await tick(harness, at: time)
+        }
 
         assertS3Error(try await uploadFailure(of: operation), ExpectedS3Error(
             caseName: "localFile",
-            description: "The file to upload is missing.",
-            suggestion: "Check that the file exists, then start the upload again."
+            description: "A part of the file to upload could not be read from the transfer's staging directory.",
+            suggestion: "Start the upload again."
         ))
         await harness.quiesce()
-        await harness.coordinator.blockingIO.flush()
+        XCTAssertEqual(credentials.deleted, (1 ... 4).map { "\(operation.transferID).1.\($0).part" })
+        XCTAssertEqual(harness.transport.madeTags, [])
         XCTAssertEqual(harness.abortedUploads, ["mpu-1"])
-        XCTAssertEqual(harness.stagedFiles, [])
+        harness.s3.assertConsumed()
+    }
+
+    /// A part's presign that fails for a reason that may pass, as a credentials provider error whose disposition is
+    /// `.retryWithBackoff`, counts in the part's budget: the part backs off and is presigned again, with a new copy, and
+    /// the upload completes with no abort.
+    ///
+    /// - Given: a client whose credentials provider throws `CredentialsError.unknown` once, then succeeds, on a manual
+    ///   clock with a jitter of one half, and a file of one part
+    /// - When:
+    ///    - it uploads the file, the clock moves to 0.25 s, and the part's second attempt completes
+    /// - Then:
+    ///    - the first attempt made no task; the second sends a copy of its own; the value is the object, the provider
+    ///      was asked twice, and no abort was sent
+    ///
+    func testAPartWhosePresignFailsForAPassingReasonIsRetried() async throws {
+        let credentials = ScriptedCredentialsProvider([CredentialsError.unknown("The refresh failed.", "Retry later.")])
+        let harness = try MultipartUploadHarness(for: self, credentialsProvider: credentials)
+        harness.scriptCreate()
+        harness.scriptComplete()
+        let operation = try startUpload(of: 101, with: harness)
+
+        try await tick(harness, at: 0.25)
+        XCTAssertEqual(harness.transport.madeTags, [operation.partTag(1, 2)])
+        XCTAssertEqual(harness.requests[operation.partTag(1, 2)]?.upload?.file, harness.staging.partFile(for: operation.partTag(1, 2)))
+        harness.upload(1, attempt: 2, of: operation)
+        _ = try await boundedValue(of: operation)
+
+        XCTAssertEqual(credentials.calls, 2)
+        XCTAssertEqual(harness.calls("AbortMultipartUpload"), 0)
         harness.s3.assertConsumed()
     }
 
@@ -913,5 +983,42 @@ private struct AbortingMachine: TransferMachine {
         }
         finished = true
         return aborts.map { .abortUpload($0) } + [.finish(.failure(UploadMachine.cancelled))]
+    }
+}
+
+// MARK: - A provider that deletes the part copies
+
+/// A credentials provider that, as each presign asks it, deletes the part copies staged in `directory`, so that the
+/// session refuses the task each copy was for; `deleted` names them, in order.
+///
+/// - Note: `@unchecked Sendable`: `staging` and `names` are only touched while holding `lock`.
+private final class CopyDeletingCredentialsProvider: AWSCredentialsProvider, @unchecked Sendable {
+    private let lock = NSLock()
+    private var staging: URL?
+    private var names: [String] = []
+
+    var directory: URL? {
+        get { locked { staging } }
+        set { locked { staging = newValue } }
+    }
+
+    var deleted: [String] {
+        locked { names }
+    }
+
+    func resolve() async throws -> AWSCredentials {
+        if let directory, let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
+            for name in files.sorted() where name.hasSuffix(".part") {
+                try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+                locked { names.append(name) }
+            }
+        }
+        return TestCredentials(accessKeyId: "AKIDEXAMPLE")
+    }
+
+    private func locked<Value>(_ body: () -> Value) -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
     }
 }
