@@ -206,6 +206,56 @@ final class ListTransfersTests: XCTestCase {
         XCTAssertEqual(again.map(\.transferID), [])
     }
 
+    /// A result only a progress stream saw, since the stream outlived its operation, reached no operation: the transfer
+    /// is listed once, with the result, and its record then goes.
+    ///
+    /// - Given: an upload of a file of 10 bytes whose progress stream a task consumes, and whose operation is then
+    ///   released, and a store that records its writes
+    /// - When:
+    ///    - its task completes with 403 `AccessDenied`, then the transfers are listed, and listed again
+    /// - Then:
+    ///    - the stream gets the failed final snapshot; the store saved the failed record and didn't delete it; the first
+    ///      list has the upload, failed, whose `value` throws `.accessDenied`; the record is then deleted, and the
+    ///      second list is empty
+    ///
+    func testAResultOnlyAProgressStreamSawIsListedOnce() async throws {
+        let store = RecordingTransferStore()
+        let harness = CoordinatorHarness { _, _ in store }
+        let client = try harness.makeClient()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let coordinator = client.coordinator()
+        weak var released: S3Operation<S3UploadResult>?
+        // Built in a closure, so only the stream, its consumer, the ID and the tag outlive the operation.
+        let (recorder, consumer, id, tag) = { () -> (ProgressRecorder, Task<Void, Never>, String, TaskTag) in
+            let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+            released = operation
+            let (recorder, consumer) = startRecording(operation.progress)
+            return (recorder, consumer, operation.transferID, operation.tag())
+        }()
+        await coordinator.quiesce()
+        XCTAssertNil(released)
+
+        harness.transport.emit(.completed(tag, uploadFailed(403, code: "AccessDenied", message: "Access Denied")))
+        await consumer.value
+        await coordinator.quiesce()
+        XCTAssertEqual(recorder.snapshots.last?.state, .failed)
+        var log = await store.log
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 failed"])
+
+        let listed = try await client.listTransfers()
+
+        XCTAssertEqual(listed.map(\.transferID), [id])
+        let failed = try XCTUnwrap(listed.first).uploadOperation()
+        XCTAssertEqual(failed.state, .failed)
+        let error = try await uploadFailure(of: failed)
+        XCTAssertEqual(error.caseName, "accessDenied")
+        await coordinator.quiesce()
+        log = await store.log
+        XCTAssertEqual(log.last, "delete")
+        let again = try await client.listTransfers()
+        XCTAssertEqual(again.map(\.transferID), [])
+    }
+
     /// A failed multipart upload whose operation was released is listed while its abort is in flight, once: the list
     /// delivers it, so once the abort clears, its record goes as a delivered one's.
     ///

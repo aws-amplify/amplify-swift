@@ -10,9 +10,8 @@ import Foundation
 @_spi(AmplifyExperimental)
 public extension AmplifyS3Client {
     /// Returns a bucket's uploads and file downloads that haven't finished, those of earlier launches of the app
-    /// included, and the finished ones whose result reached no operation or progress stream, each with an operation
-    /// onto it. It lists only the transfers of clients with this client's `cacheIdentifier`, or with none if it has
-    /// none.
+    /// included, and the finished ones whose result reached no operation, each with an operation onto it. It lists only
+    /// the transfers of clients with this client's `cacheIdentifier`, or with none if it has none.
     ///
     /// - It lists every `uploadFile`, `uploadData` and `downloadFile` transfer of the bucket, oldest first: those of
     ///   this launch, from any client of the bucket, and those saved in the bucket's transfer store, by an earlier
@@ -21,13 +20,13 @@ public extension AmplifyS3Client {
     ///   one that has just started may not be yet.
     /// - A transfer whose `S3Operation` is still held comes back as that same instance; one whose operation was released
     ///   comes back with a new one, which works as the first did, and calls made at the same time agree on it.
-    /// - A finished transfer whose result reached no operation or progress stream, since the app released its operation
-    ///   and every progress stream of it before it ended, or wasn't running then, is listed by one call only, with an
-    ///   operation whose `value` holds its result at once. Its record is then removed, so handle or keep what each call
-    ///   returns. Of a result saved by an earlier launch, an error keeps its case, its texts and S3's status and code,
-    ///   but not the error underneath. The bucket keeps at most 1,000 such results in memory for the list, those read
-    ///   from its store included; past that, a result waits in the store, for a later launch, or for a client of the
-    ///   bucket created once the bucket's store has closed, as `close()` describes.
+    /// - A finished transfer whose result reached no operation, since the app released its operation before it ended,
+    ///   even if it kept a progress stream of it, or wasn't running then, is listed by one call only, with an operation
+    ///   whose `value` holds its result at once. Its record is then removed, so handle or keep what each call returns.
+    ///   Of a result saved by an earlier launch, an error keeps its case, its texts and S3's status and code, but not
+    ///   the error underneath. The bucket keeps at most 1,000 such results in memory for the list, those read from its
+    ///   store included; past that, a result waits in the store, for a later launch, or for a client of the bucket
+    ///   created once the bucket's store has closed, as `close()` describes.
     /// - The first call, or transfer, for a bucket in a launch reads the bucket's store and opens its transfer
     ///   URLSession, which on iOS, tvOS and watchOS is a background one that may have kept the earlier launch's tasks
     ///   running. The call returns once the tasks are matched to their transfers. A transfer that was running goes on
