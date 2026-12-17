@@ -57,8 +57,9 @@ struct StagingDirectory: Sendable, Equatable {
     /// Writes the next step of `data`, from `start` bytes into it, to the same place in `transfer`'s data file, and
     /// returns how many of its bytes the file then holds. The first step, from 0, creates the directory if needed, then
     /// writes nothing if the volume reports less room than `data` needs; otherwise it creates the file, or empties one
-    /// there, readable and writable by its owner only. Run it on the blocking-I/O queue. A file it can't finish is
-    /// deleted.
+    /// there, readable and writable by its owner only. The last step then flushes the file, so the bytes reach the
+    /// device's storage before a record that names the file can. Run it on the blocking-I/O queue. A file it can't
+    /// finish is deleted.
     ///
     /// - Parameters:
     ///   - stepSize: The most bytes it writes; more than 0, and at most `Int32.max`, the most Darwin writes in
@@ -66,15 +67,18 @@ struct StagingDirectory: Sendable, Equatable {
     ///   - availableCapacity: The room the volume reports for a count of bytes in a directory, or `nil` if it reports
     ///     none; the first step asks it once.
     ///   - protect: Gives the new file the store's protection class, once the first step has written it.
+    ///   - synchronize: Flushes the file open on a descriptor, as `synchronize(_:)` does; the last step calls it.
     /// - Throws: What creating the directory threw, `POSIXError(.ENOSPC)` if the volume reports less room than `data`
-    ///   needs, or the `POSIXError` of a write that failed, such as `ENOSPC` for a device with no storage left.
+    ///   needs, the `POSIXError` of a write that failed, such as `ENOSPC` for a device with no storage left, or what
+    ///   the last step's flush threw.
     func stageData(
         _ data: Data,
         for transfer: TransferID,
         from start: Int,
         stepSize: Int = Int(UploadSource.copyStepSize),
         availableCapacity: (Int64, URL) -> Int64? = StagingDirectory.availableCapacity(for:in:),
-        protect: (URL) -> Void = { TransferStoreFiles.protect($0, excludingFromBackup: false) }
+        protect: (URL) -> Void = { TransferStoreFiles.protect($0, excludingFromBackup: false) },
+        synchronize: (Int32) -> Int32 = StagingDirectory.synchronize(_:)
     ) throws -> Int {
         let file = dataFile(for: transfer)
         do {
@@ -92,6 +96,9 @@ struct StagingDirectory: Sendable, Equatable {
                 // As a staged download: the directory's exclusion covers it. It takes the store's protection class
                 // before its next steps, which may run while the device is locked.
                 protect(file)
+            }
+            if end == data.count {
+                try Self.flush(file, with: synchronize)
             }
             return end
         } catch {
@@ -289,6 +296,30 @@ struct StagingDirectory: Sendable, Equatable {
         guard close(descriptor) == 0 else {
             throw posixError(errno)
         }
+    }
+
+    /// Flushes `file` with `synchronize`, on a descriptor of its own: a flush covers the file's bytes, whichever
+    /// descriptor wrote them.
+    ///
+    /// - Throws: What opening the file threw, or the `POSIXError` of a flush that failed.
+    private static func flush(_ file: URL, with synchronize: (Int32) -> Int32) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        let code = synchronize(handle.fileDescriptor)
+        guard code == 0 else {
+            throw posixError(code)
+        }
+    }
+
+    /// Flushes the file open on `descriptor`, so that its bytes reach the device's storage before anything written
+    /// after them, such as the store's record that names the file: with a barrier where the file system and the storage
+    /// have one, as APFS on Apple's storage does, which is cheaper than draining the device's queue; else with a full
+    /// flush; else with `fsync`. Returns 0, or the `errno` of the last call, which failed.
+    static func synchronize(_ descriptor: Int32) -> Int32 {
+        if fcntl(descriptor, F_BARRIERFSYNC) == 0 || fcntl(descriptor, F_FULLFSYNC) == 0 || fsync(descriptor) == 0 {
+            return 0
+        }
+        return errno
     }
 
     private static func posixError(_ code: Int32) -> POSIXError {

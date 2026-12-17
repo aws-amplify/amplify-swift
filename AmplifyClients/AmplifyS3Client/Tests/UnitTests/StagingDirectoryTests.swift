@@ -433,6 +433,46 @@ final class StagingDirectoryTests: XCTestCase {
         XCTAssertEqual(protected.map(\.size), [4, 0])
     }
 
+    /// The last step flushes the staged bytes to the device's storage before it closes their file, so the store's
+    /// record that names the file can't reach the storage first; earlier steps don't, and a flush that fails fails the
+    /// step, which deletes the file. The client's flush works on a real file.
+    ///
+    /// - Given: a staging directory, and a flush that records each call, with the size of the file it was given
+    /// - When:
+    ///    - 10 bytes are staged in steps of 4; then 10 bytes for another transfer, with a flush that fails with `EIO`;
+    ///      then the client's own flush is called on the first file
+    /// - Then:
+    ///    - the first file was flushed once, by the last step, holding all 10 bytes, which it then holds; the second
+    ///      staging throws POSIX's `EIO`, and its file is gone; the client's flush succeeds
+    ///
+    func testTheLastStepFlushesTheStagedBytesToStorage() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        let bytes = objectBytes(10)
+        var flushed: [Int64?] = []
+
+        var written = 0
+        repeat {
+            written = try staging.stageData(bytes, for: tag.transfer, from: written, stepSize: 4, synchronize: { descriptor in
+                var info = stat()
+                flushed.append(fstat(descriptor, &info) == 0 ? Int64(info.st_size) : nil)
+                return 0
+            })
+        } while written < bytes.count
+        let failing = TransferID("failing")
+        XCTAssertThrowsError(try staging.stageData(bytes, for: failing, from: 0, synchronize: { _ in EIO })) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .EIO, "\(error)")
+        }
+
+        XCTAssertEqual(flushed, [10])
+        let file = staging.dataFile(for: tag.transfer)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.dataFile(for: failing).path))
+        let descriptor = open(file.path, O_RDWR)
+        XCTAssertGreaterThanOrEqual(descriptor, 0)
+        XCTAssertEqual(StagingDirectory.synchronize(descriptor), 0)
+        close(descriptor)
+    }
+
     /// Bytes that can't be staged leave no file, and the write throws the file system's error.
     ///
     /// - Given: a staging directory with mode `0500`, which the app can't write in, and one whose path is a file's
