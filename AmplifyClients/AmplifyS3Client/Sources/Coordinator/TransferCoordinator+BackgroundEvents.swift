@@ -16,7 +16,14 @@ import Foundation
 ///   still reattaching or opening the session, which count the reports. With none waiting, the registry keeps it for
 ///   the scope, so it outlives a coordinator that drains before the call comes; one call takes it if it came at most
 ///   `backgroundEventsTimeout` before the call reached a coordinator of the scope, counting the time the device slept,
-///   and drops an older one, a past wake's. Task events leave it as it is.
+///   and drops an older one, a past wake's. Task events leave it as it is. A taken report is gone, not kept for the
+///   rest of its window: a call of a later wake that came within it, as when the next part finishes seconds after the
+///   first completion handler ran, would take it and return before its own wake's events, the early return the window
+///   is there to prevent.
+/// - **Several calls.** Calls with different identifiers reach different coordinators, each waiting for its own
+///   session's report. Calls with one identifier that are waiting when its report comes all go on, but only one call
+///   takes a kept report, so a second call of the same wake waits for the next report, up to its bound: an app calls
+///   once per identifier per wake.
 /// - **In order.** The report comes through the inbox after the events it follows, and a call waits only once the
 ///   session's tasks are linked, so a call it lets go on has had every earlier event applied, those held for the link
 ///   included.
