@@ -500,6 +500,50 @@ final class UploadFileTests: XCTestCase {
         XCTAssertEqual(harness.transport.madeTags, [])
     }
 
+    /// A new upload whose task the closing session refused, as when the system invalidates it, is retried after a
+    /// backoff, on the next session.
+    ///
+    /// - Given: an upload of a file of 10 bytes whose task is held while it is made, on a manual clock with a jitter of
+    ///   one half
+    /// - When:
+    ///    - its session is invalidated, as the system can do, and the task is let go; the retry's task then completes
+    ///      with 200
+    /// - Then:
+    ///    - the session refused the task, and the upload waits 0.25 s, the first backoff, with no task made; then a
+    ///      second session opens, the second attempt's task is made and resumed there, and the upload succeeds
+    ///
+    func testAnUploadWhoseTaskTheClosingSessionRefusedIsRetried() async throws {
+        let gate = Gate()
+        let harness = CoordinatorHarness(transport: FakeTransport(taskGate: gate))
+        let client = try harness.makeClient()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        let held = await waitUntil { harness.transport.waitingTaskCount == 1 }
+        XCTAssertTrue(held)
+
+        harness.transport.sessions.last?.invalidateAndCancel()
+        await gate.open()
+        let armed = await waitUntil { harness.clock.deadlines == [seconds(0.25)] }
+        guard armed else {
+            operation.cancel()
+            return XCTFail("The refused task should be retried after 0.25 s: \(harness.clock.deadlines), \(operation.state)")
+        }
+        XCTAssertEqual(harness.transport.tasksMadeOnInvalidSessions, 1)
+        XCTAssertEqual(harness.transport.madeTags, [])
+        harness.clock.advance(to: seconds(0.25))
+        let resumed = await waitUntil { harness.transport.resumedTags == [operation.tag(2)] }
+        XCTAssertTrue(resumed, "\(harness.transport.resumedTags)")
+        harness.transport.emit(.completed(operation.tag(2), uploaded(headers: ["ETag": "\"etag-2\""])))
+        let completed = await waitUntil { operation.state == .completed }
+        XCTAssertTrue(completed, "\(operation.state)")
+        // A no-op once it has completed; on a regression it stops `value` waiting forever.
+        operation.cancel()
+        let result = try await operation.value
+
+        XCTAssertEqual(result.item.eTag, "\"etag-2\"")
+        XCTAssertEqual(harness.transport.openCount, 2)
+    }
+
     // MARK: - Progress, pause and resume
 
     /// Progress counts the bytes sent out of the file's size, which is known once the file is checked.

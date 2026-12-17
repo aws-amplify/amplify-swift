@@ -20,7 +20,7 @@ extension UploadMachine {
         case .taskCreated(let tag):
             taskCreated(tag, context: context)
         case .taskFailed(let tag, let error):
-            taskFailed(tag, error)
+            taskFailed(tag, error, context: context)
         case .progress(let tag, let bytes, let total):
             progressed(tag, bytes: bytes, total: total, context: context)
         case .completed(let tag, let result):
@@ -100,12 +100,12 @@ private extension UploadMachine {
         return [.resumeTask(tag)]
     }
 
-    mutating func taskFailed(_ tag: TaskTag, _ error: Error) -> [TransferAction] {
+    mutating func taskFailed(_ tag: TaskTag, _ error: Error, context: TransferMachineContext) -> [TransferAction] {
         guard phase == .starting(tag) else {
             return []
         }
-        // Such as for a file deleted since it was inspected, which the session refuses.
-        return fail(with: error)
+        // A closing session's refusal is retried as a failed attempt is; any other, as a missing file's, fails at once.
+        return failed(error, context: context)
     }
 
     mutating func progressed(_ tag: TaskTag, bytes: Int64, total: Int64?, context: TransferMachineContext) -> [TransferAction] {
