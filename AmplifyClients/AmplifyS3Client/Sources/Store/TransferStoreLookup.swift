@@ -34,11 +34,32 @@ enum TransferStoreLookup {
         await scope(forBackgroundSessionIdentifier: identifier, dependencies: dependencies, afterSnapshot: {})
     }
 
+    /// `scope(forBackgroundSessionIdentifier:dependencies:)` for a `handleBackgroundEvents(identifier:)` call, which
+    /// waits out another connection's lock on the store for up to `backgroundEventsBusyTimeout`, as a coordinator's
+    /// store does, in place of `busyTimeout`: the call waits up to 20 s anyway, and a connection that rebuilds the WAL
+    /// index of a store a killed app left with a long WAL can hold its lock for longer than `busyTimeout`.
+    static func backgroundEventsScope(
+        forBackgroundSessionIdentifier identifier: String,
+        dependencies: ClientDependencies
+    ) async -> TransferScope? {
+        await scope(forBackgroundSessionIdentifier: identifier, dependencies: dependencies, busyTimeout: backgroundEventsBusyTimeout) {}
+    }
+
     /// `scope(forBackgroundSessionIdentifier:dependencies:)`, running `afterSnapshot` as `readScope` does; tests change
     /// the registry there.
     static func scope(
         forBackgroundSessionIdentifier identifier: String,
         dependencies: ClientDependencies,
+        afterSnapshot: () -> Void
+    ) async -> TransferScope? {
+        await scope(forBackgroundSessionIdentifier: identifier, dependencies: dependencies, busyTimeout: busyTimeout, afterSnapshot: afterSnapshot)
+    }
+
+    /// The lookup, waiting out a lock on the store for up to `busyTimeout`.
+    private static func scope(
+        forBackgroundSessionIdentifier identifier: String,
+        dependencies: ClientDependencies,
+        busyTimeout: TimeInterval,
         afterSnapshot: () -> Void
     ) async -> TransferScope? {
         guard let hash16 = hash16(of: identifier) else {
@@ -50,7 +71,7 @@ enum TransferStoreLookup {
         }
         let location = storeLocation(of: hash16, dependencies: dependencies)
         do {
-            return try read(location.storeFile, hash16: hash16.stringValue, afterSnapshot: afterSnapshot)
+            return try read(location.storeFile, hash16: hash16.stringValue, busyTimeout: busyTimeout, afterSnapshot: afterSnapshot)
         } catch {
             if let scope = registry.scope(withHash16: hash16.stringValue) {
                 return scope
@@ -87,7 +108,7 @@ enum TransferStoreLookup {
     /// `afterSnapshot`, which runs once the way to read it is chosen.
     static func readScope(of file: URL, hash16: String, afterSnapshot: () -> Void = {}) -> TransferScope? {
         do {
-            return try read(file, hash16: hash16, afterSnapshot: afterSnapshot)
+            return try read(file, hash16: hash16, busyTimeout: busyTimeout, afterSnapshot: afterSnapshot)
         } catch {
             log(error, hash16: hash16)
             return nil
@@ -97,25 +118,25 @@ enum TransferStoreLookup {
     /// The scope the store names, read in the way a snapshot of it calls for. If that read fails and the store's
     /// header or WAL files have changed since, as when a coordinator turns WAL on or opens the store meanwhile, it is
     /// read once more, as it is then.
-    private static func read(_ file: URL, hash16: String, afterSnapshot: () -> Void) throws -> TransferScope {
+    private static func read(_ file: URL, hash16: String, busyTimeout: TimeInterval, afterSnapshot: () -> Void) throws -> TransferScope {
         guard FileManager.default.fileExists(atPath: file.path) else {
             throw LookupFailure.missing
         }
         let snapshot = try StoreSnapshot(of: file)
         afterSnapshot()
         do {
-            return try read(file, as: snapshot, hash16: hash16)
+            return try read(file, as: snapshot, hash16: hash16, busyTimeout: busyTimeout)
         } catch {
             let now = try StoreSnapshot(of: file)
             guard now != snapshot else {
                 throw error
             }
-            return try read(file, as: now, hash16: hash16)
+            return try read(file, as: now, hash16: hash16, busyTimeout: busyTimeout)
         }
     }
 
-    private static func read(_ file: URL, as snapshot: StoreSnapshot, hash16: String) throws -> TransferScope {
-        let connection = try openReadOnly(file, as: snapshot)
+    private static func read(_ file: URL, as snapshot: StoreSnapshot, hash16: String, busyTimeout: TimeInterval) throws -> TransferScope {
+        let connection = try openReadOnly(file, as: snapshot, busyTimeout: busyTimeout)
         let version = try TransferStoreSchema.userVersion(of: connection)
         guard version <= Int64(TransferStoreSchema.migrations.count) else {
             throw LookupFailure.newerVersion
@@ -154,7 +175,8 @@ enum TransferStoreLookup {
         }
     }
 
-    /// A read-only connection to the store at `file`, as `snapshot` says it is, that changes no store data.
+    /// A read-only connection to the store at `file`, as `snapshot` says it is, that changes no store data and waits
+    /// out a lock for up to `busyTimeout`.
     ///
     /// SQLite reads a store in WAL mode through its `-wal` and `-shm` files. Without them, what a read-only connection
     /// does depends on the SQLite: upstream SQLite creates both in a writable directory, as an older system SQLite may,
@@ -164,7 +186,7 @@ enum TransferStoreLookup {
     /// turns WAL on, is read with SQLite's locks: a writer's exclusive lock fails the read once `busyTimeout` has
     /// passed. Any other store has no WAL in use, so its file holds every commit, and it is read as immutable, which
     /// uses neither file and takes no lock.
-    private static func openReadOnly(_ file: URL, as snapshot: StoreSnapshot) throws -> Connection {
+    private static func openReadOnly(_ file: URL, as snapshot: StoreSnapshot, busyTimeout: TimeInterval) throws -> Connection {
         let header = snapshot.header
         guard !header.isEmpty else {
             throw LookupFailure.notCreated
@@ -184,6 +206,10 @@ enum TransferStoreLookup {
     /// How long a read waits out another connection's lock, such as SQLite's while it rebuilds a store's WAL index on a
     /// first open, or checkpoints the WAL as the last connection closes.
     private static let busyTimeout: TimeInterval = 0.1
+
+    /// How long a `handleBackgroundEvents(identifier:)` call's read waits out such a lock: as long as a coordinator's
+    /// store connection does.
+    static let backgroundEventsBusyTimeout: TimeInterval = 2
 
     /// The start of SQLite's 100-byte database header.
     private static let headerStart = Array("SQLite format 3\u{0}".utf8)

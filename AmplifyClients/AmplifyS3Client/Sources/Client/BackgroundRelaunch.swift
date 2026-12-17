@@ -9,8 +9,9 @@ import AmplifyFoundation
 import Foundation
 
 extension AmplifyS3Client {
-    /// `handleBackgroundEvents(identifier:)` with `dependencies`; tests give `lookup` in place of the store lookup, and
-    /// the platform's kind of session (§5.10).
+    /// `handleBackgroundEvents(identifier:)` with `dependencies`; tests give `lookup` in place of the store lookup,
+    /// which waits out a lock on the store for longer than `bucketInfo(forBackgroundSessionIdentifier:)` does, and the
+    /// platform's kind of session (§5.10).
     ///
     /// 1. An identifier that isn't this client's prefix followed by 16 lowercase hex characters is another's,
     ///    `.unrecognized` at once, with no lookup; so is every identifier where transfers run on a default session, as
@@ -32,7 +33,7 @@ extension AmplifyS3Client {
     static func handleBackgroundEvents(
         identifier: String,
         dependencies: ClientDependencies,
-        lookup: @Sendable (String, ClientDependencies) async -> TransferScope? = TransferStoreLookup.scope,
+        lookup: @Sendable (String, ClientDependencies) async -> TransferScope? = TransferStoreLookup.backgroundEventsScope,
         usesBackgroundSession: Bool = TransferSessionConfiguration.usesBackgroundSession
     ) async -> S3BackgroundEventsResult {
         guard usesBackgroundSession, TransferStoreLookup.hash16(of: identifier) != nil else {

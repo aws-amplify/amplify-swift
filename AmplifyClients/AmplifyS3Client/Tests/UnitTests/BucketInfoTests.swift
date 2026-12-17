@@ -387,6 +387,52 @@ final class BucketInfoTests: XCTestCase {
         )
     }
 
+    /// A `handleBackgroundEvents(identifier:)` call's lookup waits out another connection's lock on the store for as
+    /// long as a coordinator's store does, past `bucketInfo`'s tenth of a second, as a rebuild of a long WAL's index
+    /// on a slow device may need.
+    ///
+    /// - Given: a store in WAL mode with its `-wal` and `-shm`, as an app killed while the store was open leaves it,
+    ///   which a connection in exclusive locking mode, on a thread of its own, reads, so that it keeps every other
+    ///   connection out, and closes 0.3 s later
+    /// - When:
+    ///    - the bucket is looked up as a `handleBackgroundEvents(identifier:)` call looks it up, while that connection
+    ///      is open
+    /// - Then:
+    ///    - it answers with the scope once the connection has closed, after more than the tenth of a second, and
+    ///      nothing is logged for the store
+    ///
+    func testABackgroundEventsLookupWaitsOutALockAsAStoreDoes() async throws {
+        let sink = RecordingLogSink.shared
+        let base = try makeTemporaryDirectory(for: self)
+        let scope = uniqueScope()
+        let path = try await writeStoreLeftOpen(scope, in: base).storeFile.path
+        let held = Locked(false)
+        // A thread, not a task: under the test plan's strict pool, tasks would run one after another.
+        Thread {
+            guard let holder = try? Connection(path), (try? holder.execute("PRAGMA locking_mode = EXCLUSIVE")) != nil,
+                  (try? holder.scalar("SELECT count(*) FROM meta")) != nil else {
+                return
+            }
+            held.update { $0 = true }
+            Thread.sleep(forTimeInterval: 0.3)
+            withExtendedLifetime(holder) {}
+        }.start()
+        let holding = await waitUntil { held.value }
+        XCTAssertTrue(holding)
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        let found = await TransferStoreLookup.backgroundEventsScope(
+            forBackgroundSessionIdentifier: scope.sessionIdentifier,
+            dependencies: .test(baseDirectory: base)
+        )
+        let waited = DispatchTime.now().uptimeNanoseconds - start
+
+        XCTAssertEqual(found, scope)
+        XCTAssertGreaterThan(waited, 150_000_000)
+        XCTAssertLessThan(waited, UInt64(TransferStoreLookup.backgroundEventsBusyTimeout * 1_000_000_000))
+        XCTAssertEqual(sink.recorded.filter { $0.contains(scope.hash16) }, [])
+    }
+
     /// A store that turns WAL on after the lookup chose to read it with SQLite's locks still answers. SQLite then reads
     /// it through WAL files it doesn't have yet, which fails, so the store is read once more, as it is then.
     ///

@@ -22,7 +22,7 @@ final class BackgroundEventsCall: Sendable {
         with dependencies: ClientDependencies,
         usesBackgroundSession: Bool = true,
         priority: TaskPriority? = nil,
-        lookup: @escaping @Sendable (String, ClientDependencies) async -> TransferScope? = TransferStoreLookup.scope
+        lookup: @escaping @Sendable (String, ClientDependencies) async -> TransferScope? = TransferStoreLookup.backgroundEventsScope
     ) {
         let returned = Locked<S3BackgroundEventsResult?>(nil)
         self.returned = returned
