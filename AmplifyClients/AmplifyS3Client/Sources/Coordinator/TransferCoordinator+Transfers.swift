@@ -44,6 +44,16 @@ extension TransferCoordinator {
         for action in actions {
             carryOut(action, for: id, date: date)
         }
+        settleTasks(of: id)
+        if let deadline = transfers[id]?.activeDeadline {
+            armWake(for: deadline)
+        }
+        reportProgress(of: id)
+    }
+
+    /// After a step's actions: forgets the stopped tasks the machine took as ended, keeps the transfer among the part
+    /// slots' users if its machine wants or holds one, and cancels a task just made that the machine didn't resume.
+    private func settleTasks(of id: TransferID) {
         // A stop the machine took as ended after 30 s is forgotten, so it no longer keeps the coordinator (T6).
         if let entry = transfers[id], !entry.stoppingTasks.isEmpty {
             transfers[id]?.stoppingTasks = entry.stoppingTasks.filter { entry.machine.awaitsStop(of: $0) }
@@ -57,10 +67,6 @@ extension TransferCoordinator {
             transfers[id]?.createdTasks = [:]
             unwanted.forEach { $0.cancel() }
         }
-        if let deadline = transfers[id]?.activeDeadline {
-            armWake(for: deadline)
-        }
-        reportProgress(of: id)
     }
 
     /// Deletes the file a completion staged unless one of `actions` took it, so a download's error body, or a file its
