@@ -37,7 +37,7 @@ public extension AmplifyS3Client {
     ///     RFC 2047-encoded, as `uploadFile` sends it: ASCII is the portable choice. The bucket, when it is not
     ///     `clientConfiguration.bucket`; the content type, `application/octet-stream` when `nil`; whether to use S3
     ///     Transfer Acceleration instead of the client's `useAccelerateEndpoint`; the server-side encryption, the
-    ///     bucket's default when `nil`; and the stall timeout, the client's when `nil`, none at 0 or less.
+    ///     bucket's default when `nil`; and the stall timeout, the client's when `nil`, none for `.disabled`.
     /// - Returns: The transfer's operation. Its `value` is the object as the upload made it: its key as `path`,
     ///   `data.count` as its size, the ETag, quotes included, and the version ID from S3's response to the PUT or to
     ///   CompleteMultipartUpload, and the content type and the metadata as sent. Its `lastModified` is `nil`, since S3's

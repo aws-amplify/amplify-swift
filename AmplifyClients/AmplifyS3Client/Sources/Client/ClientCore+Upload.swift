@@ -46,7 +46,7 @@ extension ClientCore {
             return S3Operation(failedWith: UploadMachine.map(error), totalBytes: payload.totalBytes)
         }
         if let invalid = options.progressStallTimeout?.validationError(suggestion: S3StallTimeout.uploadSuggestion) {
-            return S3Operation(failedWith: invalid)
+            return S3Operation(failedWith: invalid, totalBytes: payload.totalBytes)
         }
         let settings = context.settings
         let request = UploadMachine.Request(

@@ -475,7 +475,7 @@ final class UploadDataTests: XCTestCase {
         let operation = harness.client.uploadData(
             path: .fromString("public/notes.txt"),
             data: objectBytes(10),
-            options: S3UploadDataOptions(progressStallTimeout: 20)
+            options: S3UploadDataOptions(progressStallTimeout: .seconds(20))
         )
         await coordinator.quiesce()
         let wakeDeadline = await coordinator.wakeDeadline
@@ -494,6 +494,46 @@ final class UploadDataTests: XCTestCase {
         XCTAssertEqual((error.underlyingError as? TransferFailure)?.reason, .stall)
         XCTAssertEqual(harness.transport.cancelledTags, [operation.tag()])
         XCTAssertEqual(harness.stagedFiles, [])
+    }
+
+    // MARK: - Checks before anything is written
+
+    /// A stall timeout that isn't valid fails `uploadData` before it returns, as it fails `uploadFile`, at 0 of the
+    /// data's count, and nothing is written.
+    ///
+    /// - Given: a client, and a store that records its writes
+    /// - When:
+    ///    - it uploads 10 bytes with a stall timeout of `.seconds(0)`, and 10 with `.seconds(.nan)`, and cancels each
+    /// - Then:
+    ///    - each had failed when it returned, at 0 of 10 bytes, and no coordinator was built; the values throw
+    ///      `.validation` naming the timeout, with the upload's suggestion; no task was made, the store was never
+    ///      written, and the staging directory doesn't exist
+    ///
+    func testAStallTimeoutThatIsNotValidFailsBeforeAnythingIsWritten() async throws {
+        let store = RecordingTransferStore()
+        let harness = try MultipartUploadHarness(for: self, store: store)
+        let suggestion = "Pass .seconds(_:) with a positive number of seconds, .disabled to turn the stall timeout off "
+            + "for this upload, or nil to use the client's."
+        let timeouts: [(S3StallTimeout, String)] = [(.seconds(0), "0.0"), (.seconds(.nan), "nan")]
+
+        let operations = timeouts.map { timeout, _ in
+            harness.client.uploadData(
+                path: .fromString("public/notes.txt"),
+                data: objectBytes(10),
+                options: S3UploadDataOptions(progressStallTimeout: timeout)
+            )
+        }
+        operations.forEach { $0.cancel() }
+
+        assertFailedWhenTheyReturned(operations, of: 10, in: harness)
+        for (operation, (_, text)) in zip(operations, timeouts) {
+            assertS3Error(try await uploadFailure(of: operation), ExpectedS3Error(
+                caseName: "validation",
+                description: "progressStallTimeout is \(text) seconds; it must be finite and greater than 0.",
+                suggestion: suggestion
+            ))
+        }
+        await assertNothingWritten(in: harness, store: store)
     }
 
     // MARK: - The staged file on every terminal path
@@ -804,6 +844,37 @@ final class UploadDataTests: XCTestCase {
         XCTAssertEqual(harness.stagedFiles, [])
         let count = await harness.coordinator.transferCount
         XCTAssertEqual(count, 0)
+    }
+}
+
+private extension UploadDataTests {
+    /// Fails unless each of `operations` had failed by the time it returned, at 0 of `count` bytes, and no coordinator
+    /// was built for them. Call it before anything reads `harness.coordinator`, which builds one.
+    func assertFailedWhenTheyReturned(
+        _ operations: [S3Operation<S3UploadResult>],
+        of count: Int64,
+        in harness: MultipartUploadHarness,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for operation in operations {
+            let failed = S3TransferProgress(transferredBytes: 0, totalBytes: count, state: .failed)
+            XCTAssertEqual(operation.handle.snapshot, failed, file: file, line: line)
+        }
+        XCTAssertEqual(harness.coordinators.registry.coordinatorCount, 0, file: file, line: line)
+    }
+
+    /// Fails unless no task was made, `store` was never written, and the staging directory doesn't exist.
+    func assertNothingWritten(
+        in harness: MultipartUploadHarness,
+        store: RecordingTransferStore,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        XCTAssertEqual(harness.transport.madeTags, [], file: file, line: line)
+        let writes = await store.writes
+        XCTAssertEqual(writes, [], file: file, line: line)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: harness.staging.url.path), file: file, line: line)
     }
 }
 
