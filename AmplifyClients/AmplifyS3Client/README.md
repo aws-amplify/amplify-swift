@@ -90,7 +90,12 @@ Import the client with the SPI:
 
 ```swift
 @_spi(AmplifyExperimental) import AmplifyS3Client
+
+// Only where you name CredentialsError, as under S3Error.credentials:
+@_spi(AmplifyExperimental) import AmplifyFoundation
 ```
+
+To name the `AWSCredentialsProvider` protocol or add a log sink, a plain `import AmplifyFoundation` is enough.
 
 ## Create a client
 
@@ -618,20 +623,23 @@ cfnResources.cfnBucket.lifecycleConfiguration = {
 
 ## The credentials provider
 
-The client asks the credentials provider to sign every SDK request and every presigned URL, from several tasks at once
-(a bucket's uploads presign up to 4 parts at the same time, beside the app's own calls), and doesn't serialize the
-calls. So **the provider must be safe to call concurrently.** An `AmplifyCognitoClient` session's `credentialsProvider`
-is.
+The client asks the credentials provider to sign every SDK request and every presigned URL, unless `configureClient`
+replaces the SDK configuration's credentials resolver, which then signs them instead. It asks from several tasks at
+once (a bucket's uploads presign up to 4 parts at the same time, beside the app's own calls), and doesn't serialize
+the calls. So **the provider must be safe to call concurrently.** An `AmplifyCognitoClient` session's
+`credentialsProvider` is.
 
-A transfer keeps the provider of the client that started it until it ends, also once that client is closed. A
-transfer of an earlier launch takes the provider of an open client of its bucket, as
-[above](#transfers-across-launches).
+A transfer keeps the provider of the client that started it until it ends, also once that client is closed, while the
+process holds the bucket's transfers. A transfer read back from the store takes the provider of an open client of its
+bucket, as [above](#transfers-across-launches): one of an earlier launch, and a paused one whose operation the app let
+go of, once the process no longer holds the bucket's transfers (see [Signing a user out](#signing-a-user-out)).
 
 The identity ID provider is asked once per call that has a `fromIdentityID` path, so calls that run at the same time
 can ask it at the same time too.
 
-A failure of either provider is `S3Error.credentials`, with the provider's error underneath; a `CredentialsError`
-keeps its own description and suggestion.
+A failure of either provider, or of a resolver set in `configureClient`, is `S3Error.credentials`, with the error it
+threw underneath. A `CredentialsError` keeps its own description and suggestion, and so does any other `AmplifyError`
+that the identity ID provider throws, such as `AmplifyCognitoClientError`.
 
 ## Signing a user out
 
