@@ -97,6 +97,8 @@ final class BackgroundEventsTests: XCTestCase {
         let client = try harness.makeClient()
         _ = try await client.listTransfers()
         let coordinator = client.coordinator()
+        // So that the call finds the work done as it takes the report.
+        await coordinator.quiesce()
         let keptBefore = logs.recorded.count(where: { $0.contains(keptLine) })
         let handledBefore = logs.recorded.count(where: { $0.contains(handledLine) })
 
