@@ -74,7 +74,7 @@ final class MultipartUploadTests: XCTestCase {
     ///    - `uploadFile` starts, is paused once its progress shows bytes, and resumed once it shows `.paused`
     /// - Then:
     ///    - the value has the file's size, and the object downloaded has its bytes and the item's ETag; the test is
-    ///      skipped if the upload finished before it paused
+    ///      skipped if the upload completed before it paused, and fails if it failed or was cancelled first
     ///
     func testAPausedMultipartUploadResumesAndCompletes() async throws {
         let client = try makeClient()
@@ -85,11 +85,11 @@ final class MultipartUploadTests: XCTestCase {
         let local = try makeLocalFile(bytes)
 
         let operation = client.uploadFile(path: .fromString(key), local: local)
-        guard await snapshot(of: operation, where: { $0.transferredBytes > 0 }) != nil else {
+        guard try await snapshot(of: operation, where: { $0.transferredBytes > 0 }) != nil else {
             throw XCTSkip("The upload finished before it could be paused.")
         }
         operation.pause()
-        guard await snapshot(of: operation, where: { $0.state == .paused }) != nil else {
+        guard try await snapshot(of: operation, where: { $0.state == .paused }) != nil else {
             throw XCTSkip("The upload finished before it paused.")
         }
         operation.resume()
@@ -108,8 +108,8 @@ final class MultipartUploadTests: XCTestCase {
     ///    - `uploadFile` starts, and is cancelled once its progress shows bytes
     /// - Then:
     ///    - the value throws `.cancelled`; S3 soon lists no multipart upload under the test's prefix, and
-    ///      `getProperties` throws `.notFound`. The test is skipped if the upload finished before the cancel, or if the
-    ///      test role may not list multipart uploads, as under the Gen1 backend
+    ///      `getProperties` throws `.notFound`. The test is skipped if the upload completed before the cancel, or if
+    ///      the test role may not list multipart uploads, as under the Gen1 backend
     ///
     func testACancelledMultipartUploadLeavesNoUpload() async throws {
         let client = try makeClient()
@@ -119,7 +119,7 @@ final class MultipartUploadTests: XCTestCase {
         let local = try makeLocalFile(makeBytes(12 * mebibyte))
 
         let operation = client.uploadFile(path: .fromString(key), local: local)
-        guard await snapshot(of: operation, where: { $0.transferredBytes > 0 }) != nil else {
+        guard try await snapshot(of: operation, where: { $0.transferredBytes > 0 }) != nil else {
             throw XCTSkip("The upload finished before it could be cancelled.")
         }
         operation.cancel()
@@ -434,20 +434,22 @@ final class MultipartUploadTests: XCTestCase {
         return file
     }
 
-    /// Iterates `operation`'s progress until a snapshot meets `condition`, and returns it; `nil` if the transfer ends
-    /// first.
+    /// Iterates `operation`'s progress until a snapshot meets `condition`, and returns it; `nil` if the upload
+    /// completes first. One that fails or is cancelled first throws its error, so that the test fails instead of
+    /// skipping.
     private func snapshot(
         of operation: S3Operation<S3UploadResult>,
         where condition: (S3TransferProgress) -> Bool
-    ) async -> S3TransferProgress? {
+    ) async throws -> S3TransferProgress? {
         for await snapshot in operation.progress {
             if condition(snapshot) {
                 return snapshot
             }
             if [.completed, .failed, .cancelled].contains(snapshot.state) {
-                return nil
+                break
             }
         }
+        _ = try await boundedValue(of: operation)
         return nil
     }
 
