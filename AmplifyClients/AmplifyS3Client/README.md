@@ -326,8 +326,9 @@ store can't save runs on in memory only.
 ## Background events (iOS, tvOS and watchOS)
 
 When a background session's tasks finish, or need the app, while it is suspended or not running, the system launches
-or wakes the app in the background and asks it to handle the session's events. Pass them to the client, then call the
-completion handler:
+or wakes the app in the background and asks it to handle the session's events. Pass an `AmplifyS3Client` session's
+identifier to the client, then call the completion handler; hand any other identifier, with its completion handler, to
+its owner:
 
 ```swift
 import UIKit
@@ -339,6 +340,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         handleEventsForBackgroundURLSession identifier: String,
         completionHandler: @escaping () -> Void
     ) {
+        guard AmplifyS3Client.isBackgroundSessionIdentifier(identifier) else {
+            // Another session's: hand it, and the completion handler, to its owner.
+            return
+        }
         Task {
             _ = await AmplifyS3Client.handleBackgroundEvents(identifier: identifier)
             completionHandler()
@@ -348,12 +353,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 ```
 
 The task inherits the app delegate's main actor, so the completion handler runs on the main thread, as UIKit requires.
-A SwiftUI app adds the delegate with `@UIApplicationDelegateAdaptor(AppDelegate.self)`. If the app, or another SDK,
-has background sessions of its own, check `AmplifyS3Client.isBackgroundSessionIdentifier(identifier)` first, and pass
-the other identifiers to their owner.
+A SwiftUI app adds the delegate with `@UIApplicationDelegateAdaptor(AppDelegate.self)`.
 
-On watchOS, call it with each `WKURLSessionRefreshBackgroundTask`'s `sessionIdentifier`, then mark the task
-completed:
+On watchOS, call it with the `sessionIdentifier` of each `WKURLSessionRefreshBackgroundTask` that
+`isBackgroundSessionIdentifier(_:)` accepts, then mark that task completed. Leave the other sessions' tasks to their
+owners, which complete them:
 
 ```swift
 import WatchKit
@@ -365,6 +369,10 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
             guard let urlTask = task as? WKURLSessionRefreshBackgroundTask else {
                 // The app's other background tasks.
                 task.setTaskCompletedWithSnapshot(false)
+                continue
+            }
+            guard AmplifyS3Client.isBackgroundSessionIdentifier(urlTask.sessionIdentifier) else {
+                // Another session's: hand the task to its owner, which completes it.
                 continue
             }
             Task {
