@@ -286,6 +286,46 @@ final class ReattachDownloadTests: XCTestCase {
         XCTAssertEqual(again.map(\.transferID), [])
     }
 
+    /// A finished ranged download read from the store counts only the bytes the object had, which S3 sent, as the
+    /// download counted them in its own launch: a range past the object's end isn't counted whole.
+    ///
+    /// - Given: downloads saved completed and not delivered: of bytes 100 to 199 of a 150-byte object, of bytes 1,000
+    ///   to the last of a 1,900-byte object, of the bytes from 1,000 of a 1,900-byte object, and of bytes 0 to 1,023
+    ///   with no object size saved
+    /// - When:
+    ///    - the transfers are listed
+    /// - Then:
+    ///    - their snapshots are 50 of 50, 900 of 900, 900 of 900, and 1,024 of 1,024 bytes, completed
+    ///
+    func testAFinishedRangedDownloadCountsOnlyTheBytesTheObjectHad() async throws {
+        let harness = try ReattachHarness(for: self)
+        let ranges: [(range: S3ByteRange, size: Int64?)] = [
+            (.closed(100 ... 199), 150),
+            (.closed(1_000 ... .max), 1_900),
+            (.from(1_000), 1_900),
+            (.closed(0 ... 1_023), nil)
+        ]
+        let records = ranges.enumerated().map { index, saved in
+            var record = TransferRecord.download("download-\(index)", to: harness.locals.url("\(index).mp4"), created: TimeInterval(index))
+                .finished(.completed, eTag: "\"etag-\(index)\"")
+            record.bytesRange = saved.range
+            record.size = saved.size
+            return record
+        }
+        await harness.seed(records)
+        let client = try harness.makeClient()
+
+        let listed = try await client.listTransfers()
+
+        XCTAssertEqual(listed.map(\.transferID), ["download-0", "download-1", "download-2", "download-3"])
+        XCTAssertEqual(try listed.map { try $0.downloadOperation().handle.snapshot }, [
+            S3TransferProgress(transferredBytes: 50, totalBytes: 50, state: .completed),
+            S3TransferProgress(transferredBytes: 900, totalBytes: 900, state: .completed),
+            S3TransferProgress(transferredBytes: 900, totalBytes: 900, state: .completed),
+            S3TransferProgress(transferredBytes: 1_024, totalBytes: 1_024, state: .completed)
+        ])
+    }
+
     /// A download of this launch that finishes after its operation is released is listed once, with its local file.
     ///
     /// - Given: a download to a local file whose operation was released while it ran, and which then completed

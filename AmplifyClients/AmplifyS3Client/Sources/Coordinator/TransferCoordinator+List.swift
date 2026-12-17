@@ -268,13 +268,21 @@ extension TransferRecord {
         }
     }
 
-    /// The final snapshot of a finished record: every byte of a completed one, of a download's range if it had one, and
-    /// none of one that failed or was cancelled, whose count isn't saved.
+    /// The final snapshot of a finished record: every byte of a completed one, for a download's range those the object
+    /// had, which S3 sent, as the download counted them, and none of one that failed or was cancelled, whose count
+    /// isn't saved. `size` is the whole object's, `Content-Range`'s complete length for a range.
     var finalProgress: S3TransferProgress {
-        let total: Int64? = switch bytesRange {
-        case .from(let offset)?: size.map { max(0, $0 - offset) }
-        case let range?: range.size
-        case nil: size
+        let total: Int64? = switch (bytesRange, size) {
+        case (.closed(let range)?, let size?) where range.lowerBound >= 0 && size >= 0:
+            // No overflow: each value is at least 0, and `min` at most `size - 1`.
+            max(0, min(range.upperBound, size - 1) - range.lowerBound + 1)
+        case (.from(let offset)?, let size?) where offset >= 0 && size >= 0:
+            max(0, size - offset)
+        case (let range?, _):
+            // No size saved, or a record no download writes.
+            range.size
+        case (nil, let size):
+            size
         }
         return S3TransferProgress(transferredBytes: state == .completed ? total ?? 0 : 0, totalBytes: total, state: state)
     }
