@@ -340,16 +340,18 @@ final class UploadSourceTests: XCTestCase {
     }
 
     /// A copy of a file that changed since the upload started fails with `.changed`, and leaves no file: one with
-    /// another modification date, and one that ends before the slice does. A missing file fails as missing, and a
-    /// directory as one.
+    /// another modification date, one that ends before the slice does, and another file of the same size and
+    /// modification date moved into its place, which would mix two files in one object. A missing file fails as
+    /// missing, and a directory as one.
     ///
     /// - Given: a file of 100 bytes and its attributes; the same file with a later modification date; a file truncated
-    ///   to 50 bytes since; and URLs with nothing, and a directory, there
+    ///   to 50 bytes since; a file over which another of 100 bytes, given the same modification date, was moved; and
+    ///   URLs with nothing, and a directory, there
     /// - When:
-    ///    - each is copied, the first two as their whole 100 bytes
+    ///    - each is copied, the first three as their whole 100 bytes
     /// - Then:
-    ///    - the changed and the truncated files throw `.changed`, the missing one `.missing` and the directory
-    ///      `.directory`; no copy is left
+    ///    - the changed, the truncated and the replaced files throw `.changed`, the missing one `.missing` and the
+    ///      directory `.directory`; no copy is left
     ///
     func testACopyOfAFileThatChangedFailsAndLeavesNoFile() throws {
         let locals = try LocalFiles(for: self)
@@ -362,11 +364,20 @@ final class UploadSourceTests: XCTestCase {
         let truncated = try locals.file("truncated.mov", holding: objectBytes(100))
         let full = try UploadSource.inspect(truncated)
         try FileHandle(forWritingTo: truncated).truncate(atOffset: 50)
+        let replaced = try locals.file("replaced.mov", holding: objectBytes(100))
+        let replacement = try locals.file("replaced.mov.new", holding: objectBytes(100))
+        let modified = Date(timeIntervalSince1970: 1_800_000_000)
+        for url in [replaced, replacement] {
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        }
+        let first = try UploadSource.inspect(replaced)
+        XCTAssertEqual(rename(replacement.path, replaced.path), 0, "\(errno)")
         let directory = locals.url("photos")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         let cases: [(URL, UploadSource.Attributes, UploadSource.Failure)] = [
             (touched, original, .changed),
             (truncated, full, .changed),
+            (replaced, first, .changed),
             (locals.url("missing.mov"), original, .missing),
             (directory, original, .directory)
         ]

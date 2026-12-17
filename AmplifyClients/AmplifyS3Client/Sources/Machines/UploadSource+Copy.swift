@@ -29,9 +29,9 @@ extension UploadSource {
     ///
     /// - Parameter stepSize: The most bytes it copies; more than 0.
     /// - Throws: `Failure.missing`, `.directory` or `.notAFile` for a source that is no longer the file;
-    ///   `Failure.changed` for one that ends before the slice does, or whose size or modification date changed; the
-    ///   `POSIXError` of a read that failed, such as `EACCES` for a source the app can't open; and `StagingFailure`
-    ///   for a write that failed, such as `ENOSPC` for a copy the device has no storage for.
+    ///   `Failure.changed` for one that ends before the slice does, that is another file, or whose size or modification
+    ///   date changed; the `POSIXError` of a read that failed, such as `EACCES` for a source the app can't open; and
+    ///   `StagingFailure` for a write that failed, such as `ENOSPC` for a copy the device has no storage for.
     static func copyStep(
         of slice: MultipartUploadMachine.PartSlice,
         from start: Int64,
