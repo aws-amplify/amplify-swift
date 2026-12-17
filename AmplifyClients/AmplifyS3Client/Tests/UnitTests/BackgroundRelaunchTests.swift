@@ -213,6 +213,64 @@ final class BackgroundRelaunchTests: XCTestCase {
         #endif
     }
 
+    /// The public API forwards to the internal entry with the live dependencies and the platform's kind of session.
+    ///
+    /// - Given: another SDK's identifier, and one with this client's prefix and the hash of a bucket that no client or
+    ///   transfer of the process has, and whose store is missing
+    /// - When:
+    ///    - the public API handles each
+    /// - Then:
+    ///    - the first gives `.unrecognized`; the second `.deferred` where transfers run on a background session, once
+    ///      the live lookup finds no store, and `.unrecognized` on macOS and visionOS
+    ///
+    func testThePublicAPIForwardsWithTheLiveDependencies() async {
+        let unknown = TransferScope(bucket: "bucket-\(UUID().uuidString.lowercased())", region: "us-east-1").sessionIdentifier
+
+        let foreign = await AmplifyS3Client.handleBackgroundEvents(identifier: "com.example.photos.uploads")
+        let result = await AmplifyS3Client.handleBackgroundEvents(identifier: unknown)
+
+        XCTAssertEqual(foreign, .unrecognized)
+        #if os(macOS) || os(visionOS)
+        XCTAssertEqual(result, .unrecognized)
+        #else
+        XCTAssertEqual(result, .deferred)
+        #endif
+    }
+
+    /// The internal entry's default lookup is the store lookup the public API uses: it finds the bucket of a client of
+    /// the process in the registry.
+    ///
+    /// - Given: a client of the bucket, registered in the test's registry, and no store
+    /// - When:
+    ///    - a call handles the bucket's events through the internal entry with its default lookup, as on a platform of
+    ///      background sessions; once it waits, the session reports the end of the events
+    /// - Then:
+    ///    - the call waits on a coordinator of the bucket, and returns `.handled`
+    ///
+    func testTheInternalEntrysDefaultLookupIsTheStoreLookup() async throws {
+        let harness = try ReattachHarness(for: self)
+        let client = try harness.makeClient()
+        let dependencies = harness.dependencies
+        let returned = Locked<S3BackgroundEventsResult?>(nil)
+
+        Task {
+            let result = await AmplifyS3Client.handleBackgroundEvents(
+                identifier: TransferScope.test.sessionIdentifier,
+                dependencies: dependencies,
+                usesBackgroundSession: true
+            )
+            returned.update { $0 = result }
+        }
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertNotNil(waiting)
+        harness.transport.emit(.finishedBackgroundEvents)
+        let ended = await waitUntil { returned.value != nil }
+
+        XCTAssertTrue(ended)
+        XCTAssertEqual(returned.value, .handled)
+        withExtendedLifetime(client) {}
+    }
+
     // MARK: - The session
 
     /// A call whose store's records are out of reach opens no session: the session's tasks would have no transfer to go
