@@ -7,6 +7,7 @@
 
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import AWSS3
+@preconcurrency import SQLite
 import XCTest
 
 /// `handleBackgroundEvents(identifier:)` as an app relaunched in the background calls it (§5.10, D18), through its
@@ -269,6 +270,70 @@ final class BackgroundRelaunchTests: XCTestCase {
         XCTAssertTrue(ended)
         XCTAssertEqual(returned.value, .handled)
         withExtendedLifetime(client) {}
+    }
+
+    /// The internal entry's default lookup, which the public API uses, waits out another connection's lock on the
+    /// bucket's store for longer than `bucketInfo(forBackgroundSessionIdentifier:)` does, so a store that a connection
+    /// rebuilding its WAL's index holds past a tenth of a second still gives the call its bucket.
+    ///
+    /// - Given: no client or transfer of the bucket, whose store is in WAL mode with its `-wal` and `-shm`, as an app
+    ///   killed while the store was open leaves it; a connection in exclusive locking mode, on a thread of its own,
+    ///   reads the store, so that it keeps every other connection out, and closes 0.3 s later
+    /// - When:
+    ///    - a call handles the bucket's events through the internal entry with its default lookup, as on a platform of
+    ///      background sessions; once it waits, the session reports their end
+    /// - Then:
+    ///    - the call waits on a coordinator of the bucket, and returns `.handled`
+    ///
+    func testTheDefaultLookupWaitsOutALockOnTheBucketsStore() async throws {
+        let scope = TransferScope(bucket: "bucket-\(UUID().uuidString.lowercased())", region: "us-east-1")
+        let base = try makeTemporaryDirectory(for: self)
+        let open = SQLiteTransferStore(scope: scope, baseDirectory: try makeTemporaryDirectory(for: self), homeDirectory: testHome)
+        try await open.upsert(.make("upload"))
+        let path = TransferStoreLocation(scope: scope, baseDirectory: base).storeFile.path
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        for suffix in ["", "-wal", "-shm"] {
+            try FileManager.default.copyItem(atPath: open.location.storeFile.path + suffix, toPath: path + suffix)
+        }
+        await open.close()
+        let held = Locked(false)
+        // A thread, not a task: under the test plan's strict pool, tasks would run one after another.
+        Thread {
+            guard let holder = try? Connection(path), (try? holder.execute("PRAGMA locking_mode = EXCLUSIVE")) != nil,
+                  (try? holder.scalar("SELECT count(*) FROM meta")) != nil else {
+                return
+            }
+            held.update { $0 = true }
+            Thread.sleep(forTimeInterval: 0.3)
+            withExtendedLifetime(holder) {}
+        }.start()
+        let holding = await waitUntil { held.value }
+        XCTAssertTrue(holding)
+        let transport = FakeTransport()
+        let registry = CoordinatorRegistry()
+        let dependencies = ClientDependencies.test(
+            registry: registry,
+            baseDirectory: base,
+            transport: transport,
+            makeStore: { _, _ in InMemoryTransferStore(mode: .persistent) }
+        )
+        let returned = Locked<S3BackgroundEventsResult?>(nil)
+
+        Task {
+            let result = await AmplifyS3Client.handleBackgroundEvents(
+                identifier: scope.sessionIdentifier,
+                dependencies: dependencies,
+                usesBackgroundSession: true
+            )
+            returned.update { $0 = result }
+        }
+        let waiting = await registry.coordinator(of: scope, onceWaiting: 1)
+        XCTAssertNotNil(waiting)
+        transport.emit(.finishedBackgroundEvents)
+        let ended = await waitUntil { returned.value != nil }
+
+        XCTAssertTrue(ended)
+        XCTAssertEqual(returned.value, .handled)
     }
 
     // MARK: - The session
