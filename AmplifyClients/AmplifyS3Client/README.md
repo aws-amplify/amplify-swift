@@ -116,6 +116,12 @@ let storage = try AmplifyS3Client(
 )
 ```
 
+A signed-out `AmplifyCognitoClient` session's `credentialsProvider` throws `notSignedIn`, so each call fails with
+`S3Error.credentials`: unlike the Auth plugin, which the Storage plugin signs with, it doesn't fall back to guest
+credentials on its own. For guest access, call `try? await cognito.fetchAuthSession()` once before the first call, and
+again after a sign-out, so that the session becomes a guest, if its identity pool allows guests (see the Cognito
+client's README).
+
 The configuration names the default bucket and its region, and the buckets `S3Bucket.fromOutputs(name:)` can name:
 the `storage` section's `bucket_name`, `aws_region` and `buckets`. For another file, pass its name without `.json`:
 `AmplifyS3ClientConfiguration(from: "amplify_outputs.staging", bundle: .main)`. The initializer throws
@@ -133,14 +139,15 @@ let configuration = AmplifyS3ClientConfiguration(
 Creating the client throws `S3Error.validation` for an invalid configuration or option, such as an empty region. It
 opens no transfer store and no `URLSession`: a bucket's store and session open with the bucket's first transfer,
 `listTransfers` call or background event. As in the other Amplify clients, building the SDK configuration reads the
-shared AWS config and credentials files.
+shared AWS config and credentials files, but not the endpoint URLs they or the `AWS_ENDPOINT_URL` variables set:
+requests and presigned URLs go to S3 unless `configureClient` sets `endpoint`.
 
 ### Options
 
 | Option | Default | What it does |
 |---|---|---|
-| `identityIdProvider` | `nil` | Returns the identity ID that `S3Path.fromIdentityID` paths are built with, asked once per call. Without it, such a path fails with `S3Error.configuration` |
-| `defaultURLExpiration` | `900` | How long a `getURL` URL is valid when its options set no expiry, in seconds |
+| `identityIdProvider` | `nil` | Returns the identity ID that `S3Path.fromIdentityID` paths are built with, asked once per call. Without it, such a path fails with `S3Error.configuration`, and an identity ID that is empty or blank, or has a "/" or a control character, fails it with `S3Error.credentials` |
+| `defaultURLExpiration` | `900` | How long a `getURL` URL is valid when its options set no expiry, in seconds, from 1 to 2^63. S3 refuses a URL valid for more than 604,800 seconds (7 days): the client signs one anyway and logs a warning, and a default above that also logs one when the client is created |
 | `useAccelerateEndpoint` | `false` | Whether presigned data requests, the transfers' and `getURL`'s, use S3 Transfer Acceleration. A call's options can override it |
 | `multipartUploadThreshold` | 5 MiB | Uploads larger than this many bytes are multipart uploads; from 0 to 5 GiB |
 | `multipartUploadPartSize` | 5 MiB | The part size, from 5 MiB to 5 GiB, doubled while an upload would need 10,000 parts or more |
