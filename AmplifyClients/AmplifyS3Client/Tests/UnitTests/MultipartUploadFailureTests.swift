@@ -168,37 +168,28 @@ final class MultipartUploadFailureTests: XCTestCase {
     }
 
     /// The coordinator sends at most one abort per upload ID at a time (T4): one asked for while another of that ID is
-    /// in flight is not sent again.
+    /// in flight is not sent again, and one asked for once that abort has ended is sent.
     ///
     /// - Given: a transfer whose machine, as it starts, asks for the aborts of `mpu-1`, of `mpu-1` again and of `mpu-2`,
     ///   then finishes
     /// - When:
-    ///    - it is submitted to a client's coordinator
+    ///    - it is submitted to a client's coordinator; once its aborts have ended, a second transfer that asks for the
+    ///      abort of `mpu-1` is submitted to it
     /// - Then:
-    ///    - S3 got one AbortMultipartUpload for `mpu-1` and one for `mpu-2`
+    ///    - S3 got one AbortMultipartUpload for `mpu-1` and one for `mpu-2`, then a second for `mpu-1`
     ///
     func testAnAbortIsSentOncePerUploadIdAtATime() async throws {
         let harness = try MultipartUploadHarness(for: self)
         harness.scriptAbort()
-        let coordinator = harness.coordinator
-        let target = BucketTarget(bucketName: "my-app-bucket", region: "us-east-1")
-        let machine = AbortingMachine(aborts: ["mpu-1", "mpu-1", "mpu-2"].map {
-            MultipartUploadMachine.AbortRequest(key: "public/video.mov", target: target, uploadId: $0)
-        })
-        let handle = TransferHandle<S3UploadResult>(id: machine.id, initial: machine.progress, control: coordinator.control)
 
-        coordinator.inbox.yield(.submit(TransferRequest(
-            id: machine.id,
-            machine: machine,
-            handle: handle,
-            operation: nil,
-            context: harness.client.core.context,
-            isPersisted: false
-        )))
+        let first = submitAborts(of: ["mpu-1", "mpu-1", "mpu-2"], with: harness)
+        await harness.quiesce()
+        XCTAssertEqual(harness.abortedUploads.compactMap { $0 }.sorted(), ["mpu-1", "mpu-2"])
+        let second = submitAborts(of: ["mpu-1"], with: harness)
         await harness.quiesce()
 
-        XCTAssertEqual(harness.abortedUploads.compactMap { $0 }.sorted(), ["mpu-1", "mpu-2"])
-        withExtendedLifetime(handle) {}
+        XCTAssertEqual(harness.abortedUploads.compactMap { $0 }.sorted(), ["mpu-1", "mpu-1", "mpu-2"])
+        withExtendedLifetime((first, second)) {}
         harness.s3.assertConsumed()
     }
 
@@ -957,6 +948,26 @@ final class MultipartUploadFailureTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Submits a transfer, not persisted, whose machine asks for the aborts of `uploadIds` in order as it starts, then
+    /// finishes; the handle it returns keeps the transfer observed.
+    private func submitAborts(of uploadIds: [String], with harness: MultipartUploadHarness) -> TransferHandle<S3UploadResult> {
+        let coordinator = harness.coordinator
+        let target = BucketTarget(bucketName: "my-app-bucket", region: "us-east-1")
+        let machine = AbortingMachine(aborts: uploadIds.map {
+            MultipartUploadMachine.AbortRequest(key: "public/video.mov", target: target, uploadId: $0)
+        })
+        let handle = TransferHandle<S3UploadResult>(id: machine.id, initial: machine.progress, control: coordinator.control)
+        coordinator.inbox.yield(.submit(TransferRequest(
+            id: machine.id,
+            machine: machine,
+            handle: handle,
+            operation: nil,
+            context: harness.client.core.context,
+            isPersisted: false
+        )))
+        return handle
+    }
 
     /// Starts an upload of a sparse local file of `size` bytes to `public/video.mov`.
     private func startUpload(of size: Int64, with harness: MultipartUploadHarness) throws -> S3Operation<S3UploadResult> {
