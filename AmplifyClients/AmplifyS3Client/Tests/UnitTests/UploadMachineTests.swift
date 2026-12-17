@@ -684,10 +684,10 @@ final class UploadMachineTests: XCTestCase {
         }
         XCTAssertEqual(waiting.state, .waiting)
         XCTAssertNil(waiting.eTag)
-        XCTAssertNil(waiting.versionId)
+        XCTAssertNil(waiting.versionID)
         XCTAssertEqual(completed.state, .completed)
         XCTAssertEqual(completed.eTag, "\"etag-1\"")
-        XCTAssertEqual(completed.versionId, "version-1")
+        XCTAssertEqual(completed.versionID, "version-1")
 
         var failing = runningMachine()
         let denied = uploadFailed(403, code: "AccessDenied", message: "Access Denied")

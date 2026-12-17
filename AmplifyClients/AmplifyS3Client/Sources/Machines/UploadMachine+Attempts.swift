@@ -135,7 +135,7 @@ private extension UploadMachine {
             eTag: response.header("ETag"),
             contentType: request.contentType,
             metadata: request.metadata,
-            versionId: response.header("x-amz-version-id")
+            versionID: response.header("x-amz-version-id")
         )
         self.item = item
         return finish(.success(.upload(S3UploadResult(item: item))))

@@ -15,7 +15,7 @@ final class SSEUploadShellTests: XCTestCase {
     ///
     /// - Given: a client whose store records its writes, and a file of 10 bytes
     /// - When:
-    ///    - it uploads the file with `.aes256`, `.awsKms` and `.awsKms(keyId:)`
+    ///    - it uploads the file with `.aes256`, `.awsKMS` and `.awsKMS(keyID:)`
     /// - Then:
     ///    - each value throws "SSE uploads is not implemented yet."; nothing was presigned, sent or saved
     ///
@@ -25,7 +25,7 @@ final class SSEUploadShellTests: XCTestCase {
         let client = try harness.makeClient()
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
 
-        for encryption in [S3ServerSideEncryption.aes256, .awsKms, .awsKms(keyId: "key-1")] {
+        for encryption in [S3ServerSideEncryption.aes256, .awsKMS, .awsKMS(keyID: "key-1")] {
             let operation = client.uploadFile(
                 path: .fromString("public/photo.jpg"),
                 local: local,

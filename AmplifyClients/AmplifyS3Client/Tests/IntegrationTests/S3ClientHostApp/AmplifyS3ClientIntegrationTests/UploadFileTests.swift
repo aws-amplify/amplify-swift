@@ -46,7 +46,7 @@ final class UploadFileTests: XCTestCase {
         XCTAssertEqual(result.item.metadata, ["color": "blue", "city": "Zürich"])
         XCTAssertEqual(properties.size, 1_024)
         XCTAssertEqual(properties.eTag, result.item.eTag)
-        XCTAssertEqual(properties.versionId, result.item.versionId)
+        XCTAssertEqual(properties.versionID, result.item.versionID)
         XCTAssertEqual(properties.contentType, "text/plain")
         XCTAssertEqual(properties.metadata["color"], "blue")
         let city = try XCTUnwrap(properties.metadata["city"])
@@ -83,7 +83,7 @@ final class UploadFileTests: XCTestCase {
         XCTAssertEqual(properties.size, 64 * 1_024)
         XCTAssertEqual(properties.metadata, [:])
         XCTAssertEqual(properties.eTag, result.item.eTag)
-        XCTAssertEqual(properties.versionId, result.item.versionId)
+        XCTAssertEqual(properties.versionID, result.item.versionID)
     }
 
     /// A local file that doesn't exist fails `uploadFile` with `.localFile`, and nothing is stored.

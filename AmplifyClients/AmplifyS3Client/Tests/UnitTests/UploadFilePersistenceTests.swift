@@ -55,7 +55,7 @@ final class UploadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 waiting", "upsert 4 completed", "delete"])
         let records = await store.upserts
         for record in records {
-            XCTAssertEqual(record.id.stringValue, operation.transferId)
+            XCTAssertEqual(record.id.stringValue, operation.transferID)
             XCTAssertEqual(record.kind, .uploadFile)
             XCTAssertEqual(record.key, "public/video.mp4")
             XCTAssertEqual(record.source, local)
@@ -71,7 +71,7 @@ final class UploadFilePersistenceTests: XCTestCase {
             XCTAssertNil(record.lastError)
         }
         XCTAssertEqual(records.map(\.eTag), [nil, nil, nil, "\"etag-1\""])
-        XCTAssertEqual(records.map(\.versionId), [nil, nil, nil, "version-1"])
+        XCTAssertEqual(records.map(\.versionID), [nil, nil, nil, "version-1"])
         let left = try await store.load()
         XCTAssertTrue(left.isEmpty)
     }
@@ -114,7 +114,7 @@ final class UploadFilePersistenceTests: XCTestCase {
         let saved = try await store.load()
         XCTAssertEqual(saved.count, 1)
         let record = try XCTUnwrap(saved.first?.record)
-        XCTAssertEqual(record.id.stringValue, operation.transferId)
+        XCTAssertEqual(record.id.stringValue, operation.transferID)
         XCTAssertEqual(record.kind, .uploadFile)
         XCTAssertEqual(record.state, .paused)
         XCTAssertEqual(record.revision, 2)
@@ -148,7 +148,7 @@ final class UploadFilePersistenceTests: XCTestCase {
         let gate = Gate()
         let asked = Locked(false)
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 asked.update { $0 = true }
                 await gate.wait()
                 return "identity-1"
@@ -195,7 +195,7 @@ final class UploadFilePersistenceTests: XCTestCase {
         let coordinator = client.coordinator()
         var completing: S3Operation<S3UploadResult>? = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
         var failing: S3Operation<S3UploadResult>? = client.uploadFile(path: .fromString("public/denied.jpg"), local: local)
-        let ids = try [XCTUnwrap(completing).transferId, XCTUnwrap(failing).transferId]
+        let ids = try [XCTUnwrap(completing).transferID, XCTUnwrap(failing).transferID]
         let tags = try [XCTUnwrap(completing).tag(), XCTUnwrap(failing).tag()]
         await coordinator.quiesce()
 

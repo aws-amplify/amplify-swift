@@ -231,7 +231,7 @@ final class UploadFileTests: XCTestCase {
         XCTAssertEqual(queryItems(of: request.url)["x-amz-meta-camera"], "X100")
         XCTAssertEqual(received.first?.bodyBytes, 100_000)
         XCTAssertEqual(result.item.eTag, "\"etag-1\"")
-        XCTAssertEqual(result.item.versionId, "version-1")
+        XCTAssertEqual(result.item.versionID, "version-1")
     }
 
     // MARK: - The value
@@ -270,7 +270,7 @@ final class UploadFileTests: XCTestCase {
             eTag: "\"etag-1\"",
             contentType: "image/jpeg",
             metadata: ["camera": "X100"],
-            versionId: "version-1"
+            versionID: "version-1"
         ))
         XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 100, totalBytes: 100, state: .completed))
     }
@@ -327,7 +327,7 @@ final class UploadFileTests: XCTestCase {
         let harness = CoordinatorHarness { _, _ in store }
         let calls = Locked(0)
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 calls.update { $0 += 1 }
                 return "identity-1"
             }),
@@ -416,7 +416,7 @@ final class UploadFileTests: XCTestCase {
         let harness = CoordinatorHarness { _, _ in store }
         let client = try harness.makeClient()
         let failing = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: { throw FixtureError() }),
+            options: AmplifyS3ClientOptions(identityIDProvider: { throw FixtureError() }),
             dependencies: harness.dependencies
         )
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
@@ -430,17 +430,18 @@ final class UploadFileTests: XCTestCase {
             (client.uploadFile(path: .fromString("/public/photo.jpg"), local: local), ExpectedS3Error(
                 caseName: "validation",
                 description: "The path starts with \"/\".",
-                suggestion: "Remove the leading \"/\": paths are used as given, so \"/photo.jpg\" and \"photo.jpg\" are different keys."
+                suggestion: "Keys that start with \"/\" can't be used with this client. If the \"/\" isn't part of the key, "
+                    + "remove it: \"/photo.jpg\" and \"photo.jpg\" are different keys."
             )),
             (client.uploadFile(path: identityPath, local: local), ExpectedS3Error(
                 caseName: "configuration",
                 description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-                suggestion: "Pass identityIdProvider when you create the AmplifyS3Client."
+                suggestion: "Set AmplifyS3ClientOptions.identityIDProvider when you create the AmplifyS3Client."
             )),
             (failing.uploadFile(path: identityPath, local: local), ExpectedS3Error(
                 caseName: "credentials",
                 description: "The identity ID provider could not provide an identity ID.",
-                suggestion: "Check the identityIdProvider passed to AmplifyS3Client; the underlying error is the one it threw."
+                suggestion: "Check AmplifyS3ClientOptions.identityIDProvider; the underlying error is the one it threw."
             ))
         ]
 
@@ -626,7 +627,7 @@ final class UploadFileTests: XCTestCase {
         await coordinator.quiesce()
 
         XCTAssertEqual(result.item.eTag, "\"etag-1\"")
-        XCTAssertEqual(result.item.versionId, "version-1")
+        XCTAssertEqual(result.item.versionID, "version-1")
         XCTAssertEqual(harness.transport.cancelledTags, [operation.tag(2)])
         let log = await store.log
         XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 waiting", "upsert 4 completed", "delete"])
@@ -676,7 +677,7 @@ final class UploadFileTests: XCTestCase {
         let harness = CoordinatorHarness()
         let calls = Locked(0)
         let client = try AmplifyS3Client.test(
-            options: AmplifyS3ClientOptions(identityIdProvider: {
+            options: AmplifyS3ClientOptions(identityIDProvider: {
                 calls.update { $0 += 1 }
                 return "identity-1"
             }),

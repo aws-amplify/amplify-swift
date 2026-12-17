@@ -39,7 +39,7 @@ extension UploadMachine {
         record.size = attributes?.size
         record.sourceModificationDate = attributes?.modificationDate
         record.eTag = item?.eTag
-        record.versionId = item?.versionId
+        record.versionID = item?.versionID
         record.lastError = error.map(StoredError.init)
         return [.persist(record)]
     }
