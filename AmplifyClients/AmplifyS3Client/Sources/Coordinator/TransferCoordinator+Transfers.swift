@@ -13,14 +13,7 @@ extension TransferCoordinator {
     /// staging made for it goes.
     func step(_ event: TransferEvent, for id: TransferID, now: UInt64) {
         guard transfers[id] != nil, transfers[id]?.outcome == nil else {
-            removeStagedFile(of: event, unlessTakenBy: [])
-            discardResumeData(of: event)
-            switch event {
-            case .partSliced(_, let file), .dataStaged(let file):
-                blockingIO.remove(file)
-            default:
-                break
-            }
+            discardFiles(of: event)
             return
         }
         if case .due = event {
@@ -70,6 +63,19 @@ extension TransferCoordinator {
         if let unwanted = transfers[id]?.createdTasks.values, !unwanted.isEmpty {
             transfers[id]?.createdTasks = [:]
             unwanted.forEach { $0.cancel() }
+        }
+    }
+
+    /// What `event` holds for a finished transfer, which takes nothing: the file a download staged, a part's copy or
+    /// `uploadData`'s staging made goes, and a pause's resume data is discarded.
+    private func discardFiles(of event: TransferEvent) {
+        removeStagedFile(of: event, unlessTakenBy: [])
+        discardResumeData(of: event)
+        switch event {
+        case .partSliced(_, let file), .dataStaged(let file):
+            blockingIO.remove(file)
+        default:
+            break
         }
     }
 
