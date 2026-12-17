@@ -36,13 +36,11 @@ public extension AmplifyS3Client {
     ///   again at once.
     ///   That isn't counted the first time, nor ever when the PUT waited longer than its URL's 50 minutes to be sent,
     ///   as one URLSession holds back can.
-    /// - With a stall timeout, the upload's `progressStallTimeout`, else the client's, a PUT that sends no bytes for
-    ///   that long fails the upload with `S3Error.transfer`. Once the PUT has sent the whole file, URLSession's request
-    ///   timeout bounds the wait for S3's response instead, and a timeout is retried. A PUT is watched from when its
-    ///   task is resumed, but not while paused or waiting to retry, so one that URLSession holds back can stall too:
-    ///   past the session's connections per host, 4 on iOS and 6 on macOS by default, or in a background session that
-    ///   starts it later. That limit counts every transfer to the bucket's host, downloads included, so an upload
-    ///   beyond it needs a timeout longer than the transfers ahead of it take.
+    /// - With a stall timeout, the upload's `progressStallTimeout`, else the client's, a PUT that has started sending
+    ///   and then sends no bytes for that long fails the upload with `S3Error.transfer`. One that URLSession holds back,
+    ///   past the session's connections per host, or in a background session that starts it later or waits until the
+    ///   device is online, isn't a stall. Once the PUT has sent the whole file, URLSession's request timeout bounds the
+    ///   wait for S3's response instead, and a timeout is retried.
     /// - `progress` counts the bytes sent out of the file's size. The count never decreases: after a resume, which sends
     ///   the file again from its first byte, it stays until the new PUT passes it. Its state is `.waiting` until the
     ///   PUT's task is resumed, after a resume too, and while a retry waits; then `.inProgress`, even while URLSession

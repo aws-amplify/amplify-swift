@@ -18,7 +18,7 @@ extension UploadMachine {
         case .presignFailed(let tag, let error):
             presignFailed(tag, error, context: context)
         case .taskCreated(let tag):
-            taskCreated(tag, context: context)
+            taskCreated(tag)
         case .taskFailed(let tag, let error):
             taskFailed(tag, error, context: context)
         case .progress(let tag, let bytes, let total):
@@ -91,12 +91,12 @@ private extension UploadMachine {
         return failed(error, context: context)
     }
 
-    mutating func taskCreated(_ tag: TaskTag, context: TransferMachineContext) -> [TransferAction] {
+    mutating func taskCreated(_ tag: TaskTag) -> [TransferAction] {
         guard phase == .starting(tag) else {
             return []
         }
         phase = .running(tag)
-        watchdog?.arm(now: context.now)
+        // Watched from its first progress report: URLSession may hold the task back.
         return [.resumeTask(tag)]
     }
 

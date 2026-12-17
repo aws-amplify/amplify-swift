@@ -20,8 +20,9 @@ import Foundation
 /// - A failed attempt is retried as `RetryPolicy` says, and a resume starts the count again.
 /// - Every attempt after the first checks the file again, and the upload fails with `S3Error.localFile` unless the file
 ///   still has the inspection's attributes.
-/// - The stall watchdog, if the upload has one, is armed only while a task runs, from its start and on each progress
-///   report, until the task has sent its whole body. A stall fails the upload with reason `.stall`.
+/// - The stall watchdog, if the upload has one, is armed only while a task runs, from its first progress report and on
+///   each later one, until the task has sent its whole body: a task URLSession holds back sends nothing, and isn't a
+///   stall. A stall fails the upload with reason `.stall`.
 /// - It is persisted (D15): its record is written once its key is known, then when it pauses, when it resumes, and when
 ///   it ends, before its handle gets the result (T3).
 struct UploadMachine: TransferMachine {
@@ -77,7 +78,7 @@ struct UploadMachine: TransferMachine {
     var key: String?
     var attempt = 0
     var budget = RetryBudget()
-    /// Armed only while a task runs; `nil` for an upload with no stall timeout.
+    /// Armed only while a task runs, from its first progress report; `nil` for an upload with no stall timeout.
     var watchdog: StallWatchdog?
     /// The tasks paused while they ran, any of which may have finished first: its 2xx completes the upload (T7).
     var pausedTasks: Set<TaskTag> = []

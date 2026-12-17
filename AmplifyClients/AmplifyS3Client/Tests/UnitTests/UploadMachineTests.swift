@@ -373,20 +373,22 @@ final class UploadMachineTests: XCTestCase {
 
     // MARK: - The watchdog
 
-    /// The deadline is the stall watchdog's only while a task runs: armed when the task starts, moved by progress, gone
-    /// while paused, checking the file, presigning or starting; a backoff's deadline is its end; and the window's end
-    /// is a stall.
+    /// The deadline is the stall watchdog's only while a task runs, from its first progress report: not from its start,
+    /// since URLSession may hold the task back before it sends a byte; moved by each later report, gone while paused,
+    /// checking the file, presigning or starting; a backoff's deadline is its end; and the window's end is a stall.
     ///
     /// - Given: a machine with a 60 s stall timeout
     /// - When:
-    ///    - it starts its first task at 0 s, which reports progress at 10 s; it is paused and resumed, and its file
-    ///      checked; its second task starts at 100 s and gets a 503 at 120 s; the retry is due, and its file checked;
-    ///      its third task starts at 200 s, and the watchdog's ends come at 250 s and 260 s
+    ///    - it starts its first task at 0 s; a `.due` comes at 50 s, and the task reports progress at 60 s and 70 s; it
+    ///      is paused and resumed, and its file checked; its second task starts at 100 s, reports progress at 110 s and
+    ///      gets a 503 at 120 s; the retry is due, and its file checked; its third task starts at 200 s and reports
+    ///      progress at 230 s, and the watchdog's ends come at 280 s and 290 s
     /// - Then:
-    ///    - there is no deadline until the first task runs; then 50 s, the interval less its 10 s window, then 60 s;
-    ///      none while paused, checking the file, or until the second task runs; then 150 s; 120.25 s for the backoff;
-    ///      none while the retry checks the file; 250 s for the third task; at 250 s the window opens until 260 s, and
-    ///      at 260 s the upload fails with `.transfer`, reason `.stall`, and has no deadline left
+    ///    - there is no deadline until the first task reports progress, and the `.due` asks for nothing; then 110 s,
+    ///      the interval less its 10 s window after the report, then 120 s; none while paused, checking the file, or
+    ///      until the second task reports; then 160 s; 120.25 s for the backoff; none while the retry checks the file,
+    ///      or until the third task reports; then 280 s; at 280 s the window opens until 290 s, and at 290 s the
+    ///      upload fails with `.transfer`, reason `.stall`, and has no deadline left
     ///
     func testTheWatchdogIsArmedOnlyWhileATaskRuns() throws {
         var machine = makeMachine(watchdog: StallWatchdog(timeout: 60))
@@ -396,21 +398,27 @@ final class UploadMachineTests: XCTestCase {
         _ = machine.transition(.presigned(tag(1), url), context: context)
         XCTAssertNil(machine.deadline)
         _ = machine.transition(.taskCreated(tag(1)), context: at(0))
-        XCTAssertEqual(machine.deadline, seconds(50))
-        _ = machine.transition(.progress(tag(1), bytes: 10, total: 100), context: at(10))
-        XCTAssertEqual(machine.deadline, seconds(60))
+        XCTAssertNil(machine.deadline)
+        XCTAssertEqual(describe(machine.transition(.due, context: at(50))), [])
+        XCTAssertNil(machine.deadline)
+        _ = machine.transition(.progress(tag(1), bytes: 10, total: 100), context: at(60))
+        XCTAssertEqual(machine.deadline, seconds(110))
+        _ = machine.transition(.progress(tag(1), bytes: 20, total: 100), context: at(70))
+        XCTAssertEqual(machine.deadline, seconds(120))
 
-        _ = machine.transition(.command(.pause), context: at(20))
+        _ = machine.transition(.command(.pause), context: at(80))
         XCTAssertNil(machine.deadline)
-        _ = machine.transition(.taskPaused(tag(1), resumeData: nil, eTag: nil), context: at(20))
+        _ = machine.transition(.taskPaused(tag(1), resumeData: nil, eTag: nil), context: at(80))
         XCTAssertNil(machine.deadline)
-        _ = machine.transition(.command(.resume), context: at(30))
+        _ = machine.transition(.command(.resume), context: at(90))
         XCTAssertNil(machine.deadline)
-        _ = machine.transition(.fileInspected(attributes(size: 100)), context: at(30))
-        _ = machine.transition(.presigned(tag(2), url), context: at(30))
+        _ = machine.transition(.fileInspected(attributes(size: 100)), context: at(90))
+        _ = machine.transition(.presigned(tag(2), url), context: at(90))
         XCTAssertNil(machine.deadline)
         _ = machine.transition(.taskCreated(tag(2)), context: at(100))
-        XCTAssertEqual(machine.deadline, seconds(150))
+        XCTAssertNil(machine.deadline)
+        _ = machine.transition(.progress(tag(2), bytes: 10, total: 100), context: at(110))
+        XCTAssertEqual(machine.deadline, seconds(160))
         _ = machine.transition(.completed(tag(2), uploaded(503)), context: at(120))
         XCTAssertEqual(machine.deadline, seconds(120.25))
         XCTAssertEqual(describe(machine.transition(.due, context: at(120.25))), ["inspect file"])
@@ -419,11 +427,13 @@ final class UploadMachineTests: XCTestCase {
         XCTAssertNil(machine.deadline)
         _ = machine.transition(.presigned(tag(3), url), context: at(200))
         _ = machine.transition(.taskCreated(tag(3)), context: at(200))
-        XCTAssertEqual(machine.deadline, seconds(250))
+        XCTAssertNil(machine.deadline)
+        _ = machine.transition(.progress(tag(3), bytes: 10, total: 100), context: at(230))
+        XCTAssertEqual(machine.deadline, seconds(280))
 
-        XCTAssertEqual(describe(machine.transition(.due, context: at(250))), [])
-        XCTAssertEqual(machine.deadline, seconds(260))
-        let stalled = machine.transition(.due, context: at(260))
+        XCTAssertEqual(describe(machine.transition(.due, context: at(280))), [])
+        XCTAssertEqual(machine.deadline, seconds(290))
+        let stalled = machine.transition(.due, context: at(290))
 
         XCTAssertEqual(describe(stalled), ["persist failed", "finish transfer"])
         guard case .finish(.failure(let error))? = stalled.last else {

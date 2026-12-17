@@ -504,16 +504,18 @@ final class UploadFileFailureTests: XCTestCase {
 
     // MARK: - The stall watchdog
 
-    /// An upload whose PUT sends no bytes for its stall timeout fails with `.transfer`, reason `.stall`; its task is
-    /// cancelled, and its terminal record has the error.
+    /// An upload whose PUT has started sending and then sends no bytes for its stall timeout fails with `.transfer`,
+    /// reason `.stall`; its task is cancelled, and its terminal record has the error.
     ///
     /// - Given: a client with a 60 s stall timeout and a store that records its writes, and an upload whose task runs
     ///   from 0 s
     /// - When:
-    ///    - the clock reaches 50 s, where the watchdog's window opens, then 60 s
+    ///    - the task reports its first bytes sent at 0 s; the clock reaches 50 s, where the watchdog's window opens,
+    ///      then 60 s
     /// - Then:
-    ///    - the value throws `.transfer` naming 60 seconds, with reason `.stall`; the final snapshot is failed; the task
-    ///      was cancelled; the store saved the first record, then the failed one with the error, then deleted it
+    ///    - no wake is armed until the first report; the value throws `.transfer` naming 60 seconds, with reason
+    ///      `.stall`; the final snapshot is failed; the task was cancelled; the store saved the first record, then the
+    ///      failed one with the error, then deleted it
     ///
     func testAStallFailsTheUploadWithReasonStall() async throws {
         let store = RecordingTransferStore()
@@ -524,6 +526,10 @@ final class UploadFileFailureTests: XCTestCase {
         let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
         await coordinator.quiesce()
         var wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertNil(wakeDeadline)
+        harness.transport.emit(.progress(operation.tag(), bytes: 1, total: 10))
+        await coordinator.quiesce()
+        wakeDeadline = await coordinator.wakeDeadline
         XCTAssertEqual(wakeDeadline, seconds(50))
 
         harness.clock.advance(to: seconds(50))
@@ -551,15 +557,17 @@ final class UploadFileFailureTests: XCTestCase {
     }
 
     /// The watchdog is armed only while the PUT runs: a paused upload never stalls, and a resumed one is watched again
-    /// from the new task's start.
+    /// from the new task's first progress report.
     ///
-    /// - Given: a client with a 60 s stall timeout, and an upload whose task runs from 0 s
+    /// - Given: a client with a 60 s stall timeout, and an upload whose task runs from 0 s and reports its first bytes
+    ///   sent then
     /// - When:
-    ///    - it is paused at 10 s, the clock passes 50 s and reaches 200 s, it is resumed at 200 s, and the clock reaches
-    ///      250 s, then 260 s
+    ///    - it is paused at 10 s, the clock passes 50 s and reaches 200 s, it is resumed at 200 s, its new task reports
+    ///      its first bytes sent at 200 s, and the clock reaches 250 s, then 260 s
     /// - Then:
     ///    - the wake that was armed for 50 s finds nothing due, and the upload stays paused until 200 s; once resumed,
-    ///      the new task is watched until 250 s, the window opens until 260 s, and the upload stalls then
+    ///      the new task is watched from its report until 250 s, the window opens until 260 s, and the upload stalls
+    ///      then
     ///
     func testTheWatchdogIsDisarmedWhilePaused() async throws {
         let harness = CoordinatorHarness()
@@ -567,6 +575,8 @@ final class UploadFileFailureTests: XCTestCase {
         let coordinator = client.coordinator()
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
         let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(), bytes: 1, total: 10))
         await coordinator.quiesce()
 
         harness.clock.advance(to: seconds(10))
@@ -584,8 +594,12 @@ final class UploadFileFailureTests: XCTestCase {
         operation.resume()
         await coordinator.quiesce()
         wakeDeadline = await coordinator.wakeDeadline
-        XCTAssertEqual(wakeDeadline, seconds(250))
+        XCTAssertNil(wakeDeadline)
         XCTAssertEqual(operation.state, .inProgress)
+        harness.transport.emit(.progress(operation.tag(2), bytes: 1, total: 10))
+        await coordinator.quiesce()
+        wakeDeadline = await coordinator.wakeDeadline
+        XCTAssertEqual(wakeDeadline, seconds(250))
         harness.clock.advance(to: seconds(250))
         let windowOpened = await waitFor { await coordinator.wakeDeadline == seconds(260) }
         XCTAssertTrue(windowOpened)
@@ -609,8 +623,8 @@ final class UploadFileFailureTests: XCTestCase {
     ///
     /// - Given: a client with a 60 s stall timeout, and an upload of a file of 10 bytes whose task runs from 0 s
     /// - When:
-    ///    - the task reports all 10 bytes sent at 5 s; the clock reaches 50 s, where the wake armed at the start finds
-    ///      nothing due, and then 200 s; the task completes with 200
+    ///    - the task reports its first byte sent at 0 s, and all 10 bytes at 5 s; the clock reaches 50 s, where the
+    ///      wake the first report armed finds nothing due, and then 200 s; the task completes with 200
     /// - Then:
     ///    - no wake is armed after the tick, the upload is still in progress at 200 s, and it completes
     ///
@@ -620,6 +634,8 @@ final class UploadFileFailureTests: XCTestCase {
         let coordinator = client.coordinator()
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
         let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(), bytes: 1, total: 10))
         await coordinator.quiesce()
 
         harness.clock.advance(to: seconds(5))
@@ -644,10 +660,62 @@ final class UploadFileFailureTests: XCTestCase {
         XCTAssertEqual(result.item.eTag, "\"etag-1\"")
     }
 
-    /// Progress in an open observation window can move the upload's deadline earlier, and the wake follows it: with a
-    /// 15 s timeout the window opens 5 s after the task starts, and progress then waits only 5 s before the next.
+    /// A PUT that URLSession holds back, as past the session's connections per host, sends nothing, and isn't a stall:
+    /// it is watched from its first progress report, and stalls only if it then sends nothing for the timeout.
     ///
-    /// - Given: a client with a 15 s stall timeout, and an upload whose task runs from 0 s
+    /// - Given: a client with a 30 s stall timeout, and two uploads whose tasks run from 0 s: one of 1,000 bytes that
+    ///   reports progress every 10 s, and one of 10 bytes that URLSession holds back, so it reports none
+    /// - When:
+    ///    - the clock reaches 120 s in steps of 10 s; the held PUT then reports its first bytes sent, at 120 s, and
+    ///      nothing after; the clock reaches 130 s, 140 s and 150 s
+    /// - Then:
+    ///    - the held upload is in progress at every step up to 140 s; at 150 s, 30 s after its first report, it fails
+    ///      with `.transfer` naming 30 seconds, with reason `.stall`, and its task is cancelled; the other upload is
+    ///      still in progress
+    ///
+    func testAPUTURLSessionHoldsBackDoesntStall() async throws {
+        let harness = CoordinatorHarness()
+        let client = try AmplifyS3Client.test(options: .uploads(stallTimeout: 30), dependencies: harness.dependencies)
+        let coordinator = client.coordinator()
+        let files = try LocalFiles(for: self)
+        let sending = try client.uploadFile(path: .fromString("public/sending.jpg"), local: files.file("sending.jpg", holding: objectBytes(1_000)))
+        let held = try client.uploadFile(path: .fromString("public/held.jpg"), local: files.file("held.jpg", holding: objectBytes(10)))
+        await coordinator.quiesce()
+        XCTAssertEqual(Set(harness.transport.resumedTags), [sending.tag(), held.tag()])
+
+        for second in stride(from: 10.0, through: 140.0, by: 10.0) {
+            await advance(harness, to: seconds(second), on: coordinator)
+            guard held.state == .inProgress else {
+                XCTFail("The held upload should be in progress at \(second) s, not \(held.state)")
+                break
+            }
+            harness.transport.emit(.progress(sending.tag(), bytes: Int64(second), total: 1_000))
+            if second == 120 {
+                // URLSession starts the held PUT.
+                harness.transport.emit(.progress(held.tag(), bytes: 4, total: 10))
+            }
+            await coordinator.quiesce()
+        }
+        harness.clock.advance(to: seconds(150))
+
+        let error = await assertFails(held, with: ExpectedS3Error(
+            caseName: "transfer",
+            description: "The upload made no progress for 30 seconds, so it was stopped.",
+            suggestion: "Check the network connection, then upload again. progressStallTimeout sets how long an upload "
+                + "may go without progress."
+        ))
+        XCTAssertEqual((error?.underlyingError as? TransferFailure)?.reason, .stall)
+        XCTAssertEqual(harness.transport.cancelledTags, [held.tag()])
+        XCTAssertEqual(sending.state, .inProgress)
+        sending.cancel()
+    }
+
+    /// Progress in an open observation window can move the upload's deadline earlier, and the wake follows it: with a
+    /// 15 s timeout the window opens 5 s after the task's first progress report, and progress then waits only 5 s
+    /// before the next.
+    ///
+    /// - Given: a client with a 15 s stall timeout, and an upload whose task runs from 0 s and reports its first bytes
+    ///   sent then
     /// - When:
     ///    - the clock reaches 5 s, where the window opens until 15 s; the task reports progress at 6 s; the clock
     ///      reaches 11 s, then 21 s
@@ -661,6 +729,8 @@ final class UploadFileFailureTests: XCTestCase {
         let coordinator = client.coordinator()
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
         let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(), bytes: 1, total: 10))
         await coordinator.quiesce()
         var wakeDeadline = await coordinator.wakeDeadline
         XCTAssertEqual(wakeDeadline, seconds(5))
@@ -696,10 +766,11 @@ final class UploadFileFailureTests: XCTestCase {
     ///
     /// - Given: a client with a 60 s stall timeout
     /// - When:
-    ///    - it uploads with a stall timeout of 20 s, and the clock reaches 10 s, then 20 s; it uploads another file
-    ///      with the stall timeout `.disabled`
+    ///    - it uploads with a stall timeout of 20 s, whose task reports its first bytes sent at 0 s, and the clock
+    ///      reaches 10 s, then 20 s; it uploads another file with the stall timeout `.disabled`, whose task reports its
+    ///      first bytes sent too
     /// - Then:
-    ///    - the first upload stalls at 20 s, its error naming 20 seconds; the second's running task arms no wake
+    ///    - the first upload stalls at 20 s, its error naming 20 seconds; the second's sending task arms no wake
     ///
     func testTheUploadsStallTimeoutWinsOverTheClients() async throws {
         let harness = CoordinatorHarness()
@@ -707,6 +778,8 @@ final class UploadFileFailureTests: XCTestCase {
         let coordinator = client.coordinator()
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
         let short = client.uploadFile(path: .fromString("public/short.jpg"), local: local, options: S3UploadFileOptions(progressStallTimeout: .seconds(20)))
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(short.tag(), bytes: 1, total: 10))
         await coordinator.quiesce()
 
         harness.clock.advance(to: seconds(10))
@@ -725,6 +798,8 @@ final class UploadFileFailureTests: XCTestCase {
         }
 
         let unwatched = client.uploadFile(path: .fromString("public/unwatched.jpg"), local: local, options: S3UploadFileOptions(progressStallTimeout: .disabled))
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(unwatched.tag(), bytes: 1, total: 10))
         await coordinator.quiesce()
         XCTAssertEqual(unwatched.state, .inProgress)
         let wakeDeadline = await coordinator.wakeDeadline
@@ -812,5 +887,19 @@ final class UploadFileFailureTests: XCTestCase {
         let retried = await waitUntil { harness.transport.resumedTags.contains(tag) }
         XCTAssertTrue(retried, "Attempt \(tag.attempt) should start", file: file, line: line)
         await coordinator.quiesce()
+    }
+
+    /// Moves the clock to `time`, then waits until the coordinator has applied the tick of any wake due by then, so the
+    /// next move can't make that tick late.
+    private func advance(
+        _ harness: CoordinatorHarness,
+        to time: UInt64,
+        on coordinator: TransferCoordinator,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        harness.clock.advance(to: time)
+        let ticked = await waitFor { await coordinator.wakeDeadline.map { $0 > time } ?? true }
+        XCTAssertTrue(ticked, "The wake due by \(time) should have ticked", file: file, line: line)
     }
 }
