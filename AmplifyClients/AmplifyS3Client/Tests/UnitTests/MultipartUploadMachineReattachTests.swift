@@ -469,6 +469,34 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         XCTAssertNil(idle.watchdog?.deadline)
     }
 
+    /// While ListParts is in flight the stall watchdog watches the adopted parts' tasks, as while uploading: a task
+    /// that sends nothing for the timeout stalls the upload, which doesn't wait for the check.
+    ///
+    /// - Given: an upload with parts 1 and 3 stored, which adopted part 2's task, is checking its parts, and took a
+    ///   watchdog of 60 s at 5 s
+    /// - When:
+    ///    - it is given `.due` at 55 s, when the window opens, and at 65 s, with no progress from part 2's task, which
+    ///      then ends cancelled
+    /// - Then:
+    ///    - its deadline is 55 s, then 65 s; at 65 s it stops part 2's task and saves its failure, and once that task
+    ///      ends it aborts the upload and fails with a stall
+    ///
+    func testTheWatchdogWatchesTheAdoptedPartsWhileChecking() throws {
+        var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(3, eTag: "\"etag-3\"")])
+        machine.give([linked([MultipartFixture.tag(2)])])
+        machine.takeStallWatchdog(StallWatchdog(interval: seconds(60)), now: seconds(5))
+
+        XCTAssertEqual(machine.phase.name, "reconciling")
+        XCTAssertEqual(machine.deadline, seconds(55))
+        XCTAssertEqual(describe(machine.give([.due], at: 55)), [])
+        XCTAssertEqual(machine.deadline, seconds(65))
+        XCTAssertEqual(describe(machine.give([.due], at: 65)), ["persist failed", "stop task 2.1"])
+        let ended = machine.give([.completed(MultipartFixture.tag(2), .failure(URLError(.cancelled)))], at: 66)
+
+        XCTAssertEqual(describe(ended), ["remove part-2.1", "persist failed", "abort mpu-1", "finish transfer"])
+        XCTAssertEqual((try XCTUnwrap(finishedError(ended)).underlyingError as? TransferFailure)?.reason, .stall)
+    }
+
     /// A pause while the parts are checked disarms the watchdog with the parts it stops, so the upload, once it uploads
     /// again, isn't watched until a part's task runs.
     ///

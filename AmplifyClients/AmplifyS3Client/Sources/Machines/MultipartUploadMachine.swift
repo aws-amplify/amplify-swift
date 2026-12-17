@@ -66,7 +66,7 @@ struct MultipartUploadMachine: Sendable {
         /// saved paused, or is paused meanwhile.
         case reattaching(paused: Bool)
         /// Waiting for ListParts, after a relaunch, to check its parts against S3's; no part starts meanwhile, and the
-        /// tasks it adopted run on. `paused` once paused.
+        /// tasks it adopted run on, under the stall watchdog. `paused` once paused.
         case reconciling(paused: Bool)
     }
 
@@ -136,11 +136,12 @@ struct MultipartUploadMachine: Sendable {
         S3TransferProgress(transferredBytes: transferred, totalBytes: attributes.size, state: state)
     }
 
-    /// While parts upload, the earliest of the watchdog's deadline, a backoff's end and a stopped task's bound; while
-    /// paused or aborting, the stopped tasks' bounds (T6); while the Complete waits to be sent again, its backoff's end.
+    /// While parts upload, or ListParts runs unpaused, the earliest of the watchdog's deadline, a backoff's end and a
+    /// stopped task's bound; while paused or aborting, the stopped tasks' bounds (T6); while the Complete waits to be
+    /// sent again, its backoff's end.
     var deadline: UInt64? {
         switch phase {
-        case .uploading:
+        case .uploading, .reconciling(paused: false):
             [watchdog?.deadline, parts.deadline].compactMap { $0 }.min()
         case .paused, .aborting(awaitingCreate: false):
             parts.deadline
@@ -390,7 +391,7 @@ private extension MultipartUploadMachine {
 
     mutating func due(_ context: TransferMachineContext) -> [Action] {
         switch phase {
-        case .uploading:
+        case .uploading, .reconciling(paused: false):
             if watchdog?.check(now: context.now) == true, let interval = watchdog?.interval {
                 return end(with: .stalled(after: TimeInterval(interval) / 1_000_000_000), context)
             }
