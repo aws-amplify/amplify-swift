@@ -481,7 +481,7 @@ final class ListTransfersTests: XCTestCase {
         let client = try harness.makeClient()
         let cases: [(S3Bucket, String)] = [
             (.fromOutputs(name: "missing"), "No bucket named \"missing\" is in AmplifyS3ClientConfiguration.buckets."),
-            (.fromBucketInfo(S3BucketInfo(bucketName: "", region: "us-east-1")), "The bucket in S3Bucket.fromBucketInfo has an empty bucket name.")
+            (.fromBucketInfo(S3BucketInfo(bucketName: "", region: "us-east-1")), "The bucket in S3Bucket.fromBucketInfo has an empty or blank bucket name.")
         ]
 
         for (bucket, description) in cases {

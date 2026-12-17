@@ -161,29 +161,35 @@ final class ReattachMachineTests: XCTestCase {
     // MARK: - A download
 
     /// A rebuilt download adopts its latest attempt's task. One pinned to a version may have been made from resume data,
-    /// so its failure starts the download again at once, as such a task's does; an unpinned one's is retried after a
-    /// backoff. With no task, a pinned download presigns its next attempt past every one seen, with `If-Match` on its
-    /// version and its range.
+    /// so a failure that shows its data was unusable starts the download again at once, as such a task's does; a lost
+    /// connection is retried after a backoff, pinned or not. With no task, a pinned download presigns its next attempt
+    /// past every one seen, with `If-Match` on its version and its range.
     ///
-    /// - Given: a download pinned to `etag-1` and one not pinned, saved in progress, and a pinned download of bytes 0 to
-    ///   1,023 with no task
+    /// - Given: two downloads pinned to `etag-1` and one not pinned, saved in progress, and a pinned download of bytes 0
+    ///   to 1,023 with no task
     /// - When:
-    ///    - the first two are linked with their attempt 2's task, which then loses its connection; the third with
-    ///      none, attempt 3 seen, and its URL is presigned
+    ///    - the first three are linked with their attempt 2's task, which then loses its connection, but for one pinned
+    ///      download's, which fails with an unsupported URL; the fourth with none, attempt 3 seen, and its URL is
+    ///      presigned
     /// - Then:
-    ///    - each adopted task is resumed; the pinned download's failure presigns attempt 3, and the other's asks for
-    ///      nothing and waits out a backoff; the third presigns attempt 4, a GET with `If-Match: "etag-1"` and
+    ///    - each adopted task is resumed; the unsupported URL presigns attempt 3, and each lost connection asks for
+    ///      nothing and waits out a backoff; the fourth presigns attempt 4, a GET with `If-Match: "etag-1"` and
     ///      `Range: bytes=0-1023`
     ///
     func testARebuiltDownloadAdoptsItsTaskOrStartsAgainWithIfMatch() throws {
         var pinned = try rebuiltDownload(eTag: "\"etag-1\"")
+        var unusable = try rebuiltDownload(eTag: "\"etag-1\"")
         var unpinned = try rebuiltDownload()
         var restarting = try rebuiltDownload(eTag: "\"etag-1\"", range: .closed(0 ... 1_023))
         let lost = Result<TaskResponse, any Error>.failure(URLError(.networkConnectionLost))
+        let unsupported = Result<TaskResponse, any Error>.failure(URLError(.unsupportedURL))
 
         XCTAssertEqual(describe(pinned.transition(.linked(linked(tag(downloadId, 2))), context: context)), ["resume task 2"])
+        XCTAssertEqual(describe(unusable.transition(.linked(linked(tag(downloadId, 2))), context: context)), ["resume task 2"])
         XCTAssertEqual(describe(unpinned.transition(.linked(linked(tag(downloadId, 2))), context: context)), ["resume task 2"])
-        XCTAssertEqual(describe(pinned.transition(.completed(tag(downloadId, 2), lost), context: context)), ["presign 3"])
+        XCTAssertEqual(describe(unusable.transition(.completed(tag(downloadId, 2), unsupported), context: context)), ["presign 3"])
+        XCTAssertEqual(describe(pinned.transition(.completed(tag(downloadId, 2), lost), context: context)), [])
+        XCTAssertNotNil(pinned.deadline)
         XCTAssertEqual(describe(unpinned.transition(.completed(tag(downloadId, 2), lost), context: context)), [])
         XCTAssertNotNil(unpinned.deadline)
         XCTAssertEqual(describe(restarting.transition(.linked(linked(lastAttempt: 3)), context: context)), ["presign 4"])
@@ -195,15 +201,16 @@ final class ReattachMachineTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=0-1023")
     }
 
-    /// A pause before a download's link applies once the tasks are linked: an adopted task is paused for its resume
-    /// data, and with no task the next attempt waits paused.
+    /// A pause before a download's link applies once the tasks are linked: the download is saved paused and its adopted
+    /// task paused for its resume data, as a running download's pause does, and with no task the next attempt waits
+    /// paused.
     ///
     /// - Given: two downloads saved in progress, each paused before its link
     /// - When:
     ///    - one is linked with its attempt 1's task, and the other with none
     /// - Then:
-    ///    - the pauses ask for nothing; the first resumes its task and pauses it for its resume data; the second
-    ///      presigns attempt 1, then saves itself paused
+    ///    - the pauses ask for nothing; the first resumes its task, saves itself paused and pauses the task for its
+    ///      resume data; the second presigns attempt 1, then saves itself paused
     ///
     func testAPauseBeforeADownloadsLinkAppliesAfterIt() throws {
         var adopting = try rebuiltDownload()
@@ -211,7 +218,7 @@ final class ReattachMachineTests: XCTestCase {
 
         XCTAssertEqual(describe(adopting.transition(.command(.pause), context: context)), [])
         XCTAssertEqual(describe(restarting.transition(.command(.pause), context: context)), [])
-        XCTAssertEqual(describe(adopting.transition(.linked(linked(tag(downloadId, 1))), context: context)), ["resume task 1", "pause task 1"])
+        XCTAssertEqual(describe(adopting.transition(.linked(linked(tag(downloadId, 1))), context: context)), ["resume task 1", "persist paused", "pause task 1"])
         XCTAssertEqual(describe(restarting.transition(.linked(linked()), context: context)), ["presign 1", "persist paused"])
         XCTAssertEqual(restarting.progress.state, .paused)
     }

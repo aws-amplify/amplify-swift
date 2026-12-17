@@ -350,11 +350,12 @@ final class MultipartReattachTests: XCTestCase {
 
     // MARK: - An upload S3 no longer has
 
-    /// When S3 has no such upload, an object the upload made is taken as its result: its ETag names as many parts, it
-    /// has the file's size, and S3 made it after the upload started. Nothing is aborted.
+    /// When S3 has no such upload, an object the upload made is taken as its result: its ETag is the one its stored
+    /// parts make, it has the file's size, and S3 made it after the upload started. Nothing is aborted.
     ///
-    /// - Given: an upload saved in progress, started at the reference date, whose ListParts gets S3's 404
-    ///   `NoSuchUpload`, and whose object has an ETag ending in `-3`, the file's size and a date 10 s after the start
+    /// - Given: an upload saved in progress, started at the reference date, with its three parts' ETags, whose ListParts
+    ///   gets S3's 404 `NoSuchUpload`, and whose object has their multipart ETag, the file's size and a date 10 s after
+    ///   the start
     /// - When:
     ///    - a client lists the transfers
     /// - Then:
@@ -364,11 +365,15 @@ final class MultipartReattachTests: XCTestCase {
     func testAnUploadS3NoLongerHasCompletesIfItsObjectIsTheUploads() async throws {
         let harness = try ReattachHarness(for: self)
         let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
-        await harness.seed([try .upload(id, of: local, key: "public/video.mov", partSize: partSize, uploadId: "mpu-1")])
+        await harness.seed(
+            [try .upload(id, of: local, key: "public/video.mov", partSize: partSize, uploadId: "mpu-1")],
+            parts: (1 ... 3).map { part($0, eTag: MultipartFixture.hexETag($0)) }
+        )
         scriptNoSuchUpload(harness)
         let size = Int(2 * partSize + 100)
+        let eTag = "\"\(MultipartFixture.multipartETag((1 ... 3).map(MultipartFixture.hexETag)))\""
         harness.s3.once("HeadObject") { (_: HeadObjectInput) in
-            HeadObjectOutput(contentLength: size, eTag: "\"abc-3\"", lastModified: Date(timeIntervalSinceReferenceDate: 10), versionId: "version-9")
+            HeadObjectOutput(contentLength: size, eTag: eTag, lastModified: Date(timeIntervalSinceReferenceDate: 10), versionId: "version-9")
         }
         let client = try harness.makeClient()
 
@@ -378,7 +383,7 @@ final class MultipartReattachTests: XCTestCase {
         XCTAssertEqual(result.item, S3Item(
             path: "public/video.mov",
             size: 2 * partSize + 100,
-            eTag: "\"abc-3\"",
+            eTag: eTag,
             contentType: "image/jpeg",
             metadata: ["camera": "X100"],
             versionID: "version-9"
@@ -387,7 +392,7 @@ final class MultipartReattachTests: XCTestCase {
         XCTAssertEqual(harness.s3.inputs("HeadObject", as: HeadObjectInput.self).map(\.key), ["public/video.mov"])
         await client.coordinator().quiesce()
         let log = await harness.store.log
-        XCTAssertEqual(log, ["upsert 4 completed", "delete"])
+        XCTAssertEqual(log, ["upsert 7 completed", "delete"])
         harness.s3.assertConsumed()
     }
 

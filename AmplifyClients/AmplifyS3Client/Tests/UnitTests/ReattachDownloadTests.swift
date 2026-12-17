@@ -97,12 +97,13 @@ final class ReattachDownloadTests: XCTestCase {
         XCTAssertEqual(harness.transport.resumedTags, [tags[1]])
     }
 
-    /// An adopted task of a download pinned to a version may have been made from resume data, so a response of another
-    /// version isn't taken: the download starts again, with `If-Match` on its version, and the response's file goes.
+    /// An adopted task of a download pinned to a version may have been made from resume data, so a resumed response of
+    /// another version isn't taken, since URLSession may have joined two versions' bytes: the download starts again,
+    /// with `If-Match` on its version, and the response's file goes.
     ///
     /// - Given: a download saved in progress, pinned to `etag-1`, whose session still runs its attempt 1's task
     /// - When:
-    ///    - the transfers are listed, and that task's 200 brings `etag-2`
+    ///    - the transfers are listed, and that task's 206 of the object's 10 bytes brings `etag-2`
     /// - Then:
     ///    - attempt 2's task is made, a GET with `If-Match: "etag-1"`, and the first response's file is deleted
     ///
@@ -116,7 +117,8 @@ final class ReattachDownloadTests: XCTestCase {
         await coordinator.quiesce()
 
         let file = try files.stage(objectBytes(10))
-        harness.transport.emit(.completed(earlierTag(id), downloaded(headers: ["ETag": "\"etag-2\""], file: file)))
+        let headers = ["ETag": "\"etag-2\"", "Content-Range": "bytes 0-9/10"]
+        harness.transport.emit(.completed(earlierTag(id), downloaded(206, headers: headers, file: file)))
         await coordinator.quiesce()
         await coordinator.blockingIO.flush()
 
