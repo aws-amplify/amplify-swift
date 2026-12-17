@@ -199,6 +199,29 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         }
     }
 
+    /// An adopted part whose URL expired starts no attempt while ListParts is in flight: it waits, pending, and is
+    /// copied and presigned again once the check is through, if S3 lacks it.
+    ///
+    /// - Given: an upload with parts 1 and 3 stored, which adopted part 2's task and is checking its parts
+    /// - When:
+    ///    - part 2's task ends with S3's 403 "Request has expired", then S3 lists parts 1 and 3, and a slot comes
+    /// - Then:
+    ///    - the 403 only removes part 2's copy, with no presign, and the upload still checks its parts; the check asks
+    ///      for nothing, and the slot then copies part 2 for its attempt 2
+    ///
+    func testAnExpiredURLWhileCheckingStartsNoAttemptUntilTheCheckIsThrough() {
+        var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(3, eTag: "\"etag-3\"")])
+        machine.give([linked([MultipartFixture.tag(2)])])
+
+        let expired = uploadFailed(403, code: "AccessDenied", message: "Request has expired")
+        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(2), expired)])), ["remove part-2.1"])
+        XCTAssertEqual(machine.phase.name, "reconciling")
+        XCTAssertEqual(machine.parts[2]?.state, .pending)
+        XCTAssertEqual(describe(machine.give([listed([(1, "\"etag-1\""), (3, "\"etag-3\"")])])), [])
+        XCTAssertEqual(machine.phase.name, "uploading")
+        XCTAssertEqual(describe(machine.give([.slotGranted])), ["slice 2.2"])
+    }
+
     /// A stopped part's task that had finished counts after a pause and a resume while ListParts is in flight, as it
     /// would while uploading: its part isn't sent again when the check is skipped.
     ///
