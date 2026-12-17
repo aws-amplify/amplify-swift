@@ -65,6 +65,7 @@ struct StagingDirectory: Sendable, Equatable {
     ///     one call.
     ///   - availableCapacity: The room the volume reports for a count of bytes in a directory, or `nil` if it reports
     ///     none; the first step asks it once.
+    ///   - protect: Gives the new file the store's protection class, once the first step has written it.
     /// - Throws: What creating the directory threw, `POSIXError(.ENOSPC)` if the volume reports less room than `data`
     ///   needs, or the `POSIXError` of a write that failed, such as `ENOSPC` for a device with no storage left.
     func stageData(
@@ -72,7 +73,8 @@ struct StagingDirectory: Sendable, Equatable {
         for transfer: TransferID,
         from start: Int,
         stepSize: Int = Int(UploadSource.copyStepSize),
-        availableCapacity: (Int64, URL) -> Int64? = StagingDirectory.availableCapacity(for:in:)
+        availableCapacity: (Int64, URL) -> Int64? = StagingDirectory.availableCapacity(for:in:),
+        protect: (URL) -> Void = { TransferStoreFiles.protect($0, excludingFromBackup: false) }
     ) throws -> Int {
         let file = dataFile(for: transfer)
         do {
@@ -89,7 +91,7 @@ struct StagingDirectory: Sendable, Equatable {
             if start == 0 {
                 // As a staged download: the directory's exclusion covers it. It takes the store's protection class
                 // before its next steps, which may run while the device is locked.
-                TransferStoreFiles.protect(file, excludingFromBackup: false)
+                protect(file)
             }
             return end
         } catch {

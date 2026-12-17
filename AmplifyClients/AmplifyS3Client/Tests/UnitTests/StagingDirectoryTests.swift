@@ -404,6 +404,35 @@ final class StagingDirectoryTests: XCTestCase {
         }
     }
 
+    /// On every platform, the first step gives the staged bytes' file the store's protection class, once it has written
+    /// it, so the next steps and the upload can open the file while the device is locked; the next steps don't.
+    ///
+    /// - Given: a staging directory, and a protection that records each file it is given, with its size then
+    /// - When:
+    ///    - 10 bytes are staged in steps of 4, then no bytes for another transfer
+    /// - Then:
+    ///    - the first transfer's file was given the protection once, holding the first step's 4 bytes, and the empty
+    ///      file once, once it was there
+    ///
+    func testTheFirstStepGivesTheStagedBytesTheStoresProtection() throws {
+        let staging = StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self))
+        var protected: [(file: URL, size: Int?)] = []
+        let protect: (URL) -> Void = { file in
+            protected.append((file, (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int))
+        }
+        let bytes = objectBytes(10)
+        let empty = TransferID("empty")
+
+        var written = 0
+        repeat {
+            written = try staging.stageData(bytes, for: tag.transfer, from: written, stepSize: 4, protect: protect)
+        } while written < bytes.count
+        XCTAssertEqual(try staging.stageData(Data(), for: empty, from: 0, protect: protect), 0)
+
+        XCTAssertEqual(protected.map(\.file), [staging.dataFile(for: tag.transfer), staging.dataFile(for: empty)])
+        XCTAssertEqual(protected.map(\.size), [4, 0])
+    }
+
     /// Bytes that can't be staged leave no file, and the write throws the file system's error.
     ///
     /// - Given: a staging directory with mode `0500`, which the app can't write in, and one whose path is a file's
