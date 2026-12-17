@@ -166,7 +166,9 @@ extension TransferCoordinator {
     func abortEnded(_ uploadId: String, cleared: Bool) {
         abortsInFlight.remove(uploadId)
         if !cleared {
-            warn("could not abort a multipart upload, whose parts S3 keeps; a record that names it keeps it for a later launch.")
+            // The upload ID, which is neither a key nor a path, so that the upload can be found.
+            warn("could not abort multipart upload \(uploadId), whose parts S3 keeps until a later launch aborts it, if its "
+                + "record was saved, or the bucket's lifecycle rule removes them.")
         }
         let waiting = transfers.values.filter { $0.abort == .pending(uploadId: uploadId) }.map(\.id)
         for id in waiting {

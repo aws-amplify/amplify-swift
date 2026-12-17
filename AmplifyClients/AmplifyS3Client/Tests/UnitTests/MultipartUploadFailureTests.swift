@@ -193,6 +193,42 @@ final class MultipartUploadFailureTests: XCTestCase {
         harness.s3.assertConsumed()
     }
 
+    /// A failed abort logs a warning that names the upload ID, which is neither a key nor a path, and says a later
+    /// launch aborts the upload only if its record was saved, as a store that failed a write saves nothing more.
+    ///
+    /// - Given: a transfer whose machine, as it starts, asks for the abort of an upload, which S3 refuses with 403
+    ///   `AccessDenied`
+    /// - When:
+    ///    - it is submitted to a client's coordinator
+    /// - Then:
+    ///    - the coordinator logged one warning that names the upload ID: S3 keeps its parts until a later launch
+    ///      aborts it, if its record was saved, or the bucket's lifecycle rule removes them
+    ///
+    func testAFailedAbortWarnsWithItsUploadId() async throws {
+        let sink = RecordingLogSink.shared
+        let harness = try MultipartUploadHarness(for: self)
+        harness.s3.always("AbortMultipartUpload") { (_: AbortMultipartUploadInput) -> AbortMultipartUploadOutput in
+            throw TransferResponseFailure(statusCode: 403, s3ErrorCode: "AccessDenied")
+        }
+        let uploadId = "mpu-\(UUID().uuidString)"
+
+        let handle = submitAborts(of: [uploadId], with: harness)
+        await harness.quiesce()
+
+        let warnings = sink.recorded.filter { $0.hasPrefix("warn AmplifyS3Client:") && $0.contains(uploadId) }
+        XCTAssertEqual(warnings.count, 1, "\(warnings)")
+        XCTAssertEqual(
+            warnings.first?.hasSuffix(
+                "could not abort multipart upload \(uploadId), whose parts S3 keeps until a later launch aborts it, if "
+                    + "its record was saved, or the bucket's lifecycle rule removes them."
+            ),
+            true,
+            "\(warnings)"
+        )
+        withExtendedLifetime(handle) {}
+        harness.s3.assertConsumed()
+    }
+
     /// A part's copy whose task is being made stays until the task is made, though the upload ended: a background
     /// session raises for an upload of a missing file. Then the task is cancelled and the copy goes.
     ///
