@@ -589,6 +589,55 @@ final class BackgroundEventsTests: XCTestCase {
         XCTAssertEqual(left, 0)
     }
 
+    /// Cancelling the calling task while it waits for reattach and the session's opening ends the call at once too:
+    /// they go on without it, and no wait of the call comes back.
+    ///
+    /// - Given: no client, an upload saved in progress whose PUT the session still runs, and a session that holds its
+    ///   listing
+    /// - When:
+    ///    - a call handles the bucket's events; once it waits for the opening, which waits for the listing, its task is
+    ///      cancelled; then the listing goes
+    /// - Then:
+    ///    - the call returns `.handled` at once, with the listing still held and the clock unmoved, and no call waits;
+    ///      once the listing goes, the upload adopts its PUT, no call waits, and the coordinator stays for the upload
+    ///
+    func testCancellingTheCallWhileItOpensTheSessionEndsItAtOnce() async throws {
+        let listGate = Gate()
+        addTeardownBlock {
+            Task { await listGate.open() }
+        }
+        let tag = earlierTag("upload-1")
+        let harness = try ReattachHarness(for: self, transport: FakeTransport(listGate: listGate, earlierTasks: [tag.taskDescription]))
+        let local = try harness.locals.file("photo.jpg", holding: objectBytes(100))
+        await harness.seed([try .upload("upload-1", of: local)])
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let listing = await waitUntil { harness.transport.waitingListingCount == 1 }
+        XCTAssertTrue(listing)
+        let coordinator = try XCTUnwrap(harness.registry.state(of: .test)?.coordinator)
+        let opening = await coordinator.openingWaiterCount
+        XCTAssertEqual(opening, 1)
+        call.cancel()
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, .handled)
+        XCTAssertEqual(harness.transport.waitingListingCount, 1)
+        XCTAssertEqual(harness.coordinators.clock.now(), 0)
+        let left = await coordinator.backgroundEventsWaiters.isEmpty
+        XCTAssertTrue(left)
+        await listGate.open()
+        let opened = await waitFor { await coordinator.backgroundEventsOpenings.isEmpty }
+        XCTAssertTrue(opened)
+        await coordinator.quiesce()
+        XCTAssertEqual(harness.transport.resumedTags, [tag])
+        let stillNone = await coordinator.backgroundEventsWaiters.isEmpty
+        XCTAssertTrue(stillNone)
+        let state = try XCTUnwrap(harness.registry.state(of: .test))
+        XCTAssertTrue(state.coordinator === coordinator)
+        XCTAssertEqual(state.leaseCount, 0)
+        XCTAssertFalse(state.isInvalidating)
+    }
+
     /// The wake task a waiting call arms runs at the coordinator's priority, whatever the priority of the app's task
     /// that made the call.
     ///
