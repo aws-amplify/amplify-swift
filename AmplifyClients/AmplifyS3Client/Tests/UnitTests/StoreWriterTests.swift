@@ -433,8 +433,8 @@ final class StoreWriterTests: XCTestCase {
     func testAStoreThatOpensAfterItsFirstUseForgetsItsTombstonesThen() async throws {
         let locked = Locked(false)
         let store = RecordingTransferStore(locked: locked)
-        try await store.upsert(.make("deleted", revision: 1))
-        try await store.delete(TransferID("deleted"))
+        _ = try await store.upsert(.make("deleted", revision: 1))
+        _ = try await store.delete(TransferID("deleted"))
         locked.update { $0 = true }
         let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
         let first = Locked<StoreWriter.Loaded?>(nil)
