@@ -1530,8 +1530,8 @@ final class MultipartUploadMachineTests: XCTestCase {
 
     // MARK: - The watchdog
 
-    /// The stall watchdog is armed only while a part's task runs: from its start and on each part's progress, gone
-    /// between parts and while paused; its window's end is a stall, which fails the upload and aborts it.
+    /// The stall watchdog is armed only while a part's task runs: from its first progress report and on each later
+    /// one, gone between parts and while paused; its window's end is a stall, which fails the upload and aborts it.
     ///
     /// - Given: an upload of three parts with a 60 s stall timeout, each part's task sending a byte as it starts
     /// - When:
@@ -1652,6 +1652,75 @@ final class MultipartUploadMachineTests: XCTestCase {
         machine.give([.completed(MultipartFixture.tag(2), MultipartFixture.uploaded(2))], at: 240)
         machine.runSending(3, at: 250)
         XCTAssertEqual(machine.deadline, seconds(300))
+    }
+
+    /// A part's task is watched from its first progress report, not from when it is made: URLSession may hold it back,
+    /// past its connections per host, in a background session's deferral or until the device is online, and that isn't
+    /// a stall. Only a part partway through its body keeps the watchdog armed.
+    ///
+    /// - Given: an upload of three parts with a 60 s stall timeout
+    /// - When:
+    ///    - parts 1 and 2 run from 0 s and send nothing; it is due at 50 s and 60 s; part 2 reports no bytes at 70 s;
+    ///      part 1 reports 1 MiB at 80 s and its whole body at 90 s, and S3 takes it at 100 s
+    /// - Then:
+    ///    - there is no deadline, nothing is asked at 50 s or 60 s, and it is still uploading; part 2's report of no
+    ///      bytes leaves no deadline; part 1's 1 MiB arms the watchdog until 130 s, and its whole body disarms it,
+    ///      though part 2's task runs; S3 taking part 1 leaves it disarmed
+    ///
+    func testAPartsTaskWithNoProgressLeavesNoStallDeadline() {
+        var machine = MultipartFixture.machine(parts: 3, watchdog: StallWatchdog(timeout: 60))
+        machine.create()
+        machine.run(1)
+        machine.run(2)
+        let size = MultipartFixture.partSize
+        XCTAssertNil(machine.deadline)
+
+        XCTAssertEqual(describe(machine.give([.due], at: 50)), [])
+        XCTAssertEqual(describe(machine.give([.due], at: 60)), [])
+        XCTAssertEqual(machine.phase, .uploading)
+        machine.give([.progress(MultipartFixture.tag(2), bytes: 0, total: size)], at: 70)
+        XCTAssertNil(machine.deadline)
+
+        machine.give([.progress(MultipartFixture.tag(1), bytes: mebibyte, total: size)], at: 80)
+        XCTAssertEqual(machine.deadline, seconds(130))
+        machine.give([.progress(MultipartFixture.tag(1), bytes: size, total: size)], at: 90)
+        XCTAssertNil(machine.deadline)
+        let uploaded = machine.give([.completed(MultipartFixture.tag(1), MultipartFixture.uploaded(1))], at: 100)
+        XCTAssertEqual(describe(uploaded), ["persist part 1", "remove part-1.1"])
+        XCTAssertNil(machine.deadline)
+    }
+
+    /// A part that has sent bytes and then sends none for the stall timeout stalls the upload, though another part's
+    /// task, which URLSession holds back, runs: that task doesn't put the stall off.
+    ///
+    /// - Given: an upload of three parts with a 60 s stall timeout, whose part 1 runs from 0 s
+    /// - When:
+    ///    - part 1 reports 1 MiB at 10 s, then nothing; part 2 runs from 20 s and sends nothing; it is due at 60 s and
+    ///      70 s; then the stopped tasks end
+    /// - Then:
+    ///    - part 1's report arms the watchdog until 60 s, and part 2's task leaves it there; at 60 s the window opens
+    ///      until 70 s; at 70 s the upload fails: it persists a failed record and stops tasks 1.1 and 2.1; the last
+    ///      one's end aborts `mpu-1` and finishes with `.transfer`, reason `.stall`, naming 60 seconds
+    ///
+    func testAPartThatSentBytesAndThenStopsStillStalls() throws {
+        var machine = MultipartFixture.machine(parts: 3, watchdog: StallWatchdog(timeout: 60))
+        machine.create()
+        machine.run(1)
+        machine.give([.progress(MultipartFixture.tag(1), bytes: mebibyte, total: MultipartFixture.partSize)], at: 10)
+        XCTAssertEqual(machine.deadline, seconds(60))
+        machine.run(2, at: 20)
+        XCTAssertEqual(machine.deadline, seconds(60))
+
+        XCTAssertEqual(describe(machine.give([.due], at: 60)), [])
+        XCTAssertEqual(machine.deadline, seconds(70))
+        XCTAssertEqual(describe(machine.give([.due], at: 70)), ["persist failed", "stop task 1.1", "stop task 2.1"])
+        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(2), .failure(URLError(.cancelled)))], at: 71)), ["remove part-2.1"])
+        let ended = machine.give([.completed(MultipartFixture.tag(1), .failure(URLError(.cancelled)))], at: 72)
+
+        XCTAssertEqual(describe(ended), ["remove part-1.1", "persist failed", "abort mpu-1", "finish transfer"])
+        let error = try XCTUnwrap(finishedError(ended))
+        XCTAssertEqual((error.underlyingError as? TransferFailure)?.reason, .stall)
+        XCTAssertEqual(error.errorDescription, "The upload made no progress for 60 seconds, so it was stopped.")
     }
 
     /// While parts run, the deadline is the earliest of the watchdog's and the parts' own: a part's failure leaves the

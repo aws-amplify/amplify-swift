@@ -34,7 +34,7 @@ extension MultipartUploadMachine {
     mutating func taskEvent(_ event: Event, context: TransferMachineContext) -> [Action] {
         switch event {
         case .taskCreated(let tag):
-            taskCreated(tag, context)
+            taskCreated(tag)
         case .taskFailed(let tag, let error):
             taskFailed(tag, error, context)
         case .progress(let tag, let bytes, _):
@@ -109,12 +109,12 @@ private extension MultipartUploadMachine {
         return backOff(tag.part, file, for: delay, context)
     }
 
-    mutating func taskCreated(_ tag: TaskTag, _ context: TransferMachineContext) -> [Action] {
+    mutating func taskCreated(_ tag: TaskTag) -> [Action] {
         guard case .starting(tag, let file)? = parts[tag.part]?.state else {
             return []
         }
         parts.set(.running(tag, file: file, sent: 0), of: tag.part)
-        watchdog?.arm(now: context.now)
+        // Watched from its first progress report: URLSession may hold the task back.
         return [.resumeTask(tag)]
     }
 
@@ -137,9 +137,9 @@ private extension MultipartUploadMachine {
         parts.set(.running(tag, file: file, sent: min(max(sent, bytes), size)), of: tag.part)
         countProgress()
         if bytes >= size, !parts.isSending {
-            // Every body is sent: URLSession's request timeout bounds the wait for S3's responses, and is retried.
+            // No part is sending: URLSession's request timeout bounds the wait for S3's responses, and is retried.
             watchdog?.disarm()
-        } else {
+        } else if bytes > 0 {
             // Bytes moved, even if not yet past those an earlier attempt sent.
             watchdog?.arm(now: context.now)
         }
@@ -305,7 +305,7 @@ extension MultipartUploadMachine {
         transferred = max(transferred, parts.uploadedBytes + parts.sentBytes)
     }
 
-    /// Stops watching for a stall unless a running part's task has bytes left to send.
+    /// Stops watching for a stall unless a running part's task is partway through its body.
     mutating func disarmUnlessSending() {
         if !parts.isSending {
             watchdog?.disarm()

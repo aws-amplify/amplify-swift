@@ -87,7 +87,7 @@ struct MultipartUploadMachine: Sendable {
     /// The error the upload ends with, once an abort decides it, or once HeadObject is to tell whether the upload
     /// completed.
     var ending: S3Error?
-    /// Armed only while a running part's task has bytes left to send; `nil` for an upload with no stall timeout.
+    /// Armed only while a running part's task is partway through its body; `nil` for an upload with no stall timeout.
     var watchdog: StallWatchdog?
     /// The uploaded object, once S3 has made it.
     var item: S3Item?
