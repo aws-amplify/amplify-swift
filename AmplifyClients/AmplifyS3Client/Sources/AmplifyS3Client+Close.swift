@@ -42,9 +42,10 @@ public extension AmplifyS3Client {
     ///   is closed or released, and one that uses the bucket later shares them, or opens them again.
     /// - Calls from several tasks share one close, and each returns once it is done; a call after that returns at once.
     ///
-    /// A client released without `close()` lets go in the same way, as it deinitializes, and its credentials then go to
-    /// no transfer it didn't start. The static APIs, such as `handleBackgroundEvents(identifier:)`, belong to no client,
-    /// so `close()` doesn't affect them.
+    /// A client released without `close()` lets go in the same way, as it deinitializes: from then on no transfer it
+    /// didn't start takes its credentials, but one found in the store that took them before keeps them, as after
+    /// `close()`. The static APIs, such as `handleBackgroundEvents(identifier:)`, belong to no client, so `close()`
+    /// doesn't affect them.
     func close() async {
         await core.lifecycle.close()
     }
