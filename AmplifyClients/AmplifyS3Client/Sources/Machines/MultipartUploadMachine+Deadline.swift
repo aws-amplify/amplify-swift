@@ -29,6 +29,23 @@ extension MultipartUploadMachine {
         }
     }
 
+    /// When a request that failed for a reason that may pass is sent again: while parts upload, the earliest end of a
+    /// part's backoff, after which that part starts again once it has a part slot; while the Complete waits to be sent
+    /// again, its backoff's end; while ListParts checks the parts, the end of its own backoff, if it failed. Never the
+    /// watchdog's deadline or a stopped task's bound, which `deadline` also has.
+    var retryDeadline: UInt64? {
+        switch phase {
+        case .uploading:
+            parts.retryDeadline
+        case .completingBackoff(let until):
+            until
+        case .reconciling:
+            reattached?.listPartsRetryAt
+        case .idle, .resolving, .creating, .paused, .completing, .confirming, .aborting, .finished, .reattaching:
+            nil
+        }
+    }
+
     /// The deadline has passed: a stall ends the upload, a backoff that ended lets its part start again, a stopped
     /// task past its bound is taken as ended (T6), and a Complete or ListParts whose backoff ended is sent again.
     mutating func due(_ context: TransferMachineContext) -> [Action] {

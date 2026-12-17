@@ -299,9 +299,9 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     ///    - one's ListParts fails with S3's 503 `SlowDown`, the other's with a timeout; each is given `.due` at its
     ///      deadline, and S3 then lists parts 1 and 2
     /// - Then:
-    ///    - each failure asks for nothing, and keeps the upload checking until 0.25 s, its backoff's end; `.due` there
-    ///      asks for ListParts again, with no deadline left; the answer saves the upload and starts it, which sends
-    ///      part 3
+    ///    - each failure asks for nothing, and keeps the upload checking until 0.25 s, its backoff's end, which is its
+    ///      retry deadline too; `.due` there asks for ListParts again, with neither left; the answer saves the upload
+    ///      and starts it, which sends part 3
     ///
     func testATransientListPartsFailureIsSentAgainAfterItsBackoff() {
         let stored = [part(1, eTag: "\"etag-1\""), part(2, eTag: "\"etag-2\"")]
@@ -317,8 +317,10 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
             XCTAssertEqual(describe(machine.give([.listPartsFailed(failure)])), [], "\(failure)")
             XCTAssertEqual(machine.phase.name, "reconciling", "\(failure)")
             XCTAssertEqual(machine.deadline, seconds(0.25), "\(failure)")
+            XCTAssertEqual(machine.retryDeadline, seconds(0.25), "\(failure)")
             XCTAssertEqual(describe(machine.give([.due], at: 0.25)), ["list parts"], "\(failure)")
             XCTAssertNil(machine.deadline, "\(failure)")
+            XCTAssertNil(machine.retryDeadline, "\(failure)")
             XCTAssertEqual(describe(machine.give([listed([(1, "\"etag-1\""), (2, "\"etag-2\"")])], at: 1)), ["persist waiting"], "\(failure)")
             XCTAssertEqual(machine.phase.name, "uploading", "\(failure)")
             XCTAssertTrue(machine.wantsPartSlot, "\(failure)")
@@ -404,8 +406,9 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     /// - When:
     ///    - it is paused, its ListParts times out, it is given `.due` at 0.25 s, and then at 30 s
     /// - Then:
-    ///    - the pause stops part 2's task; the deadline is ListParts' backoff, then the stop's bound; `.due` at 0.25 s
-    ///      asks for ListParts again, and at 30 s takes the stopped task as ended, leaving part 2 pending
+    ///    - the pause stops part 2's task; the deadline is ListParts' backoff, also its retry deadline, then the stop's
+    ///      bound, which isn't one; `.due` at 0.25 s asks for ListParts again, and at 30 s takes the stopped task as
+    ///      ended, leaving part 2 pending
     ///
     func testAPausedCheckSendsListPartsAgainAndBoundsItsStoppedTasks() {
         var machine = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(3, eTag: "\"etag-3\"")])
@@ -413,10 +416,13 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
 
         XCTAssertEqual(describe(machine.give([.command(.pause)])), ["persist paused", "stop task 2.1"])
         XCTAssertEqual(machine.deadline, seconds(30))
+        XCTAssertNil(machine.retryDeadline)
         XCTAssertEqual(describe(machine.give([.listPartsFailed(S3ErrorMapper.map(URLError(.timedOut), action: "x"))])), [])
         XCTAssertEqual(machine.deadline, seconds(0.25))
+        XCTAssertEqual(machine.retryDeadline, seconds(0.25))
         XCTAssertEqual(describe(machine.give([.due], at: 0.25)), ["list parts"])
         XCTAssertEqual(machine.deadline, seconds(30))
+        XCTAssertNil(machine.retryDeadline)
         XCTAssertEqual(describe(machine.give([.due], at: 30)), ["remove part-2.1"])
         XCTAssertEqual(machine.parts[2]?.state, .pending)
         XCTAssertNil(machine.deadline)

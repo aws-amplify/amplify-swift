@@ -1800,19 +1800,22 @@ final class MultipartUploadMachineTests: XCTestCase {
         XCTAssertEqual(machine.deadline, seconds(70))
     }
 
-    /// The retry deadline, which a `handleBackgroundEvents` call waits for, is the earliest end of a part's backoff:
-    /// never the watchdog's deadline, nor a stopped task's bound.
+    /// The retry deadline, which a `handleBackgroundEvents` call waits for, is the end of a backoff after which a
+    /// request is sent again, a part's or the Complete's: never the watchdog's deadline, nor a stopped task's bound.
     ///
-    /// - Given: an upload of three parts with a 60 s stall timeout, whose parts 1 to 3 run from 0 s
+    /// - Given: an upload of three parts with a 60 s stall timeout, whose parts 1 to 3 run from 0 s, and an upload of
+    ///   two parts, completing
     /// - When:
-    ///    - part 2 gets S3's 503 `SlowDown` at 1 s, and part 1 at 2 s; the upload is paused at 2 s, which stops part 3's
-    ///      task until 32 s, and resumed at 2 s
+    ///    - part 2 gets S3's 503 `SlowDown` at 1 s, and part 1 at 2 s; the upload is paused at 2 s, which stops part
+    ///      3's task until 32 s, and resumed at 2 s; the other upload's Complete fails with
+    ///      `NSURLErrorNotConnectedToInternet` at 0 s, and the upload is due at the backoff's end
     /// - Then:
     ///    - while all three run, the deadline is the watchdog's, 50 s, and there is no retry deadline; after part 2's
     ///      503 it is part 2's backoff's end, 1.25 s, which stays the earliest after part 1's, whose backoff ends at
-    ///      2.25 s; there is none while paused, nor once resumed, when the deadline is part 3's stop bound, 32 s
+    ///      2.25 s; there is none while paused, nor once resumed, when the deadline is part 3's stop bound, 32 s; the
+    ///      other's is its Complete's backoff's end, 0.375 s, its deadline too, and there is none once it is sent again
     ///
-    func testTheRetryDeadlineIsOnlyAPartsBackoff() {
+    func testTheRetryDeadlineIsAPartsOrTheCompletesBackoff() {
         var machine = MultipartFixture.machine(parts: 3, watchdog: StallWatchdog(timeout: 60))
         machine.create()
         machine.run(1)
@@ -1833,6 +1836,17 @@ final class MultipartUploadMachineTests: XCTestCase {
 
         XCTAssertEqual(machine.deadline, seconds(32))
         XCTAssertNil(machine.retryDeadline)
+
+        var completing = MultipartFixture.machine(parts: 2)
+        completing.create()
+        completing.uploadEveryPart()
+        XCTAssertNil(completing.retryDeadline)
+        let offline = S3ErrorMapper.map(URLError(.notConnectedToInternet), action: completeAction)
+        XCTAssertEqual(describe(completing.give([.completeFailed(offline)])), [])
+        XCTAssertEqual(completing.deadline, seconds(0.375))
+        XCTAssertEqual(completing.retryDeadline, seconds(0.375))
+        XCTAssertEqual(describe(completing.give([.due], at: 0.375)), ["complete 1,2"])
+        XCTAssertNil(completing.retryDeadline)
     }
 
     /// A stall that comes as a stopped task's 30 s run out takes that task as ended too (T6), so the abort waits only
