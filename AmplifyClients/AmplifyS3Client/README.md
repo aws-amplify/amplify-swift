@@ -245,15 +245,21 @@ its task is cancelled while, or before, the loop waits for a snapshot.
   as in the background, needs a file that can be read then, as with `completeUntilFirstUserAuthentication` protection:
   with `complete` protection, it fails with `S3Error.localFile` once it reads the file while the device is locked, as
   for its next part.
-- `uploadData(path:data:options:)` first writes the data to a file of the client's, then uploads that file as
-  `uploadFile` does.
+- `uploadData(path:data:options:)` first resolves the key, then writes the data to a file of the client's, then uploads
+  that file as `uploadFile` does. If the device reports less room than the data needs, it fails with `S3Error.localFile`
+  before it writes anything.
 - `downloadFile(path:local:options:)` writes the object, or a byte range of it, to `local` once every byte has arrived,
   replacing a file there in one step. A byte range is `.closed(0 ... 1_023)`, both ends included, or `.from(1_024)`, to
-  the object's end without knowing its size.
-- `downloadData(path:options:)` returns the bytes in memory. It isn't saved, so it doesn't survive the app, and it is
-  cancelled once nothing holds its operation or one of its progress streams. Before iOS and tvOS 15.4 and macOS 12.3,
-  a progress stream that is dropped or broken out of keeps it running to the end: call `cancel()` before letting go
-  of the operation. For a large object, use `downloadFile`.
+  the object's end without knowing its size. A symbolic link at `local` is replaced, not what it points to, and the new
+  file takes its directory's protection class, or the replaced file's if that is stronger. On another volume than the
+  client's staging directory, as a Mac's external drive, the download is first copied to a hidden file beside `local`,
+  or, where the app may write only `local` itself, to the volume's temporary-items folder. A partial copy that the app's
+  end leaves beside `local` is deleted the next time the bucket's store is read, but one in temporary-items isn't.
+- `downloadData(path:options:)` returns the bytes in memory. It isn't saved, so it doesn't survive the app: a background
+  session may still finish its GET once the app has ended, and the bytes are then deleted unread. It is cancelled once
+  nothing holds its operation or one of its progress streams. Before iOS and tvOS 15.4 and macOS 12.3, a progress stream
+  that is dropped or broken out of keeps it running to the end: call `cancel()` before letting go of the operation. For
+  a large object, use `downloadFile`.
 
 Both downloads return the object's bytes as S3 stores them, not decoded for a `Content-Encoding` such as gzip, as the
 Storage plugin's downloads are.
@@ -371,7 +377,8 @@ What a call returns, oldest first:
   this client's `cacheIdentifier`, or with none if it has none: this launch's, from any such client of the bucket, and
   those in the store, whichever launch or such client started them. A client with another identifier lists its own. A
   transfer whose operation the app still holds comes back as that same instance. A transfer is listed once its object
-  key is known.
+  key is known. A transfer found in the store names the local file it was given, but may spell it otherwise, as `/var`
+  for `/private/var` on a device: compare resolved paths, or match transfers by `transferID`.
 - **Each finished transfer whose result reached no operation,** such as one that ended while the app wasn't running, or
   held only a progress stream of it, **is listed once,** by one call, with an operation whose `value` holds the result
   at once. Its record is then removed, so handle or keep what each call returns. A result that no call lists is kept for
@@ -380,9 +387,10 @@ What a call returns, oldest first:
 
 What happens to the transfers in the store:
 
-- A transfer that was running goes on with its task, if the session still has it, or starts its attempt again: an
-  upload with one PUT from the file's first byte, a download from the first byte, and a multipart upload with the
-  parts S3 doesn't have. A paused transfer stays paused until `resume()`.
+- A transfer that was running goes on with its task, if the session still has it, or starts its attempt again: an upload
+  with one PUT from the file's first byte, a download from the first byte, and a multipart upload with the parts S3
+  doesn't have. A paused transfer stays paused until `resume()`, unless its earlier task finished before the pause could
+  stop it: it then completes with that task's result, as within a launch.
 - A multipart upload of an earlier launch is first checked against S3 with ListParts and, if S3 no longer has the
   upload, with a HeadObject that tells whether it completed: the object counts as the upload's only if its ETag is the
   one S3 makes from the upload's part ETags, which needs every part's, it has the file's size, and S3 dated it no
@@ -395,9 +403,10 @@ What happens to the transfers in the store:
   with `S3Error.notFound`, as the HeadObject decides.
 - On macOS and visionOS, a transfer that isn't paused, has no task left to go on with, and was last saved more than 7
   days before fails with `S3Error.transfer` instead of starting again. On iOS, tvOS and watchOS, whose background
-  session may report an earlier launch's task's end only after it lists its tasks, only a multipart upload that S3
-  never gave an upload ID fails for its age; any other such transfer starts again. A paused transfer, and a multipart
-  upload that S3 gave an upload ID, which the ListParts check above decides, are never failed for their age.
+  session may report an earlier launch's task's end only after it lists its tasks, only a multipart upload that S3 never
+  gave an upload ID fails for its age; any other such transfer starts again. A paused transfer, and a multipart upload
+  that S3 gave an upload ID, which the ListParts check above decides, are never failed for their age. These 7 days, and
+  the 7 days a result or a failing abort is kept for, follow the device's clock.
 - A transfer in the store that this version of the client can't go on from, such as a multipart upload whose saved
   part size it would now split differently, fails with `S3Error.transfer` and is listed once as a finished one; a
   multipart upload's abort is left to the cleanup below.
@@ -410,16 +419,15 @@ What happens to the transfers in the store:
 - Once the tasks are matched and a client gives its credentials, the store is cleaned up: aborts that are owed are sent
   again, and staged files that no transfer needs are deleted.
 
-If another process has the store open, as a second copy of a macOS app may, only this launch's transfers are listed,
-and nothing is cleaned up: this process keeps its transfers in memory until every client that has started a transfer
-in the bucket or listed its transfers is closed or released, and the bucket's transfers have ended, and the next call
-for the bucket then opens the store again. If the store can't be read, as before the device's first unlock after a
-restart, only this launch's transfers are listed too, but the next `listTransfers` call for the bucket, or the next
-opening of its session, as for background events, reads the store again: an app that iOS may launch before the first
-unlock can list the bucket's transfers again on `protectedDataDidBecomeAvailableNotification` (see
+If another process has the store open, as a second copy of a macOS app may, only this launch's transfers are listed, and
+nothing is cleaned up: this process keeps its transfers in memory until every client that has started a transfer in the
+bucket or listed its transfers is closed or released, and the bucket's transfers have ended, and the next call for the
+bucket then opens the store again. If the store can't be read, as before the device's first unlock after a restart, only
+this launch's transfers are listed too, but the next `listTransfers` call for the bucket, or the next opening of its
+session, as for background events, reads the store again, and cleans it up then: an app that iOS may launch before the
+first unlock can list the bucket's transfers again on `protectedDataDidBecomeAvailableNotification` (see
 [Known limitations](#known-limitations)). A transfer whose task ended while the store couldn't be read and the session
-was open starts its attempt again once the store is read. A transfer that the store can't save runs on in memory
-only.
+was open starts its attempt again once the store is read. A transfer that the store can't save runs on in memory only.
 
 If SQLite finds a bucket's store damaged, the client replaces it with an empty one: its transfers are lost, and their
 multipart uploads are left to the lifecycle rule.
@@ -506,7 +514,8 @@ What `handleBackgroundEvents(identifier:)` does:
   it saves or removes, its check of uploads' files and its listing of the staged files, but not the deletion of those
   that no transfer needs, which may come after it returns.
 - It stops waiting 20 seconds after the call, or once its task is cancelled, and returns once the records changed by
-  then are saved, so the completion handler runs even if the session never reports the end of the events.
+  then are saved, so the completion handler runs even if the session never reports the end of the events. Reading the
+  store and opening the session go on after a call that stopped first.
 - A report from the 20 seconds before the call goes to one call, which then waits only for the work it started. A
   second call with that identifier waits for the next report, up to its 20 seconds, so call it once per identifier per
   wake.
@@ -518,14 +527,14 @@ What `handleBackgroundEvents(identifier:)` does:
   its identifier, in `application(_:didFinishLaunchingWithOptions:)`, in `applicationDidFinishLaunching()` on watchOS,
   or in the app's `init`, so a background relaunch has them. For a bucket the app reaches only through
   `S3Bucket.fromBucketInfo`, also call `listTransfers(options:)` for it at launch.
-- If the bucket's store is out of reach, since it couldn't be read, as before the device's first unlock after a
-  restart, or another process holds it, the call leaves the session closed, so that the session's events wait until
-  the store is read. A store that couldn't be read is read again by the next call for the bucket, or its next
-  `listTransfers` call: once it can be read, as after the first unlock, the call opens the session and handles the
-  events. One that another process holds stays out of reach until this process's clients and transfers in the bucket
-  are done, as [above](#transfers-across-launches). A transfer started in the bucket meanwhile opens the session: the
-  call then handles the events, and the earlier launch's transfers are matched to their tasks once the store is read,
-  but one whose task ended before that starts its attempt again.
+- If the bucket's store is out of reach, since it couldn't be read, as before the device's first unlock after a restart,
+  or another process holds it, the call leaves the session closed, so that the session's events wait until the store is
+  read. A store that couldn't be read is read again by the next call for the bucket, or its next `listTransfers` call:
+  once it can be read, as after the first unlock, the call opens the session and handles the events. A transfer started
+  in the bucket before then opens the session: the call then handles the events, and the earlier launch's transfers are
+  matched to their tasks once the store is read, but one whose task ended before that starts its attempt again. A store
+  that another process holds stays out of reach until this process's clients and transfers in the bucket are done, as
+  [above](#transfers-across-launches).
 - It returns what it did, an `S3BackgroundEventsResult`. It returns `.unrecognized` at once for an identifier that isn't
   an `AmplifyS3Client` session's, and always on macOS and visionOS, whose default sessions get no such events: such an
   identifier isn't the client's, so its events and completion handler go to their owner. It returns `.deferred` when the
@@ -565,9 +574,10 @@ credentials, nor through a VPC endpoint whose policy doesn't allow it. Where S3 
 - **`s3:AbortMultipartUpload`.** Without it, a cancelled or failed multipart upload's parts stay in S3, where they are
   stored and billed, until a lifecycle rule removes them. The client keeps the upload's record, and sends the abort
   again each time the bucket's store is read, at most 4 at a time, until S3 answers AccessDenied, as it does without
-  this permission, or for 7 days after the upload ended; it then drops the record and leaves the parts to the
-  lifecycle rule. A `handleBackgroundEvents(identifier:)` call made while those aborts are sent, as when it reads the
-  store with an open client of the bucket, waits for them, for up to 20 seconds.
+  this permission, or for 7 days after the upload was last saved; it then drops the record and leaves the parts to the
+  lifecycle rule. An upload the store couldn't save, which ran in memory only, gets no abort after its first. A
+  `handleBackgroundEvents(identifier:)` call made while those aborts are sent, as when it reads the store with an open
+  client of the bucket, waits for them, for up to 20 seconds.
 - **`s3:ListMultipartUploadParts`.** Without it, the check of an earlier launch's multipart upload is skipped, and the
   parts saved in the store stand. An upload whose CompleteMultipartUpload S3 carried out while the response was lost,
   as when the app ended at that moment, then sends it again after the relaunch; S3 answers that it no longer has the
@@ -668,8 +678,9 @@ The identity ID provider is asked once per call that has a `fromIdentityID` path
 can ask it at the same time too.
 
 A failure of either provider, or of a resolver set in `configureClient`, is `S3Error.credentials`, with the error it
-threw underneath. A `CredentialsError` keeps its own description and suggestion, and so does any other `AmplifyError`
-that the identity ID provider throws, such as `AmplifyCognitoClientError`.
+threw underneath, except once it is read back from the transfer store (see [Errors](#errors)). A `CredentialsError`
+keeps its own description and suggestion, and so does any other `AmplifyError` that the identity ID provider throws,
+such as `AmplifyCognitoClientError`.
 
 ## Signing a user out
 
@@ -747,8 +758,9 @@ What still runs once that returns:
 - A cancelled multipart upload's AbortMultipartUpload is sent as the upload ends, when its `value` throws, with the
   transfer's credentials provider, and nothing waits for it. If it fails, as when the user's credentials are gone by
   then, it is sent again the next time the bucket's store is read, in a later launch or by a client created once the
-  store has closed, with that client's credentials, until S3 answers AccessDenied or for 7 days after the upload
-  ended. The [lifecycle rule](#the-lifecycle-rule) removes what is left.
+  store has closed, with that client's credentials, until S3 answers AccessDenied or for 7 days after the upload was
+  last saved, but not for an upload that ran in memory only. The [lifecycle rule](#the-lifecycle-rule) removes what is
+  left.
 - A request API call that has started running when `close()` is called runs to its end. One made at about the same
   time, as from a task that hasn't run yet, either does the same or fails with the closed error.
 
@@ -758,7 +770,7 @@ What still runs once that returns:
 |---|---|
 | Where | `Application Support/amplify-s3/` in the app's container. On a Mac (macOS and Mac Catalyst) it is `Application Support/<bundle identifier>/amplify-s3/`, since apps that aren't sandboxed share Application Support; a tool without a bundle identifier uses its executable name instead, so two tools of one name share their stores and each other's saved transfers. On tvOS it is `Caches/amplify-s3/`, since tvOS keeps only purgeable local data: the system can purge it between launches, and with it the saved transfers and staged files |
 | For each bucket | The transfer store, `awss3transfer_<hash>.db`, an SQLite database with its `-wal` and `-shm` files, or a `-journal` file where the file system can't use WAL, and the staging directory `<hash>/`, each with a lock file beside it. A write to the store survives the app's end; a power loss or an OS crash can undo its latest writes, as SQLite's WAL mode with `synchronous = NORMAL` allows. `<hash>` is 16 hexadecimal digits of a SHA-256 of the bucket's name and region, and the bucket's background session is `com.amazonaws.amplify.storage.<hash>` |
-| In the store | For each transfer: its kind and state, the object key, the local file's path, size, modification date and inode number, the content type, metadata, server-side encryption and KMS key ID, the byte range, a multipart upload's upload ID and its parts' ETags, the result's ETag and version ID, and the last error's case and texts. A paused download keeps URLSession's resume data too, which holds the download's presigned URL, with its access key ID and any session token: anyone with the URL can fetch that object until it expires. The store holds no secret key |
+| In the store | For each transfer: its kind and state, the object key, the local file's path, size, modification date and inode number, the content type, metadata, server-side encryption and KMS key ID, the byte range, a multipart upload's upload ID and its parts' ETags, the result's ETag and version ID, and the last error's case, texts, and S3's status and code. A paused download keeps URLSession's resume data too, which holds the download's presigned URL, with its access key ID and any session token: anyone with the URL can fetch that object until it expires. The store holds no secret key |
 | In the staging directory | A download's bytes until they are moved to `local`, a hard link to the file of each `uploadFile` PUT while it is sent, a copy of each multipart part until S3 has it, the bytes of an `uploadData` transfer until it ends, and the bodies of upload responses |
 | Protection | Excluded from backup and, except on macOS, protected with `completeUntilFirstUserAuthentication`, whatever the app's default data protection, so that a background relaunch while the device is locked can read them. The Storage plugin sets no protection class, so its files take the app's default |
 
@@ -778,14 +790,14 @@ API's documentation says when.
 | `.transfer` | A transfer stalled, or a transfer found in the store had not run for more than 7 days or could not be resumed. A transfer store that can't be read or written fails no transfer: the transfer runs on in memory |
 | `.cancelled` | `S3Operation.cancel()` stopped the transfer |
 | `.configuration` | Invalid set-up: an `amplify_outputs` file that can't be loaded, an SDK client that can't be configured, endpoint rules, no identity ID provider, a closed client, an app extension, or a background session that another process holds |
-| `.unknown` | Any other failure, including a request that got no HTTP response, such as a network failure on the last attempt |
+| `.unknown` | Any other failure, including a request that got no HTTP response, such as a network failure on the last attempt. An error response from an SDK call whose body isn't XML is `.unknown` too, with no `statusCode` |
 
 `statusCode` and `s3ErrorCode` give S3's HTTP status and error code, such as `NoSuchKey` or `SlowDown`, for
 `.accessDenied`, `.notFound` and `.service`, and are `nil` for the other cases. A description names S3's status and
-code, but never S3's message, nor the message of an SDK or endpoint-rules error, which can hold the key or the
-identity ID. The original error stays as `underlyingError`, except in an error read back from the transfer store, as a
-finished transfer of an earlier launch's is, which keeps only its case and texts; a URL loading failure stays there
-without the request's URL.
+code, but never S3's message, nor the message of an SDK or endpoint-rules error, which can hold the key or the identity
+ID. The original error stays as `underlyingError`, except in an error read back from the transfer store, as a finished
+transfer of an earlier launch's is, which keeps only its case, its texts and S3's status and code; a URL loading failure
+stays there without the request's URL.
 
 ## Escape hatch and logging
 
@@ -810,14 +822,14 @@ which Amplify's storage access rules never grant: they allow `s3:ListBucket` onl
 version amplify-swift pins, so an app that adds that package itself, to declare the dependency, needs a requirement
 that allows that version. `s3Client` keeps working after `close()`.
 
-`configureClient` customizes the SDK configuration once, in `init`, after the region, signing region and credentials
-are set, and after S3 Express session auth is turned off, so that directory buckets are signed with SigV4. Changing
-the region or the signing region, or turning on acceleration, there throws `S3Error.validation`. The configuration
-ignores endpoint URLs from the shared AWS config files and the environment, so requests go to S3 unless
-`configureClient` sets `endpoint`. Amplify wraps the credentials resolver and the HTTP engine after it runs, so a
-resolver it sets is the client's credentials, whose failures are `S3Error.credentials`. An HTTP interceptor it adds
-also runs when a URL is presigned, so a header it adds before signing is signed into the URL: a transfer's URLSession
-request doesn't send that header, so S3 refuses it.
+`configureClient` customizes the SDK configuration once, in `init`, after the region, signing region and credentials are
+set, and after S3 Express session auth is turned off, so that directory buckets are signed with SigV4. Changing the
+region or the signing region, or turning on acceleration, there throws `S3Error.validation`. The configuration ignores
+endpoint URLs from the shared AWS config files and the environment, so requests go to S3 unless `configureClient` sets
+`endpoint`. Amplify wraps the credentials resolver and the HTTP engine after it runs, so a resolver it sets is the
+client's credentials, whose failures are `S3Error.credentials`. An HTTP interceptor it adds also runs when `getURL` or a
+transfer presigns a URL, so a header it adds before signing is signed into the URL: a `getURL` URL then works only for a
+request that sends that header, and a transfer's URLSession requests don't send it, so S3 refuses them.
 
 The SDK reads some settings before `configureClient` runs: to change retries, set `retryStrategyOptions`, and to
 change timeouts, replace `httpClientEngine`. Both apply only to the requests the SDK client sends, such as `list`'s,
@@ -910,10 +922,11 @@ restart.
 - **Every upload with server-side encryption is a multipart upload,** since a presigned PUT can't carry it. At or below
   `multipartUploadThreshold` it is one part: three requests instead of one, a staged copy of the file, and a multipart
   ETag.
-- **Metadata**: a multipart upload sends a value with text other than printable ASCII as an RFC 2047 encoded word,
-  which S3 decodes, and one PUT sends it as it is. S3 counts an encoded value at its encoded size against its 2 KB
-  limit, so the same metadata can fit one PUT and fail a multipart upload with `S3Error.validation`. ASCII is the
-  portable choice.
+- **Metadata**: a multipart upload sends a value with text other than printable ASCII as an RFC 2047 encoded word, which
+  S3 decodes, and one PUT sends it as it is. S3 counts an encoded value at its encoded size against its 2 KB limit, so
+  the same metadata can fit one PUT and fail a multipart upload with `S3Error.validation`, as do metadata names equal
+  but for case, and a content type or KMS key ID that isn't printable ASCII. `getProperties` and the downloads return
+  each value as S3 sends it, so a non-ASCII one comes back RFC 2047-encoded. ASCII is the portable choice.
 - **A file reached through a security-scoped URL**, as from a document picker, is saved by path only, not as a
   bookmark. After a relaunch, its transfer goes on only if the app can reach the file again; otherwise it fails with
   `S3Error.localFile` when the client next reads the file.
