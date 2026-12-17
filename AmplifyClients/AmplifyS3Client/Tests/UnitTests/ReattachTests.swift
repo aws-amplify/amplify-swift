@@ -836,6 +836,8 @@ final class ReattachTests: XCTestCase {
     ///
     func testAStoreThatCantBeReadSkipsReattach() async throws {
         let logs = RecordingLogSink.shared
+        // The sink is the process's, so only this test's lines count.
+        let linesBefore = logs.recorded.count
         let transport = FakeTransport(earlierTasks: [earlierTag("upload-1").taskDescription])
         let harness = CoordinatorHarness(transport: transport) { _, _ in UnreadableTransferStore() }
         let client = try harness.makeClient()
@@ -849,7 +851,7 @@ final class ReattachTests: XCTestCase {
         XCTAssertEqual(transport.resumedTags, [operation.tag()])
         XCTAssertEqual(transport.listingCount, 0)
         XCTAssertEqual(transport.earlierLaunchTasks.map(\.wasCancelled), [false])
-        let logged = logs.recorded.filter { $0.contains("so transfers from earlier launches are not resumed") }
+        let logged = logs.recorded.dropFirst(linesBefore).filter { $0.contains("so transfers from earlier launches are not resumed") }
         XCTAssertFalse(logged.isEmpty)
         XCTAssertFalse(logged.contains { $0.contains("/") })
     }
