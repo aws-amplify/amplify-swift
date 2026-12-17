@@ -269,8 +269,8 @@ private extension MultipartUploadMachine {
             created(key: key, uploadId: uploadId)
         case .createFailed(let error):
             createFailed(error)
-        case .uploadCompleted(let eTag, let versionId):
-            uploadCompleted(eTag: eTag, versionId: versionId)
+        case .uploadCompleted(let eTag, let versionID):
+            uploadCompleted(eTag: eTag, versionID: versionID)
         case .completeFailed(let error):
             completeFailed(error)
         default:
@@ -334,7 +334,7 @@ private extension MultipartUploadMachine {
 
     /// Ends the upload with the object: its ETag and version ID from CompleteMultipartUpload's output, the rest from
     /// the request.
-    mutating func uploadCompleted(eTag: String?, versionId: String?) -> [Action] {
+    mutating func uploadCompleted(eTag: String?, versionID: String?) -> [Action] {
         guard case .completing = phase, let key else {
             return []
         }
@@ -345,7 +345,7 @@ private extension MultipartUploadMachine {
             eTag: eTag,
             contentType: request.contentType,
             metadata: request.metadata,
-            versionId: versionId
+            versionID: versionID
         )
         self.item = item
         return finish(.success(.upload(S3UploadResult(item: item))))

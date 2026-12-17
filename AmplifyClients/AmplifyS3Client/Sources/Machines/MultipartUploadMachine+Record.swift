@@ -42,7 +42,7 @@ extension MultipartUploadMachine {
         record.uploadId = uploadId
         record.partSize = plan?.partSize
         record.eTag = item?.eTag
-        record.versionId = item?.versionId
+        record.versionID = item?.versionID
         record.lastError = error.map(StoredError.init)
         return [.persist(record)]
     }

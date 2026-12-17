@@ -28,7 +28,7 @@ final class MultipartUploadMachineTests: XCTestCase {
     ///      its 21 parts are pending, none holds a slot, and it wants one; it shows 0 of the file's bytes, waiting
     ///
     func testAnUploadResolvesItsKeyThenCreatesTheUpload() throws {
-        var machine = MultipartFixture.machine(parts: 21, lastPart: 512, metadata: ["camera": "X100"], encryption: .awsKms(keyId: "key-1"))
+        var machine = MultipartFixture.machine(parts: 21, lastPart: 512, metadata: ["camera": "X100"], encryption: .awsKMS(keyID: "key-1"))
 
         XCTAssertEqual(describe(machine.give([.start])), ["resolve key"])
         let resolved = machine.give([.resolved(key: MultipartFixture.key)])
@@ -41,7 +41,7 @@ final class MultipartUploadMachineTests: XCTestCase {
             target: MultipartFixture.target,
             contentType: "video/quicktime",
             metadata: ["camera": "X100"],
-            serverSideEncryption: .awsKms(keyId: "key-1")
+            serverSideEncryption: .awsKMS(keyID: "key-1")
         ))
         XCTAssertNil(try XCTUnwrap(records(resolved).first).uploadId)
 
@@ -244,7 +244,7 @@ final class MultipartUploadMachineTests: XCTestCase {
         machine.create()
         machine.uploadEveryPart()
 
-        let actions = machine.give([.uploadCompleted(eTag: "\"etag-object-2\"", versionId: "version-1")])
+        let actions = machine.give([.uploadCompleted(eTag: "\"etag-object-2\"", versionID: "version-1")])
 
         XCTAssertEqual(describe(actions), ["persist completed", "finish completed"])
         guard case .finish(.success(.upload(let result)))? = actions.last else {
@@ -256,7 +256,7 @@ final class MultipartUploadMachineTests: XCTestCase {
             eTag: "\"etag-object-2\"",
             contentType: "video/quicktime",
             metadata: ["camera": "X100"],
-            versionId: "version-1"
+            versionID: "version-1"
         ))
         XCTAssertNil(result.item.lastModified)
         XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 6 * mebibyte, totalBytes: 6 * mebibyte, state: .completed))
@@ -288,7 +288,7 @@ final class MultipartUploadMachineTests: XCTestCase {
         ])
         let completed = machine.give([.completed(MultipartFixture.tag(1), MultipartFixture.uploaded(1))])
         XCTAssertEqual(describe(completed), ["persist part 1", "remove part-1.1", "complete 1"])
-        let finished = machine.give([.uploadCompleted(eTag: "\"etag-object-1\"", versionId: nil)])
+        let finished = machine.give([.uploadCompleted(eTag: "\"etag-object-1\"", versionID: nil)])
 
         guard case .finish(.success(.upload(let result)))? = finished.last else {
             return XCTFail("Expected an upload's result: \(describe(finished))")
@@ -648,7 +648,7 @@ final class MultipartUploadMachineTests: XCTestCase {
         XCTAssertEqual(completed.phase, .completing(cancelRequested: true))
         XCTAssertEqual(completed.progress.state, .inProgress)
 
-        let made = completed.give([.uploadCompleted(eTag: "\"etag-object-2\"", versionId: nil)])
+        let made = completed.give([.uploadCompleted(eTag: "\"etag-object-2\"", versionID: nil)])
         XCTAssertEqual(describe(made), ["persist completed", "finish completed"])
         guard case .finish(.success(.upload(let result)))? = made.last else {
             return XCTFail("Expected an upload's result: \(describe(made))")
@@ -1145,7 +1145,7 @@ final class MultipartUploadMachineTests: XCTestCase {
             lastPart: mebibyte,
             metadata: ["camera": "X100"],
             accelerate: true,
-            encryption: .awsKms(keyId: "key-1")
+            encryption: .awsKMS(keyID: "key-1")
         )
         var actions = machine.give([.start, .resolved(key: MultipartFixture.key)])
         actions += machine.give([.created(key: MultipartFixture.key, uploadId: MultipartFixture.uploadId)])
@@ -1155,7 +1155,7 @@ final class MultipartUploadMachineTests: XCTestCase {
             machine.run(part)
             actions += machine.give([.completed(MultipartFixture.tag(part), MultipartFixture.uploaded(part))])
         }
-        actions += machine.give([.uploadCompleted(eTag: "\"etag-object-2\"", versionId: "version-1")])
+        actions += machine.give([.uploadCompleted(eTag: "\"etag-object-2\"", versionID: "version-1")])
 
         let saved = records(actions)
         XCTAssertEqual(saved.map(\.state), [.waiting, .waiting, .paused, .waiting, .completed])
@@ -1168,7 +1168,7 @@ final class MultipartUploadMachineTests: XCTestCase {
             XCTAssertEqual(record.sourceModificationDate, Date(timeIntervalSinceReferenceDate: 7))
             XCTAssertEqual(record.contentType, "video/quicktime")
             XCTAssertEqual(record.metadata, ["camera": "X100"])
-            XCTAssertEqual(record.serverSideEncryption, .awsKms(keyId: "key-1"))
+            XCTAssertEqual(record.serverSideEncryption, .awsKMS(keyID: "key-1"))
             XCTAssertTrue(record.useAccelerateEndpoint)
             XCTAssertEqual(record.partSize, 5 * mebibyte)
             XCTAssertNil(record.destination)
@@ -1176,7 +1176,7 @@ final class MultipartUploadMachineTests: XCTestCase {
         }
         XCTAssertEqual(saved.map(\.uploadId), [nil, "mpu-1", "mpu-1", "mpu-1", "mpu-1"])
         XCTAssertEqual(saved.last?.eTag, "\"etag-object-2\"")
-        XCTAssertEqual(saved.last?.versionId, "version-1")
+        XCTAssertEqual(saved.last?.versionID, "version-1")
 
         let parts = actions.compactMap { action -> PartRecord? in
             guard case .persistPart(let part) = action else {

@@ -46,7 +46,7 @@ extension MultipartUploadMachine {
         /// A resumed task ended, with a response or without one, whether it ran to its end or the machine stopped it.
         case completed(TaskTag, Result<TaskResponse, any Error>)
         /// CompleteMultipartUpload made the object, with this ETag and version ID.
-        case uploadCompleted(eTag: String?, versionId: String?)
+        case uploadCompleted(eTag: String?, versionID: String?)
         /// CompleteMultipartUpload failed.
         case completeFailed(any Error)
         /// `deadline` has passed.

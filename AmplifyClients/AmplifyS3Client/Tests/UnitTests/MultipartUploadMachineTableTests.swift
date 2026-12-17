@@ -43,7 +43,7 @@ final class MultipartUploadMachineTableTests: XCTestCase {
         ("completed failure", .completed(MultipartFixture.tag(4), .failure(URLError(.networkConnectionLost)))),
         ("stopped completed", .completed(MultipartFixture.tag(2), MultipartFixture.uploaded(2))),
         ("stopped cancelled", .completed(MultipartFixture.tag(2), .failure(URLError(.cancelled)))),
-        ("uploadCompleted", .uploadCompleted(eTag: "\"etag-object-8\"", versionId: "version-1")),
+        ("uploadCompleted", .uploadCompleted(eTag: "\"etag-object-8\"", versionID: "version-1")),
         ("completeFailed", .completeFailed(S3Error.service("S3 returned HTTP 400 InvalidPart.", "Retry the operation."))),
         ("due", .due),
         ("due at 0.25 s", .due),
@@ -284,7 +284,7 @@ final class MultipartUploadMachineTableTests: XCTestCase {
         XCTAssertEqual(machine.phase, .completing(cancelRequested: false))
         XCTAssertNil(machine.deadline)
 
-        let actions = machine.give([.uploadCompleted(eTag: "\"etag-object-8\"", versionId: nil)])
+        let actions = machine.give([.uploadCompleted(eTag: "\"etag-object-8\"", versionID: nil)])
         XCTAssertEqual(describe(actions), ["persist completed", "finish completed"])
     }
 
@@ -403,7 +403,7 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             machine.give([.command(.cancel)])
         case "completed":
             machine = fixture("completing")
-            machine.give([.uploadCompleted(eTag: "\"etag-object-8\"", versionId: nil)])
+            machine.give([.uploadCompleted(eTag: "\"etag-object-8\"", versionID: nil)])
         case "failed":
             machine = fixture("creating")
             machine.give([.createFailed(S3Error.service("S3 returned HTTP 500 InternalError.", "Retry the operation."))])
