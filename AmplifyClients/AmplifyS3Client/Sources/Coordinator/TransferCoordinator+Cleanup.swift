@@ -205,8 +205,7 @@ extension TransferCoordinator {
             return
         }
         if cleanupAborts[uploadId] == nil {
-            let target = BucketTarget(bucketName: scope.bucket, region: scope.region)
-            let request = MultipartUploadMachine.AbortRequest(key: finished.record.key, target: target, uploadId: uploadId)
+            let request = MultipartUploadMachine.AbortRequest(key: finished.record.key, target: scope.target, uploadId: uploadId)
             queuedCleanupAborts.append(QueuedAbort(request: request, context: context))
         }
         cleanupAborts[uploadId, default: []].append(finished)
