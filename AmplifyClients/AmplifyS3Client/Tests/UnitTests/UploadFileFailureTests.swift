@@ -115,7 +115,8 @@ final class UploadFileFailureTests: XCTestCase {
     ///
     /// - Given: an upload on a manual clock with a jitter of one half
     /// - When:
-    ///    - its first attempt fails without a response, as when the device is offline, and the clock moves 0.25 s on
+    ///    - its first attempt fails without a response, as when the device is offline, and the clock moves 0.375 s on,
+    ///      the first connectivity backoff, half to all of 0.5 s
     ///    - its second attempt completes with 200
     /// - Then:
     ///    - the upload succeeds with the second attempt's `ETag`
@@ -129,7 +130,7 @@ final class UploadFileFailureTests: XCTestCase {
         await coordinator.quiesce()
 
         harness.transport.emit(.completed(operation.tag(), .failure(URLError(.notConnectedToInternet))))
-        await advance(harness, to: seconds(0.25), untilResumed: operation.tag(2), on: coordinator)
+        await advance(harness, to: seconds(0.375), untilResumed: operation.tag(2), on: coordinator)
         harness.transport.emit(.completed(operation.tag(2), uploaded(headers: ["ETag": "\"etag-2\""])))
         let result = try await operation.value
 
