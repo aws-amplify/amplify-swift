@@ -64,8 +64,8 @@ public extension AmplifyS3Client {
     ///   local file, `nil` for `uploadData`, and when it started.
     /// - Throws: `S3Error.configuration` after `close()`, before anything else is checked, or in an app extension, which
     ///   runs no transfer; `S3Error.validation` for a `fromOutputs` name that `buckets` does not have, or a
-    ///   `fromBucketInfo` bucket whose name or region is empty or contains whitespace; `CancellationError` if the task
-    ///   is cancelled before the transfers are listed, when a finished one stays for the next call.
+    ///   `fromBucketInfo` bucket whose name or region is not valid; `CancellationError` if the task is cancelled before
+    ///   the transfers are listed, when a finished one stays for the next call.
     func listTransfers(options: S3ListTransfersOptions = S3ListTransfersOptions()) async throws -> [S3Transfer] {
         try core.checkOpen()
         let target = try core.context.target(for: options.bucket)
