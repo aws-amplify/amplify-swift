@@ -312,7 +312,8 @@ extension TransferCoordinator {
     }
 
     /// Deletes each entry of the staging directory, of `names`, that no transfer needs, checked against the transfers as
-    /// they stand now, after the listing; none if `isShared`, since another coordinator may be using them.
+    /// they stand now, after the listing; none if `isShared`, since another coordinator may be using them, or the lock
+    /// that tells couldn't be taken.
     private func sweep(_ names: [String], isShared: Bool) {
         guard case .started(let storedFiles) = cleanup else {
             return
@@ -320,7 +321,7 @@ extension TransferCoordinator {
         cleanup = .done
         guard !isShared else {
             log("leaves the \(names.count) entries of its staging directory alone: another coordinator of its bucket, as one of "
-                + "another process, may be using them.")
+                + "another process, may be using them, or the directory could not be locked.")
             return
         }
         let staging = environment.stagingDirectory(scope)

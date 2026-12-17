@@ -129,7 +129,7 @@ final class StartupCleanupSweepTests: XCTestCase {
         XCTAssertTrue(exists(staged))
         XCTAssertTrue(exists(orphan))
         XCTAssertTrue(logs.recorded.dropFirst(before).contains { $0.hasSuffix("leaves the 2 entries of its staging directory alone: another "
-                + "coordinator of its bucket, as one of another process, may be using them.") })
+                + "coordinator of its bucket, as one of another process, may be using them, or the directory could not be locked.") })
         let tag = try XCTUnwrap(otherHarness.transport.madeTags.first)
         otherHarness.transport.emit(.completed(tag, uploaded(headers: ["ETag": "\"etag-1\""])))
         let result = try await boundedValue(of: operation)
@@ -149,6 +149,34 @@ final class StartupCleanupSweepTests: XCTestCase {
         await later.coordinator().blockingIO.flush()
 
         XCTAssertFalse(exists(orphan))
+    }
+
+    /// A sweep that can't take the directory's lock, so can't tell whether another coordinator uses the directory,
+    /// deletes nothing, and its log says why.
+    ///
+    /// - Given: a directory where the bucket's staging lock file goes, so the lock file can't be opened, and a staged
+    ///   file of no transfer
+    /// - When:
+    ///    - a client lists the transfers
+    /// - Then:
+    ///    - the file stays, and the coordinator logs that it leaves the directory's one entry alone, naming the lock
+    ///
+    func testTheSweepLeavesItsDirectoryAloneWhileItCantBeLocked() async throws {
+        let logs = RecordingLogSink.shared
+        let harness = try ReattachHarness(for: self)
+        try FileManager.default.createDirectory(at: harness.staging.lockFile, withIntermediateDirectories: true)
+        let orphan = try stage("ghost.data", in: harness.staging)
+        let before = logs.recorded.count
+        let client = try harness.makeClient()
+
+        _ = try await client.listTransfers()
+        await client.coordinator().quiesce()
+        await client.coordinator().blockingIO.flush()
+
+        XCTAssertTrue(exists(orphan))
+        XCTAssertTrue(logs.recorded.dropFirst(before).contains { $0.hasSuffix("leaves the 1 entries of its staging directory alone: "
+                + "another coordinator of its bucket, as one of another process, may be using them, or the directory could not be "
+                + "locked.") })
     }
 
     /// A coordinator of another process holds the directory's lock for its multipart uploads' part copies too, so the
@@ -193,7 +221,7 @@ final class StartupCleanupSweepTests: XCTestCase {
 
         XCTAssertTrue(exists(copy))
         XCTAssertTrue(logs.recorded.dropFirst(before).contains { $0.hasSuffix("leaves the 1 entries of its staging directory alone: another "
-                + "coordinator of its bucket, as one of another process, may be using them.") })
+                + "coordinator of its bucket, as one of another process, may be using them, or the directory could not be locked.") })
         otherHarness.transport.emit(.completed(tag, MultipartFixture.uploaded(1)))
         let result = try await boundedValue(of: operation)
         XCTAssertEqual(result.item.eTag, "\"etag-mpu\"")
