@@ -70,7 +70,9 @@ public extension AmplifyS3Client {
     ///
     /// - Parameter options: The bucket, when it is not `clientConfiguration.bucket`.
     /// - Returns: The transfers, each with its kind and operation, its object key as `path`, its bucket and region, its
-    ///   local file, `nil` for `uploadData`, and when it started.
+    ///   local file, `nil` for `uploadData`, and when it started. For a transfer found in the store, the local file,
+    ///   and a finished download's `localURL`, name the file the transfer was given, but may be spelled otherwise, as
+    ///   `/var` for `/private/var` on a device: compare resolved paths, or match transfers by `transferID`.
     /// - Throws: `S3Error.configuration` after `close()`, before anything else is checked, or in an app extension, which
     ///   runs no transfer; `S3Error.validation` for a `fromOutputs` name that `buckets` does not have, or a
     ///   `fromBucketInfo` bucket whose name or region is not valid; `CancellationError` if the task is cancelled before
