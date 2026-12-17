@@ -536,6 +536,75 @@ final class UploadDataTests: XCTestCase {
         await assertNothingWritten(in: harness, store: store)
     }
 
+    /// A key that is not valid, and needs no identity ID to tell, fails `uploadData` before it returns, with the error
+    /// `key(for:)` throws for it, and nothing is written: no coordinator is built, and no file is staged.
+    ///
+    /// - Given: a client without an identity ID provider, and a store that records its writes
+    /// - When:
+    ///    - it uploads 10 bytes each to an empty path, to "/notes.txt", to a path of 1,025 bytes and to an identity
+    ///      path, and cancels each
+    /// - Then:
+    ///    - each had failed when it returned, at 0 of 10 bytes, and stays so; no coordinator was built; the values
+    ///      throw `.validation` "The path is empty.", `.validation` "The path starts with \"/\".", `.validation` for
+    ///      the length and `.configuration` for the missing provider, each with the texts `key(for:)` throws; no task
+    ///      was made, the store was never written, and the staging directory doesn't exist
+    ///
+    func testAKeyThatIsInvalidWithoutResolvingFailsBeforeAnythingIsWritten() async throws {
+        let store = RecordingTransferStore()
+        let harness = try MultipartUploadHarness(for: self, store: store)
+        let paths: [S3Path] = [
+            .fromString(""),
+            .fromString("/notes.txt"),
+            .fromString(String(repeating: "a", count: 1_025)),
+            .fromIdentityID { "private/\($0)/notes.txt" }
+        ]
+
+        let operations = paths.map { harness.client.uploadData(path: $0, data: objectBytes(10)) }
+        operations.forEach { $0.cancel() }
+
+        assertFailedWhenTheyReturned(operations, of: 10, in: harness)
+        let expected = [
+            ("validation", "The path is empty."),
+            ("validation", "The path starts with \"/\"."),
+            ("validation", "The path is 1025 bytes long in UTF-8; S3 keys are at most 1024 bytes."),
+            ("configuration", "S3Path.fromIdentityID needs an identity ID provider, and this client has none.")
+        ]
+        for ((operation, path), (caseName, description)) in zip(zip(operations, paths), expected) {
+            let error = try await uploadFailure(of: operation)
+            let thrown = try await keyError(of: path, in: harness)
+            assertS3Error(error, ExpectedS3Error(caseName: caseName, description: description, suggestion: thrown.recoverySuggestion))
+            XCTAssertEqual(thrown.errorDescription, description)
+        }
+        let empty = try await uploadFailure(of: operations[0])
+        XCTAssertEqual(empty.recoverySuggestion, "Pass the object's key, such as \"public/photo.jpg\".")
+        await assertNothingWritten(in: harness, store: store)
+    }
+
+    /// The key check before anything is written is `uploadData`'s alone: `uploadFile`, which writes nothing before its
+    /// key is resolved, checks its file first, as before.
+    ///
+    /// - Given: a client without an identity ID provider
+    /// - When:
+    ///    - it uploads a file that doesn't exist to an empty path
+    /// - Then:
+    ///    - the operation is still waiting when it returns, and a coordinator was built for it; the value throws the
+    ///      missing file's `.localFile`
+    ///
+    func testUploadFileStillChecksItsFileBeforeItsKey() async throws {
+        let harness = try MultipartUploadHarness(for: self)
+        let missing = harness.baseDirectory.appendingPathComponent("missing.txt", isDirectory: false)
+
+        let operation = harness.client.uploadFile(path: .fromString(""), local: missing)
+
+        XCTAssertEqual(operation.handle.snapshot.state, .waiting)
+        XCTAssertEqual(harness.coordinators.registry.coordinatorCount, 1)
+        assertS3Error(try await uploadFailure(of: operation), ExpectedS3Error(
+            caseName: "localFile",
+            description: "The file to upload is missing.",
+            suggestion: "Check that the file exists, then start the upload again."
+        ))
+    }
+
     // MARK: - The staged file on every terminal path
 
     /// A failed upload deletes its staged file once its result is delivered.
@@ -562,26 +631,42 @@ final class UploadDataTests: XCTestCase {
     }
 
     /// An upload that fails once its bytes are written but before its key is known, so with no record, still deletes
-    /// its staged file: the bytes are written before the path is checked.
+    /// its staged file: an identity path's key is resolved, and checked, only after the write.
     ///
-    /// - Given: a client without an identity ID provider, and a store that records its writes
+    /// - Given: a client whose identity ID provider answers "identity-1" and counts its calls, and a store that records
+    ///   its writes
     /// - When:
-    ///    - it uploads 10 bytes to an empty path, and 10 to an identity path
+    ///    - it uploads 10 bytes to an identity path that resolves to an empty key, and 10 to one that resolves to
+    ///      "/identity-1/notes.txt"
     /// - Then:
-    ///    - the values throw `.validation` and `.configuration`; no task was made and the store was never written; the
-    ///      staging directory, which the writes made, is then empty
+    ///    - the values throw `.validation`, "The path is empty." and "The path starts with \"/\"."; the provider was
+    ///      called twice; no task was made and the store was never written; the staging directory, which the writes
+    ///      made, is then empty
     ///
     func testAnUploadThatFailsBeforeItsFirstRecordStillDeletesItsStagedFile() async throws {
         let store = RecordingTransferStore()
-        let harness = try MultipartUploadHarness(for: self, store: store)
-        let empty = harness.client.uploadData(path: .fromString(""), data: objectBytes(10))
-        let identity = harness.client.uploadData(path: .fromIdentityID { "private/\($0)/notes.txt" }, data: objectBytes(10))
+        let calls = Locked(0)
+        let harness = try MultipartUploadHarness(
+            for: self,
+            options: AmplifyS3ClientOptions(
+                identityIDProvider: {
+                    calls.update { $0 += 1 }
+                    return "identity-1"
+                },
+                multipartUploadThreshold: 100
+            ),
+            store: store
+        )
+        let empty = harness.client.uploadData(path: .fromIdentityID { _ in "" }, data: objectBytes(10))
+        let leading = harness.client.uploadData(path: .fromIdentityID { "/\($0)/notes.txt" }, data: objectBytes(10))
 
-        let errors = try await [uploadFailure(of: empty), uploadFailure(of: identity)]
+        let errors = try await [uploadFailure(of: empty), uploadFailure(of: leading)]
         await harness.coordinator.quiesce()
         await harness.coordinator.blockingIO.flush()
 
-        XCTAssertEqual(errors.map(\.caseName), ["validation", "configuration"])
+        XCTAssertEqual(errors.map(\.caseName), ["validation", "validation"])
+        XCTAssertEqual(errors.map(\.errorDescription), ["The path is empty.", "The path starts with \"/\"."])
+        XCTAssertEqual(calls.value, 2)
         XCTAssertEqual(harness.transport.madeTags, [])
         let writes = await store.writes
         XCTAssertEqual(writes, [])
@@ -875,6 +960,18 @@ private extension UploadDataTests {
         let writes = await store.writes
         XCTAssertEqual(writes, [], file: file, line: line)
         XCTAssertFalse(FileManager.default.fileExists(atPath: harness.staging.url.path), file: file, line: line)
+    }
+
+    /// What `key(for:)` throws for `path` on a resolver of `harness.client`'s; fails the test if it returns a key.
+    func keyError(of path: S3Path, in harness: MultipartUploadHarness) async throws -> S3Error {
+        var resolver = harness.client.core.context.pathResolver()
+        do {
+            let key = try await resolver.key(for: path)
+            XCTFail("Expected key(for:) to throw, not to return \(key)")
+            throw FixtureError()
+        } catch let error as S3Error {
+            return error
+        }
     }
 }
 

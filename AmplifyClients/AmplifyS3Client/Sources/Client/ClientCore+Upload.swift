@@ -19,7 +19,8 @@ extension ClientCore {
     /// Starts an upload of `data` as `upload(_:from:options:)` starts one of a file, and returns its operation at once:
     /// the transfer behind `uploadData`. Its coordinator first writes the bytes to a file of the transfer's own in the
     /// bucket's staging directory; the upload then sends that file, names it in its records, and deletes it once its
-    /// result is delivered (D15).
+    /// result is delivered (D15). After the bucket and the stall timeout, a key that needs no identity ID to check and is
+    /// not valid fails the operation before it returns, with no coordinator, so nothing is written.
     func upload(_ path: S3Path, data: Data, options: S3UploadDataOptions) -> S3Operation<S3UploadResult> {
         upload(path, .data(data), options: S3UploadFileOptions(options))
     }
@@ -46,6 +47,10 @@ extension ClientCore {
             return S3Operation(failedWith: UploadMachine.map(error), totalBytes: payload.totalBytes)
         }
         if let invalid = options.progressStallTimeout?.validationError(suggestion: S3StallTimeout.uploadSuggestion) {
+            return S3Operation(failedWith: invalid, totalBytes: payload.totalBytes)
+        }
+        // Before uploadData writes anything; uploadFile checks its file first, which writes nothing.
+        if case .data = payload, let invalid = context.pathResolver().keyFailure(of: path) {
             return S3Operation(failedWith: invalid, totalBytes: payload.totalBytes)
         }
         let settings = context.settings
