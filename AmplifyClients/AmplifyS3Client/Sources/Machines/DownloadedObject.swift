@@ -40,9 +40,17 @@ extension TaskResponse {
         return header("Content-Length").flatMap { Int64($0.trimmingCharacters(in: .whitespaces)) }
     }
 
+    /// The bytes a 206 holds, by its `Content-Range`, such as "bytes 100-199/5000".
+    struct ContentRange: Equatable {
+        let first: Int64
+        let last: Int64
+        /// The object's whole size; `nil` for "*".
+        let complete: Int64?
+    }
+
     /// `Content-Range`'s first and last bytes and the object's complete length, such as 100, 199 and 5000 in
     /// "bytes 100-199/5000", the length `nil` for "*"; `nil` without the header, or for one that doesn't read.
-    var contentRange: (first: Int64, last: Int64, complete: Int64?)? {
+    var contentRange: ContentRange? {
         guard let value = header("Content-Range"), value.hasPrefix("bytes "),
               let slash = value.firstIndex(of: "/"), let dash = value[..<slash].firstIndex(of: "-"),
               let first = Int64(value[value.index(value.startIndex, offsetBy: 6) ..< dash].trimmingCharacters(in: .whitespaces)),
@@ -54,7 +62,7 @@ extension TaskResponse {
         guard length == "*" || Int64(length) != nil else {
             return nil
         }
-        return (first, last, Int64(length))
+        return ContentRange(first: first, last: last, complete: Int64(length))
     }
 
     /// Whether the staged file holds exactly the bytes `range` asks for, from its first byte, F, to the last one the
