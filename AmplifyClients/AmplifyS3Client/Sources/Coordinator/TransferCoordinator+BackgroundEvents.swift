@@ -13,13 +13,14 @@ import Foundation
 ///
 /// - **Either order.** The session may report the end of its events before the call, as when the app was running, or
 ///   after it. One report lets every call that reached the coordinator before it go on: those waiting for it, and those
-///   still reattaching or opening the session, which count the reports. With none waiting, the registry keeps it for
-///   the scope, so it outlives a coordinator that drains before the call comes; one call takes it if it came at most
-///   `backgroundEventsTimeout` before the call reached a coordinator of the scope, counting the time the device slept,
-///   and drops an older one, a past wake's. Task events leave it as it is. A taken report is gone, not kept for the
-///   rest of its window: a call of a later wake that came within it, as when the next part finishes seconds after the
-///   first completion handler ran, would take it and return before its own wake's events, the early return the window
-///   is there to prevent.
+///   still reattaching or opening the session, which count the reports. With none waiting for it or opening the
+///   session, the registry keeps it for the scope, so it outlives a coordinator that drains before the call comes, and
+///   a call that came after the report can't take one that a call opening the session counted; one call takes it if it
+///   came at most `backgroundEventsTimeout` before the call reached a coordinator of the scope, counting the time the
+///   device slept, and drops an older one, a past wake's. Task events leave it as it is. A taken report is gone, not
+///   kept for the rest of its window: a call of a later wake that came within it, as when the next part finishes
+///   seconds after the first completion handler ran, would take it and return before its own wake's events, the early
+///   return the window is there to prevent.
 /// - **Several calls.** Calls with different identifiers reach different coordinators, each waiting for its own
 ///   session's report. Calls with one identifier that are waiting when its report comes all go on, but only one call
 ///   takes a kept report, so a second call of the same wake waits for the next report, up to its bound: an app calls
