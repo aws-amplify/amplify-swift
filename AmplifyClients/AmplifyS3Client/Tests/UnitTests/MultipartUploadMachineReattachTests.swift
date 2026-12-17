@@ -630,19 +630,19 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     }
 
     /// While a rebuilt upload checks its parts, startup cleanup's `.fail` waits for S3's answer, which decides: the
-    /// upload completes if S3 has every part, HeadObject decides if S3 has no such upload, and otherwise the upload
-    /// ends with the error, paused or not, with its abort.
+    /// upload completes if S3 has every part, or, if ListParts fails otherwise, every part's ETag is stored; HeadObject
+    /// decides if S3 has no such upload; and otherwise the upload ends with the error, paused or not, with its abort.
     ///
-    /// - Given: four rebuilt uploads checking their parts: one with parts 1 and 2 stored, one with every part's ETag
-    ///   stored, one with part 1 stored, and one saved paused with part 1 stored
+    /// - Given: five rebuilt uploads checking their parts: one with parts 1 and 2 stored, one with every part's ETag
+    ///   stored, one with part 1 stored, one saved paused with part 1 stored, and one with all three parts stored
     /// - When:
     ///    - each is given `.fail` with `.localFile`; then S3 lists all three parts for the first, has no such upload for
     ///      the second, whose object HeadObject finds made by the upload, lists part 1 alone for the third, and refuses
-    ///      the fourth's ListParts with its 403
+    ///      the fourth's and the fifth's ListParts with its 403
     /// - Then:
-    ///    - `.fail` asks for nothing; the first saves part 3 and completes the upload with all three parts; the second asks
-    ///      for the object's headers, then completes; the last two save themselves failed and finish with `.localFile`
-    ///      and the abort of `mpu-1`
+    ///    - `.fail` asks for nothing; the first saves part 3 and completes the upload with all three parts; the second
+    ///      asks for the object's headers, then completes; the third and fourth save themselves failed and finish with
+    ///      `.localFile` and the abort of `mpu-1`; the fifth completes with its three stored parts, which need no file
     ///
     func testFailWhileCheckingWaitsForS3sAnswer() {
         let failure = UploadSource.failure(UploadSource.Failure.missing)
@@ -650,21 +650,25 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         var gone = rebuilt(stored: (1 ... 3).map { part($0, eTag: MultipartFixture.hexETag($0)) })
         var lacking = rebuilt(stored: [part(1, eTag: "\"etag-1\"")])
         var paused = rebuilt(state: .paused, stored: [part(1, eTag: "\"etag-1\"")])
+        var stored = rebuilt(stored: [part(1, eTag: "\"etag-1\""), part(2, eTag: "\"etag-2\""), part(3, eTag: "\"etag-3\"")])
         complete.give([linked([])])
         gone.give([linked([])])
         lacking.give([linked([])])
         paused.give([linked([])])
+        stored.give([linked([])])
 
         XCTAssertEqual(describe(complete.give([.fail(failure)])), [])
         XCTAssertEqual(describe(gone.give([.fail(failure)])), [])
         XCTAssertEqual(describe(lacking.give([.fail(failure)])), [])
         XCTAssertEqual(describe(paused.give([.fail(failure)])), [])
+        XCTAssertEqual(describe(stored.give([.fail(failure)])), [])
         let everyPart = complete.give([listed([(1, "\"etag-1\""), (2, "\"etag-2\""), (3, "\"etag-3\"")])])
         XCTAssertEqual(describe(everyPart), ["persist part 3", "complete 1,2,3"])
         XCTAssertEqual(describe(gone.give([.listPartsFailed(Self.noSuchUpload)])), ["head object"])
         XCTAssertEqual(describe(gone.give([.objectHeaded(object())])), ["persist completed", "finish completed"])
         XCTAssertEqual(describe(lacking.give([listed([(1, "\"etag-1\"")])])), ["persist failed", "abort mpu-1", "finish localFile"])
         XCTAssertEqual(describe(paused.give([.listPartsFailed(Self.accessDenied)])), ["persist failed", "abort mpu-1", "finish localFile"])
+        XCTAssertEqual(describe(stored.give([.listPartsFailed(Self.accessDenied)])), ["complete 1,2,3"])
     }
 
     // MARK: - The stall watchdog
