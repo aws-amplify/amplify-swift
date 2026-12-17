@@ -6,6 +6,7 @@
 //
 
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import AWSS3
 import XCTest
 
 /// Reattach (§5.9) on a fake transport and a manual clock: the records an earlier launch saved meet the tasks its
@@ -651,6 +652,85 @@ final class ReattachTests: XCTestCase {
             assertS3Error(error, expectedError)
         }
         XCTAssertEqual(harness.transport.madeTags, [])
+    }
+
+    /// A rebuilt `uploadData` upload still owns the client's staged copy of its data: once it completes, and its
+    /// terminal record is written (T3), the copy goes, and so do a multipart upload's part copies.
+    ///
+    /// - Given: an `uploadData` upload saved in progress with no task left, of a 100-byte staged copy, and a multipart
+    ///   `uploadData` upload saved in progress as `mpu-1`, of a three-part staged copy, with parts 1 and 2 stored and
+    ///   listed by S3; every task answers 200 with an ETag, and CompleteMultipartUpload is scripted
+    /// - When:
+    ///    - the transfers are listed, and each `value` is awaited
+    /// - Then:
+    ///    - each completes with its ETag, the multipart one naming its three parts; each copy was still there when its
+    ///      completed record was written, and is gone after it, as are the part copies; each record's last writes are
+    ///      its completed upsert, then its delete
+    ///
+    func testARebuiltUploadDataThatCompletesRemovesItsStagedCopy() async throws {
+        let present = Locked<[String: Bool]>([:])
+        let store = RecordingTransferStore { record in
+            if record.state == .completed, let source = record.source {
+                present.update { $0[record.id.stringValue] = FileManager.default.fileExists(atPath: source.path) }
+            }
+            return false
+        }
+        let transport = FakeTransport(onResume: { tag in
+            [.completed(tag, .success(TaskResponse(statusCode: 200, headers: ["ETag": "\"etag-\(tag.part)\""])))]
+        })
+        let harness = try ReattachHarness(for: self, store: store, transport: transport)
+        let partSize = MultipartFixture.partSize
+        let single = try harness.locals.file("single.data", holding: objectBytes(100))
+        let multipart = try harness.locals.file("multipart.data", size: 2 * partSize + 100)
+        await harness.seed(
+            [
+                try .upload("upload-1", of: single, kind: .uploadData, created: 1),
+                try .upload("upload-2", of: multipart, kind: .uploadData, partSize: partSize, uploadId: "mpu-1", created: 2)
+            ],
+            parts: [1, 2].map { PartRecord(transferID: TransferID("upload-2"), number: $0, size: partSize, eTag: "\"etag-\($0)\"") }
+        )
+        harness.s3.always("ListParts") { (_: ListPartsInput) in
+            ListPartsOutput(isTruncated: false, parts: [1, 2].map { (number: Int) in
+                S3ClientTypes.Part(eTag: "\"etag-\(number)\"", partNumber: number, size: Int(partSize))
+            })
+        }
+        harness.s3.always("CompleteMultipartUpload") { (input: CompleteMultipartUploadInput) in
+            CompleteMultipartUploadOutput(bucket: input.bucket, eTag: "\"etag-mpu\"", key: input.key)
+        }
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+
+        let listed = try await client.listTransfers()
+        var eTags: [String?] = []
+        for transfer in listed {
+            eTags.append(try await boundedValue(of: transfer.uploadOperation()).item.eTag)
+        }
+
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1", "upload-2"])
+        XCTAssertEqual(listed.map(\.localURL), [nil, nil])
+        XCTAssertEqual(eTags, ["\"etag-0\"", "\"etag-mpu\""])
+        let completed = harness.s3.inputs("CompleteMultipartUpload", as: CompleteMultipartUploadInput.self)
+        XCTAssertEqual(completed.first?.multipartUpload?.parts?.map(\.eTag), ["\"etag-1\"", "\"etag-2\"", "\"etag-3\""])
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+        XCTAssertEqual(present.value, ["upload-1": true, "upload-2": true])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: single.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: multipart.path))
+        XCTAssertEqual(StagingDirectory(scope: .test, baseDirectory: harness.baseDirectory).partCopies(), [])
+        let writes = await harness.store.writes
+        for id in ["upload-1", "upload-2"] {
+            let own = writes.compactMap { write -> String? in
+                switch write {
+                case .upsert(let record) where record.id.stringValue == id:
+                    "upsert \(record.state.storedName)"
+                case .delete(let deleted) where deleted.stringValue == id:
+                    "delete"
+                default:
+                    nil
+                }
+            }
+            XCTAssertEqual(own.suffix(2), ["upsert completed", "delete"], id)
+        }
     }
 
     // MARK: - Downloads
