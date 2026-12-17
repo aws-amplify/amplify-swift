@@ -243,7 +243,8 @@ final class ListTransfersTests: XCTestCase {
         XCTAssertEqual(listed.map(\.transferID), [id])
         let error = try await uploadFailure(of: try XCTUnwrap(listed.first).uploadOperation())
         XCTAssertEqual(error.caseName, "accessDenied")
-        await coordinator.barrier()
+        // The list queued the write; the writer applies it on a task of its own.
+        await coordinator.writer.flush()
         let marked = await store.upserts.last
         XCTAssertEqual(marked?.delivered, true)
         XCTAssertEqual(marked?.uploadId, "mpu-1")
