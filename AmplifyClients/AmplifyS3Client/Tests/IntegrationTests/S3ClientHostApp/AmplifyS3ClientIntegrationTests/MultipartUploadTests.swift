@@ -8,15 +8,16 @@
 @_spi(AmplifyExperimental) import AmplifyS3Client
 import AWSS3
 import ClientRuntime
+import CryptoKit
 import Foundation
 import Smithy
 import SmithyHTTPAPI
 import XCTest
 
 /// `uploadFile` as a multipart upload against the test bucket: three parts, pause and resume, a cancel that leaves no
-/// upload, server-side encryption, and non-ASCII metadata values. Each test registers the abort of any multipart upload
-/// S3 still lists under its prefix, and the removal of its object, before it uploads, so both run when it ends, whether
-/// it passes or fails.
+/// upload, server-side encryption, with the multipart ETag S3 makes for each, and non-ASCII metadata values. Each test
+/// registers the abort of any multipart upload S3 still lists under its prefix, and the removal of its object, before
+/// it uploads, so both run when it ends, whether it passes or fails.
 final class MultipartUploadTests: XCTestCase {
 
     private let mebibyte = 1_024 * 1_024
@@ -262,6 +263,63 @@ final class MultipartUploadTests: XCTestCase {
 
         XCTAssertEqual(head.serverSideEncryption, .awsKms)
         XCTAssertEqual(head.ssekmsKeyId?.contains(keyID), true, "\(String(describing: head.ssekmsKeyId))")
+    }
+
+    /// The ETag S3 gives a multipart upload's object is the MD5 of its parts' 16-byte ETag digests, in part order, then
+    /// "-" and the parts' count: the client computes it to check the object HeadObject finds after a Complete that S3
+    /// answered with `NoSuchUpload`. AWS doesn't document it for each encryption, so this checks it for each.
+    ///
+    /// - Given: for no encryption, SSE-S3 and SSE-KMS with the AWS managed key, a multipart upload made with `s3Client`
+    /// - When:
+    ///    - a part of 5 MiB and one of 1 byte are uploaded, and the upload is completed
+    /// - Then:
+    ///    - each Complete's ETag, quotes trimmed, is the MD5 of the two parts' ETag digests, then "-2"; the test attaches
+    ///      every part's and object's ETag
+    ///
+    func testTheMultipartETagFormulaHoldsForEachEncryption() async throws {
+        let client = try makeClient()
+        let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let parts = [makeBytes(5 * mebibyte), makeBytes(1)]
+        let encryptions: [(String, S3ClientTypes.ServerSideEncryption?)] = [("none", nil), ("sse-s3", .aes256), ("sse-kms", .awsKms)]
+        var seen: [String] = []
+
+        for (name, encryption) in encryptions {
+            let key = prefix + "etag-\(name).bin"
+            try cleanUp(key, under: prefix, with: client)
+            let created = try await client.s3Client.createMultipartUpload(input: CreateMultipartUploadInput(
+                bucket: bucket,
+                key: key,
+                serverSideEncryption: encryption
+            ))
+            let uploadId = try XCTUnwrap(created.uploadId, name)
+            var completed: [S3ClientTypes.CompletedPart] = []
+            for (index, bytes) in parts.enumerated() {
+                let part = try await client.s3Client.uploadPart(input: UploadPartInput(
+                    body: .data(bytes),
+                    bucket: bucket,
+                    key: key,
+                    partNumber: index + 1,
+                    uploadId: uploadId
+                ))
+                completed.append(S3ClientTypes.CompletedPart(eTag: part.eTag, partNumber: index + 1))
+            }
+            let output = try await client.s3Client.completeMultipartUpload(input: CompleteMultipartUploadInput(
+                bucket: bucket,
+                key: key,
+                multipartUpload: S3ClientTypes.CompletedMultipartUpload(parts: completed),
+                uploadId: uploadId
+            ))
+
+            let expected = multipartETag(of: completed.map { $0.eTag ?? "" })
+            seen.append("\(name): parts \(completed.map { $0.eTag ?? "none" }), object \(output.eTag ?? "none")")
+            XCTAssertNotNil(expected, "\(name): a part's ETag isn't the hex of an MD5: \(completed.map(\.eTag))")
+            XCTAssertEqual(output.eTag.map(unquoted), expected, name)
+        }
+        let record = XCTAttachment(string: seen.joined(separator: "\n"))
+        record.name = "Multipart ETags by encryption"
+        record.lifetime = .keepAlways
+        add(record)
     }
 
     // MARK: - Metadata
@@ -522,6 +580,30 @@ final class MultipartUploadTests: XCTestCase {
             last = snapshot
         }
         return last
+    }
+
+    /// The ETag S3 gives the object of a multipart upload of parts with `eTags`, computed apart from the client's: the
+    /// MD5 of their 16-byte digests, then "-" and their count; `nil` if an ETag isn't the hex of an MD5.
+    private func multipartETag(of eTags: [String]) -> String? {
+        var digests = Data()
+        for eTag in eTags {
+            let hex = Array(unquoted(eTag).utf8)
+            guard hex.count == 32 else {
+                return nil
+            }
+            for index in stride(from: 0, to: 32, by: 2) {
+                guard let byte = UInt8(String(decoding: hex[index ..< index + 2], as: UTF8.self), radix: 16) else {
+                    return nil
+                }
+                digests.append(byte)
+            }
+        }
+        let hash = Insecure.MD5.hash(data: digests).map { String(format: "%02x", $0) }.joined()
+        return "\(hash)-\(eTags.count)"
+    }
+
+    private func unquoted(_ eTag: String) -> String {
+        eTag.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
     }
 
     /// `count` bytes in a pattern of period 251, a prime, which divides no mebibyte, part size or copy step: bytes
