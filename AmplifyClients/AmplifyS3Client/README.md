@@ -462,11 +462,24 @@ upload, which needs two more:
   Gen 2's `write` access alone, such an upload still fails with `S3Error.notFound`.
 
 Grant both on the paths the app uploads to, and `s3:GetObject` too where the app may only write. For a Gen 2 backend
-whose users upload under `media/{entity_id}/`, in `amplify/backend.ts`:
+whose users upload under `media/{entity_id}/`, with this access rule in `amplify/storage/resource.ts`:
+
+```ts
+import { defineStorage } from '@aws-amplify/backend';
+
+export const storage = defineStorage({
+  name: 'myProjectFiles',
+  access: (allow) => ({
+    'media/{entity_id}/*': [allow.entity('identity').to(['read', 'write', 'delete'])],
+  }),
+});
+```
+
+grant them in `amplify/backend.ts`:
 
 ```ts
 import { defineBackend } from '@aws-amplify/backend';
-import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
+import { Policy, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { auth } from './auth/resource';
 import { storage } from './storage/resource';
 
@@ -474,15 +487,21 @@ const backend = defineBackend({ auth, storage });
 const { bucket, cfnResources } = backend.storage.resources;
 
 // Abort, and list the parts of, the signed-in user's own multipart uploads.
-backend.auth.resources.authenticatedUserIamRole.addToPrincipalPolicy(
-  new PolicyStatement({
-    actions: ['s3:AbortMultipartUpload', 's3:ListMultipartUploadParts'],
-    resources: [bucket.bucketArn + '/media/${cognito-identity.amazonaws.com:sub}/*'],
-  })
-);
+const multipartUploadPolicy = new Policy(backend.storage.stack, 'MultipartUploadPolicy', {
+  statements: [
+    new PolicyStatement({
+      actions: ['s3:AbortMultipartUpload', 's3:ListMultipartUploadParts'],
+      resources: [bucket.bucketArn + '/media/${cognito-identity.amazonaws.com:sub}/*'],
+    }),
+  ],
+});
+backend.auth.resources.authenticatedUserIamRole.attachInlinePolicy(multipartUploadPolicy);
 ```
 
-Use `backend.auth.resources.unauthenticatedUserIamRole` the same way for paths that guests upload to.
+Create the policy in the storage stack and attach it to the role, as here. A statement added to the role's own policy
+with `addToPrincipalPolicy` would make the auth and storage stacks depend on each other, which CloudFormation can't
+deploy. For paths that guests upload to, create a policy on those paths the same way, and attach it to
+`backend.auth.resources.unauthenticatedUserIamRole`.
 
 ### The lifecycle rule
 
