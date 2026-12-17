@@ -361,6 +361,59 @@ final class SessionDelegateTests: XCTestCase {
         }
     }
 
+    /// A download's failure keeps the resume data URLSession put in its error, read before the error goes on without
+    /// the request: the redacted error holds neither the presigned URL nor the resume data, which goes beside it.
+    ///
+    /// - Given: a tagged download task of a presigned GET of an identity path that was never resumed, so it has no
+    ///   response, and an error shaped as URLSession's for a lost connection, whose failing URL is that GET's and which
+    ///   holds resume data
+    /// - When:
+    ///    - the task completes with it
+    /// - Then:
+    ///    - the completion is a `ResumableDownloadFailure` with the error's resume data; its error is
+    ///      `networkConnectionLost` with the same description and no resume data, and neither the failure, its error
+    ///      nor the `S3Error` that maps to prints `X-Amz-`, the key or the identity ID, which the error itself did
+    ///
+    func testADownloadsResumeDataGoesOnBesideItsErrorWithoutTheRequest() throws {
+        let recorder = SessionEventRecorder()
+        let delegate = SessionDelegate(
+            staging: StagingDirectory(scope: .photos, baseDirectory: try makeTemporaryDirectory(for: self)),
+            events: recorder.sink
+        )
+        let session = makeSession()
+        let tag = TaskTag(transfer: .new(), part: 0, attempt: 1)
+        let presigned = "https://my-photos.s3.us-east-1.amazonaws.com/private/us-east-1%3Aidentity-1/photo.jpg"
+            + "?X-Amz-Credential=AKIDEXAMPLE&X-Amz-Security-Token=TOKEN&X-Amz-Signature=SIGNATURE"
+        let url = try XCTUnwrap(URL(string: presigned))
+        let download = session.downloadTask(with: url)
+        download.taskDescription = tag.taskDescription
+        let data = resumeData("lost at 50000")
+        let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost, userInfo: [
+            NSLocalizedDescriptionKey: "The network connection was lost.",
+            NSURLErrorFailingURLErrorKey: url,
+            NSURLErrorFailingURLStringErrorKey: presigned,
+            NSURLSessionDownloadTaskResumeData: data,
+            "_NSURLErrorFailingURLSessionTaskErrorKey": download
+        ])
+        XCTAssertTrue("\(error)".contains("X-Amz-Signature"))
+
+        delegate.urlSession(session, task: download, didCompleteWithError: error)
+
+        XCTAssertEqual(recorder.descriptions, ["completed 0.1 error NSURLErrorDomain -1005 resumable"])
+        let failure = try XCTUnwrap(recorder.error(of: tag) as? ResumableDownloadFailure)
+        XCTAssertEqual(failure.resumeData, data)
+        XCTAssertEqual((failure.error as? URLError)?.code, .networkConnectionLost)
+        XCTAssertEqual(failure.error.localizedDescription, "The network connection was lost.")
+        XCTAssertNil((failure.error as NSError).userInfo[NSURLSessionDownloadTaskResumeData])
+        let mapped = DownloadMachine.map(failure.error)
+        let texts = ["\(failure)", "\(failure.error)", String(reflecting: failure.error), "\(mapped)", String(reflecting: mapped)]
+        for text in texts {
+            for secret in ["X-Amz-", "photo.jpg", "identity-1"] {
+                XCTAssertFalse(text.contains(secret), "\(secret) in \(text)")
+            }
+        }
+    }
+
     /// The delegate ignores tasks that carry no transfer's tag.
     ///
     /// - Given: a task with no description and one with another's
