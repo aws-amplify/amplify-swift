@@ -511,31 +511,37 @@ The credentials need these actions, on the object's ARN, or on the bucket's for 
 
 | API | Actions |
 |---|---|
-| `uploadFile`, `uploadData` | `s3:PutObject`, which covers a multipart upload's CreateMultipartUpload, UploadPart and CompleteMultipartUpload. A multipart upload also needs `s3:AbortMultipartUpload` and `s3:ListMultipartUploadParts`, and `s3:GetObject` for the HeadObject of its check after a relaunch, on the user's own path only (below). With SSE-KMS and a customer managed key, `kms:GenerateDataKey` and `kms:Decrypt` on the key |
+| `uploadFile`, `uploadData` | `s3:PutObject`, which covers a multipart upload's CreateMultipartUpload, UploadPart and CompleteMultipartUpload. A multipart upload also needs `s3:AbortMultipartUpload` and `s3:ListMultipartUploadParts`, and `s3:GetObject` for the HeadObject that checks an upload S3 no longer has, in any launch, on the user's own path only (below). With SSE-KMS and a customer managed key, `kms:GenerateDataKey` and `kms:Decrypt` on the key |
 | `downloadFile`, `downloadData`, `getProperties` | `s3:GetObject`. Without `s3:ListBucket` too, S3 answers a missing object with 403, `S3Error.accessDenied`, rather than 404. A download of an object encrypted with SSE-KMS and a customer managed key also needs `kms:Decrypt` on the key |
-| `getURL` | None to sign. The URL's request needs `s3:GetObject` for `.get` and `s3:PutObject` for `.put`, for the credentials that signed it; `validateObjectExistence` needs `s3:GetObject` |
+| `getURL` | None to sign. The URL's request needs `s3:GetObject` for `.get` and `s3:PutObject` for `.put`, for the credentials that signed it; `validateObjectExistence` needs `s3:GetObject`. With SSE-KMS and a customer managed key, a `.get` URL's request also needs `kms:Decrypt` on the object's key, and a `.put` URL's `kms:GenerateDataKey` on the bucket's default key |
 | `list`, `listAll` | `s3:ListBucket` on the bucket, for the prefix |
 | `remove`, `removeMany` | `s3:DeleteObject` |
-| `copy` | `s3:GetObject` on the source and `s3:PutObject` on the destination. For a tagged source, also `s3:GetObjectTagging` and `s3:PutObjectTagging` |
+| `copy` | `s3:GetObject` on the source and `s3:PutObject` on the destination. For a tagged or annotated source, also `s3:GetObjectTagging` and `s3:GetObjectAnnotation` on it, and `s3:PutObjectTagging` and `s3:PutObjectAnnotation` on the copy, which Amplify's storage access rules don't grant. With SSE-KMS and a customer managed key, `kms:Decrypt` on an encrypted source's key and `kms:GenerateDataKey` on the key the copy is encrypted with |
 
 ### Amplify Gen 2's default access
 
 Amplify Gen 2's storage access rules (`defineStorage`'s `access`) grant `s3:GetObject`, `s3:ListBucket`,
 `s3:PutObject` and `s3:DeleteObject`, and nothing else (checked in `@aws-amplify/backend-storage` 1.6.0). Every upload
 larger than `multipartUploadThreshold`, 5 MiB by default, and every upload with server-side encryption is a multipart
-upload, which needs two more:
+upload, which needs two more. S3's documentation lets the principal that started a multipart upload abort it, and list
+its parts, by default, but not another principal, as when a later launch sends the abort with another client's
+credentials, nor through a VPC endpoint whose policy doesn't allow it. Where S3 refuses:
 
 - **`s3:AbortMultipartUpload`.** Without it, a cancelled or failed multipart upload's parts stay in S3, where they are
   stored and billed, until a lifecycle rule removes them. The client keeps the upload's record, and sends the abort
-  again each time the bucket's store is read, at most 4 at a time. A `handleBackgroundEvents(identifier:)` call made
-  while those aborts are sent, as when it reads the store with an open client of the bucket, waits for them, for up to
-  20 seconds.
+  again each time the bucket's store is read, at most 4 at a time, until S3 answers AccessDenied, as it does without
+  this permission, or for 7 days after the upload ended; it then drops the record and leaves the parts to the
+  lifecycle rule. A `handleBackgroundEvents(identifier:)` call made while those aborts are sent, as when it reads the
+  store with an open client of the bucket, waits for them, for up to 20 seconds.
 - **`s3:ListMultipartUploadParts`.** Without it, the check of an earlier launch's multipart upload is skipped, and the
-  parts saved in the store stand. So an upload whose CompleteMultipartUpload S3 carried out while the response was
-  lost, as when the app ended at that moment, sends it again after the relaunch, and fails with `S3Error.notFound`
-  though its object exists. With it, the check finds that S3 no longer has the upload, and a HeadObject tells whether
-  the upload made the object. That needs `s3:GetObject`: on a path that the app may write but not read, as with
-  Gen 2's `write` access alone, such an upload still fails with `S3Error.notFound`.
+  parts saved in the store stand. An upload whose CompleteMultipartUpload S3 carried out while the response was lost,
+  as when the app ended at that moment, then sends it again after the relaunch; S3 answers that it no longer has the
+  upload, and a HeadObject tells whether the upload made the object, by the rule in
+  [Transfers across launches](#transfers-across-launches), as it does for any CompleteMultipartUpload that gets that
+  answer. That needs `s3:GetObject`: on a path that the app may write but not read, as with Gen 2's `write` access
+  alone, such an upload fails with `S3Error.notFound` though its object exists. A ListParts that fails for a reason
+  that may pass, such as a network failure or S3's 503, is sent again after a backoff, then every 10 to 20 seconds,
+  until S3 answers; only a refusal, such as the 403 that Gen 2's default access gets, skips the check.
 
 Grant both on the paths the app uploads to. Where the app may write but not read, grant `s3:GetObject` too, but only
 on a path that holds the user's identity ID, as `media/{entity_id}/` does, so each user reads only their own objects.
