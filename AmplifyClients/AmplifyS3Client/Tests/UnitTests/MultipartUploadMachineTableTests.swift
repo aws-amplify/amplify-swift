@@ -160,7 +160,7 @@ final class MultipartUploadMachineTableTests: XCTestCase {
             "stopped cancelled": ("paused", ["remove part-2.1"])
         ],
         "completing": [
-            "cancel": ("completing cancelled", []),
+            "cancel": ("completing cancelled", ["persist cancelled"]),
             "created again": ("completing", ["abort mpu-3"]),
             "created elsewhere": ("completing", ["abort mpu-2"]),
             "partSliced": ("completing", ["remove part-7.1"]),

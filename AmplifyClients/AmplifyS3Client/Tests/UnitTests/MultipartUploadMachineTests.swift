@@ -938,15 +938,16 @@ final class MultipartUploadMachineTests: XCTestCase {
     }
 
     /// A cancel while completing lets the Complete, which can't be stopped, decide: the upload completes with the
-    /// object if S3 made it, and is cancelled and aborted if the Complete fails.
+    /// object if S3 made it, and is cancelled and aborted if the Complete fails. The cancel is saved at once, with the
+    /// upload's ID, so a relaunch before the Complete returns aborts the upload instead of completing it.
     ///
     /// - Given: two uploads of two parts, completing
     /// - When:
     ///    - each is cancelled, and cancelled again; the first's Complete returns, and the second's fails
     /// - Then:
-    ///    - each cancel asks for nothing, and the upload stays completing, in progress; the first persists a completed
-    ///      record and finishes with the object; the second persists a cancelled record, aborts `mpu-1` and finishes
-    ///      cancelled
+    ///    - the first cancel asks to persist a cancelled record with `mpu-1`, whose abort is pending, and the second
+    ///      asks for nothing; the upload stays completing, in progress; the first persists a completed record and
+    ///      finishes with the object; the second persists a cancelled record, aborts `mpu-1` and finishes cancelled
     ///
     func testACancelWhileCompletingLetsTheCompleteDecide() throws {
         var completed = MultipartFixture.machine(parts: 2)
@@ -954,10 +955,15 @@ final class MultipartUploadMachineTests: XCTestCase {
         completed.uploadEveryPart()
         var failed = completed
 
-        for _ in 1 ... 2 {
-            XCTAssertEqual(describe(completed.give([.command(.cancel)])), [])
-            XCTAssertEqual(describe(failed.give([.command(.cancel)])), [])
-        }
+        let saved = completed.give([.command(.cancel)])
+        XCTAssertEqual(describe(saved), ["persist cancelled"])
+        let record = try XCTUnwrap(records(saved).first)
+        XCTAssertEqual(record.uploadId, MultipartFixture.uploadId)
+        XCTAssertEqual(record.lastError?.caseName, "cancelled")
+        XCTAssertTrue(record.hasPendingAbort)
+        XCTAssertEqual(describe(completed.give([.command(.cancel)])), [])
+        XCTAssertEqual(describe(failed.give([.command(.cancel)])), ["persist cancelled"])
+        XCTAssertEqual(describe(failed.give([.command(.cancel)])), [])
         XCTAssertEqual(completed.phase, .completing(cancelRequested: true))
         XCTAssertEqual(completed.progress.state, .inProgress)
 

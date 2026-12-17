@@ -29,10 +29,10 @@ import Foundation
 ///   reported its end, or after 30 s (T6); the coordinator sees the abort through (T4). A cancel while the Create is in
 ///   flight waits for its result: a Create result outside `creating` becomes an abort (T8). A cancel while completing
 ///   lets the Complete, which can't be stopped, decide: the upload completes if it succeeds, and is cancelled and
-///   aborted if it fails.
+///   aborted if it fails. The cancel is saved at once, so that a relaunch meanwhile aborts the upload.
 /// - A finished machine absorbs every event (T2), and progress never decreases (T9).
 /// - Its record is written once its key is known, with the upload ID once created, when it pauses and resumes, once an
-///   abort is decided, and when it ends; a part's is written once S3 has it.
+///   abort is decided or a cancel comes while completing, and when it ends; a part's is written once S3 has it.
 struct MultipartUploadMachine: Sendable {
     enum Phase: Sendable, Equatable {
         /// Not submitted yet.
@@ -273,15 +273,15 @@ private extension MultipartUploadMachine {
         case .uploading, .paused, .completingBackoff:
             // No Complete is in flight while it waits to be sent again.
             return end(with: Self.cancelled, context)
-        case .completing:
-            // A Complete in flight can't be stopped, so it decides: the upload is cancelled only if it fails.
+        case .completing(cancelRequested: false):
+            // The Complete in flight decides; the saved cancel makes a relaunch meanwhile abort the upload.
             phase = .completing(cancelRequested: true)
-            return []
+            return persist(state: .cancelled, error: Self.cancelled)
         case .confirming:
             // As for a Complete in flight: the upload is cancelled only if HeadObject finds no object it made.
             phase = .confirming(paused: false, cancelRequested: true)
             return []
-        case .aborting, .finished:
+        case .completing(cancelRequested: true), .aborting, .finished:
             return []
         }
     }
