@@ -32,32 +32,24 @@ enum TransferStoreLookup {
         guard let hash16 = hash16(of: identifier) else {
             return nil
         }
-        if let scope = dependencies.registry.scope(withHash16: hash16) {
+        if let scope = dependencies.registry.scope(withHash16: hash16.stringValue) {
             return scope
         }
         let location = TransferStoreLocation(
             hash16: hash16,
             baseDirectory: dependencies.baseDirectory ?? TransferStoreLocation.defaultBaseDirectory
         )
-        return readScope(of: location.storeFile, hash16: hash16)
+        return readScope(of: location.storeFile, hash16: hash16.stringValue)
     }
 
     /// The 16 lowercase hex characters after this client's prefix, if `identifier` is exactly those two.
-    private static func hash16(of identifier: String) -> String? {
+    private static func hash16(of identifier: String) -> TransferScope.Hash16? {
         let prefix = AmplifyS3Client.backgroundSessionIdentifierPrefix.utf8
         let bytes = identifier.utf8
-        guard bytes.count == prefix.count + 16, bytes.starts(with: prefix) else {
+        guard bytes.starts(with: prefix) else {
             return nil
         }
-        let hash = bytes.dropFirst(prefix.count)
-        guard hash.allSatisfy(isLowercaseHexDigit) else {
-            return nil
-        }
-        return String(decoding: hash, as: UTF8.self)
-    }
-
-    private static func isLowercaseHexDigit(_ byte: UInt8) -> Bool {
-        (UInt8(ascii: "0") ... UInt8(ascii: "9")).contains(byte) || (UInt8(ascii: "a") ... UInt8(ascii: "f")).contains(byte)
+        return TransferScope.Hash16(utf8: bytes.dropFirst(prefix.count))
     }
 
     /// The scope the `meta` row of the store at `file` names, if it has the hash `hash16` and this version can read the

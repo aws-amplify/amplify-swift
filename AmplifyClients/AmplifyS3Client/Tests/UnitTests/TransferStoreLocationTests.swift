@@ -37,9 +37,10 @@ final class TransferStoreLocationTests: XCTestCase {
     /// - Then:
     ///    - it is the scope's location: the same directory, store and lock file
     ///
-    func testALocationFromAScopesHashIsTheScopes() {
+    func testALocationFromAScopesHashIsTheScopes() throws {
         let base = URL(fileURLWithPath: "/tmp/stores", isDirectory: true)
-        let location = TransferStoreLocation(hash16: "7854079d79d63ca3", baseDirectory: base)
+        let hash16 = try XCTUnwrap(TransferScope.Hash16(utf8: "7854079d79d63ca3".utf8))
+        let location = TransferStoreLocation(hash16: hash16, baseDirectory: base)
         XCTAssertEqual(location, TransferStoreLocation(scope: .photos, baseDirectory: base))
         XCTAssertEqual(location.storeFile.lastPathComponent, TransferScope.photos.storeFileName)
     }

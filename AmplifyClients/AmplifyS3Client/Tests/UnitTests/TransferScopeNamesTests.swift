@@ -92,4 +92,51 @@ final class TransferScopeNamesTests: XCTestCase {
         XCTAssertEqual(TransferScope.photos.sessionIdentifier, "com.amazonaws.amplify.storage.7854079d79d63ca3")
         XCTAssertTrue(AmplifyS3Client.isBackgroundSessionIdentifier(TransferScope.photos.sessionIdentifier))
     }
+
+    /// A `Hash16` is made only of exactly 16 lowercase hex characters, which every scope's hash is, so a store path
+    /// made from one stays in its directory.
+    ///
+    /// - Given: the `my-photos` scope's hash as bytes; four scopes, one spelled with a composed é and one with a
+    ///   cacheIdentifier; and values that are not such a hash: empty, a character short or long, uppercase, with a
+    ///   letter past `f`, in fullwidth digits and letters, the hash followed by a combining mark, `/` or a NUL, and
+    ///   four 16-byte values that hold `..`, `/` or a space
+    /// - When:
+    ///    - a `Hash16` is made from each
+    /// - Then:
+    ///    - the bytes give the `my-photos` scope's `Hash16`, each scope's hash gives its own back, and every other
+    ///      value gives `nil`
+    ///
+    func testAHash16IsOnly16LowercaseHexCharacters() {
+        XCTAssertEqual(TransferScope.Hash16(utf8: "7854079d79d63ca3".utf8), TransferScope.Hash16(of: .photos))
+        let scopes = [
+            TransferScope.photos,
+            TransferScope(bucket: "caf\u{E9}-uploads", region: "r\u{E9}gion-1"),
+            TransferScope(bucket: "my-app-bucket", region: "us-east-1"),
+            TransferScope(bucket: "my-photos", region: "us-east-1", cacheIdentifier: "user-a")
+        ]
+        for scope in scopes {
+            let hash16 = TransferScope.Hash16(of: scope)
+            XCTAssertEqual(TransferScope.Hash16(utf8: hash16.stringValue.utf8), hash16, scope.bucket)
+        }
+
+        let hash = TransferScope.photos.hash16
+        // Each ASCII character's fullwidth form, which `Character.isHexDigit` accepts.
+        let fullwidth = String(String.UnicodeScalarView(hash.unicodeScalars.compactMap { Unicode.Scalar($0.value + 0xfee0) }))
+        let pathLike = ["../../../../abcd", "7854079d/79d63ca", "7854079d..9d63ca", "7854079d79d63ca "]
+        XCTAssertEqual(pathLike.map(\.utf8.count), [16, 16, 16, 16])
+        let invalid = [
+            "",
+            String(hash.dropLast()),
+            hash + "0",
+            hash.uppercased(),
+            "7854079d79d63cag",
+            fullwidth,
+            hash + "\u{301}",
+            hash + "/",
+            hash + "\u{0}"
+        ] + pathLike
+        for value in invalid {
+            XCTAssertNil(TransferScope.Hash16(utf8: value.utf8), value.debugDescription)
+        }
+    }
 }
