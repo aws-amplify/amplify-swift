@@ -65,7 +65,8 @@ public extension AmplifyS3Client {
     /// ```
     ///
     /// - It needs no client, since the system can relaunch the app before one exists. Transfers that need credentials
-    ///   wait for a client of their bucket, so create the app's clients at launch.
+    ///   wait for a client of their bucket with the `cacheIdentifier` they were saved under, so create the app's
+    ///   clients at launch.
     /// - It stops waiting 20 seconds after it starts, or when its task is cancelled, then returns once the records
     ///   changed by then are saved. On watchOS, whose background task may have less time, cancel it from the task's
     ///   `expirationHandler`.
