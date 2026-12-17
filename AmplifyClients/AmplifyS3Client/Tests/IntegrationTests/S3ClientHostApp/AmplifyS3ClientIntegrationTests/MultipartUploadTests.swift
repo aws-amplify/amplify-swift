@@ -9,6 +9,7 @@
 import AWSS3
 import ClientRuntime
 import Foundation
+import Smithy
 import SmithyHTTPAPI
 import XCTest
 
@@ -305,6 +306,43 @@ final class MultipartUploadTests: XCTestCase {
         add(record)
         XCTAssertTrue(city == "Zürich" || decodingRFC2047(city) == "Zürich", "S3 returned \(city)")
         XCTAssertTrue(tokyo == "東京" || decodingRFC2047(tokyo) == "東京", "S3 returned \(tokyo)")
+    }
+
+    /// S3 decodes an RFC 2047 encoded word in a metadata header before it stores the value, which a multipart upload's
+    /// Create counts on. The Q9 round trip can't show it, since S3 may return a decoded value B-encoded, as the client
+    /// sent it; a Q-encoded word, sent with `s3Client`, does: it comes back decoded, not as the word sent.
+    ///
+    /// - Given: the metadata `city` as a Q-encoded word of "Zürich" that encodes its "Z" too,
+    ///   `=?UTF-8?Q?=5A=C3=BCrich?=`, which no encoding S3 returns would give back
+    /// - When:
+    ///    - `s3Client` puts a 1-byte object with it, then reads the object's headers
+    /// - Then:
+    ///    - the object's `city` is "Zürich", verbatim or RFC 2047-encoded, and not the Q word sent; the test attaches
+    ///      the value S3 returned
+    ///
+    func testS3DecodesAnRFC2047EncodedMetadataValue() async throws {
+        let client = try makeClient()
+        let bucket = try S3IntegrationEnvironment.shared().clientConfiguration.bucket
+        let prefix = S3IntegrationEnvironment.makePrefix()
+        let key = prefix + "decoded.bin"
+        try cleanUp(key, under: prefix, with: client)
+        let sent = "=?UTF-8?Q?=5A=C3=BCrich?="
+
+        _ = try await client.s3Client.putObject(input: PutObjectInput(
+            body: .data(Data("x".utf8)),
+            bucket: bucket,
+            key: key,
+            metadata: ["city": sent]
+        ))
+        let head = try await headObject(key, with: client)
+
+        let city = try XCTUnwrap(head.metadata?["city"])
+        let record = XCTAttachment(string: "HeadObject returned the metadata value sent as \(sent) as: \(city)")
+        record.name = "RFC 2047 decoding of a metadata header"
+        record.lifetime = .keepAlways
+        add(record)
+        XCTAssertNotEqual(city, sent, "S3 stored the encoded word as sent, so it doesn't decode RFC 2047")
+        XCTAssertTrue(city == "Zürich" || decodingRFC2047(city) == "Zürich", "S3 returned \(city)")
     }
 
     /// S3 counts an RFC 2047-encoded metadata value at its encoded size against its 2 KB limit, so a multipart upload
