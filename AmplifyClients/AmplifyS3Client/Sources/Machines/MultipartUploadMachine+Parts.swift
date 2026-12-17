@@ -93,11 +93,15 @@ private extension MultipartUploadMachine {
         return [.startTask(tag, .upload(upload, file: file))]
     }
 
+    /// A failure that may pass, such as a credentials refresh that failed on the network, counts in the part's budget.
     mutating func presignFailed(_ tag: TaskTag, _ error: Error, _ context: TransferMachineContext) -> [Action] {
-        guard case .presigning(tag, _)? = parts[tag.part]?.state else {
+        guard case .presigning(tag, let file)? = parts[tag.part]?.state else {
             return []
         }
-        return end(with: UploadMachine.map(error), context)
+        guard case .retry(let delay)? = parts.decision(afterSDKCallError: error, ofPart: tag.part, policy: context.retryPolicy) else {
+            return end(with: UploadMachine.map(error), context)
+        }
+        return backOff(tag.part, file, for: delay, context)
     }
 
     mutating func taskCreated(_ tag: TaskTag, _ context: TransferMachineContext) -> [Action] {
@@ -109,12 +113,16 @@ private extension MultipartUploadMachine {
         return [.resumeTask(tag)]
     }
 
+    /// A refusal counts in the part's budget, since the next attempt copies the part again for a new task.
     mutating func taskFailed(_ tag: TaskTag, _ error: Error, _ context: TransferMachineContext) -> [Action] {
-        guard case .starting(tag, _)? = parts[tag.part]?.state else {
+        guard case .starting(tag, let file)? = parts[tag.part]?.state else {
             return []
         }
-        // Such as for a part file the session can't find.
-        return end(with: UploadMachine.map(error), context)
+        // Such as for a session the system invalidated, or a part file the session can't find.
+        guard case .retry(let delay)? = parts.decision(afterRefusal: error, ofPart: tag.part, policy: context.retryPolicy) else {
+            return end(with: UploadMachine.map(error), context)
+        }
+        return backOff(tag.part, file, for: delay, context)
     }
 
     mutating func progressed(_ tag: TaskTag, bytes: Int64, _ context: TransferMachineContext) -> [Action] {
@@ -177,10 +185,7 @@ private extension MultipartUploadMachine {
             disarmUnlessRunning()
             return [.presignPart(tag, request)]
         case .retry(let delay)?:
-            // The part gives up its slot meanwhile, and its next attempt copies its bytes again.
-            parts.set(.backingOff(until: context.now.adding(saturating: delay.nanoseconds)), of: number)
-            disarmUnlessRunning()
-            return [.removeFile(file)]
+            return backOff(number, file, for: delay, context)
         case .fail(let last)?:
             parts.set(.pending, of: number)
             return [.removeFile(file)] + end(with: UploadMachine.map(last), context)
@@ -290,6 +295,14 @@ extension MultipartUploadMachine {
         if !parts.isRunning {
             watchdog?.disarm()
         }
+    }
+
+    /// Part `number` waits out `delay` for its next attempt: it gives up its slot meanwhile, and deletes `file`, its
+    /// copy, which its next attempt makes again.
+    mutating func backOff(_ number: Int, _ file: URL, for delay: TimeInterval, _ context: TransferMachineContext) -> [Action] {
+        parts.set(.backingOff(until: context.now.adding(saturating: delay.nanoseconds)), of: number)
+        disarmUnlessRunning()
+        return [.removeFile(file)]
     }
 
     /// The UploadPart `tag`'s attempt presigns.

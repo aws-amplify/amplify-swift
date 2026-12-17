@@ -35,11 +35,12 @@ extension MultipartUploadMachine {
         case sliceFailed(TaskTag, any Error)
         /// The UploadPart URL presigned for `tag`.
         case presigned(TaskTag, URL)
-        /// No URL could be presigned for `tag`; the error is an `S3Error`.
+        /// No URL could be presigned for `tag`; the error is an `S3Error`, as `ClientCore.perform` maps it, and one
+        /// that may pass counts in the part's budget.
         case presignFailed(TaskTag, any Error)
         /// The task for `tag` was made, suspended. Unless the machine resumes it now, the coordinator cancels it.
         case taskCreated(TaskTag)
-        /// No task could be made for `tag`.
+        /// No task could be made for `tag`; the refusal counts in the part's budget.
         case taskFailed(TaskTag, any Error)
         /// A resumed task has sent `bytes` of its part so far.
         case progress(TaskTag, bytes: Int64, total: Int64?)

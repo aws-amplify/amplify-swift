@@ -181,6 +181,24 @@ struct MultipartParts: Sendable, Equatable {
         return context.retryDecision(after: error, budget: &parts[number - 1].budget)
     }
 
+    /// What `policy` says after the presign of part `number`'s attempt failed with `error`, counted in that part's own
+    /// budget; `nil` for no such part.
+    mutating func decision(afterSDKCallError error: Error, ofPart number: Int, policy: RetryPolicy) -> RetryDecision? {
+        guard number >= 1, number <= parts.count else {
+            return nil
+        }
+        return policy.decision(afterSDKCallError: error, budget: &parts[number - 1].budget)
+    }
+
+    /// What `policy` says after the session refused part `number`'s task with `error`, counted in that part's own
+    /// budget; `nil` for no such part.
+    mutating func decision(afterRefusal error: Error, ofPart number: Int, policy: RetryPolicy) -> RetryDecision? {
+        guard number >= 1, number <= parts.count else {
+            return nil
+        }
+        return policy.decision(afterRefusal: error, budget: &parts[number - 1].budget)
+    }
+
     /// Gives every part a full budget again, as a resume does.
     mutating func resetBudgets() {
         for index in parts.indices {

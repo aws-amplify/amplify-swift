@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+@_spi(AmplifyExperimental) import AmplifyFoundation
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import XCTest
 
@@ -569,6 +570,165 @@ final class MultipartUploadMachineTests: XCTestCase {
             return XCTFail("Expected an upload task: \(describe(presigned))")
         }
         XCTAssertEqual(file, MultipartFixture.file(1))
+    }
+
+    /// A part's presign that fails for a reason that may pass is retried from the part's own budget, as its failed task
+    /// is: the part gives up its slot and its copy, waits out its backoff, and copies its bytes again.
+    ///
+    /// - Given: three uploads of two parts, whose part 1's URL is being presigned
+    /// - When:
+    ///    - the presign fails with a credentials refresh that failed on the network, with a locked credentials store,
+    ///      or with a timeout the provider threw; the first upload is then due at 0.25 s and given slots, and S3 takes
+    ///      both parts
+    /// - Then:
+    ///    - each failure asks only to delete part 1's copy, persisting and aborting nothing, and part 1 waits until
+    ///      0.25 s, holding no slot, while the upload goes on; at 0.25 s a slot copies part 1 again as attempt 2, and
+    ///      once S3 has both parts the upload completes them
+    ///
+    func testAPartWhosePresignFailsForAPassingReasonIsRetried() {
+        var presigning = MultipartFixture.machine(parts: 2)
+        presigning.create()
+        presigning.give([.slotGranted, .partSliced(MultipartFixture.tag(1), MultipartFixture.file(1))])
+        let failures = [
+            S3ErrorMapper.credentials(CredentialsError.unknown("The refresh failed.", "Retry.", URLError(.notConnectedToInternet))),
+            S3ErrorMapper.credentials(CredentialsError.storageUnavailable(.locked, "The keychain is locked.", "Unlock the device.")),
+            S3ErrorMapper.credentials(URLError(.timedOut))
+        ]
+        var retried: [Machine] = []
+        for failure in failures {
+            var machine = presigning
+            XCTAssertEqual(describe(machine.give([.presignFailed(MultipartFixture.tag(1), failure)])), ["remove part-1.1"], "\(failure)")
+            XCTAssertEqual(machine.parts[1]?.state, .backingOff(until: seconds(0.25)), "\(failure)")
+            XCTAssertEqual(machine.partSlots, 0, "\(failure)")
+            XCTAssertEqual(machine.phase, .uploading, "\(failure)")
+            retried.append(machine)
+        }
+        var machine = retried[0]
+
+        machine.give([.due], at: 0.25)
+        XCTAssertEqual(describe(machine.give([.slotGranted], at: 0.25)), ["slice 1.2"])
+        machine.give([
+            .partSliced(MultipartFixture.tag(1, 2), MultipartFixture.file(1, 2)),
+            .presigned(MultipartFixture.tag(1, 2), MultipartFixture.url(1)),
+            .taskCreated(MultipartFixture.tag(1, 2)),
+            .completed(MultipartFixture.tag(1, 2), MultipartFixture.uploaded(1))
+        ], at: 0.25)
+        machine.run(2, at: 0.25)
+        let last = machine.give([.completed(MultipartFixture.tag(2), MultipartFixture.uploaded(2))], at: 0.25)
+        XCTAssertEqual(describe(last), ["persist part 2", "remove part-2.1", "complete 1,2"])
+    }
+
+    /// A part's presigns and its tasks share its budget: whichever fails, its fourth failure fails the upload with that
+    /// failure's error and aborts it, and a resume starts the count again.
+    ///
+    /// - Given: an upload of two parts
+    /// - When:
+    ///    - part 1's presign fails with a credentials refresh that failed, its next attempt's task gets a 500, and its
+    ///      third attempt's presign fails; then, afresh, its fourth attempt's task gets a 500, or its fourth presign
+    ///      fails, or the upload is paused and resumed before the fourth presign fails
+    /// - Then:
+    ///    - the first three failures wait 0.25, 0.5 and 1 s; the fourth deletes the copy, persists a failed record,
+    ///      aborts `mpu-1` and finishes with `.service`, or with `.credentials` and the provider's error underneath;
+    ///      after the resume, the presign's failure waits 0.25 s instead
+    ///
+    func testAPartsPresignAndPUTFailuresShareItsBudget() throws {
+        var machine = MultipartFixture.machine(parts: 2)
+        machine.create()
+        let refresh = S3ErrorMapper.credentials(CredentialsError.unknown("The refresh failed.", "Retry."))
+        let internalError = uploadFailed(500, code: "InternalError", message: "We encountered an internal error. Please try again.")
+        let tag = MultipartFixture.tag
+        let file = MultipartFixture.file
+
+        machine.give([.slotGranted, .partSliced(tag(1, 1), file(1, 1)), .presignFailed(tag(1, 1), refresh)])
+        XCTAssertEqual(machine.deadline, seconds(0.25))
+        machine.give([.due], at: 0.25)
+        machine.run(1, attempt: 2, at: 0.25)
+        machine.give([.completed(tag(1, 2), internalError)], at: 0.25)
+        XCTAssertEqual(machine.deadline, seconds(0.75))
+        machine.give([.due], at: 0.75)
+        machine.give([.slotGranted, .partSliced(tag(1, 3), file(1, 3)), .presignFailed(tag(1, 3), refresh)], at: 0.75)
+        XCTAssertEqual(machine.deadline, seconds(1.75))
+        machine.give([.due], at: 1.75)
+
+        var put = machine
+        put.run(1, attempt: 4, at: 1.75)
+        let putFailed = put.give([.completed(tag(1, 4), internalError)], at: 1.75)
+        XCTAssertEqual(describe(putFailed), ["remove part-1.4", "persist failed", "abort mpu-1", "finish service"])
+        var presign = machine
+        let presignFailed = presign.give([.slotGranted, .partSliced(tag(1, 4), file(1, 4)), .presignFailed(tag(1, 4), refresh)], at: 1.75)
+        XCTAssertEqual(describe(presignFailed), ["remove part-1.4", "persist failed", "abort mpu-1", "finish credentials"])
+        XCTAssertTrue(try XCTUnwrap(finishedError(presignFailed)).underlyingError is CredentialsError)
+        var resumed = machine
+        resumed.give([.command(.pause), .command(.resume)], at: 1.75)
+        let again = resumed.give([.slotGranted, .partSliced(tag(1, 4), file(1, 4)), .presignFailed(tag(1, 4), refresh)], at: 1.75)
+        XCTAssertEqual(describe(again), ["remove part-1.4"])
+        XCTAssertEqual(resumed.deadline, seconds(2))
+    }
+
+    /// A part's presign that fails for good ends the upload at once, with the abort: a signed-out user, an expired
+    /// session, a misconfigured provider, an error of the provider's own or none.
+    ///
+    /// - Given: five uploads of two parts, whose part 1's URL is being presigned
+    /// - When:
+    ///    - each presign fails with `.credentials` over `.notSignedIn`, `.sessionExpired`, `.notConfigured`, an error
+    ///      of the provider's own, or nothing
+    /// - Then:
+    ///    - each deletes the copy, persists a failed record, aborts `mpu-1` and finishes with `.credentials`
+    ///
+    func testAPartWhosePresignFailsForGoodEndsTheUploadAtOnce() {
+        var presigning = MultipartFixture.machine(parts: 2)
+        presigning.create()
+        presigning.give([.slotGranted, .partSliced(MultipartFixture.tag(1), MultipartFixture.file(1))])
+        let failures: [(String, Error)] = [
+            ("not signed in", S3ErrorMapper.credentials(CredentialsError.notSignedIn("Not signed in.", "Sign in."))),
+            ("session expired", S3ErrorMapper.credentials(CredentialsError.sessionExpired("Expired.", "Sign in again."))),
+            ("not configured", S3ErrorMapper.credentials(CredentialsError.notConfigured("No identity pool.", "Configure one."))),
+            ("the provider's own", S3ErrorMapper.credentials(FixtureError())),
+            ("nothing", S3Error.credentials("No credentials.", "Sign in."))
+        ]
+        for (name, failure) in failures {
+            var machine = presigning
+            let actions = machine.give([.presignFailed(MultipartFixture.tag(1), failure)])
+            XCTAssertEqual(describe(actions), ["remove part-1.1", "persist failed", "abort mpu-1", "finish credentials"], name)
+        }
+    }
+
+    /// A part's task that the session refuses counts in the part's budget, and its next attempt copies the part again
+    /// for a new task; the fourth refusal fails the upload with it, and aborts it.
+    ///
+    /// - Given: an upload of two parts
+    /// - When:
+    ///    - part 1's task is refused for a closing session, then for a missing file, then for a closing session, each
+    ///      attempt's backoff waited out; its fourth attempt's task is refused for a missing file
+    /// - Then:
+    ///    - each of the first three refusals asks only to delete that attempt's copy, holding no slot, and waits 0.25,
+    ///      0.5 and 1 s; the next slot copies part 1 again as attempt 2, 3, then 4; the fourth refusal deletes the
+    ///      copy, persists a failed record, aborts `mpu-1` and finishes with `.localFile`
+    ///
+    func testARefusedPartTaskIsCopiedAgain() throws {
+        var machine = MultipartFixture.machine(parts: 2)
+        machine.create()
+        let tag = MultipartFixture.tag
+        var time: TimeInterval = 0
+        var waits: [TimeInterval] = []
+        for (index, refusal) in [LiveSession.closing, LiveSession.missingUploadFile, LiveSession.closing].enumerated() {
+            let attempt = index + 1
+            XCTAssertEqual(describe(machine.give([.slotGranted], at: time)), ["slice 1.\(attempt)"])
+            machine.give([.partSliced(tag(1, attempt), MultipartFixture.file(1, attempt)), .presigned(tag(1, attempt), MultipartFixture.url(1))], at: time)
+            XCTAssertEqual(describe(machine.give([.taskFailed(tag(1, attempt), refusal)], at: time)), ["remove part-1.\(attempt)"])
+            XCTAssertEqual(machine.partSlots, 0)
+            let until = TimeInterval(try XCTUnwrap(machine.deadline)) / 1_000_000_000
+            waits.append(until - time)
+            time = until
+            machine.give([.due], at: time)
+        }
+        XCTAssertEqual(waits, [0.25, 0.5, 1])
+        XCTAssertEqual(describe(machine.give([.slotGranted], at: time)), ["slice 1.4"])
+        machine.give([.partSliced(tag(1, 4), MultipartFixture.file(1, 4)), .presigned(tag(1, 4), MultipartFixture.url(1))], at: time)
+
+        let actions = machine.give([.taskFailed(tag(1, 4), LiveSession.missingUploadFile)], at: time)
+
+        XCTAssertEqual(describe(actions), ["remove part-1.4", "persist failed", "abort mpu-1", "finish localFile"])
     }
 
     /// A part that fails for good fails the upload with its error: the other parts' tasks stop, its record is saved

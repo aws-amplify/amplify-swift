@@ -15,7 +15,8 @@ import Foundation
 ///   the metadata and the server-side encryption, which no part carries (D19).
 /// - A part starts only when the coordinator gives the upload one of its part slots, so that one cap holds across the
 ///   coordinator's uploads. The part's bytes are copied to a staged file of its own, again for each counted attempt,
-///   and each attempt presigns an UploadPart of that file. Each part has its own `RetryBudget`, and a resume starts
+///   and each attempt presigns an UploadPart of that file. Each part has its own `RetryBudget`, which counts its failed
+///   tasks, its presigns that fail for a reason that may pass and the tasks the session refuses it; a resume starts
 ///   every count again.
 /// - Once S3 has every part, CompleteMultipartUpload names each by its number, with its ETag. A Complete that fails
 ///   for a reason that may pass is sent again from a budget of its own (`RetryPolicy.completeDecision`), after a
