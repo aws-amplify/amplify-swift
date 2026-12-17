@@ -440,16 +440,17 @@ final class MultipartUploadMachineTests: XCTestCase {
     }
 
     /// A running part's task that ends without a response, as for a lost connection or a task the system cancelled, is
-    /// retried from the part's own budget, as a 503 is; the fourth such end fails the upload with its error.
+    /// retried from the part's own budget: a lost connection from its count of 1 + 9 attempts, after half to all of
+    /// each bound, and a cancelled task as a 500 is; the fourth cancelled end fails the upload with its error.
     ///
     /// - Given: an upload of two parts, both running
     /// - When:
-    ///    - part 1's task ends with `NSURLErrorNetworkConnectionLost` and part 2's with `NSURLErrorCancelled`; part 1's
-    ///      next three attempts end as its first did
+    ///    - part 1's task ends with `NSURLErrorNetworkConnectionLost` and part 2's with `NSURLErrorCancelled`; part 2's
+    ///      next three attempts end as its first did, and part 1's next one gets a 200
     /// - Then:
-    ///    - each of the first two ends asks only to delete its copy and gives up its part's slot, and both parts wait
-    ///      0.25 s; part 1's second and third ends are retried too; its fourth deletes its copy, persists a failed
-    ///      record, aborts `mpu-1` and finishes with `.unknown`, the URL error underneath
+    ///    - each of the first two ends asks only to delete its copy and gives up its part's slot; part 1 waits 0.375 s
+    ///      and part 2 0.25 s; part 2's second and third ends are retried too; its fourth deletes its copy, persists a
+    ///      failed record, aborts `mpu-1` and finishes with `.unknown`, the URL error underneath
     ///
     func testARunningPartsTaskThatEndsWithoutAResponseIsRetried() throws {
         var machine = MultipartFixture.machine(parts: 2)
@@ -457,29 +458,91 @@ final class MultipartUploadMachineTests: XCTestCase {
         machine.run(1)
         machine.run(2)
         let lost = Result<TaskResponse, any Error>.failure(URLError(.networkConnectionLost))
+        let cancelled = Result<TaskResponse, any Error>.failure(URLError(.cancelled))
 
         XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(1), lost)])), ["remove part-1.1"])
         XCTAssertEqual(machine.partSlots, 1)
-        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(2), .failure(URLError(.cancelled)))])), ["remove part-2.1"])
+        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(2), cancelled)])), ["remove part-2.1"])
         XCTAssertEqual(machine.partSlots, 0)
-        XCTAssertEqual(machine.parts[1]?.state, .backingOff(until: seconds(0.25)))
+        XCTAssertEqual(machine.parts[1]?.state, .backingOff(until: seconds(0.375)))
         XCTAssertEqual(machine.parts[2]?.state, .backingOff(until: seconds(0.25)))
         XCTAssertEqual(machine.deadline, seconds(0.25))
 
-        var time: TimeInterval = 0.25
-        for attempt in 2 ... 3 {
-            machine.give([.due], at: time)
-            machine.run(1, attempt: attempt, at: time)
-            XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(1, attempt), lost)], at: time)), ["remove part-1.\(attempt)"])
-            time = TimeInterval(try XCTUnwrap(machine.deadline)) / 1_000_000_000
-        }
-        machine.give([.due], at: time)
-        machine.run(1, attempt: 4, at: time)
-        let actions = machine.give([.completed(MultipartFixture.tag(1, 4), lost)], at: time)
+        machine.give([.due], at: 0.25)
+        machine.run(2, attempt: 2, at: 0.25)
+        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(2, 2), cancelled)], at: 0.25)), ["remove part-2.2"])
+        XCTAssertEqual(machine.parts[2]?.state, .backingOff(until: seconds(0.75)))
+        machine.give([.due], at: 0.375)
+        machine.run(1, attempt: 2, at: 0.375)
+        machine.give([.completed(MultipartFixture.tag(1, 2), MultipartFixture.uploaded(1))], at: 0.375)
+        machine.give([.due], at: 0.75)
+        machine.run(2, attempt: 3, at: 0.75)
+        XCTAssertEqual(describe(machine.give([.completed(MultipartFixture.tag(2, 3), cancelled)], at: 0.75)), ["remove part-2.3"])
+        XCTAssertEqual(machine.deadline, seconds(1.75))
+        machine.give([.due], at: 1.75)
+        machine.run(2, attempt: 4, at: 1.75)
+        let actions = machine.give([.completed(MultipartFixture.tag(2, 4), cancelled)], at: 1.75)
 
-        XCTAssertEqual(describe(actions), ["remove part-1.4", "persist failed", "abort mpu-1", "finish unknown"])
+        XCTAssertEqual(describe(actions), ["remove part-2.4", "persist failed", "abort mpu-1", "finish unknown"])
         let error = try XCTUnwrap(finishedError(actions))
-        XCTAssertEqual((error.underlyingError as? URLError)?.code, .networkConnectionLost)
+        XCTAssertEqual((error.underlyingError as? URLError)?.code, .cancelled)
+    }
+
+    /// A part outlasts a network that is down for 10 s: a lost or missing connection has its own count, 1 + 9 attempts
+    /// after half to all of each bound, so a part fails only after 45.75 to 91.5 s of backoffs.
+    ///
+    /// - Given: an upload of two parts, part 2 uploaded and part 1 running
+    /// - When:
+    ///    - part 1's task ends with `NSURLErrorNetworkConnectionLost`, and its next ones with
+    ///      `NSURLErrorNotConnectedToInternet` until the clock passes 10 s, and then its PUT gets a 200; and, in a second
+    ///      upload, part 1's attempts end with no connection ten times
+    /// - Then:
+    ///    - each end without a connection asks only to delete the copy, and the part waits 0.375, 0.75, 1.5, 3 and 6 s,
+    ///      holding no slot; then S3 takes it and the upload completes, with nothing aborted; in the second, the waits go
+    ///      on with 12, 15, 15 and 15 s, and the tenth end persists a failed record, aborts `mpu-1` and finishes with
+    ///      `.unknown`, the URL error underneath
+    ///
+    func testAPartOutlastsATenSecondNetworkDrop() throws {
+        let waits: [TimeInterval] = [0.375, 0.75, 1.5, 3, 6, 12, 15, 15, 15]
+        for retried in [5, 9] {
+            var machine = MultipartFixture.machine(parts: 2)
+            machine.create()
+            machine.run(1)
+            machine.run(2)
+            var actions = machine.give([.completed(MultipartFixture.tag(2), MultipartFixture.uploaded(2))])
+            var time: TimeInterval = 0
+            for (index, wait) in waits.prefix(retried).enumerated() {
+                let attempt = index + 1
+                if attempt > 1 {
+                    actions += machine.give([.due], at: time)
+                    machine.run(1, attempt: attempt, at: time)
+                }
+                let error = URLError(attempt == 1 ? .networkConnectionLost : .notConnectedToInternet)
+                let ended = machine.give([.completed(MultipartFixture.tag(1, attempt), .failure(error))], at: time)
+                XCTAssertEqual(describe(ended), ["remove part-1.\(attempt)"])
+                XCTAssertEqual(machine.partSlots, 0)
+                XCTAssertEqual(machine.parts[1]?.state, .backingOff(until: seconds(time + wait)))
+                actions += ended
+                time += wait
+            }
+            XCTAssertGreaterThan(time, 10)
+            actions += machine.give([.due], at: time)
+            machine.run(1, attempt: retried + 1, at: time)
+
+            if retried == 5 {
+                let uploaded = machine.give([.completed(MultipartFixture.tag(1, 6), MultipartFixture.uploaded(1))], at: time)
+                XCTAssertEqual(describe(uploaded), ["persist part 1", "remove part-1.6", "complete 1,2"])
+                actions += uploaded + machine.give([.uploadCompleted(eTag: "\"etag-object-2\"", versionID: nil)], at: time)
+                XCTAssertEqual(machine.phase, .finished(.completed))
+                XCTAssertFalse(describe(actions).contains("abort mpu-1"))
+            } else {
+                let last = machine.give([.completed(MultipartFixture.tag(1, 10), .failure(URLError(.notConnectedToInternet)))], at: time)
+                XCTAssertEqual(describe(last), ["remove part-1.10", "persist failed", "abort mpu-1", "finish unknown"])
+                let error = try XCTUnwrap(finishedError(last))
+                XCTAssertEqual((error.underlyingError as? URLError)?.code, .notConnectedToInternet)
+                XCTAssertEqual(time, 68.625)
+            }
+        }
     }
 
     /// An expired URL is presigned again at once, uncounted, keeping the part's copy and its slot.
