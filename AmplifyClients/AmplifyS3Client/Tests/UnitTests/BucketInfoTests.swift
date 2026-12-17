@@ -384,6 +384,86 @@ final class BucketInfoTests: XCTestCase {
         )
     }
 
+    /// A store that turns WAL on after the lookup chose to read it with SQLite's locks still answers. SQLite then reads
+    /// it through WAL files it doesn't have yet, which fails, so the store is read once more, as it is then.
+    ///
+    /// - Given: a store migrated and given its `meta` row but not yet in WAL mode, as a coordinator's first open leaves
+    ///   it until it turns WAL on
+    /// - When:
+    ///    - its scope is read, and once the lookup has chosen how to read it, the coordinator's connection turns WAL
+    ///      on, which leaves the store with neither WAL file until that connection's next transaction
+    /// - Then:
+    ///    - it answers, and nothing is logged for the store
+    ///
+    func testAStoreThatTurnsWALOnAsItIsReadAnswers() throws {
+        let sink = RecordingLogSink.shared
+        let base = try makeTemporaryDirectory(for: self)
+        let scope = uniqueScope()
+        let file = TransferStoreLocation(scope: scope, baseDirectory: base).storeFile
+        let writer = try Connection(file.path)
+        try TransferStoreSchema.migrate(writer)
+        try TransferStoreSchema.checkMeta(writer, scope: scope, version: Int64(TransferStoreSchema.migrations.count))
+        XCTAssertEqual(try readVersion(of: file.path), 1)
+
+        let read = TransferStoreLookup.readScope(of: file, hash16: scope.hash16) {
+            do {
+                try writer.execute("PRAGMA journal_mode = WAL")
+            } catch {
+                XCTFail("\(error)")
+            }
+        }
+
+        XCTAssertEqual(read, scope)
+        XCTAssertEqual(try readVersion(of: file.path), 2)
+        XCTAssertTrue(sink.recorded.filter { $0.contains(scope.hash16) }.isEmpty)
+    }
+
+    /// A WAL store whose WAL files come back after the lookup chose to read its file alone still answers: once that
+    /// read fails, the store is read once more, through the WAL, as a coordinator that opens it meanwhile leaves it.
+    ///
+    /// - Given: a store left by an app killed with commits still in the WAL, one of them to the store's first page,
+    ///   whose first page is then overwritten after its header in the file, and whose WAL files are moved aside
+    /// - When:
+    ///    - its scope is read, and once the lookup has chosen to read the file alone, the WAL files are moved back
+    /// - Then:
+    ///    - it answers, from the WAL's copy of the first page, and nothing is logged for the store
+    ///
+    func testAWALStoreWhoseWALFilesComeBackAsItIsReadAnswers() async throws {
+        let sink = RecordingLogSink.shared
+        let base = try makeTemporaryDirectory(for: self)
+        let scope = uniqueScope()
+        let source = try SQLiteTransferStore(scope: scope, baseDirectory: makeTemporaryDirectory(for: self), homeDirectory: testHome)
+        try await source.upsert(.make("upload"))
+        // A change to the first page, which stays in the WAL while the store is open.
+        try rawConnection(source).execute("PRAGMA application_id = 1")
+        let pageSize = try XCTUnwrap(rawConnection(source).scalar("PRAGMA page_size") as? Int64)
+        let file = TransferStoreLocation(scope: scope, baseDirectory: base).storeFile
+        for suffix in ["", "-wal", "-shm"] {
+            try FileManager.default.copyItem(atPath: source.location.storeFile.path + suffix, toPath: file.path + suffix)
+        }
+        await source.close()
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seek(toOffset: 100)
+        try handle.write(contentsOf: Data(repeating: 0xa5, count: Int(pageSize) - 100))
+        try handle.close()
+        for suffix in ["-wal", "-shm"] {
+            try FileManager.default.moveItem(atPath: file.path + suffix, toPath: file.path + suffix + ".aside")
+        }
+
+        let read = TransferStoreLookup.readScope(of: file, hash16: scope.hash16) {
+            do {
+                for suffix in ["-wal", "-shm"] {
+                    try FileManager.default.moveItem(atPath: file.path + suffix + ".aside", toPath: file.path + suffix)
+                }
+            } catch {
+                XCTFail("\(error)")
+            }
+        }
+
+        XCTAssertEqual(read, scope)
+        XCTAssertTrue(sink.recorded.filter { $0.contains(scope.hash16) }.isEmpty)
+    }
+
     /// Reads that overlap on a store no connection has open all answer, though the first of them to open it rebuilds
     /// its WAL index meanwhile.
     ///

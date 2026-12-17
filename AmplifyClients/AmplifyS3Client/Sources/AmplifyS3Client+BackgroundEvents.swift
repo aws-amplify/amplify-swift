@@ -21,9 +21,11 @@ public extension AmplifyS3Client {
     /// created for it, as its `bucket` or one of its `buckets`, or the process runs its transfers; otherwise it is read
     /// from the bucket's transfer store. So it works before any client is created, as when the system relaunches the
     /// app for a session's events. The store is read without the lock a client holds on it, in this process or another.
-    /// The read creates no file and changes no store data, protection class or backup flag; like any SQLite reader, it
-    /// may rewrite the store's shared-memory (`-shm`) file. No store is opened for writing, no session is started, and
-    /// the call waits for another connection's lock on the store for at most a tenth of a second at a time.
+    /// The read changes no store data, protection class or backup flag, and creates no file, except that an older
+    /// system SQLite may create the store's write-ahead log files while a client turns its log on, as the client then
+    /// does anyway; like any SQLite reader, it may rewrite the store's shared-memory (`-shm`) file. No store is opened
+    /// for writing, no session is started, and the call waits for another connection's lock on the store for at most a
+    /// tenth of a second at a time.
     ///
     /// - `nil` means the identifier isn't an `AmplifyS3Client`'s: it isn't `com.amazonaws.amplify.storage.` followed by
     ///   16 lowercase hex characters (`isBackgroundSessionIdentifier(_:)` checks only the prefix), or no client or

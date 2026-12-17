@@ -59,10 +59,12 @@ enum TransferStoreLookup {
     /// store; otherwise `nil`, logged.
     ///
     /// It reads the store as its coordinator, of this process or another, may hold it: without its lock, read-only,
-    /// and through a live writer's WAL. It creates no directory or file, and changes no store data, protection class or
-    /// backup flag; like any SQLite reader, it may rewrite the store's `-shm`. It reads briefly on the calling task: a
-    /// lock against reading fails it once `busyTimeout` has passed. Tests call it from threads.
-    static func readScope(of file: URL, hash16: String) -> TransferScope? {
+    /// and through a live writer's WAL. It creates no directory or file, but for the `-wal` and `-shm` that an older
+    /// system SQLite may create while a coordinator turns WAL on, and changes no store data, protection class or backup
+    /// flag; like any SQLite reader, it may rewrite the store's `-shm`. It reads briefly on the calling task: a lock
+    /// against reading fails it once `busyTimeout` has passed. Tests call it from threads, and change the store in
+    /// `afterSnapshot`, which runs once the way to read it is chosen.
+    static func readScope(of file: URL, hash16: String, afterSnapshot: () -> Void = {}) -> TransferScope? {
         guard FileManager.default.fileExists(atPath: file.path) else {
             AmplifyLogging.logger(for: "AmplifyS3Client").debug(
                 "Transfer store \(hash16) of a background session doesn't exist, and no client or transfer in this process has its bucket."
@@ -70,25 +72,7 @@ enum TransferStoreLookup {
             return nil
         }
         do {
-            let connection = try openReadOnly(file)
-            let version = try TransferStoreSchema.userVersion(of: connection)
-            guard version <= Int64(TransferStoreSchema.migrations.count) else {
-                throw LookupFailure.newerVersion
-            }
-            guard version >= 1, let row = try connection.prepare("SELECT bucket, region FROM meta WHERE id = 1").failableNext() else {
-                throw LookupFailure.notAStore
-            }
-            guard let bucket = row[0] as? String else {
-                throw UnreadableValue(column: "bucket")
-            }
-            guard let region = row[1] as? String else {
-                throw UnreadableValue(column: "region")
-            }
-            let scope = TransferScope(bucket: bucket, region: region, cacheIdentifier: nil)
-            guard scope.hash16 == hash16 else {
-                throw LookupFailure.otherScope
-            }
-            return scope
+            return try read(file, hash16: hash16, afterSnapshot: afterSnapshot)
         } catch {
             AmplifyLogging.logger(for: "AmplifyS3Client").warn(
                 "Transfer store \(hash16) of a background session could not be read: \(describe(error))."
@@ -97,7 +81,59 @@ enum TransferStoreLookup {
         }
     }
 
-    /// A read-only connection to the store at `file` that creates no file and changes no store data.
+    /// The scope the store names, read in the way a snapshot of it calls for. If that read fails and the store's
+    /// header or WAL files have changed since, as when a coordinator turns WAL on or opens the store meanwhile, it is
+    /// read once more, as it is then.
+    private static func read(_ file: URL, hash16: String, afterSnapshot: () -> Void) throws -> TransferScope {
+        let snapshot = try StoreSnapshot(of: file)
+        afterSnapshot()
+        do {
+            return try read(file, as: snapshot, hash16: hash16)
+        } catch {
+            let now = try StoreSnapshot(of: file)
+            guard now != snapshot else {
+                throw error
+            }
+            return try read(file, as: now, hash16: hash16)
+        }
+    }
+
+    private static func read(_ file: URL, as snapshot: StoreSnapshot, hash16: String) throws -> TransferScope {
+        let connection = try openReadOnly(file, as: snapshot)
+        let version = try TransferStoreSchema.userVersion(of: connection)
+        guard version <= Int64(TransferStoreSchema.migrations.count) else {
+            throw LookupFailure.newerVersion
+        }
+        guard version >= 1, let row = try connection.prepare("SELECT bucket, region FROM meta WHERE id = 1").failableNext() else {
+            throw LookupFailure.notAStore
+        }
+        guard let bucket = row[0] as? String else {
+            throw UnreadableValue(column: "bucket")
+        }
+        guard let region = row[1] as? String else {
+            throw UnreadableValue(column: "region")
+        }
+        let scope = TransferScope(bucket: bucket, region: region, cacheIdentifier: nil)
+        guard scope.hash16 == hash16 else {
+            throw LookupFailure.otherScope
+        }
+        return scope
+    }
+
+    /// What the way to read a store is chosen from: its header, and which of its WAL files exist.
+    private struct StoreSnapshot: Equatable {
+        let header: [UInt8]
+        let hasWAL: Bool
+        let hasSharedMemory: Bool
+
+        init(of file: URL) throws {
+            self.header = try TransferStoreLookup.databaseHeader(of: file)
+            self.hasWAL = FileManager.default.fileExists(atPath: file.path + "-wal")
+            self.hasSharedMemory = FileManager.default.fileExists(atPath: file.path + "-shm")
+        }
+    }
+
+    /// A read-only connection to the store at `file`, as `snapshot` says it is, that changes no store data.
     ///
     /// SQLite reads a store in WAL mode through its `-wal` and `-shm` files. Without them, what a read-only connection
     /// does depends on the SQLite: upstream SQLite creates both in a writable directory, as an older system SQLite may,
@@ -107,15 +143,13 @@ enum TransferStoreLookup {
     /// turns WAL on, is read with SQLite's locks: a writer's exclusive lock fails the read once `busyTimeout` has
     /// passed. Any other store has no WAL in use, so its file holds every commit, and it is read as immutable, which
     /// uses neither file and takes no lock.
-    private static func openReadOnly(_ file: URL) throws -> Connection {
-        let header = try databaseHeader(of: file)
+    private static func openReadOnly(_ file: URL, as snapshot: StoreSnapshot) throws -> Connection {
+        let header = snapshot.header
         guard header.count == 100, header.starts(with: headerStart) else {
             throw LookupFailure.notAStore
         }
-        let hasWAL = FileManager.default.fileExists(atPath: file.path + "-wal")
-        let hasSharedMemory = FileManager.default.fileExists(atPath: file.path + "-shm")
         // Byte 19, the read version, is 1 for a rollback journal and 2 for WAL.
-        let readsWithLocks = hasWAL ? hasSharedMemory : !hasSharedMemory && header[19] == 1
+        let readsWithLocks = snapshot.hasWAL ? snapshot.hasSharedMemory : !snapshot.hasSharedMemory && header[19] == 1
         let uri = URL(fileURLWithPath: file.path, isDirectory: false).absoluteString + (readsWithLocks ? "?mode=ro" : "?immutable=1")
         let connection = try Connection(.uri(uri), readonly: true)
         connection.usesExtendedErrorCodes = true
