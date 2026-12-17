@@ -324,6 +324,42 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(Array(log.suffix(2)), ["upsert 6 completed", "delete"])
     }
 
+    /// A download whose task fails with resume data, as a lost connection's does, and that is paused while its retry
+    /// waits, saves a paused record with the failure's resume data and the failed response's `ETag` pinned, so a
+    /// relaunch resumes from those bytes, of that version.
+    ///
+    /// - Given: a store that records its writes, on a manual clock
+    /// - When:
+    ///    - a download to a local file receives 900 bytes of 1,000, and its task fails as a lost connection does, with
+    ///      resume data and its response's `ETag: "etag-1"`; while the retry waits, the download is paused
+    /// - Then:
+    ///    - the store got the first record, then the paused one, with the failure's resume data and `ETag: "etag-1"`;
+    ///      no task was made after the first
+    ///
+    func testAPauseWhileAFailureWaitsToRetrySavesTheFailuresResumeData() async throws {
+        let store = RecordingTransferStore()
+        let harness = CoordinatorHarness { _, _ in store }
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let operation = client.downloadFile(path: .fromString("public/video.mp4"), local: try LocalFiles(for: self).url("video.mp4"))
+        await coordinator.quiesce()
+        harness.transport.emit(.progress(operation.tag(), bytes: 900, total: 1_000))
+        harness.transport.emit(.completed(operation.tag(), interrupted(.networkConnectionLost, resumeData: resumeData("failure 1"), eTag: "\"etag-1\"")))
+        await coordinator.quiesce()
+
+        operation.pause()
+        await coordinator.quiesce()
+
+        let log = await store.log
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused"])
+        let upserts = await store.upserts
+        let paused = try XCTUnwrap(upserts.last)
+        XCTAssertEqual(paused.state, .paused)
+        XCTAssertEqual(paused.resumeData, resumeData("failure 1"))
+        XCTAssertEqual(paused.eTag, "\"etag-1\"")
+        XCTAssertEqual(harness.transport.madeTags, [operation.tag()])
+    }
+
     /// A result that only a progress stream gets, once the stream has outlived its operation, doesn't count as
     /// delivered: the stream holds the transfer's handle but can't read the result, so the record is kept for
     /// `listTransfers`.
