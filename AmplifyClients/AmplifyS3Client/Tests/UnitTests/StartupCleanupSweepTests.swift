@@ -374,7 +374,7 @@ final class StartupCleanupSweepTests: XCTestCase {
     ///    - a client binds, which starts the cleanup, and once the sweep is through, the task is made
     /// - Then:
     ///    - after the sweep, the file of no transfer is gone and the staged data stays; the task is made from it, not
-    ///      refused, and then the staged data goes
+    ///      refused, and then the staged data goes; the cancelled record, which its operation got, is deleted
     ///
     func testAFileATaskIsBeingMadeFromIsKept() async throws {
         let taskGate = Gate()
@@ -398,18 +398,19 @@ final class StartupCleanupSweepTests: XCTestCase {
             multipartUploadPartSize: MultipartFixture.partSize
         )
         let handle = TransferHandle<S3UploadResult>(id: id, initial: machine.progress, control: coordinator.control)
+        let operation = S3Operation(handle: handle)
         coordinator.inbox.yield(.submit(TransferRequest(
             id: id,
             machine: machine,
             handle: handle,
-            operation: nil,
+            operation: operation,
             context: client.core.context,
             isPersisted: true
         )))
         let making = await waitUntil { harness.transport.waitingTaskCount == 1 }
         XCTAssertTrue(making)
         handle.send(.cancel)
-        let error = try await uploadFailure(of: S3Operation(handle: handle))
+        let error = try await uploadFailure(of: operation)
         XCTAssertEqual(error.caseName, "cancelled")
         let staged = harness.staging.dataFile(for: id)
         XCTAssertTrue(exists(staged))
@@ -425,5 +426,7 @@ final class StartupCleanupSweepTests: XCTestCase {
         await coordinator.blockingIO.flush()
         XCTAssertEqual(harness.transport.madeTags, [TaskTag(transfer: id, part: 0, attempt: 1)])
         XCTAssertFalse(exists(staged))
+        let deletes = await harness.store.deletes
+        XCTAssertEqual(deletes, ["upload-1"])
     }
 }
