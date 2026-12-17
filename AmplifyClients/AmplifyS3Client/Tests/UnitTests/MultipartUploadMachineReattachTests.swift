@@ -662,6 +662,34 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         XCTAssertEqual(describe(completing.give([.uploadCompleted(eTag: "\"etag-mpu\"", versionID: nil)])), ["persist completed", "finish completed"])
     }
 
+    /// Startup cleanup's `.fail` leaves a rebuilt upload whose Complete waits to be sent again as it leaves one whose
+    /// Complete is in flight: S3 has every part, so the Complete decides.
+    ///
+    /// - Given: a rebuilt upload with every part stored, whose ListParts listed them, and whose Complete then failed with
+    ///   no network connection, so it waits to send it again
+    /// - When:
+    ///    - it is given `.fail` with `.localFile`, then `.due` at the backoff's end, and the Complete succeeds
+    /// - Then:
+    ///    - `.fail` asks for nothing and leaves it waiting; `.due` sends the Complete again, naming the three parts,
+    ///      which completes the upload
+    ///
+    func testFailLeavesAnUploadWhoseCompleteWaitsToBeSentAgain() throws {
+        let failure = UploadSource.failure(UploadSource.Failure.missing)
+        let stored = (1 ... 3).map { part($0, eTag: "\"etag-\($0)\"") }
+        var machine = rebuilt(stored: stored)
+        machine.give([linked([]), listed((1 ... 3).map { ($0, "\"etag-\($0)\"") })])
+        let offline = S3ErrorMapper.map(URLError(.notConnectedToInternet), action: "x")
+        XCTAssertEqual(describe(machine.give([.completeFailed(offline)])), [])
+        XCTAssertEqual(machine.phase.name, "completing backoff")
+        let retryAt = TimeInterval(try XCTUnwrap(machine.deadline)) / 1_000_000_000
+
+        XCTAssertEqual(describe(machine.give([.fail(failure)])), [])
+        XCTAssertEqual(machine.phase.name, "completing backoff")
+        XCTAssertEqual(describe(machine.give([.due], at: retryAt)), ["complete 1,2,3"])
+        let completed = machine.give([.uploadCompleted(eTag: "\"etag-mpu\"", versionID: nil)], at: retryAt)
+        XCTAssertEqual(describe(completed), ["persist completed", "finish completed"])
+    }
+
     /// While a rebuilt upload checks its parts, startup cleanup's `.fail` waits for S3's answer, which decides: the
     /// upload completes if S3 has every part, or, if ListParts fails otherwise, every part's ETag is stored; HeadObject
     /// decides if S3 has no such upload; and otherwise the upload ends with the error, paused or not, with its abort.
