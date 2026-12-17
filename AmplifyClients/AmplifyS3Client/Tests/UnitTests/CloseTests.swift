@@ -428,6 +428,8 @@ final class CloseTests: XCTestCase {
         let first = clientA.downloadData(path: .fromString("public/photo.jpg"))
         await coordinator.quiesce()
         await clientA.close()
+        // So the coordinator has applied the drain A's release sent before the checks read its entry.
+        await coordinator.barrier()
         let released = try XCTUnwrap(harness.registry.state(of: .test))
         XCTAssertEqual(released.leaseCount, 0)
         XCTAssertFalse(released.isInvalidating)
