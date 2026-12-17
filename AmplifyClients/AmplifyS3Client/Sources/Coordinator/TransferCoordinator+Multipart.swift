@@ -309,7 +309,7 @@ extension TransferCoordinator {
             let output = try await ClientCore.perform(MultipartEffect.completeAction) {
                 try await context.client(for: request.target).completeMultipartUpload(input: request.input)
             }
-            return .multipart(.completed(id, eTag: output.eTag, versionId: output.versionId))
+            return .multipart(.completed(id, eTag: output.eTag, versionID: output.versionId))
         } catch {
             return .multipart(.completeFailed(id, error))
         }

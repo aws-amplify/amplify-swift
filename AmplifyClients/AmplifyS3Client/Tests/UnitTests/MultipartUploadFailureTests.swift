@@ -483,7 +483,7 @@ final class MultipartUploadFailureTests: XCTestCase {
         assertS3Error(try await uploadFailure(of: operation), ExpectedS3Error(
             caseName: "configuration",
             description: "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-            suggestion: "Pass identityIdProvider when you create the AmplifyS3Client."
+            suggestion: "Set AmplifyS3ClientOptions.identityIDProvider when you create the AmplifyS3Client."
         ))
         await harness.coordinator.quiesce()
         XCTAssertEqual(harness.s3.operations, [])

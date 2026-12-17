@@ -76,7 +76,7 @@ struct MultipartUploadHarness {
 
     /// The tags of the tasks made, of `operation`'s transfer only.
     func madeTags(of operation: S3Operation<S3UploadResult>) -> [TaskTag] {
-        transport.madeTags.filter { $0.transfer.stringValue == operation.transferId }
+        transport.madeTags.filter { $0.transfer.stringValue == operation.transferID }
     }
 
     /// The scope's staging directory, where the parts' copies are.
@@ -110,11 +110,11 @@ struct MultipartUploadHarness {
         }
     }
 
-    /// Answers each CompleteMultipartUpload with the object's `eTag` and `versionId`, once `gate` opens if there is one.
-    func scriptComplete(eTag: String = "\"etag-mpu\"", versionId: String? = nil, after gate: Gate? = nil) {
+    /// Answers each CompleteMultipartUpload with the object's `eTag` and `versionID`, once `gate` opens if there is one.
+    func scriptComplete(eTag: String = "\"etag-mpu\"", versionID: String? = nil, after gate: Gate? = nil) {
         s3.always("CompleteMultipartUpload") { (input: CompleteMultipartUploadInput) in
             await gate?.wait()
-            return CompleteMultipartUploadOutput(bucket: input.bucket, eTag: eTag, key: input.key, versionId: versionId)
+            return CompleteMultipartUploadOutput(bucket: input.bucket, eTag: eTag, key: input.key, versionId: versionID)
         }
     }
 
@@ -145,16 +145,16 @@ struct MultipartUploadHarness {
 extension S3Operation {
     /// The tag of part `part`'s `attempt`.
     func partTag(_ part: Int, _ attempt: Int = 1) -> TaskTag {
-        TaskTag(transfer: TransferID(transferId), part: part, attempt: attempt)
+        TaskTag(transfer: TransferID(transferID), part: part, attempt: attempt)
     }
 }
 
 /// A capturing engine's answers to an upload's multipart calls: CreateMultipartUpload makes `uploadId`, and
-/// CompleteMultipartUpload the object with `eTag` and `versionId`; anything else is S3's 204.
+/// CompleteMultipartUpload the object with `eTag` and `versionID`; anything else is S3's 204.
 func multipartResponses(
     uploadId: String = "mpu-1",
     eTag: String = "\"etag-mpu\"",
-    versionId: String = "version-1"
+    versionID: String = "version-1"
 ) -> @Sendable (HTTPRequest) async throws -> HTTPResponse {
     { request in
         let names = request.queryItems?.map(\.name) ?? []
@@ -168,7 +168,7 @@ func multipartResponses(
             <Key>public/video.mov</Key><UploadId>\(uploadId)</UploadId></InitiateMultipartUploadResult>
             """
         case .post:
-            headers["x-amz-version-id"] = versionId
+            headers["x-amz-version-id"] = versionID
             body = """
             <?xml version="1.0" encoding="UTF-8"?>
             <CompleteMultipartUploadResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Bucket>my-app-bucket</Bucket>\

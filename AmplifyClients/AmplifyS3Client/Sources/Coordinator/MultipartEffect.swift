@@ -60,7 +60,7 @@ enum MultipartOutcome: Sendable {
     /// `tag`'s part could not be copied; no file is left.
     case sliceFailed(TaskTag, any Error)
     /// Transfer `id`'s object, with its ETag and version ID.
-    case completed(TransferID, eTag: String?, versionId: String?)
+    case completed(TransferID, eTag: String?, versionID: String?)
     case completeFailed(TransferID, any Error)
     /// S3 aborted upload `uploadId`, or has no such upload.
     case aborted(uploadId: String)
@@ -78,8 +78,8 @@ enum MultipartOutcome: Sendable {
             (tag.transfer, .partSliced(tag, file))
         case .sliceFailed(let tag, let error):
             (tag.transfer, .sliceFailed(tag, error))
-        case .completed(let id, let eTag, let versionId):
-            (id, .uploadCompleted(eTag: eTag, versionId: versionId))
+        case .completed(let id, let eTag, let versionID):
+            (id, .uploadCompleted(eTag: eTag, versionID: versionID))
         case .completeFailed(let id, let error):
             (id, .completeFailed(error))
         case .aborted, .abortFailed:
@@ -100,7 +100,7 @@ extension MultipartUploadMachine.CreateRequest {
             key: key,
             metadata: metadata.mapValues(Self.headerValue),
             serverSideEncryption: serverSideEncryption.flatMap { S3ClientTypes.ServerSideEncryption(rawValue: $0.algorithm) },
-            ssekmsKeyId: serverSideEncryption?.keyId
+            ssekmsKeyId: serverSideEncryption?.keyID
         )
     }
 

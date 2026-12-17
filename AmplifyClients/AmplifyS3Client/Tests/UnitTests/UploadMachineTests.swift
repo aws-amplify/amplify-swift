@@ -893,7 +893,7 @@ final class UploadMachineTests: XCTestCase {
             .slotGranted,
             .partSliced(tag(1), local),
             .sliceFailed(tag(1), FixtureError()),
-            .uploadCompleted(eTag: "\"etag-1\"", versionId: nil),
+            .uploadCompleted(eTag: "\"etag-1\"", versionID: nil),
             .completeFailed(FixtureError()),
             .due
         ]

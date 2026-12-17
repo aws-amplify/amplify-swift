@@ -58,7 +58,7 @@ final class MultipartUploadTests: XCTestCase {
         XCTAssertEqual(result.item.eTag?.hasSuffix("-3\""), true, "\(String(describing: result.item.eTag))")
         XCTAssertEqual(properties.size, Int64(bytes.count))
         XCTAssertEqual(properties.eTag, result.item.eTag)
-        XCTAssertEqual(properties.versionId, result.item.versionId)
+        XCTAssertEqual(properties.versionID, result.item.versionID)
         XCTAssertEqual(properties.contentType, "video/mp4")
         XCTAssertEqual(properties.metadata["color"], "blue")
         XCTAssertEqual(downloaded.data, bytes)
@@ -207,7 +207,7 @@ final class MultipartUploadTests: XCTestCase {
     ///
     /// - Given: a local file of 64 KiB
     /// - When:
-    ///    - `uploadFile` uploads it with `.awsKms`, then `s3Client` reads the object's headers
+    ///    - `uploadFile` uploads it with `.awsKMS`, then `s3Client` reads the object's headers
     /// - Then:
     ///    - the object has `aws:kms` and names the key it is encrypted with
     ///
@@ -221,7 +221,7 @@ final class MultipartUploadTests: XCTestCase {
         _ = try await client.uploadFile(
             path: .fromString(key),
             local: local,
-            options: S3UploadFileOptions(serverSideEncryption: .awsKms)
+            options: S3UploadFileOptions(serverSideEncryption: .awsKMS)
         ).value
         let head = try await headObject(key, with: client)
 
@@ -234,12 +234,12 @@ final class MultipartUploadTests: XCTestCase {
     /// - Given: a customer managed KMS key on which the test role has `kms:GenerateDataKey` and `kms:Decrypt`, which
     ///   any multipart upload with the key needs, and a local file of 64 KiB; the test is skipped without such a key
     /// - When:
-    ///    - `uploadFile` uploads it with `.awsKms(keyId:)` and the key, then `s3Client` reads the object's headers
+    ///    - `uploadFile` uploads it with `.awsKMS(keyID:)` and the key, then `s3Client` reads the object's headers
     /// - Then:
     ///    - the object has `aws:kms`, and its key's ARN names the key
     ///
     func testAnUploadWithSSEKMSAndACustomerManagedKeyIsEncryptedWithIt() async throws {
-        guard let keyId = try S3IntegrationEnvironment.shared().customerManagedKeyId else {
+        guard let keyID = try S3IntegrationEnvironment.shared().customerManagedKeyID else {
             throw XCTSkip("Needs a customer managed KMS key, which the Gen1 test backend does not have.")
         }
         let client = try makeClient()
@@ -251,12 +251,12 @@ final class MultipartUploadTests: XCTestCase {
         _ = try await client.uploadFile(
             path: .fromString(key),
             local: local,
-            options: S3UploadFileOptions(serverSideEncryption: .awsKms(keyId: keyId))
+            options: S3UploadFileOptions(serverSideEncryption: .awsKMS(keyID: keyID))
         ).value
         let head = try await headObject(key, with: client)
 
         XCTAssertEqual(head.serverSideEncryption, .awsKms)
-        XCTAssertEqual(head.ssekmsKeyId?.contains(keyId), true, "\(String(describing: head.ssekmsKeyId))")
+        XCTAssertEqual(head.ssekmsKeyId?.contains(keyID), true, "\(String(describing: head.ssekmsKeyId))")
     }
 
     // MARK: - Metadata

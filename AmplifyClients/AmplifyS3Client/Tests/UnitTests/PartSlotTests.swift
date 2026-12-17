@@ -47,9 +47,9 @@ final class PartSlotTests: XCTestCase {
         for (operation, part, next) in steps {
             harness.upload(part, of: operation)
             await harness.coordinator.quiesce()
-            XCTAssertEqual(harness.transport.madeTags.last, next, "after part \(part) of \(operation.transferId)")
+            XCTAssertEqual(harness.transport.madeTags.last, next, "after part \(part) of \(operation.transferID)")
             let running = await harness.coordinator.partSlotsHeld
-            XCTAssertEqual(running, 4, "after part \(part) of \(operation.transferId)")
+            XCTAssertEqual(running, 4, "after part \(part) of \(operation.transferID)")
         }
         for part in [5, 6] {
             harness.upload(part, of: first)

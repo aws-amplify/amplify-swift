@@ -534,7 +534,7 @@ final class DownloadMachineTests: XCTestCase {
             .slotGranted,
             .partSliced(tag(1), URL(fileURLWithPath: "/tmp/part")),
             .sliceFailed(tag(1), FixtureError()),
-            .uploadCompleted(eTag: "\"etag-1\"", versionId: nil),
+            .uploadCompleted(eTag: "\"etag-1\"", versionID: nil),
             .completeFailed(FixtureError()),
             .due
         ]

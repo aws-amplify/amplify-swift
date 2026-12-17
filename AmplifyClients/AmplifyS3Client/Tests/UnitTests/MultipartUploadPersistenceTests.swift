@@ -38,7 +38,7 @@ final class MultipartUploadPersistenceTests: XCTestCase {
         let store = RecordingTransferStore()
         let harness = try MultipartUploadHarness(for: self, store: store)
         harness.scriptCreate()
-        harness.scriptComplete(eTag: "\"etag-mpu\"", versionId: "version-1")
+        harness.scriptComplete(eTag: "\"etag-mpu\"", versionID: "version-1")
         let local = try harness.locals.file("video.mov", size: 5 * mebibyte + 1)
         let modified = Date(timeIntervalSince1970: 1_800_000_000)
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: local.path)
@@ -59,7 +59,7 @@ final class MultipartUploadPersistenceTests: XCTestCase {
         XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 waiting", "part 2 3", "part 1 4", "upsert 5 completed", "delete"])
         let records = await store.upserts
         for record in records {
-            XCTAssertEqual(record.id.stringValue, operation.transferId)
+            XCTAssertEqual(record.id.stringValue, operation.transferID)
             XCTAssertEqual(record.kind, .uploadFile)
             XCTAssertEqual(record.key, "public/video.mov")
             XCTAssertEqual(record.source, local)
@@ -73,7 +73,7 @@ final class MultipartUploadPersistenceTests: XCTestCase {
         }
         XCTAssertEqual(records.map(\.uploadId), [nil, "mpu-1", "mpu-1"])
         XCTAssertEqual(records.map(\.eTag), [nil, nil, "\"etag-mpu\""])
-        XCTAssertEqual(records.map(\.versionId), [nil, nil, "version-1"])
+        XCTAssertEqual(records.map(\.versionID), [nil, nil, "version-1"])
         let parts = await store.writes.compactMap { write -> PartRecord? in
             guard case .part(let part, _) = write else {
                 return nil
@@ -81,8 +81,8 @@ final class MultipartUploadPersistenceTests: XCTestCase {
             return part
         }
         XCTAssertEqual(parts, [
-            PartRecord(transferID: TransferID(operation.transferId), number: 2, size: 1, eTag: "\"etag-2\""),
-            PartRecord(transferID: TransferID(operation.transferId), number: 1, size: 5 * mebibyte, eTag: "\"etag-1\"")
+            PartRecord(transferID: TransferID(operation.transferID), number: 2, size: 1, eTag: "\"etag-2\""),
+            PartRecord(transferID: TransferID(operation.transferID), number: 1, size: 5 * mebibyte, eTag: "\"etag-1\"")
         ])
         harness.s3.assertConsumed()
     }
@@ -232,7 +232,7 @@ final class MultipartUploadPersistenceTests: XCTestCase {
         harness.scriptCreate()
         harness.scriptAbort()
         let local = try harness.locals.file("video.mov", size: 5 * mebibyte + 1)
-        let id = TransferID(harness.client.uploadFile(path: .fromString("public/video.mov"), local: local).transferId)
+        let id = TransferID(harness.client.uploadFile(path: .fromString("public/video.mov"), local: local).transferID)
         await harness.coordinator.quiesce()
 
         let denied = uploadFailed(403, code: "AccessDenied", message: "Access Denied")

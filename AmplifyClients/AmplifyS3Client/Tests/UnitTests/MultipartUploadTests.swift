@@ -48,7 +48,7 @@ final class MultipartUploadTests: XCTestCase {
             options: S3UploadFileOptions(
                 metadata: ["camera": "X100"],
                 contentType: "video/quicktime",
-                serverSideEncryption: .awsKms(keyId: "key-1")
+                serverSideEncryption: .awsKMS(keyID: "key-1")
             )
         )
         await harness.coordinator.quiesce()
@@ -119,7 +119,7 @@ final class MultipartUploadTests: XCTestCase {
     ///
     /// - Given: a client whose S3 calls are scripted, and a local file of 10 bytes, below the threshold
     /// - When:
-    ///    - it uploads the file with `.aes256`, `.awsKms` and `.awsKms(keyId: "key-1")`, and each upload's part completes
+    ///    - it uploads the file with `.aes256`, `.awsKMS` and `.awsKMS(keyID: "key-1")`, and each upload's part completes
     /// - Then:
     ///    - the Creates have the algorithms `AES256`, `aws:kms` and `aws:kms`, and a KMS key ID only for the last; no
     ///      part's URL has an `x-amz-server-side-encryption` item, and each upload succeeds
@@ -130,7 +130,7 @@ final class MultipartUploadTests: XCTestCase {
         harness.scriptComplete()
         let local = try harness.locals.file("photo.jpg", holding: objectBytes(10))
 
-        for encryption in [S3ServerSideEncryption.aes256, .awsKms, .awsKms(keyId: "key-1")] {
+        for encryption in [S3ServerSideEncryption.aes256, .awsKMS, .awsKMS(keyID: "key-1")] {
             let operation = harness.client.uploadFile(
                 path: .fromString("public/photo.jpg"),
                 local: local,
@@ -382,7 +382,7 @@ final class MultipartUploadTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: first), bytes.prefix(Int(5 * mebibyte)))
         XCTAssertEqual(try Data(contentsOf: second), bytes.suffix(100))
         XCTAssertEqual(harness.stagedFiles, [first.lastPathComponent, second.lastPathComponent].sorted())
-        XCTAssertEqual(first.lastPathComponent, "\(operation.transferId).1.1.part")
+        XCTAssertEqual(first.lastPathComponent, "\(operation.transferID).1.1.part")
         harness.upload(1, of: operation)
         harness.upload(2, of: operation)
         _ = try await boundedValue(of: operation)
@@ -503,7 +503,7 @@ final class MultipartUploadTests: XCTestCase {
     func testTheValueIsTheObjectFromTheCompleteOutput() async throws {
         let harness = try MultipartUploadHarness(for: self)
         harness.scriptCreate()
-        harness.scriptComplete(eTag: "\"3858f62230ac3c915f300c664312c11f-2\"", versionId: "version-2")
+        harness.scriptComplete(eTag: "\"3858f62230ac3c915f300c664312c11f-2\"", versionID: "version-2")
         let local = try harness.locals.file("video.mov", size: 5 * mebibyte + 100)
         let operation = harness.client.uploadFile(
             path: .fromString("public/video.mov"),
@@ -522,7 +522,7 @@ final class MultipartUploadTests: XCTestCase {
             eTag: "\"3858f62230ac3c915f300c664312c11f-2\"",
             contentType: "video/quicktime",
             metadata: ["camera": "X100"],
-            versionId: "version-2"
+            versionID: "version-2"
         ))
         let create = try XCTUnwrap(harness.s3.inputs("CreateMultipartUpload", as: CreateMultipartUploadInput.self).first)
         XCTAssertEqual(create.bucket, "my-app-bucket")

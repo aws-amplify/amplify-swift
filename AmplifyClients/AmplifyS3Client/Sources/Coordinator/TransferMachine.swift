@@ -133,7 +133,7 @@ enum TransferEvent: Sendable {
     /// The bytes of `tag`'s part could not be copied.
     case sliceFailed(TaskTag, any Error)
     /// CompleteMultipartUpload made the object, with this ETag and version ID.
-    case uploadCompleted(eTag: String?, versionId: String?)
+    case uploadCompleted(eTag: String?, versionID: String?)
     /// CompleteMultipartUpload failed.
     case completeFailed(any Error)
     /// `deadline` has passed.

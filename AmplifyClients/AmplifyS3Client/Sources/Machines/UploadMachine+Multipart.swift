@@ -149,8 +149,8 @@ extension TransferEvent {
             .progress(tag, bytes: bytes, total: total)
         case .completed(let tag, let result):
             .completed(tag, result)
-        case .uploadCompleted(let eTag, let versionId):
-            .uploadCompleted(eTag: eTag, versionId: versionId)
+        case .uploadCompleted(let eTag, let versionID):
+            .uploadCompleted(eTag: eTag, versionID: versionID)
         case .completeFailed(let error):
             .completeFailed(error)
         case .due:
