@@ -36,8 +36,8 @@ import Foundation
 ///   4. The scope's staging directory, and no other, is listed on the blocking-I/O queue, and its lock is checked once
 ///      the listing is through: while another coordinator holds it, as one of another process may, nothing is deleted.
 ///      Otherwise each entry is deleted but the files of the transfers that are live or kept in `undelivered`, checked
-///      once the listing is through, so a transfer submitted meanwhile keeps its file; the files stored records name;
-///      and the files a task being made sends. An entry whose name isn't a staged file's is deleted too.
+///      once the listing is through, so a transfer submitted meanwhile keeps its file, and the files a task being made
+///      sends. An entry whose name isn't a staged file's is deleted too.
 /// - Its logs give counts only. A store write that fails is the writer's to log; it fails nothing.
 ///
 /// A memory-only store and an app extension's coordinator skip it, as they skip reattach, and a store that can't be
@@ -50,8 +50,8 @@ extension TransferCoordinator {
         case idle
         /// Due once the session's tasks are linked and a client's context is available.
         case due(CleanupWork)
-        /// Started; the staging directory's sweep keeps `storedFiles`.
-        case started(storedFiles: Set<String>)
+        /// Started; the staging directory's sweep is still to come.
+        case started
         /// Its sweep is through. It doesn't run again.
         case done
     }
@@ -63,9 +63,6 @@ extension TransferCoordinator {
         var finished: [FinishedRecord] = []
         /// The loaded uploads, whose local files it checks.
         var uploads: [TransferID] = []
-        /// The names of the staged files that the records the store holds, and the coordinator neither runs nor keeps,
-        /// name: an `uploadData` record's copy of its data.
-        var storedFiles: Set<String> = []
     }
 
     /// A finished record the store held.
@@ -107,7 +104,6 @@ extension TransferCoordinator {
     /// rebuild as its failed copy, once `reattach(_:)` has applied them; but for the records of `takenIn`, the
     /// transfers taken in before the load, which those transfers settle.
     func prepareCleanup(_ records: [TransferRecord], skipping takenIn: Set<TransferID>) {
-        let staging = environment.stagingDirectory(scope)
         var work = CleanupWork()
         for record in records where !takenIn.contains(record.id) {
             if awaitingLink.contains(record.id) {
@@ -116,16 +112,9 @@ extension TransferCoordinator {
                 }
                 continue
             }
+            // Nothing reads a finished record's staged copy again, so the sweep deletes it.
             if record.isTerminal {
-                let isKept = undelivered[record.id] != nil
-                work.finished.append(FinishedRecord(record: record, isKept: isKept))
-                if isKept {
-                    continue
-                }
-            }
-            // A finished record it doesn't keep stays in the store, with the file it names.
-            if let name = staging.name(ofStagedFile: record.source) {
-                work.storedFiles.insert(name)
+                work.finished.append(FinishedRecord(record: record, isKept: undelivered[record.id] != nil))
             }
         }
         cleanup = .due(work)
@@ -161,7 +150,7 @@ extension TransferCoordinator {
         guard phase == .live, reattach == .done, case .due(let work) = cleanup, let context = availableContext else {
             return
         }
-        cleanup = .started(storedFiles: work.storedFiles)
+        cleanup = .started
         let now = environment.clock.date()
         var aborts = 0
         var removals = 0
@@ -315,7 +304,7 @@ extension TransferCoordinator {
     /// they stand now, after the listing; none if `isShared`, since another coordinator may be using them, or the lock
     /// that tells couldn't be taken.
     private func sweep(_ names: [String], isShared: Bool) {
-        guard case .started(let storedFiles) = cleanup else {
+        guard case .started = cleanup else {
             return
         }
         cleanup = .done
@@ -328,7 +317,7 @@ extension TransferCoordinator {
         // A task being made from one of them sends it; its removal waits for the task.
         let sending = Set(startingUploadFiles.values.map(\.lastPathComponent))
         var deleted = 0
-        for name in names where !sending.contains(name) && !storedFiles.contains(name) {
+        for name in names where !sending.contains(name) {
             if let id = StagingDirectory.transfer(ofFileNamed: name), transfers[id] != nil || undelivered[id] != nil {
                 continue
             }

@@ -16,14 +16,6 @@ extension StagingDirectory {
         (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
     }
 
-    /// The name of `file` if it is in this directory; `nil` for a file elsewhere, or none.
-    func name(ofStagedFile file: URL?) -> String? {
-        guard let file, file.deletingLastPathComponent().standardizedFileURL.path == url.standardizedFileURL.path else {
-            return nil
-        }
-        return file.lastPathComponent
-    }
-
     /// The transfer whose staged file `name` is: `<transferID>.<part>.<attempt>.<kind>` or `<transferID>.data`, with
     /// the ID spelled as this directory spells it; `nil` for any other name.
     static func transfer(ofFileNamed name: String) -> TransferID? {

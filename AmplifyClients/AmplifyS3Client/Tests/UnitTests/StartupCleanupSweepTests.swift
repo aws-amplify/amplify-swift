@@ -15,8 +15,9 @@ import XCTest
 final class StartupCleanupSweepTests: XCTestCase {
 
     /// The sweep keeps the staged files of the live transfers and of the results kept for `listTransfers`, a record
-    /// reattach can't resume among them once it fails, and deletes every other entry: the files of no transfer, a
-    /// stored record's files it doesn't name, and entries whose names aren't a staged file's.
+    /// reattach can't resume among them once it fails, and deletes every other entry: the files of no transfer, those
+    /// of a record the coordinator neither runs nor keeps, as one that only waits for its abort, and entries whose names
+    /// aren't a staged file's.
     ///
     /// - Given: a store holding a paused upload, a completed upload no handle got, a delivered cancelled multipart
     ///   upload whose abort S3 fails, and an `uploadData` upload the coordinator can't resume, its record having lost
@@ -58,6 +59,41 @@ final class StartupCleanupSweepTests: XCTestCase {
         await coordinator.blockingIO.flush()
 
         XCTAssertEqual(entries(of: harness.staging), kept.sorted())
+    }
+
+    /// A finished record's staged copy is never read again, so the sweep deletes it whatever the record waits for: one
+    /// whose abort keeps failing keeps its record, upload ID and all, but not its files.
+    ///
+    /// - Given: a delivered cancelled multipart `uploadData` upload's record, written now, still to be aborted with
+    ///   `mpu-1`, whose file to upload is its staged copy of its data; that copy and a part copy of it staged; and S3
+    ///   failing every abort with a 503
+    /// - When:
+    ///    - the coordinator reattaches and cleans up
+    /// - Then:
+    ///    - the staging directory is empty; S3 got one abort of `mpu-1`; the store still holds the record, unwritten,
+    ///      with `mpu-1`
+    ///
+    func testAFinishedRecordStillToBeAbortedKeepsNoStagedCopy() async throws {
+        let harness = try ReattachHarness(for: self)
+        let data = try stage("aborting.data", in: harness.staging)
+        try stage("aborting.1.1.part", in: harness.staging)
+        let record = try TransferRecord.upload("aborting", of: data, kind: .uploadData, partSize: MultipartFixture.partSize, uploadId: "mpu-1")
+            .finished(.cancelled, error: UploadMachine.cancelled)
+            .markedDelivered()
+            .written(ago: 0)
+        await harness.seed([record])
+        harness.s3.failsEveryAbort()
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+
+        await coordinator.finishReattach()
+        await coordinator.quiesce()
+        await coordinator.blockingIO.flush()
+
+        XCTAssertEqual(entries(of: harness.staging), [])
+        XCTAssertEqual(harness.s3.abortedUploadIds, ["mpu-1"])
+        let stored = await harness.store.stored
+        XCTAssertEqual(stored, [record])
     }
 
     /// A coordinator that can't take its staging directory's lock stages nothing, so no file of it is left unlocked for
