@@ -309,6 +309,49 @@ final class MultipartUploadTests: XCTestCase {
         ])
     }
 
+    /// Each part's presigned URL keeps an endpoint's port other than its scheme's default, as `getURL`'s does, so the
+    /// parts go where `configureClient` sends the client's requests.
+    ///
+    /// - Given: a client whose `configureClient` sets the endpoint `http://localhost:4566` with path-style addressing,
+    ///   a threshold of 100 bytes, and a local file of 5 MiB and 100 bytes
+    /// - When:
+    ///    - it uploads the file to `public/video.mov`, and both parts' tasks complete
+    /// - Then:
+    ///    - each part's URL is on `http://localhost:4566`, port 4566 kept, for `/my-app-bucket/public/video.mov` with
+    ///      `uploadId=mpu-1` and a signature; the upload completes
+    ///
+    func testThePartsURLsKeepAPortOtherThanTheDefault() async throws {
+        let harness = try MultipartUploadHarness(for: self, options: AmplifyS3ClientOptions(
+            multipartUploadThreshold: 100,
+            configureClient: { configuration in
+                configuration.endpoint = "http://localhost:4566"
+                configuration.forcePathStyle = true
+            }
+        ))
+        harness.scriptCreate()
+        harness.scriptComplete()
+        let local = try harness.locals.file("video.mov", size: 5 * mebibyte + 100)
+
+        let operation = harness.client.uploadFile(path: .fromString("public/video.mov"), local: local)
+        await harness.coordinator.quiesce()
+
+        for part in [1, 2] {
+            let url = try XCTUnwrap(harness.requests[operation.partTag(part)]?.upload?.request.url, "part \(part)")
+            let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(components.scheme, "http", "part \(part)")
+            XCTAssertEqual(components.host, "localhost", "part \(part)")
+            XCTAssertEqual(components.port, 4_566, "part \(part)")
+            XCTAssertEqual(components.percentEncodedPath, "/my-app-bucket/public/video.mov", "part \(part)")
+            let query = queryItems(of: url)
+            XCTAssertEqual(query["uploadId"], "mpu-1", "part \(part)")
+            XCTAssertNotNil(query["X-Amz-Signature"], "part \(part)")
+        }
+        harness.upload(1, of: operation)
+        harness.upload(2, of: operation)
+        _ = try await boundedValue(of: operation)
+        harness.s3.assertConsumed()
+    }
+
     // MARK: - The route
 
     /// A file one byte over the threshold is a multipart upload: a Create, then one part with every byte.
