@@ -332,6 +332,43 @@ final class BackgroundRelaunchTests: XCTestCase {
         withExtendedLifetime(client) {}
     }
 
+    /// A call whose store's records are out of reach still handles the events of a session this launch's transfers are
+    /// opening.
+    ///
+    /// - Given: a client whose store keeps its records in memory, as one whose file another process holds, and whose
+    ///   transfer's task waits for the session, whose opening is held
+    /// - When:
+    ///    - a call handles the bucket's events; then the opening goes; once the call waits, the session reports the end
+    ///      of the events
+    /// - Then:
+    ///    - the call waits for the opening, then for the end, on that coordinator and its one session, and returns
+    ///      `.handled`
+    ///
+    func testACallWhoseStoreIsOutOfReachHandlesTheEventsOfASessionOpening() async throws {
+        let openGate = Gate()
+        addTeardownBlock {
+            Task { await openGate.open() }
+        }
+        let harness = CoordinatorHarness(transport: FakeTransport(openGate: openGate))
+        let client = try harness.makeClient()
+        let transfer = client.submit(harness.machine())
+        let opening = await waitFor { await transfer.coordinator.isOpeningSession }
+        XCTAssertTrue(opening)
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let waitingForTheOpening = await waitFor { await transfer.coordinator.openingWaiterCount == 1 }
+        XCTAssertTrue(waitingForTheOpening)
+        await openGate.open()
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(waiting === transfer.coordinator)
+        harness.transport.emit(.finishedBackgroundEvents)
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, .handled)
+        XCTAssertEqual(harness.transport.openCount, 1)
+        withExtendedLifetime(client) {}
+    }
+
     /// A call whose session can't open, as in an app extension, handles no events: it returns `.deferred` without
     /// waiting, since none could come.
     ///
