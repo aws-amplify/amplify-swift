@@ -184,7 +184,7 @@ extension TransferRecord {
                 eTag: eTag,
                 contentType: contentType,
                 metadata: metadata,
-                versionId: versionId
+                versionID: versionID
             )
             guard kind == .downloadFile else {
                 return .success(.upload(S3UploadResult(item: item)))
@@ -202,7 +202,11 @@ extension TransferRecord {
     /// The final snapshot of a finished record: every byte of a completed one, of a download's range if it had one, and
     /// none of one that failed or was cancelled, whose count isn't saved.
     var finalProgress: S3TransferProgress {
-        let total = bytesRange.flatMap(DownloadMachine.size(of:)) ?? size
+        let total: Int64? = switch bytesRange {
+        case .from(let offset)?: size.map { max(0, $0 - offset) }
+        case let range?: range.size
+        case nil: size
+        }
         return S3TransferProgress(transferredBytes: state == .completed ? total ?? 0 : 0, totalBytes: total, state: state)
     }
 

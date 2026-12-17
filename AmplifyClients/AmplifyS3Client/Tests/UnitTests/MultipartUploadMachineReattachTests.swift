@@ -283,7 +283,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         var other = confirming()
         var missing = confirming()
 
-        let done = completed.give([.objectHeaded(object(eTag: "\"abc-3\"", versionId: "version-9"))])
+        let done = completed.give([.objectHeaded(object(eTag: "\"abc-3\"", versionID: "version-9"))])
         let notIt = other.give([.objectHeaded(object(eTag: "\"abc-13\""))])
         let failed = missing.give([.headFailed(TransferResponseFailure(statusCode: 404))])
 
@@ -293,7 +293,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
             size: 3 * partSize,
             eTag: "\"abc-3\"",
             contentType: "video/quicktime",
-            versionId: "version-9"
+            versionID: "version-9"
         ))
         for actions in [notIt, failed] {
             XCTAssertEqual(describe(actions), ["persist failed", "finish notFound"])
@@ -317,7 +317,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         let objects = [
             object(eTag: "\"abc-3\"", size: 3 * partSize - 1),
             object(eTag: "\"abc-3\"", lastModified: Date(timeIntervalSinceReferenceDate: -3_600)),
-            Machine.HeadedObject(eTag: "\"abc-3\"", versionId: nil, size: 3 * partSize, lastModified: nil)
+            Machine.HeadedObject(eTag: "\"abc-3\"", versionID: nil, size: 3 * partSize, lastModified: nil)
         ]
 
         for headed in objects {
@@ -536,11 +536,11 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
     /// An object HeadObject read, by default one the fixture's upload made: of its size, made as it started.
     private func object(
         eTag: String,
-        versionId: String? = nil,
+        versionID: String? = nil,
         size: Int64 = 3 * MultipartFixture.partSize,
         lastModified: Date = Date(timeIntervalSinceReferenceDate: 0)
     ) -> Machine.HeadedObject {
-        Machine.HeadedObject(eTag: eTag, versionId: versionId, size: size, lastModified: lastModified)
+        Machine.HeadedObject(eTag: eTag, versionID: versionID, size: size, lastModified: lastModified)
     }
 
     /// The CompleteMultipartUpload `actions` ask for, if they do.

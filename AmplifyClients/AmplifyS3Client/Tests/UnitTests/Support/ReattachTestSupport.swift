@@ -122,12 +122,12 @@ extension TransferRecord {
 
     /// `self`, finished with `state` and not delivered: completed with an object's `ETag` and version ID, or ended with
     /// `error`.
-    func finished(_ state: S3TransferState, eTag: String? = nil, versionId: String? = nil, error: S3Error? = nil) -> TransferRecord {
+    func finished(_ state: S3TransferState, eTag: String? = nil, versionID: String? = nil, error: S3Error? = nil) -> TransferRecord {
         var record = self
         record.state = state
         record.revision += 1
         record.eTag = eTag
-        record.versionId = versionId
+        record.versionID = versionID
         record.lastError = error.map(StoredError.init)
         return record
     }
@@ -169,7 +169,7 @@ extension S3Transfer {
     /// The upload's operation; fails the test for a download.
     func uploadOperation(file: StaticString = #filePath, line: UInt = #line) throws -> S3Operation<S3UploadResult> {
         guard case .upload(let operation) = kind else {
-            XCTFail("\(transferId) is a download", file: file, line: line)
+            XCTFail("\(transferID) is a download", file: file, line: line)
             throw FixtureError()
         }
         return operation
@@ -178,7 +178,7 @@ extension S3Transfer {
     /// The download's operation; fails the test for an upload.
     func downloadOperation(file: StaticString = #filePath, line: UInt = #line) throws -> S3Operation<S3DownloadResult> {
         guard case .download(let operation) = kind else {
-            XCTFail("\(transferId) is an upload", file: file, line: line)
+            XCTFail("\(transferID) is an upload", file: file, line: line)
             throw FixtureError()
         }
         return operation

@@ -34,7 +34,7 @@ final class ReattachTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), [id])
+        XCTAssertEqual(listed.map(\.transferID), [id])
         XCTAssertEqual(listed.map(\.localURL), [local])
         let operation = try XCTUnwrap(listed.first).uploadOperation()
         XCTAssertEqual(operation.state, .inProgress)
@@ -51,7 +51,7 @@ final class ReattachTests: XCTestCase {
             eTag: "\"etag-1\"",
             contentType: "image/jpeg",
             metadata: ["camera": "X100"],
-            versionId: "version-1"
+            versionID: "version-1"
         ))
         await client.coordinator().quiesce()
         let log = await harness.store.log
@@ -243,12 +243,12 @@ final class ReattachTests: XCTestCase {
         let id = "upload-1"
         let harness = try ReattachHarness(for: self, transport: FakeTransport(earlierTasks: [earlierTag(id).taskDescription]))
         let local = try harness.locals.file("photo.jpg", holding: objectBytes(100))
-        await harness.seed([try TransferRecord.upload(id, of: local).finished(.completed, eTag: "\"etag-1\"", versionId: "version-1")])
+        await harness.seed([try TransferRecord.upload(id, of: local).finished(.completed, eTag: "\"etag-1\"", versionID: "version-1")])
         let client = try harness.makeClient()
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), [id])
+        XCTAssertEqual(listed.map(\.transferID), [id])
         let operation = try XCTUnwrap(listed.first).uploadOperation()
         XCTAssertEqual(operation.state, .completed)
         XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 100, totalBytes: 100, state: .completed))
@@ -259,14 +259,14 @@ final class ReattachTests: XCTestCase {
             eTag: "\"etag-1\"",
             contentType: "image/jpeg",
             metadata: ["camera": "X100"],
-            versionId: "version-1"
+            versionID: "version-1"
         ))
         XCTAssertEqual(harness.transport.earlierLaunchTasks.map(\.wasCancelled), [true])
         await client.coordinator().quiesce()
         let log = await harness.store.log
         XCTAssertEqual(log, ["delete"])
         let again = try await client.listTransfers()
-        XCTAssertEqual(again.map(\.transferId), [])
+        XCTAssertEqual(again.map(\.transferID), [])
     }
 
     /// A failed upload no handle got is listed with the error it saved: its case, texts and S3's status and code.
@@ -335,7 +335,7 @@ final class ReattachTests: XCTestCase {
         XCTAssertEqual(upserts.map(\.state), [.cancelled])
         XCTAssertEqual(harness.s3.operations, [])
         let again = try await client.listTransfers()
-        XCTAssertEqual(again.map(\.transferId), [])
+        XCTAssertEqual(again.map(\.transferID), [])
     }
 
     /// A failed or cancelled multipart upload whose result a handle already got only waits for its abort, which startup
@@ -361,7 +361,7 @@ final class ReattachTests: XCTestCase {
         let listed = try await client.listTransfers()
         await client.coordinator().quiesce()
 
-        XCTAssertEqual(listed.map(\.transferId), [])
+        XCTAssertEqual(listed.map(\.transferID), [])
         let writes = await harness.store.writes
         XCTAssertEqual(writes, [])
         XCTAssertEqual(harness.s3.operations, [])
@@ -386,7 +386,7 @@ final class ReattachTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), [])
+        XCTAssertEqual(listed.map(\.transferID), [])
         XCTAssertEqual(harness.transport.earlierLaunchTasks.map(\.wasCancelled), [true, true, true])
     }
 
@@ -421,7 +421,7 @@ final class ReattachTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), ["upload-1", "upload-2", "upload-3"])
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1", "upload-2", "upload-3"])
         XCTAssertEqual(listed.map(\.localURL), [changed, missing, nil])
         let expected = [
             ExpectedS3Error(
@@ -532,7 +532,7 @@ final class ReattachTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), [operation.transferId])
+        XCTAssertEqual(listed.map(\.transferID), [operation.transferID])
         XCTAssertEqual(transport.listingCount, 0)
         XCTAssertEqual(transport.earlierLaunchTasks.map(\.wasCancelled), [false, false])
         XCTAssertEqual(transport.resumedTags, [operation.tag()])
@@ -559,7 +559,7 @@ final class ReattachTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), [operation.transferId])
+        XCTAssertEqual(listed.map(\.transferID), [operation.transferID])
         XCTAssertEqual(transport.resumedTags, [operation.tag()])
         XCTAssertEqual(transport.listingCount, 0)
         XCTAssertEqual(transport.earlierLaunchTasks.map(\.wasCancelled), [false])
@@ -608,7 +608,7 @@ final class ReattachTests: XCTestCase {
         let listed = try await listing.value
         loads = await harness.store.loadCount
         XCTAssertEqual(loads, loadsBefore + 1)
-        XCTAssertEqual(listed.map(\.transferId), ["upload-2"])
+        XCTAssertEqual(listed.map(\.transferID), ["upload-2"])
         XCTAssertEqual(try XCTUnwrap(listed.first).uploadOperation().state, .paused)
     }
 
@@ -634,7 +634,7 @@ final class ReattachTests: XCTestCase {
         )
         let coordinatorA = try XCTUnwrap(clientA).coordinator()
         var operation: S3Operation<S3UploadResult>? = try XCTUnwrap(clientA).uploadFile(path: .fromString("public/photo.jpg"), local: local)
-        let id = try XCTUnwrap(operation).transferId
+        let id = try XCTUnwrap(operation).transferID
         await coordinatorA.quiesce()
         operation?.pause()
         await coordinatorA.quiesce()
@@ -648,7 +648,7 @@ final class ReattachTests: XCTestCase {
         let clientB = try AmplifyS3Client.test(dependencies: dependencies, credentialsProvider: TestCredentialsProvider(accessKeyId: "AKIDCLIENTB"))
         let listed = try await clientB.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), [id])
+        XCTAssertEqual(listed.map(\.transferID), [id])
         let resumed = try XCTUnwrap(listed.first).uploadOperation()
         XCTAssertEqual(resumed.state, .paused)
         resumed.resume()
@@ -756,14 +756,14 @@ final class ReattachTests: XCTestCase {
 
         let submitted = client.uploadFile(path: .fromString("public/later.jpg"), local: later)
         // Its record is written, so it is listed too, and its task waits for the session.
-        let saved = await waitFor { await harness.store.upserts.contains { $0.id.stringValue == submitted.transferId } }
+        let saved = await waitFor { await harness.store.upserts.contains { $0.id.stringValue == submitted.transferID } }
         XCTAssertTrue(saved)
         XCTAssertEqual(harness.transport.madeTags, [])
         await listGate.open()
         let listed = try await listing.value
         await client.coordinator().quiesce()
 
-        XCTAssertEqual(listed.map(\.transferId), ["upload-1", submitted.transferId])
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1", submitted.transferID])
         XCTAssertEqual(harness.transport.madeTags, [submitted.tag()])
         XCTAssertFalse(harness.transport.cancelledTags.contains(submitted.tag()))
         XCTAssertEqual(harness.transport.earlierLaunchTasks.map(\.wasCancelled), [false, true])
@@ -820,9 +820,9 @@ final class ReattachTests: XCTestCase {
 
             for operation in submitted {
                 _ = try await boundedValue(of: operation)
-                let tags = transport.madeTags.filter { $0.transfer.stringValue == operation.transferId }
+                let tags = transport.madeTags.filter { $0.transfer.stringValue == operation.transferID }
                 XCTAssertEqual(tags.count, 1, "round \(round)")
-                XCTAssertFalse(transport.cancelledTags.contains { $0.transfer.stringValue == operation.transferId }, "round \(round)")
+                XCTAssertFalse(transport.cancelledTags.contains { $0.transfer.stringValue == operation.transferID }, "round \(round)")
             }
             XCTAssertEqual(transport.earlierLaunchTasks.map(\.wasCancelled), [false, true], "round \(round)")
             // A regression fails many rounds, each after a bounded wait, so stop at the first.

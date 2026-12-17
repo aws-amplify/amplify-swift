@@ -44,8 +44,8 @@ final class ListTransfersTests: XCTestCase {
         var clientA: AmplifyS3Client? = try makeClient()
         try cleanUp(key, under: prefix, with: XCTUnwrap(clientA))
         var operation: S3Operation<S3UploadResult>? = try XCTUnwrap(clientA).uploadFile(path: .fromString(key), local: local)
-        let transferId = try XCTUnwrap(operation).transferId
-        try cancelOnTeardown(transferId)
+        let transferID = try XCTUnwrap(operation).transferID
+        try cancelOnTeardown(transferID)
         try await pause(XCTUnwrap(operation))
         // The stopped parts' tasks end meanwhile; one that S3 had finished counts, and may complete the upload (T7).
         try await Task.sleep(nanoseconds: 2_000_000_000)
@@ -63,7 +63,7 @@ final class ListTransfersTests: XCTestCase {
         let clientB = try makeClient(configureClient: recorder.configureClient)
         let listed = try await clientB.listTransfers()
 
-        let transfer = try XCTUnwrap(listed.first(where: { $0.transferId == transferId }), "B's list doesn't have the upload")
+        let transfer = try XCTUnwrap(listed.first(where: { $0.transferID == transferID }), "B's list doesn't have the upload")
         XCTAssertEqual(transfer.path, key)
         XCTAssertEqual(transfer.localURL.map { resolvedPath($0) }, resolvedPath(local))
         guard case .upload(let resumed) = transfer.kind else {
@@ -129,7 +129,7 @@ final class ListTransfersTests: XCTestCase {
                 clientConfiguration: environment.clientConfiguration
             )
             let listed = try await client.listTransfers()
-            guard case .upload(let operation)? = listed.first(where: { $0.transferId == id })?.kind,
+            guard case .upload(let operation)? = listed.first(where: { $0.transferID == id })?.kind,
                   ![.completed, .failed, .cancelled].contains(operation.state) else {
                 return
             }

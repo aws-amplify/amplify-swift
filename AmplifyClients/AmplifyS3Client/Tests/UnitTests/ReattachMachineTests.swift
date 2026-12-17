@@ -178,7 +178,7 @@ final class ReattachMachineTests: XCTestCase {
     func testARebuiltDownloadAdoptsItsTaskOrStartsAgainWithIfMatch() throws {
         var pinned = try rebuiltDownload(eTag: "\"etag-1\"")
         var unpinned = try rebuiltDownload()
-        var restarting = try rebuiltDownload(eTag: "\"etag-1\"", range: 0 ... 1_023)
+        var restarting = try rebuiltDownload(eTag: "\"etag-1\"", range: .closed(0 ... 1_023))
         let lost = Result<TaskResponse, any Error>.failure(URLError(.networkConnectionLost))
 
         XCTAssertEqual(describe(pinned.transition(.linked(linked(tag(downloadId, 2))), context: context)), ["resume task 2"])
@@ -231,7 +231,7 @@ final class ReattachMachineTests: XCTestCase {
 
     /// The download of `public/video.mp4` to `/tmp/video.mp4` that an earlier launch saved in progress, pinned to
     /// `eTag`, of `range`.
-    private func rebuiltDownload(eTag: String? = nil, range: ClosedRange<Int64>? = nil) throws -> DownloadMachine {
+    private func rebuiltDownload(eTag: String? = nil, range: S3ByteRange? = nil) throws -> DownloadMachine {
         var record = TransferRecord.make(downloadId.stringValue, revision: 3, kind: .downloadFile, key: "public/video.mp4")
         record.destination = URL(fileURLWithPath: "/tmp/video.mp4")
         record.eTag = eTag

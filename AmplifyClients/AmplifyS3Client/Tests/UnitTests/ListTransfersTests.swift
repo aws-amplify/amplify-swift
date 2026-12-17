@@ -39,7 +39,7 @@ final class ListTransfersTests: XCTestCase {
         XCTAssertEqual(listed.count, 1)
         let transfer = try XCTUnwrap(listed.first)
         XCTAssertTrue(try transfer.uploadOperation() === operation)
-        XCTAssertEqual(transfer.transferId, operation.transferId)
+        XCTAssertEqual(transfer.transferID, operation.transferID)
         XCTAssertEqual(transfer.path, "public/photo.jpg")
         XCTAssertEqual(transfer.bucket, S3BucketInfo(bucketName: "my-app-bucket", region: "us-east-1"))
         XCTAssertEqual(transfer.localURL, local)
@@ -74,7 +74,7 @@ final class ListTransfersTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), [upload.transferId, data.transferId, file.transferId])
+        XCTAssertEqual(listed.map(\.transferID), [upload.transferID, data.transferID, file.transferID])
         XCTAssertTrue(try listed[0].uploadOperation() === upload)
         XCTAssertTrue(try listed[1].uploadOperation() === data)
         XCTAssertTrue(try listed[2].downloadOperation() === file)
@@ -99,7 +99,7 @@ final class ListTransfersTests: XCTestCase {
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
         let coordinator = client.coordinator()
         var operation: S3Operation<S3UploadResult>? = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
-        let id = try XCTUnwrap(operation).transferId
+        let id = try XCTUnwrap(operation).transferID
         let tag = try XCTUnwrap(operation).tag()
         await coordinator.quiesce()
         operation = nil
@@ -109,8 +109,8 @@ final class ListTransfersTests: XCTestCase {
         async let second = client.listTransfers()
         let (one, other) = try await (first, second)
 
-        XCTAssertEqual(one.map(\.transferId), [id])
-        XCTAssertEqual(other.map(\.transferId), [id])
+        XCTAssertEqual(one.map(\.transferID), [id])
+        XCTAssertEqual(other.map(\.transferID), [id])
         let relisted = try XCTUnwrap(one.first).uploadOperation()
         XCTAssertTrue(try XCTUnwrap(other.first).uploadOperation() === relisted)
         XCTAssertEqual(relisted.state, .inProgress)
@@ -176,7 +176,7 @@ final class ListTransfersTests: XCTestCase {
         let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
         let coordinator = client.coordinator()
         var operation: S3Operation<S3UploadResult>? = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
-        let id = try XCTUnwrap(operation).transferId
+        let id = try XCTUnwrap(operation).transferID
         let tag = try XCTUnwrap(operation).tag()
         await coordinator.quiesce()
         operation = nil
@@ -188,7 +188,7 @@ final class ListTransfersTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), [id])
+        XCTAssertEqual(listed.map(\.transferID), [id])
         let finished = try XCTUnwrap(listed.first).uploadOperation()
         XCTAssertEqual(finished.state, .completed)
         let result = try await finished.value
@@ -197,13 +197,13 @@ final class ListTransfersTests: XCTestCase {
             size: 10,
             eTag: "\"etag-1\"",
             contentType: "application/octet-stream",
-            versionId: "version-1"
+            versionID: "version-1"
         ))
         await coordinator.quiesce()
         log = await store.log
         XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 completed", "delete"])
         let again = try await client.listTransfers()
-        XCTAssertEqual(again.map(\.transferId), [])
+        XCTAssertEqual(again.map(\.transferID), [])
     }
 
     /// A failed multipart upload whose operation was released is listed while its abort is in flight, once: the list
@@ -225,7 +225,7 @@ final class ListTransfersTests: XCTestCase {
         harness.scriptAbort(after: abortGate)
         let local = try harness.locals.file("video.mov", size: 10 * MultipartFixture.mebibyte + 1)
         var operation: S3Operation<S3UploadResult>? = harness.client.uploadFile(path: .fromString("public/video.mov"), local: local)
-        let id = try XCTUnwrap(operation).transferId
+        let id = try XCTUnwrap(operation).transferID
         let part1 = try XCTUnwrap(operation).partTag(1)
         await harness.quiesce()
         operation = nil
@@ -240,7 +240,7 @@ final class ListTransfersTests: XCTestCase {
 
         let listed = try await harness.client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), [id])
+        XCTAssertEqual(listed.map(\.transferID), [id])
         let error = try await uploadFailure(of: try XCTUnwrap(listed.first).uploadOperation())
         XCTAssertEqual(error.caseName, "accessDenied")
         await coordinator.barrier()
@@ -252,7 +252,7 @@ final class ListTransfersTests: XCTestCase {
         let log = await store.log
         XCTAssertEqual(log.last, "delete")
         let again = try await harness.client.listTransfers()
-        XCTAssertEqual(again.map(\.transferId), [])
+        XCTAssertEqual(again.map(\.transferID), [])
     }
 
     /// A transfer this coordinator took in before it read its store, and which finished as the store was read, isn't
@@ -291,10 +291,10 @@ final class ListTransfersTests: XCTestCase {
 
         let error = try await uploadFailure(of: operation)
         XCTAssertEqual(error.caseName, "cancelled")
-        XCTAssertEqual(listed.map(\.transferId), [])
+        XCTAssertEqual(listed.map(\.transferID), [])
         await coordinator.quiesce()
         let writes = await harness.store.writes
-        XCTAssertEqual(writes.last, .delete(TransferID(operation.transferId)))
+        XCTAssertEqual(writes.last, .delete(TransferID(operation.transferID)))
     }
 
     // MARK: - The order
@@ -320,7 +320,7 @@ final class ListTransfersTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), ["upload-1", operation.transferId])
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1", operation.transferID])
         XCTAssertEqual(listed.map(\.createdAt), [Date(timeIntervalSinceReferenceDate: 1), Date(timeIntervalSinceReferenceDate: 5)])
     }
 
@@ -352,7 +352,7 @@ final class ListTransfersTests: XCTestCase {
 
         do {
             let listed = try await listing.value
-            XCTFail("Expected the cancelled call to throw, not to list \(listed.map(\.transferId))")
+            XCTFail("Expected the cancelled call to throw, not to list \(listed.map(\.transferID))")
         } catch {
             XCTAssertTrue(error is CancellationError, "\(error)")
         }
@@ -360,7 +360,7 @@ final class ListTransfersTests: XCTestCase {
         let writes = await harness.store.writes
         XCTAssertEqual(writes, [])
         let listed = try await client.listTransfers()
-        XCTAssertEqual(listed.map(\.transferId), ["upload-1"])
+        XCTAssertEqual(listed.map(\.transferID), ["upload-1"])
         XCTAssertEqual(try XCTUnwrap(listed.first).uploadOperation().state, .completed)
     }
 
@@ -410,7 +410,7 @@ final class ListTransfersTests: XCTestCase {
         let client = try harness.makeClient()
         let coordinator = client.coordinator()
         var operation: S3Operation<S3UploadResult>? = client.uploadFile(path: .fromString("public/new.jpg"), local: local)
-        let id = try XCTUnwrap(operation).transferId
+        let id = try XCTUnwrap(operation).transferID
         let tag = try XCTUnwrap(operation).tag()
         await coordinator.quiesce()
         operation = nil
@@ -421,7 +421,7 @@ final class ListTransfersTests: XCTestCase {
         let listed = try await client.listTransfers()
 
         XCTAssertEqual(listed.count, TransferCoordinator.undeliveredLimit)
-        XCTAssertFalse(listed.contains { $0.transferId == id })
+        XCTAssertFalse(listed.contains { $0.transferID == id })
         await coordinator.quiesce()
         let writes = await harness.store.writes
         XCTAssertFalse(writes.contains(.delete(TransferID(id))))
@@ -455,8 +455,8 @@ final class ListTransfersTests: XCTestCase {
         let listed = try await client.listTransfers()
 
         XCTAssertEqual(listed.count, limit)
-        XCTAssertEqual(listed.last?.transferId, "upload-\(limit - 1)")
-        XCTAssertFalse(listed.contains { $0.transferId == "upload-\(limit)" })
+        XCTAssertEqual(listed.last?.transferID, "upload-\(limit - 1)")
+        XCTAssertFalse(listed.contains { $0.transferID == "upload-\(limit)" })
         await client.coordinator().quiesce()
         let writes = await harness.store.writes
         XCTAssertEqual(writes.count, limit)
@@ -520,8 +520,8 @@ final class ListTransfersTests: XCTestCase {
         let defaults = try await client.listTransfers()
         let photoTransfers = try await client.listTransfers(options: S3ListTransfersOptions(bucket: .fromBucketInfo(photos)))
 
-        XCTAssertEqual(defaults.map(\.transferId), [toDefault.transferId])
-        XCTAssertEqual(photoTransfers.map(\.transferId), [toPhotos.transferId])
+        XCTAssertEqual(defaults.map(\.transferID), [toDefault.transferID])
+        XCTAssertEqual(photoTransfers.map(\.transferID), [toPhotos.transferID])
         XCTAssertEqual(photoTransfers.map(\.bucket), [photos])
     }
 

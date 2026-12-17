@@ -137,7 +137,7 @@ final class ReattachDownloadTests: XCTestCase {
     func testARangedDownloadRestartsWithItsRangeAndAcceleration() async throws {
         let harness = try ReattachHarness(for: self)
         var record = TransferRecord.download(id, to: harness.locals.url("video.mp4"), eTag: "\"etag-1\"")
-        record.bytesRange = 0 ... 1_023
+        record.bytesRange = .closed(0 ... 1_023)
         record.useAccelerateEndpoint = true
         await harness.seed([record])
         let client = try harness.makeClient()
@@ -150,6 +150,32 @@ final class ReattachDownloadTests: XCTestCase {
         let request = try XCTUnwrap(harness.transport.madeRequests.first?.download)
         XCTAssertEqual(request.url?.host, "my-app-bucket.s3-accelerate.amazonaws.com")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=0-1023")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
+    }
+
+    /// A download of its object's bytes from an offset to the end restarts with the same range, its size still unknown.
+    ///
+    /// - Given: a download of the bytes from 1,024 to the object's end, saved in progress, pinned to `etag-1`, with no
+    ///   task left
+    /// - When:
+    ///    - the transfers are listed
+    /// - Then:
+    ///    - it is listed with no total yet; its one task is a GET with `Range: bytes=1024-` and `If-Match: "etag-1"`
+    ///
+    func testADownloadFromAnOffsetRestartsWithItsRange() async throws {
+        let harness = try ReattachHarness(for: self)
+        var record = TransferRecord.download(id, to: harness.locals.url("video.mp4"), eTag: "\"etag-1\"")
+        record.bytesRange = .from(1_024)
+        await harness.seed([record])
+        let client = try harness.makeClient()
+
+        let listed = try await client.listTransfers()
+        await client.coordinator().quiesce()
+
+        XCTAssertNil(try XCTUnwrap(listed.first).downloadOperation().handle.snapshot.totalBytes)
+        XCTAssertEqual(harness.transport.madeTags, [earlierTag(id)])
+        let request = try XCTUnwrap(harness.transport.madeRequests.first?.download)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=1024-")
         XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-1\"")
     }
 
@@ -171,8 +197,8 @@ final class ReattachDownloadTests: XCTestCase {
         let harness = try ReattachHarness(for: self)
         let completedFile = harness.locals.url("video.mp4")
         let failedFile = harness.locals.url("song.mp3")
-        var completed = TransferRecord.download(id, to: completedFile, created: 1).finished(.completed, eTag: "\"etag-1\"", versionId: "version-1")
-        completed.bytesRange = 0 ... 1_023
+        var completed = TransferRecord.download(id, to: completedFile, created: 1).finished(.completed, eTag: "\"etag-1\"", versionID: "version-1")
+        completed.bytesRange = .closed(0 ... 1_023)
         completed.size = 5_000
         let failure = S3Error.accessDenied("Access to the object was denied.", "Check the credentials' permissions.")
         let failed = TransferRecord.download("download-2", to: failedFile, key: "public/song.mp3", created: 2).finished(.failed, error: failure)
@@ -181,7 +207,7 @@ final class ReattachDownloadTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), [id, "download-2"])
+        XCTAssertEqual(listed.map(\.transferID), [id, "download-2"])
         XCTAssertEqual(listed.map(\.localURL), [completedFile, failedFile])
         let operation = try XCTUnwrap(listed.first).downloadOperation()
         XCTAssertEqual(operation.handle.snapshot, S3TransferProgress(transferredBytes: 1_024, totalBytes: 1_024, state: .completed))
@@ -189,7 +215,7 @@ final class ReattachDownloadTests: XCTestCase {
         XCTAssertEqual(result.localURL, completedFile)
         XCTAssertEqual(result.item.path, "public/video.mp4")
         XCTAssertEqual(result.item.eTag, "\"etag-1\"")
-        XCTAssertEqual(result.item.versionId, "version-1")
+        XCTAssertEqual(result.item.versionID, "version-1")
         do {
             _ = try await listed[1].downloadOperation().value
             XCTFail("Expected the saved failure")
@@ -204,7 +230,7 @@ final class ReattachDownloadTests: XCTestCase {
         let log = await harness.store.log
         XCTAssertEqual(log, ["delete", "delete"])
         let again = try await client.listTransfers()
-        XCTAssertEqual(again.map(\.transferId), [])
+        XCTAssertEqual(again.map(\.transferID), [])
     }
 
     /// A download of this launch that finishes after its operation is released is listed once, with its local file.
@@ -222,8 +248,8 @@ final class ReattachDownloadTests: XCTestCase {
         let client = try harness.makeClient()
         let coordinator = client.coordinator()
         var operation: S3Operation<S3DownloadResult>? = client.downloadFile(path: .fromString("public/video.mp4"), local: destination)
-        let transferId = try XCTUnwrap(operation).transferId
-        let tag = TaskTag(transfer: TransferID(transferId), part: 0, attempt: 1)
+        let transferID = try XCTUnwrap(operation).transferID
+        let tag = TaskTag(transfer: TransferID(transferID), part: 0, attempt: 1)
         await coordinator.quiesce()
         operation = nil
         await coordinator.quiesce()
@@ -233,11 +259,11 @@ final class ReattachDownloadTests: XCTestCase {
 
         let listed = try await client.listTransfers()
 
-        XCTAssertEqual(listed.map(\.transferId), [transferId])
+        XCTAssertEqual(listed.map(\.transferID), [transferID])
         let result = try await XCTUnwrap(listed.first).downloadOperation().value
         XCTAssertEqual(result.localURL, destination)
         XCTAssertEqual(try Data(contentsOf: destination), objectBytes(10))
         let again = try await client.listTransfers()
-        XCTAssertEqual(again.map(\.transferId), [])
+        XCTAssertEqual(again.map(\.transferID), [])
     }
 }

@@ -381,7 +381,7 @@ final class MultipartReattachTests: XCTestCase {
             eTag: "\"abc-3\"",
             contentType: "image/jpeg",
             metadata: ["camera": "X100"],
-            versionId: "version-9"
+            versionID: "version-9"
         ))
         XCTAssertEqual(harness.s3.operations, ["ListParts", "HeadObject"])
         XCTAssertEqual(harness.s3.inputs("HeadObject", as: HeadObjectInput.self).map(\.key), ["public/video.mov"])
@@ -488,7 +488,7 @@ final class MultipartReattachTests: XCTestCase {
         let harness = try ReattachHarness(for: self)
         let local = try harness.locals.file("video.mov", size: 2 * partSize + 100)
         var record = try TransferRecord.upload(id, of: local, partSize: partSize)
-        record.serverSideEncryption = .awsKms(keyId: "key-1")
+        record.serverSideEncryption = .awsKMS(keyID: "key-1")
         record.useAccelerateEndpoint = true
         await harness.seed([record])
         harness.s3.always("CreateMultipartUpload") { (input: CreateMultipartUploadInput) in
@@ -584,11 +584,11 @@ final class MultipartReattachTests: XCTestCase {
         XCTAssertEqual(upserts.last?.uploadId, nil)
         XCTAssertEqual(upserts.last?.delivered, false)
         let listed = try await coordinator.listTransfers()
-        XCTAssertEqual(listed.map(\.transferId), [id])
+        XCTAssertEqual(listed.map(\.transferID), [id])
         let error = try await uploadFailure(of: try XCTUnwrap(listed.first).uploadOperation())
         XCTAssertEqual(error.caseName, "accessDenied")
         let again = try await coordinator.listTransfers()
-        XCTAssertEqual(again.map(\.transferId), [])
+        XCTAssertEqual(again.map(\.transferID), [])
         withExtendedLifetime(client) {}
     }
 

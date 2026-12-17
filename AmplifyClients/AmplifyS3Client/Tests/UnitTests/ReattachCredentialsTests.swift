@@ -100,7 +100,7 @@ final class ReattachCredentialsTests: XCTestCase {
 
         let clientB = try harness.makeClient(accessKeyId: "AKIDCLIENTB")
         let listed = try await clientB.listTransfers()
-        try XCTUnwrap(listed.first { $0.transferId == "upload-1" }).uploadOperation().resume()
+        try XCTUnwrap(listed.first { $0.transferID == "upload-1" }).uploadOperation().resume()
         await coordinator.quiesce()
 
         XCTAssertEqual(credentials(harness.transport), ["AKIDCLIENTA", "AKIDCLIENTB"])
