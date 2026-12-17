@@ -173,6 +173,14 @@ struct UploadDataMachine: TransferMachine {
     }
 }
 
+extension TransferKind {
+    /// The fixed phrase an upload's error texts and logs use after "could not": `uploadData`'s names the data, which
+    /// the app never had as a file.
+    var uploadAction: String {
+        self == .uploadData ? "upload the data" : UploadMachine.action
+    }
+}
+
 private extension UploadDataMachine {
     mutating func start() -> [TransferAction] {
         guard phase == .idle else {

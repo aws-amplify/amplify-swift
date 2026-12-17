@@ -373,6 +373,38 @@ final class UploadDataMachineTests: XCTestCase {
         }
     }
 
+    /// A failure the error mapper knows nothing of names the data, which the app never had as a file, when the staged
+    /// file's PUT fails, or a part's last attempt does.
+    ///
+    /// - Given: a machine uploading 100 staged bytes whose PUT's task runs, and one uploading 101 bytes over a
+    ///   threshold of 100 whose part 1's task runs
+    /// - When:
+    ///    - each task fails with an error that is neither S3's, URLSession's nor the SDK's
+    /// - Then:
+    ///    - each finishes with `.unknown`, "The client could not upload the data.", "Retry the operation.", with the
+    ///      error underneath
+    ///
+    func testAFailureTheMapperDoesntKnowNamesTheData() {
+        var single = presignedMachine()
+        _ = single.transition(.taskCreated(tag(1)), context: context)
+        let putFailed = single.transition(.completed(tag(1), .failure(FixtureError())), context: context)
+        var multipart = partMachine(running: true)
+        let partFailed = multipart.transition(.completed(partTag, .failure(FixtureError())), context: context)
+
+        for actions in [putFailed, partFailed] {
+            guard let error = finishError(actions) else {
+                XCTFail("Expected a finish: \(describe(actions))")
+                continue
+            }
+            assertS3Error(error, ExpectedS3Error(
+                caseName: "unknown",
+                description: "The client could not upload the data.",
+                suggestion: "Retry the operation."
+            ))
+            XCTAssertTrue(error.underlyingError is FixtureError, "\(error)")
+        }
+    }
+
     // MARK: - Deadlines
 
     /// The machine's deadline is its upload's, so the coordinator wakes it: none while the bytes are written, the stall
@@ -556,6 +588,35 @@ final class UploadDataMachineTests: XCTestCase {
         XCTAssertEqual(describe(machine.transition(.resolved(key: "public/notes.txt"), context: context)), ["persist waiting", "presign 1"])
         XCTAssertEqual(describe(machine.transition(.presigned(tag(1), url), context: context)), ["start task 1"])
         return machine
+    }
+
+    /// A machine uploading 101 staged bytes over a threshold of 100, as `upload-1`'s multipart upload `mpu-1`, whose
+    /// part 1's task is being made, or runs if `running`.
+    private func partMachine(running: Bool) -> UploadDataMachine {
+        var machine = stagedMachine(size: 101, threshold: 100)
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 101)), context: context)), ["resolve key"])
+        XCTAssertEqual(describe(machine.transition(.resolved(key: "public/notes.txt"), context: context)), ["persist waiting", "create"])
+        _ = machine.transition(.created(key: "public/notes.txt", uploadId: "mpu-1"), context: context)
+        XCTAssertEqual(describe(machine.transition(.slotGranted, context: context)), ["slice 1.1"])
+        _ = machine.transition(.partSliced(partTag, URL(fileURLWithPath: "/tmp/staging/upload-1.1.1.part")), context: context)
+        _ = machine.transition(.presigned(partTag, url), context: context)
+        if running {
+            XCTAssertEqual(describe(machine.transition(.taskCreated(partTag), context: context)), ["resume task 1"])
+        }
+        return machine
+    }
+
+    /// Part 1's first attempt.
+    private var partTag: TaskTag {
+        TaskTag(transfer: TransferID("upload-1"), part: 1, attempt: 1)
+    }
+
+    /// The error of the finish among `actions`, if one is there.
+    private func finishError(_ actions: [TransferAction]) -> S3Error? {
+        for case .finish(.failure(let error)) in actions {
+            return error
+        }
+        return nil
     }
 
     private func tag(_ attempt: Int) -> TaskTag {

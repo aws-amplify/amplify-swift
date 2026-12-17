@@ -200,13 +200,13 @@ struct UploadMachine: TransferMachine {
     }
 
     /// `error` as an `S3Error`; the mapper passes an `S3Error` through. URLSession's error for a file it couldn't send
-    /// has the texts the inspection gives `kind`'s file for the same problem.
+    /// has the texts the inspection gives `kind`'s file for the same problem; the mapper's texts name what it sends.
     static func map(_ error: Error, of kind: TransferKind = .uploadFile) -> S3Error {
         if let unsent = UploadSource.sendFailure(error, of: kind) {
             return unsent
         }
-        return S3ErrorMapper.map(error, action: action) as? S3Error
-            ?? .unknown("The client could not \(action).", S3ErrorMapper.Text.retry, error)
+        return S3ErrorMapper.map(error, action: kind.uploadAction) as? S3Error
+            ?? .unknown("The client could not \(kind.uploadAction).", S3ErrorMapper.Text.retry, error)
     }
 }
 
