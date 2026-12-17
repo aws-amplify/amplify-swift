@@ -168,6 +168,48 @@ final class UploadFileFailureTests: XCTestCase {
         XCTAssertEqual(credentials.calls, 2)
     }
 
+    /// An expiry whose PUT waited past its URL's 50 minutes before it ended, as one URLSession holds back can, is
+    /// presigned again at once, however often, and never counts against the upload's retries.
+    ///
+    /// - Given: an upload of a file of 10 bytes whose credentials provider counts its calls, on a manual clock whose
+    ///   date moves with it
+    /// - When:
+    ///    - five attempts in a row end with S3's 403 "Request has expired", each 3,001 s after its URL was presigned;
+    ///      then the sixth completes with 200
+    /// - Then:
+    ///    - after each expiry the next attempt's task is resumed with no backoff waiting; the upload succeeds with the
+    ///      sixth attempt's `ETag`, after six tasks, each presigned with the credentials provider asked
+    ///
+    func testAPUTThatWaitedPastItsURLIsPresignedAgainUncounted() async throws {
+        let harness = CoordinatorHarness()
+        let credentials = ScriptedCredentialsProvider()
+        let client = try AmplifyS3Client.test(dependencies: harness.dependencies, credentialsProvider: credentials)
+        let coordinator = client.coordinator()
+        let local = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(10))
+        let operation = client.uploadFile(path: .fromString("public/photo.jpg"), local: local)
+        await coordinator.quiesce()
+
+        for attempt in 1 ... 5 {
+            harness.clock.advance(by: seconds(3_001))
+            harness.transport.emit(.completed(operation.tag(attempt), uploadFailed(403, code: "AccessDenied", message: "Request has expired")))
+            let resumed = await waitUntil { harness.transport.resumedTags.last == operation.tag(attempt + 1) }
+            guard resumed, harness.clock.deadlines.isEmpty else {
+                operation.cancel()
+                return XCTFail("Expiry \(attempt) wasn't presigned again at once: \(harness.clock.deadlines), \(operation.state)")
+            }
+        }
+        harness.transport.emit(.completed(operation.tag(6), uploaded(headers: ["ETag": "\"etag-6\""])))
+        let completed = await waitUntil { operation.state == .completed }
+        XCTAssertTrue(completed, "\(operation.state)")
+        // A no-op once it has completed; on a regression it stops `value` waiting forever.
+        operation.cancel()
+        let result = try await operation.value
+
+        XCTAssertEqual(result.item.eTag, "\"etag-6\"")
+        XCTAssertEqual(harness.transport.madeTags, (1 ... 6).map { operation.tag($0) })
+        XCTAssertEqual(credentials.calls, 6)
+    }
+
     /// A file URLSession can't read while it uploads fails the upload with `.localFile`, with the texts the file's
     /// check gives the same problem, and isn't tried again.
     ///

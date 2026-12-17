@@ -30,9 +30,11 @@ public extension AmplifyS3Client {
     ///   stops after its last byte leaves the upload paused or cancelled, and a resume then stores the file again, as a
     ///   second version in a versioned bucket; one a resume started may be stored after the PUT the upload completes
     ///   with, and is then the current version, while the result has the earlier version ID.
-    /// - A failed attempt is retried up to 3 times, after a backoff, when S3 or the network may let the next one
-    ///   succeed, and a resume starts the count again. An expired URL is presigned again at once, which isn't counted
-    ///   the first time.
+    /// - A failed attempt is retried after a backoff when S3 or the network may let the next one succeed: up to 3
+    ///   times, up to 7 when S3 asks for fewer requests, and up to 9 over 45 to 90 seconds when the device has no
+    ///   network connection or loses it; a resume starts the count again. An expired URL is presigned again at once.
+    ///   That isn't counted the first time, nor ever when the PUT waited longer than its URL's 50 minutes to be sent,
+    ///   as one URLSession holds back can.
     /// - With a stall timeout, the upload's `progressStallTimeout`, else the client's, a PUT that sends no bytes for
     ///   that long fails the upload with `S3Error.transfer`. Once the PUT has sent the whole file, URLSession's request
     ///   timeout bounds the wait for S3's response instead, and a timeout is retried. A PUT is watched from when its
