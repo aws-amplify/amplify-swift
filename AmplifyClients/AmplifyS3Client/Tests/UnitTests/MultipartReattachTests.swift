@@ -73,7 +73,7 @@ final class MultipartReattachTests: XCTestCase {
         withExtendedLifetime(client) {}
     }
 
-    /// A ListParts that fails is a check skipped: the stored parts stand, and the upload goes on from them.
+    /// A ListParts that S3 refuses is a check skipped: the stored parts stand, and the upload goes on from them.
     ///
     /// - Given: an upload saved in progress with all three parts stored, whose ListParts is refused with S3's 403
     /// - When:

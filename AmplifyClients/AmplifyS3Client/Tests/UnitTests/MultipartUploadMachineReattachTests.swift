@@ -269,7 +269,7 @@ final class MultipartUploadMachineReattachTests: XCTestCase {
         XCTAssertEqual(describe(machine.give([listed([(1, "\"etag-1\""), (3, "\"etag-3\"")])], at: 3)), ["complete 1,2,3"])
     }
 
-    /// A ListParts that fails but for S3's `NoSuchUpload` is a check skipped; `NoSuchUpload` sends HeadObject.
+    /// A ListParts that S3 refuses is a check skipped; its `NoSuchUpload` sends HeadObject.
     ///
     /// - Given: two linked uploads with part 1 stored
     /// - When:
