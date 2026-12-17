@@ -108,7 +108,7 @@ private extension DownloadMachine {
             return discardResumeData() + beginAttempt()
         case .pausing(tag, let resumes):
             // The session refused the resume data, unreadable or closing, while the task was paused: without it, the
-            // resume downloads the range again. The record, still waiting, follows the pause or the resume.
+            // resume downloads the range again. The record is saved again, without the data.
             let discards = discardResumeData()
             guard resumes else {
                 phase = .paused

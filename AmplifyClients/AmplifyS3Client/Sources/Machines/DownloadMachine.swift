@@ -44,9 +44,9 @@ import Foundation
 ///   give the file its directory's protection class changes nothing, and is tried again every 10 s; a cancel wins
 ///   while it waits.
 /// - Only a download to a local file is persisted (D15): its record is written once its key is known, then when it
-///   pauses, with the resume data and the pinned `ETag`, when it resumes, when it starts again for a changed object,
-///   without the pin, and when it ends, before its handle gets the result (T3). A result in memory has no one to go to
-///   after a relaunch.
+///   pauses, at once and again with the resume data and the pinned `ETag`, when it resumes, when it starts again for a
+///   changed object, without the pin, and when it ends, before its handle gets the result (T3). A result in memory has
+///   no one to go to after a relaunch.
 struct DownloadMachine: TransferMachine {
     /// Where a finished download goes.
     enum Destination: Equatable {
@@ -259,21 +259,22 @@ private extension DownloadMachine {
             return []
         case .starting(let tag, fromResumeData: true):
             // Once made, its task is cancelled for its resume data, as a running one is: a plain cancel would delete
-            // the bytes the data names.
+            // the bytes the data names. Saved paused now, as a running one is.
             phase = .pausing(tag, resumes: false)
-            return []
+            return persist()
         case .presigning, .starting, .backingOff:
             // A new download's task isn't resumed, so the coordinator cancels it plainly; resume data that a failed
             // attempt left stays for the next attempt.
             phase = .paused
             return persist()
         case .running(let tag, _):
-            // Saved once the task's resume data comes.
+            // Saved paused now, so a relaunch before the resume data comes doesn't run it, and again with that data.
             phase = .pausing(tag, resumes: false)
-            return [.pauseTask(tag)]
-        case .pausing(let tag, _):
+            return persist() + [.pauseTask(tag)]
+        case .pausing(let tag, let resumes):
+            // A resume meanwhile saved it waiting.
             phase = .pausing(tag, resumes: false)
-            return []
+            return resumes ? persist() : []
         case .idle, .paused, .reading, .moving, .finished:
             // Reading or moving the file is the download's last step, which a pause doesn't stop (T7).
             return []
@@ -285,10 +286,10 @@ private extension DownloadMachine {
         case .resolving(paused: true):
             phase = .resolving(paused: false)
             return []
-        case .pausing(let tag, _):
-            // Saved once the task's resume data comes.
+        case .pausing(let tag, let resumes):
+            // Saved waiting now, and again once the resume data starts the next attempt.
             phase = .pausing(tag, resumes: true)
-            return []
+            return resumes ? [] : persist()
         case .paused:
             budget = RetryBudget()
             return beginAttemptAndPersist()

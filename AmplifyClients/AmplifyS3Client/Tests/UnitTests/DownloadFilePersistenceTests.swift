@@ -15,7 +15,7 @@ import XCTest
 final class DownloadFilePersistenceTests: XCTestCase {
 
     /// A download's record is written when its key is known, when it pauses and resumes and when it ends, at revisions 1
-    /// to 4, and deleted once its handle has the result.
+    /// to 5, and deleted once its handle has the result.
     ///
     /// - Given: a store that records its writes, and a transport whose tasks keep resume data and whose responses have
     ///   `ETag: "etag-1"`
@@ -23,11 +23,11 @@ final class DownloadFilePersistenceTests: XCTestCase {
     ///    - a download of `public/video.mp4` to a local file starts at 5 s, receives 500 bytes of 1,000, is paused and
     ///      resumed, and its task from the resume data completes with 206 and the whole object staged
     /// - Then:
-    ///    - the store was written, in order: the new record, waiting, at revision 1; the paused one, with the resume
-    ///      data and the pinned `ETag`, at 2; the resumed one, waiting, without the resume data, at 3; the completed one,
-    ///      with the object's size, content type, metadata, version ID and date, at 4; and then the delete. Every record
-    ///      is a `downloadFile` of the key to the local file, created at 5 s and not delivered; the store then holds
-    ///      nothing
+    ///    - the store was written, in order: the new record, waiting, at revision 1; the paused one, at the pause, at 2;
+    ///      the paused one again, with the resume data and the pinned `ETag`, at 3; the resumed one, waiting, without
+    ///      the resume data, at 4; the completed one, with the object's size, content type, metadata, version ID and
+    ///      date, at 5; and then the delete. Every record is a `downloadFile` of the key to the local file, created at
+    ///      5 s and not delivered; the store then holds nothing
     ///
     func testTheRecordIsWrittenAsTheDownloadGoesThenDeleted() async throws {
         let store = RecordingTransferStore()
@@ -62,7 +62,7 @@ final class DownloadFilePersistenceTests: XCTestCase {
         await coordinator.quiesce()
 
         let log = await store.log
-        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 waiting", "upsert 4 completed", "delete"])
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 paused", "upsert 4 waiting", "upsert 5 completed", "delete"])
         let records = await store.upserts
         for record in records {
             XCTAssertEqual(record.id.stringValue, operation.transferID)
@@ -75,8 +75,8 @@ final class DownloadFilePersistenceTests: XCTestCase {
             XCTAssertEqual(record.createdAt, Date(timeIntervalSinceReferenceDate: 5))
             XCTAssertNil(record.lastError)
         }
-        XCTAssertEqual(records.map(\.resumeData), [nil, resumeData("attempt 1"), nil, nil])
-        XCTAssertEqual(records.map(\.eTag), [nil, "\"etag-1\"", "\"etag-1\"", "\"etag-1\""])
+        XCTAssertEqual(records.map(\.resumeData), [nil, nil, resumeData("attempt 1"), nil, nil])
+        XCTAssertEqual(records.map(\.eTag), [nil, nil, "\"etag-1\"", "\"etag-1\"", "\"etag-1\""])
         let completed = try XCTUnwrap(records.last)
         XCTAssertEqual(completed.size, 1_000)
         XCTAssertEqual(completed.contentType, "video/mp4")
@@ -96,8 +96,9 @@ final class DownloadFilePersistenceTests: XCTestCase {
     ///    - an accelerated download of `public/video.mp4` from byte 1,000 to its end, to a local file, receives 400
     ///      bytes, and is paused
     /// - Then:
-    ///    - the store holds its file, and one record: a paused `downloadFile` at revision 2, with the key, the local
-    ///      file, the range, acceleration, the resume data and the pinned `ETag`, not delivered
+    ///    - the store holds its file, and one record: a paused `downloadFile` at revision 3, after the one saved at the
+    ///      pause, with the key, the local file, the range, acceleration, the resume data and the pinned `ETag`, not
+    ///      delivered
     ///
     func testAPausedDownloadsRecordKeepsItsResumeDataAndPinnedETag() async throws {
         let base = try makeTemporaryDirectory(for: self)
@@ -133,7 +134,7 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(record.id.stringValue, operation.transferID)
         XCTAssertEqual(record.kind, .downloadFile)
         XCTAssertEqual(record.state, .paused)
-        XCTAssertEqual(record.revision, 2)
+        XCTAssertEqual(record.revision, 3)
         XCTAssertEqual(record.key, "public/video.mp4")
         XCTAssertEqual(record.destination?.path, local.path)
         XCTAssertEqual(record.bytesRange, .from(1_000))
@@ -187,16 +188,16 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(harness.transport.madeTags, [])
     }
 
-    /// A resume that comes before the paused task's resume data is saved once that data starts the next attempt: one
-    /// waiting record, with the pinned `ETag`, and no paused one.
+    /// A pause and a resume that come before the paused task's resume data are each saved as they come, and the record
+    /// is saved again once that data starts the next attempt: waiting, with the pinned `ETag`.
     ///
     /// - Given: a store that records its writes, and a transport whose pauses wait for a gate, whose tasks keep resume
     ///   data and whose responses have `ETag: "etag-1"`
     /// - When:
     ///    - a running download to a local file is paused and resumed before the gate opens, and then the gate opens
     /// - Then:
-    ///    - the store got the first record, then a waiting one at revision 2, with the pinned `ETag` and no resume data;
-    ///      the second task was made from the first's resume data
+    ///    - the store got the first record, the pause's paused one, the resume's waiting one, then a waiting one at
+    ///      revision 4, with the pinned `ETag` and no resume data; the second task was made from the first's resume data
     ///
     func testAResumeBeforeTheResumeDataIsSavedOnceItComes() async throws {
         let gate = Gate()
@@ -218,13 +219,56 @@ final class DownloadFilePersistenceTests: XCTestCase {
         await coordinator.quiesce()
 
         let log = await store.log
-        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 waiting"])
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 waiting", "upsert 4 waiting"])
         let upserts = await store.upserts
         let resumed = try XCTUnwrap(upserts.last)
         XCTAssertEqual(resumed.eTag, "\"etag-1\"")
         XCTAssertNil(resumed.resumeData)
         XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2)])
         XCTAssertEqual(harness.transport.madeRequests.last?.resumeData, resumeData("attempt 1"))
+    }
+
+    /// A running download is saved paused as it is paused, before its task's resume data comes, so a relaunch in between
+    /// wouldn't go on with a download the user paused; the record is saved again with the data once it comes.
+    ///
+    /// - Given: a store that records its writes, and a transport whose pauses wait for a gate, whose tasks keep resume
+    ///   data and whose responses have `ETag: "etag-1"`
+    /// - When:
+    ///    - a running download to a local file is paused, and then the gate opens
+    /// - Then:
+    ///    - before the gate opens, the store holds the paused record, at revision 2, with no resume data and no `ETag`;
+    ///      once it opens, the paused record at revision 3 has the resume data and the pinned `ETag`
+    ///
+    func testAPausedDownloadIsSavedPausedBeforeItsResumeDataComes() async throws {
+        let gate = Gate()
+        let store = RecordingTransferStore()
+        let harness = CoordinatorHarness(transport: FakeTransport(
+            pauseGate: gate,
+            resumeData: { resumeData("attempt \($0.attempt)") },
+            responseETag: { _ in "\"etag-1\"" }
+        )) { _, _ in store }
+        let client = try harness.makeClient()
+        let coordinator = client.coordinator()
+        let operation = client.downloadFile(path: .fromString("public/video.mp4"), local: try LocalFiles(for: self).url("video.mp4"))
+        await coordinator.quiesce()
+
+        operation.pause()
+        let saved = await waitFor { await store.log == ["upsert 1 waiting", "upsert 2 paused"] }
+        XCTAssertTrue(saved)
+        let paused = try await store.load()
+        XCTAssertEqual(paused.map(\.record.state), [.paused])
+        XCTAssertEqual(paused.map(\.record.revision), [2])
+        XCTAssertNil(paused.first?.record.resumeData)
+        XCTAssertNil(paused.first?.record.eTag)
+        await gate.open()
+        await coordinator.quiesce()
+
+        let log = await store.log
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 paused"])
+        let upserts = await store.upserts
+        let withData = try XCTUnwrap(upserts.last)
+        XCTAssertEqual(withData.resumeData, resumeData("attempt 1"))
+        XCTAssertEqual(withData.eTag, "\"etag-1\"")
     }
 
     /// A download that starts over because the object changed saves its record without the pin, so a relaunch wouldn't
@@ -236,9 +280,9 @@ final class DownloadFilePersistenceTests: XCTestCase {
     ///    - a download to a local file receives 500 bytes, is paused and resumed, and its GET with `If-Match: "etag-1"`
     ///      gets S3's 412 `PreconditionFailed`; then the next GET completes with the object, `ETag: "etag-2"`
     /// - Then:
-    ///    - the store got the first record, the paused one, the resumed one, and then a waiting one with no `ETag`, at
-    ///      revision 4; the third attempt's GET has no `If-Match`; the download completes at the local URL with the new
-    ///      version, and the store saves the completed record, then deletes it
+    ///    - the store got the first record, the paused one at the pause and again with the pin, the resumed one, and
+    ///      then a waiting one with no `ETag`, at revision 5; the third attempt's GET has no `If-Match`; the download
+    ///      completes at the local URL with the new version, and the store saves the completed record, then deletes it
     ///
     func testAChangedObjectsRestartIsSavedWithoutThePin() async throws {
         let store = RecordingTransferStore()
@@ -261,10 +305,10 @@ final class DownloadFilePersistenceTests: XCTestCase {
         await coordinator.quiesce()
 
         var log = await store.log
-        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 waiting", "upsert 4 waiting"])
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 paused", "upsert 4 waiting", "upsert 5 waiting"])
         let upserts = await store.upserts
         let restart = try XCTUnwrap(upserts.last)
-        XCTAssertEqual(restart.revision, 4)
+        XCTAssertEqual(restart.revision, 5)
         XCTAssertNil(restart.eTag)
         XCTAssertEqual(harness.transport.madeTags, [operation.tag(1), operation.tag(2), operation.tag(3)])
         XCTAssertNil(harness.transport.madeRequests.last?.download?.value(forHTTPHeaderField: "If-Match"))
@@ -277,7 +321,7 @@ final class DownloadFilePersistenceTests: XCTestCase {
         XCTAssertEqual(result.item.eTag, "\"etag-2\"")
         XCTAssertEqual(try Data(contentsOf: local), objectBytes(10))
         log = await store.log
-        XCTAssertEqual(Array(log.suffix(2)), ["upsert 5 completed", "delete"])
+        XCTAssertEqual(Array(log.suffix(2)), ["upsert 6 completed", "delete"])
     }
 
     /// A result that only a progress stream gets, once the stream has outlived its operation, doesn't count as

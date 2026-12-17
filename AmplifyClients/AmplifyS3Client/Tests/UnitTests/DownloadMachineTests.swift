@@ -583,9 +583,9 @@ final class DownloadMachineTests: XCTestCase {
     ///    - each starts, resolves its key, runs its task, is paused, gets resume data, is resumed, runs the task made
     ///      from that data, which completes with 206, and then has its staged file moved, or read
     /// - Then:
-    ///    - the first asks to persist a waiting record with its presign, a paused one when the resume data comes, a
-    ///      waiting one with the task from that data, and a completed one before its finish, and it moves its file; the
-    ///      second asks for the same, but reads its file and never asks to persist
+    ///    - the first asks to persist a waiting record with its presign, a paused one with the pause and another when
+    ///      the resume data comes, a waiting one with the task from that data, and a completed one before its finish,
+    ///      and it moves its file; the second asks for the same, but reads its file and never asks to persist
     ///
     func testOnlyADownloadToAFileAsksForItsRecord() {
         var file = makeMachine(destination: .file(URL(fileURLWithPath: "/tmp/photo.jpg")))
@@ -615,7 +615,7 @@ final class DownloadMachineTests: XCTestCase {
             ["persist waiting", "presign 1"],
             ["start task 1"],
             ["resume task 1"],
-            ["pause task 1"],
+            ["persist paused", "pause task 1"],
             ["persist paused"],
             ["persist waiting", "start task 2 from resume data"],
             ["resume task 2"],
@@ -644,9 +644,9 @@ final class DownloadMachineTests: XCTestCase {
     ///    - it resolves and runs, is paused with resume data on `ETag: "etag-1"`, is resumed, and is cancelled while the
     ///      task made from that data runs
     /// - Then:
-    ///    - its records are waiting, paused, waiting and cancelled, each a `downloadFile` of the key to the file, with
-    ///      the range and acceleration; the `ETag` is in each from the pause on, the resume data only in the paused one,
-    ///      and the cancelled one has the cancellation as its error
+    ///    - its records are waiting, paused at the pause, paused with the resume data, waiting and cancelled, each a
+    ///      `downloadFile` of the key to the file, with the range and acceleration; the `ETag` is in each from the
+    ///      resume data's on, the resume data only in that one, and the cancelled one has the cancellation as its error
     ///
     func testItsRecordsHoldWhatARelaunchNeeds() {
         let local = URL(fileURLWithPath: "/tmp/photo.jpg")
@@ -665,7 +665,7 @@ final class DownloadMachineTests: XCTestCase {
 
         let written = events.flatMap { records(machine.transition($0, context: context)) }
 
-        XCTAssertEqual(written.map(\.state), [.waiting, .paused, .waiting, .cancelled])
+        XCTAssertEqual(written.map(\.state), [.waiting, .paused, .paused, .waiting, .cancelled])
         for record in written {
             XCTAssertEqual(record.id, TransferID("download-1"))
             XCTAssertEqual(record.kind, .downloadFile)
@@ -675,9 +675,9 @@ final class DownloadMachineTests: XCTestCase {
             XCTAssertTrue(record.useAccelerateEndpoint)
             XCTAssertFalse(record.delivered)
         }
-        XCTAssertEqual(written.map(\.eTag), [nil, "\"etag-1\"", "\"etag-1\"", "\"etag-1\""])
-        XCTAssertEqual(written.map(\.resumeData), [nil, resumeData("attempt 1"), nil, nil])
-        XCTAssertEqual(written.map(\.lastError), [nil, nil, nil, StoredError(DownloadMachine.cancelled)])
+        XCTAssertEqual(written.map(\.eTag), [nil, nil, "\"etag-1\"", "\"etag-1\"", "\"etag-1\""])
+        XCTAssertEqual(written.map(\.resumeData), [nil, nil, resumeData("attempt 1"), nil, nil])
+        XCTAssertEqual(written.map(\.lastError), [nil, nil, nil, nil, StoredError(DownloadMachine.cancelled)])
     }
 
     /// A pause or a cancel while the staged file is moved asks for nothing: the move changes the app's file, which a
@@ -737,9 +737,9 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(machine.progress.state, .inProgress)
     }
 
-    /// A download to a local file paused before its task runs saves its paused record: at once while it presigns or
-    /// waits to retry, and once the resume data comes while it makes its task from resume data, which is then cancelled
-    /// for its data as a running task is; that record keeps the new data.
+    /// A download to a local file paused before its task runs saves its paused record at once, while it presigns, waits
+    /// to retry or makes its task from resume data; the last keeps the data its task is made from, and once that task is
+    /// made, cancelled for its data as a running task is, saves its record again with the new data.
     ///
     /// - Given: three machines downloading to a local file: one presigning its first attempt; one whose first task got
     ///   a 503, so it waits to retry; and one paused with resume data on `ETag: "etag-1"` and resumed, so its second
@@ -747,9 +747,9 @@ final class DownloadMachineTests: XCTestCase {
     /// - When:
     ///    - each is paused; the third's task is then made, and cancelled with new resume data
     /// - Then:
-    ///    - each shows paused, with no deadline; the first two ask only to persist their paused records, with no resume
-    ///      data; the third asks for nothing until its task is made, then to pause that task, and its resume data asks
-    ///      to persist its paused record, with that data and the pinned `ETag`
+    ///    - each shows paused, with no deadline, and asks only to persist its paused record; the first two records have
+    ///      no resume data, and the third has the data its task is made from and the pinned `ETag`; the made task is
+    ///      then paused, and its resume data asks to persist the paused record again, with that data
     ///
     func testAFileDownloadPausedBeforeItsTaskRunsSavesItsRecord() throws {
         let local = URL(fileURLWithPath: "/tmp/photo.jpg")
@@ -764,21 +764,19 @@ final class DownloadMachineTests: XCTestCase {
 
         let pauses = [
             presigning.transition(.command(.pause), context: context),
-            backingOff.transition(.command(.pause), context: context)
+            backingOff.transition(.command(.pause), context: context),
+            starting.transition(.command(.pause), context: context)
         ]
-        XCTAssertEqual(describe(starting.transition(.command(.pause), context: context)), [])
 
-        for (actions, machine) in zip(pauses, [presigning, backingOff]) {
+        for (actions, machine) in zip(pauses, [presigning, backingOff, starting]) {
             XCTAssertEqual(describe(actions), ["persist paused"])
             XCTAssertEqual(machine.progress.state, .paused)
             XCTAssertNil(machine.deadline)
         }
         let saved = try pauses.map { try XCTUnwrap(records($0).first) }
-        XCTAssertEqual(saved.map(\.state), [.paused, .paused])
-        XCTAssertEqual(saved.map(\.resumeData), [nil, nil])
-        XCTAssertEqual(saved.map(\.eTag), [nil, nil])
-        XCTAssertEqual(starting.progress.state, .paused)
-        XCTAssertNil(starting.deadline)
+        XCTAssertEqual(saved.map(\.state), [.paused, .paused, .paused])
+        XCTAssertEqual(saved.map(\.resumeData), [nil, nil, resumeData("attempt 1")])
+        XCTAssertEqual(saved.map(\.eTag), [nil, nil, "\"etag-1\""])
         XCTAssertEqual(describe(starting.transition(.taskCreated(tag(2)), context: context)), ["pause task 2"])
         let paused = starting.transition(.taskPaused(tag(2), resumeData: resumeData("attempt 2"), eTag: nil), context: context)
         XCTAssertEqual(describe(paused), ["persist paused"])
@@ -791,19 +789,20 @@ final class DownloadMachineTests: XCTestCase {
     /// without that data: paused, or, if resumed meanwhile, waiting as it presigns its next attempt.
     ///
     /// - Given: two machines downloading to a local file whose second attempt is a task being made from resume data on
-    ///   `ETag: "etag-1"`, each paused, and the second resumed again
+    ///   `ETag: "etag-1"`, each paused, which saves its paused record, and the second resumed again, which saves its
+    ///   waiting one
     /// - When:
     ///    - the session refuses the resume data
     /// - Then:
-    ///    - each discards the data with a task of attempt 0; the first persists its paused record, and the second its
-    ///      waiting one, then presigns attempt 3; both records keep the pinned `ETag`, with no resume data
+    ///    - each discards the data with a task of attempt 0; the first persists its paused record again, and the second
+    ///      its waiting one, then presigns attempt 3; both records keep the pinned `ETag`, with no resume data
     ///
     func testAFileDownloadWhoseResumeDataIsRefusedWhilePausingSavesItsRecord() throws {
         for resumes in [false, true] {
             var machine = startingFileMachine(to: URL(fileURLWithPath: "/tmp/photo.jpg"))
-            XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), [])
+            XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), ["persist paused"])
             if resumes {
-                XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), [])
+                XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting"])
             }
 
             let refused = machine.transition(.taskFailed(tag(2), LiveSession.unreadableResumeData), context: context)
@@ -819,21 +818,23 @@ final class DownloadMachineTests: XCTestCase {
         }
     }
 
-    /// A download to a local file resumed before its paused task's resume data comes saves its record once that data
-    /// starts the next attempt: waiting, with the pinned `ETag`, and without the data, which the new task takes over.
+    /// A download to a local file resumed before its paused task's resume data comes saves its record again once that
+    /// data starts the next attempt: waiting, with the pinned `ETag`, and without the data, which the new task takes
+    /// over.
     ///
     /// - Given: a machine downloading to a local file whose first task runs
     /// - When:
     ///    - it is paused, then resumed, then told its task was cancelled with resume data on `ETag: "etag-1"`
     /// - Then:
-    ///    - the pause asks for the resume data and the resume for nothing; the resume data asks to persist a waiting
-    ///      record with the pinned `ETag` and no resume data, and starts attempt 2 from that data
+    ///    - the pause saves a paused record and asks for the resume data, and the resume saves a waiting one; the resume
+    ///      data asks to persist a waiting record with the pinned `ETag` and no resume data, and starts attempt 2 from
+    ///      that data
     ///
     func testAFileDownloadResumedBeforeItsResumeDataSavesItOnceItComes() throws {
         var machine = runningMachine(destination: .file(URL(fileURLWithPath: "/tmp/photo.jpg")))
 
-        XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), ["pause task 1"])
-        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), [])
+        XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), ["persist paused", "pause task 1"])
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting"])
         let actions = machine.transition(.taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\""), context: context)
 
         XCTAssertEqual(describe(actions), ["persist waiting", "start task 2 from resume data"])
@@ -841,6 +842,47 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(record.state, .waiting)
         XCTAssertEqual(record.eTag, "\"etag-1\"")
         XCTAssertNil(record.resumeData)
+    }
+
+    /// A running download to a local file saves its paused record as it pauses, before the task's resume data comes,
+    /// so a relaunch then wouldn't run it on, and saves its record each time it shows paused or not until the data
+    /// comes; a download into memory saves nothing.
+    ///
+    /// - Given: a machine downloading to a local file whose first task runs, and one downloading into memory
+    /// - When:
+    ///    - each is paused, resumed, paused, and paused again, and then its task's resume data comes on
+    ///      `ETag: "etag-1"`
+    /// - Then:
+    ///    - the file download's pause saves a paused record, with no resume data, and asks for the data; the resume saves
+    ///      a waiting one, the next pause a paused one, and the pause after it nothing; the data saves the paused record
+    ///      with the data and the pin; the download into memory only asks for the data
+    ///
+    func testARunningFileDownloadSavesItsPausedRecordAsItPauses() throws {
+        var file = runningMachine(destination: .file(URL(fileURLWithPath: "/tmp/photo.jpg")))
+        var memory = runningMachine()
+        let events: [TransferEvent] = [
+            .command(.pause),
+            .command(.resume),
+            .command(.pause),
+            .command(.pause),
+            .taskPaused(tag(1), resumeData: resumeData("attempt 1"), eTag: "\"etag-1\"")
+        ]
+
+        let fileActions = events.map { file.transition($0, context: context) }
+        let memoryActions = events.map { memory.transition($0, context: context) }
+
+        XCTAssertEqual(fileActions.map(describe), [
+            ["persist paused", "pause task 1"],
+            ["persist waiting"],
+            ["persist paused"],
+            [],
+            ["persist paused"]
+        ])
+        let saved = fileActions.flatMap(records)
+        XCTAssertEqual(saved.map(\.resumeData), [nil, nil, nil, resumeData("attempt 1")])
+        XCTAssertEqual(saved.map(\.eTag), [nil, nil, nil, "\"etag-1\""])
+        XCTAssertEqual(memoryActions.map(describe), [["pause task 1"], [], [], [], []])
+        XCTAssertEqual(file.progress.state, .paused)
     }
 
     /// A ranged download to a local file saves the whole object's size in its completed record, not the range's.

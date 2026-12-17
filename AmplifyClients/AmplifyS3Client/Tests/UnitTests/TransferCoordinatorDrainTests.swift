@@ -475,7 +475,7 @@ final class TransferCoordinatorDrainTests: XCTestCase {
         XCTAssertTrue(draining)
         XCTAssertEqual(try Data(contentsOf: local), objectBytes(10))
         let log = await store.log
-        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 completed"])
+        XCTAssertEqual(log, ["upsert 1 waiting", "upsert 2 paused", "upsert 3 paused", "upsert 4 completed"])
         let saved = try await store.load()
         XCTAssertEqual(saved.map(\.record.state), [.completed])
         XCTAssertEqual(saved.map(\.record.delivered), [false])
