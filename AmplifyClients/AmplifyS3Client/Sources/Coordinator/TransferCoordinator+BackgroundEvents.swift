@@ -207,10 +207,11 @@ extension TransferCoordinator {
     }
 
     /// Whether the work is done for a call that waits until `deadline`: the coordinator has settled, startup cleanup's
-    /// effects included, and no retry's backoff ends before then, since the retry's task comes only after it.
+    /// effects included, no retry's backoff ends before then, since the retry's task comes only after it, and no
+    /// stopped task's end is still to come, which a failed multipart upload's abort waits for.
     private func isWorkDone(before deadline: UInt64) -> Bool {
         isSettled && !transfers.values.contains { entry in
-            entry.activeRetryDeadline.map { $0 < deadline } ?? false
+            !entry.stoppingTasks.isEmpty || entry.activeRetryDeadline.map { $0 < deadline } ?? false
         }
     }
 

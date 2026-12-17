@@ -1042,6 +1042,59 @@ final class BackgroundEventsTests: XCTestCase {
         withExtendedLifetime(upload) {}
     }
 
+    /// A multipart upload that fails for good while another part runs aborts its upload only once that part's stopped
+    /// task has ended: the call waits for that end and then for the abort, so that S3 doesn't keep the stored parts
+    /// while the app is suspended.
+    ///
+    /// - Given: a client's multipart upload of two parts, both running, whose part 2's cancellation the session reports
+    ///   only when the test says, and S3's AbortMultipartUpload
+    /// - When:
+    ///    - a call handles the events and waits; part 1 gets S3's 403 `AccessDenied`, so the upload fails and stops
+    ///      part 2; then the session reports the end of the events; once the failed record is saved, the session
+    ///      reports part 2's cancelled end
+    /// - Then:
+    ///    - with part 2's end still to come, the call still waits for the work, and no abort is sent; once it comes,
+    ///      the call returns `.handled`, with the abort of `mpu-1` sent
+    ///
+    func testACallWaitsForAFailedMultipartUploadsStoppedPartAndItsAbort() async throws {
+        let harness = try ReattachHarness(for: self)
+        harness.s3.always("CreateMultipartUpload") { (input: CreateMultipartUploadInput) in
+            CreateMultipartUploadOutput(bucket: input.bucket, key: input.key, uploadId: "mpu-1")
+        }
+        harness.s3.always("AbortMultipartUpload") { (_: AbortMultipartUploadInput) in
+            AbortMultipartUploadOutput()
+        }
+        let client = try harness.makeClient()
+        let local = try harness.locals.file("video.mov", size: MultipartFixture.partSize + 100)
+        let upload = client.uploadFile(path: .fromString("public/video.mov"), local: local)
+        let coordinator = client.coordinator()
+        await coordinator.quiesce()
+        let id = TransferID(upload.transferID)
+        let running = (1 ... 2).map { TaskTag(transfer: id, part: $0, attempt: 1) }
+        XCTAssertEqual(Set(harness.transport.resumedTags), Set(running))
+        // Its cancellation then reports nothing, until the test emits its end.
+        harness.transport.finishWithoutReporting(running[1])
+
+        let call = BackgroundEventsCall(with: harness.dependencies)
+        let waiting = await harness.registry.coordinator(onceWaiting: 1)
+        XCTAssertTrue(waiting === coordinator)
+        harness.transport.emit(.completed(running[0], uploadFailed(403, code: "AccessDenied", message: "Access Denied")))
+        harness.transport.emit(.finishedBackgroundEvents)
+        let settling = await waitFor { await coordinator.settlingWaiterCount == 1 }
+        XCTAssertTrue(settling)
+        await coordinator.quiesce()
+        let stillSettling = await coordinator.settlingWaiterCount
+        XCTAssertEqual(stillSettling, 1)
+        XCTAssertNil(call.result)
+        XCTAssertFalse(harness.s3.operations.contains("AbortMultipartUpload"))
+        harness.transport.emit(.completed(running[1], .failure(URLError(.cancelled))))
+        let handled = await call.value()
+
+        XCTAssertEqual(handled, .handled)
+        XCTAssertEqual(harness.s3.inputs("AbortMultipartUpload", as: AbortMultipartUploadInput.self).map(\.uploadId), ["mpu-1"])
+        withExtendedLifetime(upload) {}
+    }
+
     /// A retry whose backoff ends after the call's bound isn't waited for: the call couldn't wait for its task.
     ///
     /// - Given: a client of the bucket, created before the call, and an upload saved in progress whose PUT the session
