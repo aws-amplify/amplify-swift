@@ -10,6 +10,15 @@ import Foundation
 // MARK: - Attempts
 
 extension DownloadMachine {
+    /// When the failed attempt's backoff ends, after which the next attempt starts; never a move's retry, which waits
+    /// for the device to be unlocked and sends no request.
+    var retryDeadline: UInt64? {
+        guard case .backingOff(let until) = phase else {
+            return nil
+        }
+        return until
+    }
+
     /// An event of one attempt; an attempt other than the current one's is stale, and ignored (T5).
     mutating func attemptEvent(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction] {
         switch event {
