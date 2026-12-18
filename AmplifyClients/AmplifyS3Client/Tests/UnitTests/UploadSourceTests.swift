@@ -564,6 +564,65 @@ final class UploadSourceTests: XCTestCase {
         XCTAssertNil(UploadSource.sendFailure(POSIXError(.EACCES)))
     }
 
+    /// `uploadData`'s file, and a part's copy of it, are the client's copies of the data, which the app never had, so
+    /// their failures have texts of their own, which name that copy and suggest only starting again. The error stays
+    /// underneath, but a check's; an `S3Error` passes through, but for the session's refusal of a missing file.
+    ///
+    /// - Given: the four failures and POSIX's `EACCES`, as an inspection or a part's copy throws them; URLSession's three
+    ///   errors for a file it can't send, the session's refusal of a missing file, a network failure and POSIX's
+    ///   `EACCES`, as a send throws them; a part's copy that found no storage; and an `S3Error`
+    /// - When:
+    ///    - each is mapped for `uploadData`
+    /// - Then:
+    ///    - a missing file, a directory, something that isn't a regular file, URLSession's missing file and directory,
+    ///      and the refusal are "The client's copy of the data to upload is missing."; a changed file changed after the
+    ///      upload started; `EACCES` and URLSession's unreadable file could not be read; each with "Start the upload
+    ///      again."; the network failure and the send's `EACCES` aren't the file's; the copy that found no storage has
+    ///      the data's copy text and the free-storage suggestion; the `S3Error` is unchanged
+    ///
+    func testUploadDatasFailuresHaveTheTextsOfTheClientsCopy() {
+        let missing = "The client's copy of the data to upload is missing."
+        let unreadable = "The client's copy of the data to upload could not be read."
+        let checked: [(Error, String, Int?)] = [
+            (UploadSource.Failure.missing, missing, nil),
+            (UploadSource.Failure.directory, missing, nil),
+            (UploadSource.Failure.notAFile, missing, nil),
+            (UploadSource.Failure.changed, "The client's copy of the data to upload changed after the upload started.", nil),
+            (POSIXError(.EACCES), unreadable, Int(EACCES))
+        ]
+        let sent: [(Error, String, Int?)] = [
+            (URLError(.fileDoesNotExist), missing, NSURLErrorFileDoesNotExist),
+            (URLError(.fileIsDirectory), missing, NSURLErrorFileIsDirectory),
+            (URLError(.noPermissionsToReadFile), unreadable, NSURLErrorNoPermissionsToReadFile),
+            (LiveSession.missingUploadFile, missing, nil)
+        ]
+        var mapped: [(S3Error, String, Int?)] = []
+        for (error, description, code) in checked {
+            mapped.append((UploadSource.failure(error, of: .uploadData), description, code))
+            mapped.append((UploadSource.copyFailure(error, of: .uploadData), description, code))
+        }
+        for (error, description, code) in sent {
+            if let failure = UploadSource.sendFailure(error, of: .uploadData) {
+                mapped.append((failure, description, code))
+            }
+        }
+
+        XCTAssertEqual(mapped.count, 2 * checked.count + sent.count)
+        for (error, description, code) in mapped {
+            assertS3Error(error, ExpectedS3Error(caseName: "localFile", description: description, suggestion: "Start the upload again."))
+            XCTAssertEqual((error.underlyingError as NSError?)?.code, code, description)
+        }
+        XCTAssertNil(UploadSource.sendFailure(URLError(.notConnectedToInternet), of: .uploadData))
+        XCTAssertNil(UploadSource.sendFailure(POSIXError(.EACCES), of: .uploadData))
+        assertS3Error(UploadSource.copyFailure(POSIXError(.ENOSPC), of: .uploadData), ExpectedS3Error(
+            caseName: "localFile",
+            description: "A part of the data to upload could not be copied into the transfer's staging directory.",
+            suggestion: "Check that the device has free storage, then start the upload again."
+        ))
+        let passed = UploadSource.failure(TransferCoordinator.stoppedTransfers, of: .uploadData)
+        XCTAssertEqual(passed.errorDescription, TransferCoordinator.stoppedTransfers.errorDescription)
+    }
+
     // MARK: - Helpers
 
     /// Copies all of `slice` to `file` a step at a time, as the coordinator's copy does, and returns how many steps it

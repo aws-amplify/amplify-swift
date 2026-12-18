@@ -129,10 +129,11 @@ struct TestTransferMachine: TransferMachine {
             return completed(result, context: context)
         case .due:
             return ignoresDue ? [] : due(context)
-        case .fileInspected, .inspectFailed, .resolved, .resolveFailed, .taskPaused, .fileRead, .readFailed, .fileMoved,
-             .moveFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed, .uploadCompleted, .completeFailed,
-             .objectHeaded, .headFailed:
-            // It has a fixed key and size, never pauses for resume data, never reads or moves a file, and has one part.
+        case .fileInspected, .inspectFailed, .dataStaged, .stageFailed, .resolved, .resolveFailed, .taskPaused, .fileRead,
+             .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed,
+             .uploadCompleted, .completeFailed, .objectHeaded, .headFailed:
+            // It has a fixed key and size, never pauses for resume data, never stages, reads or moves a file, and has
+            // one part.
             return []
         }
     }
@@ -275,9 +276,9 @@ struct TestTransferMachine: TransferMachine {
             "completed \(tag.attempt) error \((error as NSError).code)"
         case .due:
             "due"
-        case .fileInspected, .inspectFailed, .resolved, .resolveFailed, .taskPaused, .fileRead, .readFailed, .fileMoved,
-             .moveFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed, .uploadCompleted, .completeFailed,
-             .objectHeaded, .headFailed:
+        case .fileInspected, .inspectFailed, .dataStaged, .stageFailed, .resolved, .resolveFailed, .taskPaused, .fileRead,
+             .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted, .partSliced, .sliceFailed,
+             .uploadCompleted, .completeFailed, .objectHeaded, .headFailed:
             "unexpected \(event)"
         }
     }

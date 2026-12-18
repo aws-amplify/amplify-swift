@@ -31,7 +31,7 @@ struct PathResolver: Sendable {
     mutating func key(for path: S3Path) async throws -> String {
         try await resolve(
             path,
-            ifEmpty: "Pass the object's key, such as \"public/photo.jpg\".",
+            ifEmpty: Self.keySuggestion,
             ifIdentityPathEmpty: "Make the S3Path.fromIdentityID closure return the object's key, such as "
                 + "\"private/<identity ID>/photo.jpg\"."
         )
@@ -72,10 +72,7 @@ struct PathResolver: Sendable {
             return identityID
         }
         guard let identityIDProvider else {
-            throw S3Error.configuration(
-                "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
-                "Set AmplifyS3ClientOptions.identityIDProvider when you create the AmplifyS3Client."
-            )
+            throw Self.noIdentityIDProvider
         }
         try Task.checkCancellation()
         let identityID: String
@@ -172,4 +169,32 @@ extension ServiceContext {
     func pathResolver() -> PathResolver {
         PathResolver(identityIDProvider: identityIDProvider)
     }
+}
+
+extension PathResolver {
+    /// What `key(for:)` throws for a path that needs no identity ID to check: a `fromString` path whose key is not
+    /// valid, or a `fromIdentityID` path on a client without an identity ID provider; `nil` for any other path. It is
+    /// synchronous, so it never asks the provider.
+    func keyFailure(of path: S3Path) -> S3Error? {
+        switch path.source {
+        case .string(let key):
+            do {
+                try Self.validate(key, ifEmpty: Self.keySuggestion)
+                return nil
+            } catch {
+                return error as? S3Error
+            }
+        case .identityID:
+            return identityIDProvider == nil ? Self.noIdentityIDProvider : nil
+        }
+    }
+
+    /// `key(for:)`'s suggestion for an empty key.
+    private static let keySuggestion = "Pass the object's key, such as \"public/photo.jpg\"."
+
+    /// What `key(for:)` throws for a `fromIdentityID` path on a client without an identity ID provider.
+    private static let noIdentityIDProvider = S3Error.configuration(
+        "S3Path.fromIdentityID needs an identity ID provider, and this client has none.",
+        "Set AmplifyS3ClientOptions.identityIDProvider when you create the AmplifyS3Client."
+    )
 }

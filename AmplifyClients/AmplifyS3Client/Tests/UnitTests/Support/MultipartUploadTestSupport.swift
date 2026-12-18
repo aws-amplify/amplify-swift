@@ -22,10 +22,12 @@ struct MultipartUploadHarness {
     let locals: LocalFiles
 
     /// - Parameters:
+    ///   - configuration: The client's; by default `my-app-bucket` in `us-east-1`.
     ///   - options: The client's; by default uploads go multipart above 100 bytes, with 5 MiB parts.
     ///   - engine: Sends the SDK's requests in place of the scripted client, when given.
     init(
         for test: XCTestCase,
+        configuration: AmplifyS3ClientConfiguration = .test,
         options: AmplifyS3ClientOptions = .uploads(threshold: 100),
         transport: FakeTransport = FakeTransport(),
         store: (any TransferStore)? = nil,
@@ -49,6 +51,7 @@ struct MultipartUploadHarness {
             dependencies.serviceClientOverride = { _ in s3 }
         }
         self.client = try AmplifyS3Client.test(
+            configuration: configuration,
             options: options,
             dependencies: dependencies,
             credentialsProvider: credentialsProvider

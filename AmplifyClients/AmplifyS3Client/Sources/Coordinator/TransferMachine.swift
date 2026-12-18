@@ -30,7 +30,8 @@ protocol TransferMachine: Sendable {
     var deadline: UInt64? { get }
 
     /// A file the transfer holds that no effect will take, which the coordinator deletes once it has delivered the
-    /// result: a download's staged file while its move waits for the device to be unlocked; `nil` for none.
+    /// result, whatever it is, unless the store still holds an unfinished record of the transfer: a download's staged
+    /// file while its move waits for the device to be unlocked, or `uploadData`'s staged bytes; `nil` for none.
     var ownedFile: URL? { get }
 
     /// How many of the coordinator's part slots it holds; only a multipart upload holds any.
@@ -44,6 +45,9 @@ protocol TransferMachine: Sendable {
 
     /// Whether it still waits for the end of `tag`'s stopped task, which it takes as ended after 30 s (T6).
     func awaitsStop(of tag: TaskTag) -> Bool
+
+    /// Whether it still waits for `uploadData`'s bytes to be written, which otherwise stop before their next step.
+    var wantsStaging: Bool { get }
 
     mutating func transition(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction]
 }
@@ -66,6 +70,10 @@ extension TransferMachine {
     }
 
     func awaitsStop(of tag: TaskTag) -> Bool {
+        false
+    }
+
+    var wantsStaging: Bool {
         false
     }
 }
@@ -100,6 +108,10 @@ enum TransferEvent: Sendable {
     case fileInspected(UploadSource.Attributes)
     /// The upload's local file failed its checks, or could not be inspected.
     case inspectFailed(any Error)
+    /// `uploadData`'s bytes were written to `file` in the scope's staging directory.
+    case dataStaged(URL)
+    /// `uploadData`'s bytes could not be written; no file is left.
+    case stageFailed(any Error)
     /// The transfer's path resolved to `key`.
     case resolved(key: String)
     /// The transfer's path could not be resolved; the error is an `S3Error`.
@@ -157,6 +169,10 @@ enum TransferAction: Sendable {
     /// Checks that `file`, an upload's local file, is a regular file the app can read, and reads its size, modification
     /// date and inode number, on the coordinator's blocking-I/O queue; `.fileInspected` or `.inspectFailed` follows.
     case inspectFile(URL)
+    /// Writes `uploadData`'s bytes to a file of the transfer's own in the scope's staging directory, on the
+    /// coordinator's blocking-I/O queue, a step at a time while `wantsStaging`; `.dataStaged` or `.stageFailed`
+    /// follows.
+    case stageData(Data)
     /// Resolves `path` to its object key with the identity ID provider of the client that submitted the transfer;
     /// `.resolved` or `.resolveFailed` follows.
     case resolveKey(S3Path)
@@ -213,9 +229,9 @@ extension TransferAction {
         switch self {
         case .readFile(_, let taken), .moveFile(_, let taken, _):
             taken == file
-        case .inspectFile, .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist, .finish,
-             .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload, .persistPart,
-             .headObject:
+        case .inspectFile, .stageData, .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist,
+             .finish, .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload,
+             .persistPart, .headObject:
             false
         }
     }

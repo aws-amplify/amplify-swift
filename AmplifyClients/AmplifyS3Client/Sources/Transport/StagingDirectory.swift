@@ -11,10 +11,12 @@ import Foundation
 /// A scope's staging directory, `<base>/<hash16>/`, beside its store. Its coordinator owns it, so two scopes never
 /// share one. The scope's session keeps each download's file there until the transfer takes it, each upload's response
 /// body until the upload's completion is reported, and each upload task's link to its file until the task's completion;
-/// a multipart upload keeps each part's copy there until S3 has the part or the attempt ends.
+/// a multipart upload keeps each part's copy there until S3 has the part or the attempt ends; and an `uploadData`
+/// transfer keeps its bytes there until its result is delivered.
 ///
 /// Nothing creates it until a file is first staged or an upload linked. It is then excluded from backup and protected
-/// as the store is. Its file names come from task tags, so each attempt has its own.
+/// as the store is. Its file names come from task tags, so each attempt has its own, but for an `uploadData`
+/// transfer's bytes, which are one file for the whole transfer.
 struct StagingDirectory: Sendable, Equatable {
     let url: URL
 
@@ -45,6 +47,83 @@ struct StagingDirectory: Sendable, Equatable {
     /// Whether `file` is directly in the directory, as the files the client stages are.
     func contains(_ file: URL) -> Bool {
         file.standardizedFileURL.deletingLastPathComponent().path == url.standardizedFileURL.path
+    }
+
+    /// Where an `uploadData` transfer's bytes are staged, for the whole transfer: `<transferID>.data`.
+    func dataFile(for transfer: TransferID) -> URL {
+        url.appendingPathComponent("\(Self.fileName(of: transfer)).data", isDirectory: false)
+    }
+
+    /// Writes the next step of `data`, from `start` bytes into it, to the same place in `transfer`'s data file, and
+    /// returns how many of its bytes the file then holds. The first step, from 0, creates the directory if needed, then
+    /// writes nothing if the volume reports less room than `data` needs; otherwise it creates the file, or empties one
+    /// there, readable and writable by its owner only. The last step then flushes the file, so the bytes reach the
+    /// device's storage before a record that names the file can. Run it on the blocking-I/O queue. A file it can't
+    /// finish is deleted.
+    ///
+    /// - Parameters:
+    ///   - stepSize: The most bytes it writes; more than 0, and at most `Int32.max`, the most Darwin writes in
+    ///     one call.
+    ///   - availableCapacity: The room the volume reports for a count of bytes in a directory, or `nil` if it reports
+    ///     none; the first step asks it once.
+    ///   - protect: Gives the new file the store's protection class, once the first step has written it.
+    ///   - synchronize: Flushes the file open on a descriptor, as `synchronize(_:)` does; the last step calls it.
+    /// - Throws: What creating the directory threw, `POSIXError(.ENOSPC)` if the volume reports less room than `data`
+    ///   needs, the `POSIXError` of a write that failed, such as `ENOSPC` for a device with no storage left, or what
+    ///   the last step's flush threw.
+    func stageData(
+        _ data: Data,
+        for transfer: TransferID,
+        from start: Int,
+        stepSize: Int = Int(UploadSource.copyStepSize),
+        availableCapacity: (Int64, URL) -> Int64? = StagingDirectory.availableCapacity(for:in:),
+        protect: (URL) -> Void = { TransferStoreFiles.protect($0, excludingFromBackup: false) },
+        synchronize: (Int32) -> Int32 = StagingDirectory.synchronize(_:)
+    ) throws -> Int {
+        let file = dataFile(for: transfer)
+        do {
+            if start == 0 {
+                try create()
+                // A best-effort check, so the write doesn't fill the volume first; a write's ENOSPC stays the backstop.
+                let needed = Int64(data.count)
+                if needed > 0, let available = availableCapacity(needed, url), available < needed {
+                    throw POSIXError(.ENOSPC)
+                }
+            }
+            let end = start + min(stepSize, data.count - start)
+            try Self.write(data, from: start, to: end, into: file)
+            if start == 0 {
+                // As a staged download: the directory's exclusion covers it. It takes the store's protection class
+                // before its next steps, which may run while the device is locked.
+                protect(file)
+            }
+            if end == data.count {
+                try Self.flush(file, with: synchronize)
+            }
+            return end
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+    }
+
+    /// The room the volume holding `directory` reports for `count` bytes, or `nil` if it reports none: its free bytes,
+    /// or, where those are fewer, the larger of them and the room it would make for an important use by purging, which
+    /// tvOS and watchOS don't report. Each call reads from a new URL, since a URL keeps the resource values it read.
+    static func availableCapacity(for count: Int64, in directory: URL) -> Int64? {
+        let volume = URL(fileURLWithPath: directory.path, isDirectory: true)
+        let free = (try? volume.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity.map(Int64.init)
+        #if os(tvOS) || os(watchOS)
+        return free
+        #else
+        if let free, free >= count {
+            return free
+        }
+        // Only when the device is nearly full: this figure can take longer to compute.
+        let important = (try? volume.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage
+        return [free, important].compactMap { $0 }.max()
+        #endif
     }
 
     /// Moves a finished download's file in, replacing any earlier file of the attempt.
@@ -169,6 +248,82 @@ struct StagingDirectory: Sendable, Equatable {
     /// Logs at debug, after "Transfer staging <hash16>"; `message` names no path.
     private func log(_ message: String) {
         AmplifyLogging.logger(for: "AmplifyS3Client").debug("Transfer staging \(url.lastPathComponent) \(message).")
+    }
+
+    /// Writes `data`'s bytes from `start` to `end` to the same place in `file`, however many calls that takes. From 0 it
+    /// creates `file`, or empties one there, with mode `0600`; after that the file must be there.
+    ///
+    /// - Throws: The `POSIXError` a call failed with.
+    private static func write(_ data: Data, from start: Int, to end: Int, into file: URL) throws {
+        let flags = start == 0 ? O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC : O_WRONLY | O_CLOEXEC
+        var code: Int32 = 0
+        let descriptor = file.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else {
+                code = EINVAL
+                return -1
+            }
+            let descriptor = open(path, flags, 0o600)
+            if descriptor < 0 {
+                code = errno
+            }
+            return descriptor
+        }
+        guard descriptor >= 0 else {
+            throw posixError(code)
+        }
+        do {
+            try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                guard let base = bytes.baseAddress else {
+                    return
+                }
+                var offset = start
+                while offset < end {
+                    let result = pwrite(descriptor, base + offset, end - offset, off_t(offset))
+                    guard result >= 0 else {
+                        let code = errno
+                        if code == EINTR {
+                            continue
+                        }
+                        throw posixError(code)
+                    }
+                    offset += result
+                }
+            }
+        } catch {
+            close(descriptor)
+            throw error
+        }
+        guard close(descriptor) == 0 else {
+            throw posixError(errno)
+        }
+    }
+
+    /// Flushes `file` with `synchronize`, on a descriptor of its own: a flush covers the file's bytes, whichever
+    /// descriptor wrote them.
+    ///
+    /// - Throws: What opening the file threw, or the `POSIXError` of a flush that failed.
+    private static func flush(_ file: URL, with synchronize: (Int32) -> Int32) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        let code = synchronize(handle.fileDescriptor)
+        guard code == 0 else {
+            throw posixError(code)
+        }
+    }
+
+    /// Flushes the file open on `descriptor`, so that its bytes reach the device's storage before anything written
+    /// after them, such as the store's record that names the file: with a barrier where the file system and the storage
+    /// have one, as APFS on Apple's storage does, which is cheaper than draining the device's queue; else with a full
+    /// flush; else with `fsync`. Returns 0, or the `errno` of the last call, which failed.
+    static func synchronize(_ descriptor: Int32) -> Int32 {
+        if fcntl(descriptor, F_BARRIERFSYNC) == 0 || fcntl(descriptor, F_FULLFSYNC) == 0 || fsync(descriptor) == 0 {
+            return 0
+        }
+        return errno
+    }
+
+    private static func posixError(_ code: Int32) -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
     }
 
     /// A finished download's file could not be moved in. Freeing storage is suggested only if `error` found none left.
