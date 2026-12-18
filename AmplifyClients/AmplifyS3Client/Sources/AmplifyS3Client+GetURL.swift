@@ -15,9 +15,9 @@ public extension AmplifyS3Client {
     ///
     /// Signing sends nothing to S3, so a URL is returned whether or not the object exists. With
     /// `validateObjectExistence`, a GET URL is presigned only after one HeadObject finds the object; a PUT URL never
-    /// checks. The expiry is checked before anything else, then the bucket and the path, so an invalid one signs and
-    /// sends nothing. The scheme's default port, such as a `configureClient` endpoint's `:443`, is removed from the
-    /// URL, as V2 does; any other port is kept.
+    /// checks. After `close()` it throws at once; otherwise the expiry is checked before anything else, then the bucket
+    /// and the path, so an invalid one signs and sends nothing. The scheme's default port, such as a `configureClient`
+    /// endpoint's `:443`, is removed from the URL, as V2 does; any other port is kept.
     ///
     /// The HeadObject is never accelerated, and is sent before the URL's endpoint is resolved. So with acceleration on,
     /// an endpoint that the rules refuse only for acceleration, as for a bucket name with a dot, fails after the
@@ -44,20 +44,21 @@ public extension AmplifyS3Client {
     ///   to answer.
     /// - Throws: `S3Error.validation` for an expiry below 1 second, above 2^63 seconds or NaN, a key that is empty,
     ///   starts with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not have, or
-    ///   a `fromBucketInfo` bucket whose name or region is not valid; `S3Error.configuration` for a `fromIdentityID`
-    ///   path on a client without an identity ID provider, for a region, bucket, acceleration or `configureClient`
-    ///   endpoint setting that S3's endpoint rules refuse, such as acceleration for a bucket name that contains a dot,
-    ///   or for an endpoint or HTTP interceptor set in `configureClient` with which the SDK builds no URL;
-    ///   `S3Error.credentials` if the credentials provider, a resolver set in `configureClient`, or the identity ID
-    ///   provider fails; for a GET with `validateObjectExistence`, `S3Error.notFound` if the object or its bucket does
-    ///   not exist, `S3Error.accessDenied` if the credentials may not read the object, which S3 also answers for a
-    ///   missing object when they may not list the bucket, or if the device clock is more than 15 minutes off, and
-    ///   `S3Error.service`, with `statusCode` 400 and no `s3ErrorCode`, if S3 refuses the credentials with 400, as for
-    ///   an expired session token, or if the object is encrypted with a customer-provided key (SSE-C), which this
-    ///   client can't read; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task
-    ///   is cancelled by the time the credentials provider, or a resolver set in `configureClient`, answers for signing
-    ///   the URL, even once the HeadObject is sent; a later cancel still gets the URL.
+    ///   a `fromBucketInfo` bucket whose name or region is not valid; `S3Error.configuration` after `close()`, for a
+    ///   `fromIdentityID` path on a client without an identity ID provider, for a region, bucket, acceleration or
+    ///   `configureClient` endpoint setting that S3's endpoint rules refuse, such as acceleration for a bucket name
+    ///   that contains a dot, or for an endpoint or HTTP interceptor set in `configureClient` with which the SDK builds
+    ///   no URL; `S3Error.credentials` if the credentials provider, a resolver set in `configureClient`, or the
+    ///   identity ID provider fails; for a GET with `validateObjectExistence`, `S3Error.notFound` if the object or its
+    ///   bucket does not exist, `S3Error.accessDenied` if the credentials may not read the object, which S3 also
+    ///   answers for a missing object when they may not list the bucket, or if the device clock is more than 15 minutes
+    ///   off, and `S3Error.service`, with `statusCode` 400 and no `s3ErrorCode`, if S3 refuses the credentials with
+    ///   400, as for an expired session token, or if the object is encrypted with a customer-provided key (SSE-C),
+    ///   which this client can't read; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError`
+    ///   if the task is cancelled by the time the credentials provider, or a resolver set in `configureClient`, answers
+    ///   for signing the URL, even once the HeadObject is sent; a later cancel still gets the URL.
     func getURL(path: S3Path, options: S3GetURLOptions = S3GetURLOptions()) async throws -> S3GetURLResult {
+        try core.checkOpen()
         let context = core.context
         let seconds = try Self.signedSeconds(for: options.expires ?? context.settings.defaultURLExpiration)
         let target = try context.target(for: options.bucket)

@@ -17,20 +17,28 @@ final class ClientCore: Sendable {
         self.lifecycle = lifecycle
     }
 
-    /// Runs `body` with `scope`'s coordinator, leasing it on this client's first use of the scope; see
-    /// `ClientLifecycle.withCoordinator`. The transfer APIs submit through it.
-    func withCoordinator<Value>(for scope: TransferScope, _ body: (TransferCoordinator) -> Value) -> Value {
+    /// The first step of every request API, before it checks anything else.
+    ///
+    /// - Throws: `ClientLifecycle.closedClient` once the client is closed. A call that got past it runs to its end.
+    func checkOpen() throws {
+        try lifecycle.checkOpen()
+    }
+
+    /// Runs `body` with `scope`'s coordinator, leasing it on this client's first use of the scope; `nil` once the
+    /// client is closed. See `ClientLifecycle.withCoordinator`. The transfer APIs submit through it.
+    func withCoordinator<Value>(for scope: TransferScope, _ body: (TransferCoordinator) -> Value) -> Value? {
         lifecycle.withCoordinator(for: scope, context: context, body)
     }
 
-    /// Submits transfer `id`, which `machine` drives, to `target`'s coordinator, and returns its operation at once. The
-    /// transfer runs with this client's credentials; its records are written only if it `isPersisted`.
+    /// Submits transfer `id`, which `machine` drives, to `target`'s coordinator, and returns its operation at once;
+    /// `nil`, with nothing submitted, once the client is closed. The transfer runs with this client's credentials, also
+    /// after `close()`; its records are written only if it `isPersisted`.
     func submit<Value: TransferResultValue>(
         _ machine: any TransferMachine,
         id: TransferID,
         to target: BucketTarget,
         isPersisted: Bool
-    ) -> S3Operation<Value> {
+    ) -> S3Operation<Value>? {
         withCoordinator(for: context.scope(of: target)) { coordinator in
             let handle = TransferHandle<Value>(id: id, initial: machine.progress, control: coordinator.control)
             let operation = S3Operation(handle: handle)

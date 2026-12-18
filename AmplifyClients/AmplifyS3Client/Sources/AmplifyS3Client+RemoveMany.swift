@@ -14,12 +14,13 @@ public extension AmplifyS3Client {
     /// Removes objects in batches of up to 1,000 keys, one DeleteObjects call each, and returns what S3 reported for
     /// each key.
     ///
-    /// The bucket is checked first, then every path, in order, so an invalid one sends nothing, and the identity ID
-    /// provider is asked once however many `fromIdentityID` paths there are. An invalid path's error starts with its
-    /// index, such as "paths[2]: ", never its key. An empty `paths` sends nothing. The keys then go in order, at most
-    /// 1,000 to a batch, each batch through the SDK client for the bucket's region, never with Transfer Acceleration,
-    /// and with the CRC32 checksum S3 requires, which the SDK computes. Duplicate paths are sent as given. The task is
-    /// checked for a cancel before each batch.
+    /// After `close()` it throws at once. Otherwise the bucket is checked first, then every path, in order, so an
+    /// invalid one sends nothing, and the identity ID provider is asked once however many `fromIdentityID` paths there
+    /// are. An invalid path's error starts with its index, such as "paths[2]: ", never its key. An empty `paths` sends
+    /// nothing. The keys then go in order, at most 1,000 to a batch, each batch through the SDK client for the bucket's
+    /// region, never with Transfer Acceleration, and with the CRC32 checksum S3 requires, which the SDK computes.
+    /// Duplicate paths are sent as given. The task is checked for a cancel before each batch, but the client is not
+    /// checked again: a call that started before `close()` sends every batch.
     ///
     /// S3 answers a key that does not exist as it answers one it removed. With versioning, as for `remove`, S3 adds a
     /// delete marker and keeps the object's versions; when versioning is suspended, it also deletes the version whose
@@ -51,15 +52,17 @@ public extension AmplifyS3Client {
     ///   `fromBucketInfo` bucket whose name or region is not valid, or a path that is empty, starts with "/", is longer
     ///   than 1,024 bytes in UTF-8, or has a character that XML 1.0 cannot carry, and in a directory bucket one that is
     ///   all whitespace or has a control character other than a tab, line feed or carriage return;
-    ///   `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, or for a
-    ///   region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse; `S3Error.credentials` if
-    ///   the identity ID provider fails; `CancellationError` if the task is cancelled. For the first batch, while S3
-    ///   has answered none: its mapped error if it fails as a whole, `S3Error.credentials` if the credentials provider
-    ///   fails, `S3Error.accessDenied` if S3 refuses the request, `S3Error.notFound` if the bucket does not exist,
-    ///   `S3Error.unknown` if S3's response has an entry without a key, and `S3Error.service` or `S3Error.unknown` for
-    ///   other failures, after which some of its objects may already be removed; `CancellationError` if the task is
-    ///   cancelled before it is sent or before it fails. A later batch's failure doesn't throw: see `unsentPaths`.
+    ///   `S3Error.configuration` after `close()`, for a `fromIdentityID` path on a client without an identity ID
+    ///   provider, or for a region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse;
+    ///   `S3Error.credentials` if the identity ID provider fails; `CancellationError` if the task is cancelled. For the
+    ///   first batch, while S3 has answered none: its mapped error if it fails as a whole, `S3Error.credentials` if the
+    ///   credentials provider fails, `S3Error.accessDenied` if S3 refuses the request, `S3Error.notFound` if the bucket
+    ///   does not exist, `S3Error.unknown` if S3's response has an entry without a key, and `S3Error.service` or
+    ///   `S3Error.unknown` for other failures, after which some of its objects may already be removed;
+    ///   `CancellationError` if the task is cancelled before it is sent or before it fails. A later batch's failure
+    ///   doesn't throw: see `unsentPaths`.
     func removeMany(paths: [S3Path], options: S3RemoveManyOptions = S3RemoveManyOptions()) async throws -> S3RemoveManyResult {
+        try core.checkOpen()
         let context = core.context
         let target = try context.target(for: options.bucket)
         // One resolver for every path, so the identity ID provider is asked once.

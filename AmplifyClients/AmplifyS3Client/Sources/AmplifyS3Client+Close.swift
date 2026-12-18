@@ -9,6 +9,34 @@ import Foundation
 
 @_spi(AmplifyExperimental)
 public extension AmplifyS3Client {
-    /// Stops new operations. Transfers already running continue, and their handles keep working.
-    func close() async {}
+    /// Closes the client: from then on its APIs fail and start nothing, while the calls and transfers it had started
+    /// run on with its credentials. It lets go of the transfer store and URLSession of each bucket it transferred in.
+    ///
+    /// - After `close()`, every request API, `listTransfers` included, throws `S3Error.configuration`, "This
+    ///   AmplifyS3Client is closed.", before it checks anything else, and sends nothing. Every transfer API returns an
+    ///   operation that has already failed with it, and starts nothing. `s3Client` is not closed, and keeps working.
+    /// - A call that has started running when `close()` is called runs to its end, and so does a transfer: it runs on
+    ///   with this client's credentials provider and identity ID provider, which it calls as it needs to, for example
+    ///   to presign a retry or a part, and its operation keeps working, `pause()`, `resume()` and `cancel()` included.
+    ///   A call made at about the same time, as from a task that hasn't run yet, either does the same or fails with the
+    ///   closed error: each call checks the client once, as it starts running. To stop the transfers, cancel their
+    ///   operations before calling `close()`. A cancelled multipart upload still sends AbortMultipartUpload after its
+    ///   `value` throws, signed with this client's credentials provider, retries included, and `close()` doesn't wait
+    ///   for it.
+    /// - It returns once the client has let go, without waiting for a request or a transfer to end, or for a bucket's
+    ///   store and session to close. They close once no client uses them and none of the bucket's transfers is running,
+    ///   has a result to deliver or a multipart upload to abort, or is paused while its operation, or one of its
+    ///   progress streams, is still held. Before iOS 15.4, macOS 12.3 and tvOS 15.4, a progress stream that is dropped
+    ///   or broken out of stays attached until its transfer ends, as if its consumer still read it, so it counts as
+    ///   held: cancel a paused transfer you no longer want before releasing its operation. The bucket's clients with
+    ///   this client's `cacheIdentifier` share them, and a client with another, such as another user's, has its own.
+    ///   Another such client that has started a transfer in the bucket keeps them open until it is closed or released,
+    ///   and one that transfers there later shares them, or opens them again.
+    /// - Calls from several tasks share one close, and each returns once it is done; a call after that returns at once.
+    ///
+    /// A client released without `close()` lets go in the same way, as it deinitializes. The static APIs, such as
+    /// `handleBackgroundEvents(identifier:)`, belong to no client, so `close()` doesn't affect them.
+    func close() async {
+        await core.lifecycle.close()
+    }
 }

@@ -31,19 +31,3 @@ func assertThrowsNotYetImplemented(
         assertNotYetImplemented(error, api, file: file, line: line)
     }
 }
-
-/// Fails unless `operation` is the failed handle a transfer API that is not implemented yet returns.
-func assertFailsNotYetImplemented<Value>(
-    _ operation: S3Operation<Value>,
-    _ api: String,
-    file: StaticString = #filePath,
-    line: UInt = #line
-) async {
-    XCTAssertEqual(operation.state, .failed, file: file, line: line)
-    do {
-        _ = try await operation.value
-        XCTFail("Expected \(api) to fail", file: file, line: line)
-    } catch {
-        assertNotYetImplemented(error, api, file: file, line: line)
-    }
-}

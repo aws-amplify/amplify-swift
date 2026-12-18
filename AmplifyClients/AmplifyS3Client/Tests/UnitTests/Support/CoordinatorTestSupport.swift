@@ -96,10 +96,10 @@ struct SubmittedTransfer {
 }
 
 extension AmplifyS3Client {
-    /// Submits `machine`'s transfer to `scope` as the transfer APIs will: under the client's lifecycle lock, through the
-    /// lease it takes on first use.
+    /// Submits `machine`'s transfer to `scope` as the transfer APIs do: under the client's lifecycle lock, through the
+    /// lease it takes on first use. The client must be open.
     func submit(_ machine: TestTransferMachine, to scope: TransferScope = .test, persisted: Bool = false) -> SubmittedTransfer {
-        core.withCoordinator(for: scope) { coordinator in
+        let submitted = core.withCoordinator(for: scope) { coordinator in
             let transfer = SubmittedTransfer(
                 handle: TransferHandle(id: machine.id, initial: machine.progress, control: coordinator.control),
                 coordinator: coordinator
@@ -107,11 +107,18 @@ extension AmplifyS3Client {
             coordinator.submit(machine, handle: transfer.handle, context: core.context, persisted: persisted)
             return transfer
         }
+        guard let submitted else {
+            preconditionFailure("A closed client submits nothing; take what the test needs before close().")
+        }
+        return submitted
     }
 
-    /// The coordinator of `scope`, leased as a transfer would lease it.
+    /// The coordinator of `scope`, leased as a transfer would lease it. The client must be open.
     func coordinator(for scope: TransferScope = .test) -> TransferCoordinator {
-        core.withCoordinator(for: scope) { $0 }
+        guard let coordinator = core.withCoordinator(for: scope, { $0 }) else {
+            preconditionFailure("A closed client leases nothing; take the coordinator before close().")
+        }
+        return coordinator
     }
 }
 

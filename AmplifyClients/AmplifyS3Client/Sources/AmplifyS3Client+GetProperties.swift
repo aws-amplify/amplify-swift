@@ -12,7 +12,8 @@ import Foundation
 public extension AmplifyS3Client {
     /// Reads an object's size, last-modified date, ETag, content type, metadata and version ID without downloading it.
     ///
-    /// It makes one HeadObject call. The bucket and the path are checked first, so an invalid one sends nothing.
+    /// It makes one HeadObject call. After `close()` it throws at once; otherwise the bucket and the path are checked
+    /// first, so an invalid one sends nothing.
     ///
     /// With the device clock more than 15 minutes off, every call throws `S3Error.accessDenied`: the SDK corrects its
     /// clock from S3's error code, and a HEAD error has none. It works again once the SDK has corrected its clock on
@@ -30,15 +31,17 @@ public extension AmplifyS3Client {
     ///   credentials may not read the object, which S3 also answers for a missing object when they may not list the
     ///   bucket, or if the device clock is more than 15 minutes off; `S3Error.validation` for a key that is empty,
     ///   starts with "/" or is longer than 1,024 bytes in UTF-8, a `fromOutputs` name that `buckets` does not have, or
-    ///   a `fromBucketInfo` bucket whose name or region is not valid; `S3Error.configuration` for a `fromIdentityID`
-    ///   path on a client without an identity ID provider, or for a region, bucket or `configureClient` endpoint
-    ///   setting that S3's endpoint rules refuse, such as a region that is not a valid DNS name; `S3Error.credentials`
-    ///   if the credentials provider or the identity ID provider fails; `S3Error.service`, with `statusCode` 400 and no
-    ///   `s3ErrorCode`, if S3 refuses the credentials with 400, as for an expired session token, or if the object is
-    ///   encrypted with a customer-provided key (SSE-C), which this client can't read; `S3Error.service` or
-    ///   `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled by the time the credentials
-    ///   provider answers, or before the request fails, while a later cancel doesn't stop a HEAD that succeeds.
+    ///   a `fromBucketInfo` bucket whose name or region is not valid; `S3Error.configuration` after `close()`, for a
+    ///   `fromIdentityID` path on a client without an identity ID provider, or for a region, bucket or
+    ///   `configureClient` endpoint setting that S3's endpoint rules refuse, such as a region that is not a valid DNS
+    ///   name; `S3Error.credentials` if the credentials provider or the identity ID provider fails; `S3Error.service`,
+    ///   with `statusCode` 400 and no `s3ErrorCode`, if S3 refuses the credentials with 400, as for an expired session
+    ///   token, or if the object is encrypted with a customer-provided key (SSE-C), which this client can't read;
+    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled by the
+    ///   time the credentials provider answers, or before the request fails, while a later cancel doesn't stop a HEAD
+    ///   that succeeds.
     func getProperties(path: S3Path, options: S3GetPropertiesOptions = S3GetPropertiesOptions()) async throws -> S3Item {
+        try core.checkOpen()
         let context = core.context
         let target = try context.target(for: options.bucket)
         var paths = context.pathResolver()

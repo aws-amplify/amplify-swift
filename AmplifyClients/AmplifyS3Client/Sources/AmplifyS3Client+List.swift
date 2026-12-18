@@ -16,8 +16,8 @@ public extension AmplifyS3Client {
     /// folder, while "photos" also lists "photos2/a.jpg". A directory bucket takes only a prefix that ends in "/", and
     /// only the "/" delimiter; S3 refuses others with `S3Error.service`. A prefix with no objects gives an empty page,
     /// and an empty path is `S3Error.validation`, so `list` never lists a whole bucket; `s3Client` can, for a bucket in
-    /// `clientConfiguration.region` and with credentials that may list it without a prefix. The options are checked
-    /// first, then the bucket and the path, so an invalid one sends nothing.
+    /// `clientConfiguration.region` and with credentials that may list it without a prefix. After `close()` it throws
+    /// at once; otherwise the options are checked first, then the bucket and the path, so an invalid one sends nothing.
     ///
     /// S3 is asked to URL-encode the keys and prefixes in its answer, and they are decoded, so a key, path or delimiter
     /// with a character XML 1.0 cannot carry, such as U+0001, works, and a carriage return stays one instead of being
@@ -38,14 +38,15 @@ public extension AmplifyS3Client {
     ///   `S3SubpathStrategy.exclude` delimiter, a path that is empty, starts with "/" or is longer than 1,024 bytes in
     ///   UTF-8, a `fromOutputs` name that `buckets` does not have, or a `fromBucketInfo` bucket whose name or region is
     ///   not valid; `S3Error.notFound` if the bucket does not exist; `S3Error.accessDenied` if the credentials may not
-    ///   list the bucket; `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID
-    ///   provider, or for a region, bucket or `configureClient` endpoint setting that S3's endpoint rules refuse, such
-    ///   as a region that is not a valid DNS name; `S3Error.credentials` if the credentials provider or the identity ID
-    ///   provider fails; `S3Error.unknown` if S3's response has an object without a key, or a key or prefix that could
-    ///   not be URL-decoded, or is marked as truncated but has no continuation token, or an empty one;
-    ///   `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled before
-    ///   the request is sent, or before it fails.
+    ///   list the bucket; `S3Error.configuration` after `close()`, for a `fromIdentityID` path on a client without an
+    ///   identity ID provider, or for a region, bucket or `configureClient` endpoint setting that S3's endpoint rules
+    ///   refuse, such as a region that is not a valid DNS name; `S3Error.credentials` if the credentials provider or
+    ///   the identity ID provider fails; `S3Error.unknown` if S3's response has an object without a key, or a key or
+    ///   prefix that could not be URL-decoded, or is marked as truncated but has no continuation token, or an empty
+    ///   one; `S3Error.service` or `S3Error.unknown` for other failures; `CancellationError` if the task is cancelled
+    ///   before the request is sent, or before it fails.
     func list(path: S3Path, options: S3ListOptions = S3ListOptions()) async throws -> S3ListResult {
+        try core.checkOpen()
         let delimiter = try options.subpathStrategy.delimiter
         try Self.validate(pageSize: options.pageSize)
         let context = core.context
