@@ -29,13 +29,14 @@ public extension AmplifyS3Client {
     ///   store included; past that, a result waits in the store, for a later launch, or for a client of the bucket
     ///   created once the bucket's store has closed, as `close()` describes. A result no call has listed is kept for 7
     ///   days after it was last saved: once the store is read again after that, it is removed, and never listed.
-    /// - The first call, or transfer, for a bucket in a launch reads the bucket's store and opens its transfer
-    ///   URLSession, which on iOS, tvOS and watchOS is a background one that may have kept the earlier launch's tasks
-    ///   running. The call returns once the tasks are matched to their transfers. A transfer that was running goes on
-    ///   with its task, or starts its attempt again if the task is gone: an upload with one PUT sends its file from the
-    ///   first byte; a download asks for its bytes again from the first, with `If-Match` on the version it was pinned
-    ///   to if it was paused before, and otherwise for the object as it is now; and a multipart upload sends the parts
-    ///   S3 doesn't have. Any other task of the session is cancelled.
+    /// - The first call, transfer, or `AmplifyS3Client.handleBackgroundEvents(identifier:)` call for a bucket in a
+    ///   launch reads the bucket's store and opens its transfer URLSession, which on iOS, tvOS and watchOS is a
+    ///   background one that may have kept the earlier launch's tasks running. The call returns once the tasks are
+    ///   matched to their transfers. A transfer that was running goes on with its task, or starts its attempt again if
+    ///   the task is gone: an upload with one PUT sends its file from the first byte; a download asks for its bytes
+    ///   again from the first, with `If-Match` on the version it was pinned to if it was paused before, and otherwise
+    ///   for the object as it is now; and a multipart upload sends the parts S3 doesn't have. Any other task of the
+    ///   session is cancelled.
     /// - A paused transfer stays paused until its operation's `resume()`, but a paused upload whose file changed, or
     ///   whose `uploadData` copy is missing, fails, as below, and a paused multipart upload of an earlier launch is
     ///   still checked, as the next item says: it completes if S3 has every part, and if S3 no longer has the upload,
@@ -99,12 +100,12 @@ public extension AmplifyS3Client {
     ///   launch's transfers ran then starts its attempt again.
     /// - On tvOS the store is under Caches, which the system may purge: an earlier launch's transfers can be gone.
     ///
-    /// An earlier launch's transfers go on once this launch first calls `listTransfers`, or starts a transfer, for
-    /// their bucket, so call it at launch for each bucket the app transfers in, and handle the finished transfers it
-    /// returns. Once a closed client's transfers wait in the store, the next client of the bucket with the same
-    /// `cacheIdentifier` to list lists them, whenever it was created, and can resume them, with the credentials
-    /// described above: a per-user `cacheIdentifier` keeps one user's transfers from the next, and without one, cancel
-    /// them before closing the client.
+    /// An earlier launch's transfers go on once this launch first calls `listTransfers`, starts a transfer, or handles
+    /// background events for their bucket, so call it at launch for each bucket the app transfers in, and handle the
+    /// finished transfers it returns. Once a closed client's transfers wait in the store, the next client of the bucket
+    /// with the same `cacheIdentifier` to list lists them, whenever it was created, and can resume them, with the
+    /// credentials described above: a per-user `cacheIdentifier` keeps one user's transfers from the next, and without
+    /// one, cancel them before closing the client.
     ///
     /// - Parameter options: The bucket, when it is not `clientConfiguration.bucket`.
     /// - Returns: The transfers, each with its kind and operation, its object key as `path`, its bucket and region, its

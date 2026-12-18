@@ -496,6 +496,30 @@ final class DownloadMachineTests: XCTestCase {
         XCTAssertEqual(machine.progress.state, .inProgress)
     }
 
+    /// The retry deadline, which a `handleBackgroundEvents` call waits for, is the backoff's end while the download
+    /// waits out a backoff, and there is none otherwise.
+    ///
+    /// - Given: a machine whose first task runs, on a context whose retry jitter is one half
+    /// - When:
+    ///    - the task gets a 503 at 0 s; the retry is due at 0.25 s
+    /// - Then:
+    ///    - there is no retry deadline while the task runs; after the 503 it is 0.25 s, as the deadline is; once `.due`
+    ///      asks to presign attempt 2, there is none
+    ///
+    func testTheRetryDeadlineIsTheBackoffsEnd() {
+        var machine = runningMachine()
+        XCTAssertNil(machine.retryDeadline)
+
+        let unavailable = TaskResponse(statusCode: 503, file: URL(fileURLWithPath: "/tmp/unavailable.download"))
+        _ = machine.transition(.completed(tag(1), .success(unavailable)), context: context)
+        XCTAssertEqual(machine.retryDeadline, seconds(0.25))
+        XCTAssertEqual(machine.deadline, seconds(0.25))
+        let due = TransferMachineContext(now: seconds(0.25), date: context.date, retryPolicy: context.retryPolicy)
+        XCTAssertEqual(describe(machine.transition(.due, context: due)), ["presign 2"])
+
+        XCTAssertNil(machine.retryDeadline)
+    }
+
     /// A finished machine absorbs every event (T1, T2): it asks for nothing more, and its snapshot stays final.
     ///
     /// - Given: a machine whose running download was cancelled
@@ -1022,10 +1046,10 @@ final class DownloadMachineTests: XCTestCase {
     ///    - the move fails with `.protectionUnavailable`; it is paused, and woken 1 ns before the retry is due; it is
     ///      woken at 10 s, its move fails the same way, and it is woken at 20 s; then the file is moved
     /// - Then:
-    ///    - each such failure asks for nothing, leaves it in progress with a deadline 10 s on, and makes the staged file
-    ///      its own; the pause and the early wake ask for nothing; each wake at its deadline asks to move the same file
-    ///      to the local file, and clears the deadline and the file it owns; the move then persists the completed
-    ///      record and finishes completed
+    ///    - each such failure asks for nothing, leaves it in progress with a deadline 10 s on, which isn't a retry
+    ///      deadline, and makes the staged file its own; the pause and the early wake ask for nothing; each wake at its
+    ///      deadline asks to move the same file to the local file, and clears the deadline and the file it owns; the
+    ///      move then persists the completed record and finishes completed
     ///
     func testAMoveThatMustWaitForProtectionTriesAgain() throws {
         let local = URL(fileURLWithPath: "/tmp/photo.jpg")
@@ -1039,6 +1063,7 @@ final class DownloadMachineTests: XCTestCase {
             XCTAssertEqual(describe(wait), [])
             XCTAssertEqual(machine.progress.state, .inProgress)
             XCTAssertEqual(machine.deadline, retry)
+            XCTAssertNil(machine.retryDeadline)
             XCTAssertEqual(machine.ownedFile, staged)
             XCTAssertEqual(describe(machine.transition(.command(.pause), context: at(failedAt))), [])
             XCTAssertEqual(describe(machine.transition(.due, context: at(retry - 1))), [])

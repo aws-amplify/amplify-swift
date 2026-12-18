@@ -45,15 +45,40 @@ public extension AmplifyS3Client {
     }
 
     /// Handles the events the system delivers to an `AmplifyS3Client` background `URLSession` after it relaunches or
-    /// wakes the app.
+    /// wakes the app, and returns once they and the work they started are handled, or the wait ends.
     ///
-    /// Call it for each identifier `isBackgroundSessionIdentifier(_:)` accepts, from
-    /// `application(_:handleEventsForBackgroundURLSession:completionHandler:)`, then call the completion handler,
-    /// whatever it returns.
-    /// - Returns: `.unrecognized` if the identifier isn't an `AmplifyS3Client` session's.
+    /// Call it from `application(_:handleEventsForBackgroundURLSession:completionHandler:)`, or on watchOS with a
+    /// `WKURLSessionRefreshBackgroundTask`'s `sessionIdentifier`, for each identifier
+    /// `isBackgroundSessionIdentifier(_:)` accepts, and hand the others to their owners. Then, unless it returns
+    /// `.unrecognized`, call the completion handler, or complete the task: an identifier it doesn't recognize isn't the
+    /// client's, so its events and completion handler go to their owner. Call it once per identifier per wake.
+    ///
+    /// ```swift
+    /// guard AmplifyS3Client.isBackgroundSessionIdentifier(identifier) else {
+    ///     // Another session's: hand it, and the completion handler, to its owner.
+    ///     return
+    /// }
+    /// Task {
+    ///     await AmplifyS3Client.handleBackgroundEvents(identifier: identifier)
+    ///     completionHandler()
+    /// }
+    /// ```
+    ///
+    /// - It needs no client, since the system can relaunch the app before one exists. Transfers that need credentials
+    ///   wait for a client of their bucket with the `cacheIdentifier` they were saved under, so create the app's
+    ///   clients at launch.
+    /// - It stops waiting 20 seconds after it starts, or when its task is cancelled, then returns once the records
+    ///   changed by then are saved. On watchOS, whose background task may have less time, cancel it from the task's
+    ///   `expirationHandler`.
+    /// - See the README's "Background events" for a watchOS sample, what it waits for, and for a transfer store that
+    ///   can't be read yet.
+    ///
+    /// - Parameter identifier: The background session's identifier.
+    /// - Returns: What it did with the events: `.handled`; `.deferred` if `identifier` is an `AmplifyS3Client`
+    ///   session's whose events wait for a later call or launch; `.unrecognized` if it isn't one.
     @discardableResult
     static func handleBackgroundEvents(identifier: String) async -> S3BackgroundEventsResult {
-        isBackgroundSessionIdentifier(identifier) ? .deferred : .unrecognized
+        await handleBackgroundEvents(identifier: identifier, dependencies: .live)
     }
 }
 

@@ -152,10 +152,11 @@ public struct S3RemoveManyResult: Sendable, Equatable {
     }
 }
 
-/// What `AmplifyS3Client.handleBackgroundEvents(identifier:)` did with a background session's events. Whatever it is,
-/// call the completion handler, or complete the background task. An app that routes identifiers by it hands only
-/// `.unrecognized` ones to their owners; one that routes with `AmplifyS3Client.isBackgroundSessionIdentifier(_:)`
-/// first, as the README does, can ignore it. May gain cases in a minor release: switch with `@unknown default`.
+/// What `AmplifyS3Client.handleBackgroundEvents(identifier:)` did with a background session's events. For `.handled`
+/// and `.deferred`, call the completion handler, or complete the background task; an `.unrecognized` identifier isn't
+/// the client's, so its events and completion handler go to their owner. An app that routes identifiers with
+/// `AmplifyS3Client.isBackgroundSessionIdentifier(_:)` first, as the README does, can ignore it. May gain cases in a
+/// minor release: switch with `@unknown default`.
 @_spi(AmplifyExperimental)
 public enum S3BackgroundEventsResult: Sendable, Hashable {
     /// It waited for the session's events and the work they started, until they were done, its 20 seconds ran out, or

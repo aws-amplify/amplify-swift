@@ -13,7 +13,9 @@ import Foundation
 /// 1. The writer waits for the predecessor's store to close, opens the store and reads its records, in order with the
 ///    writes. A store that keeps its records in memory, because another holder has its file, gives nothing to reattach
 ///    to, and skips the rest. One that can't be opened or read, as before the device is first unlocked, is read again
-///    at the next `listTransfers` or session opening, and an open session's tasks are then listed again to link them.
+///    at the next `listTransfers`, `handleBackgroundEvents` call or session opening, and an open session's tasks are
+///    then listed again to link them. Until a read gives the records, the store is out of reach (`isStoreOutOfReach`),
+///    for good if it keeps them in memory.
 /// 2. `.loaded` rebuilds each unfinished record's machine, with no handle and no client's context, and keeps each
 ///    finished one no handle got for `listTransfers`, up to `undeliveredLimit`; the rest wait in the store for a later
 ///    coordinator. An unfinished one it can't rebuild fails: it is saved failed and undelivered, and kept as a finished
@@ -96,10 +98,11 @@ extension TransferCoordinator {
     }
 
     /// Applies a read of the store (step 2), oldest first. A memory-only store leaves nothing to reattach to; after one
-    /// that failed, the next read reattaches, sparing the transfers taken in until then. Past `undeliveredLimit` kept
-    /// results, a finished record stays in the store alone, and one last written more than `staleAge` ago is left to
-    /// startup cleanup, which removes it. An unfinished record it can't rebuild fails, and only a finished one with no
-    /// result to give is skipped.
+    /// that failed, the next read reattaches, sparing the transfers taken in until then. Either leaves the store out of
+    /// reach, and a read that gives the records brings it back in reach. Past `undeliveredLimit` kept results, a
+    /// finished record stays in the store alone, and one last written more than `staleAge` ago is left to startup
+    /// cleanup, which removes it. An unfinished record it can't rebuild fails, and only a finished one with no result
+    /// to give is skipped.
     func reattach(_ loaded: StoreWriter.Loaded) {
         guard reattach == .loading else {
             return
@@ -113,14 +116,17 @@ extension TransferCoordinator {
         switch loaded {
         case .records(let read):
             records = read
+            isStoreOutOfReach = false
         case .memoryOnly:
             reattach = .done
             takenInBeforeLoad = []
+            isStoreOutOfReach = true
             log("has no transfers of earlier launches to resume: its store keeps them in memory.")
             return
         case .unreadable:
             // The next read may hold the records of the transfers taken in until then, which stay spared.
             reattach = .idle
+            isStoreOutOfReach = true
             log("could not read its store, so it reads it again at the next list or session opening.")
             return
         }

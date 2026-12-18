@@ -160,6 +160,17 @@ struct UploadMachine: TransferMachine {
         }
     }
 
+    /// Its backoff's end, or its multipart upload's; never the stall watchdog's.
+    var retryDeadline: UInt64? {
+        if let multipart {
+            return multipart.retryDeadline
+        }
+        guard case .backingOff(let until) = phase else {
+            return nil
+        }
+        return until
+    }
+
     var currentTag: TaskTag {
         TaskTag(transfer: id, part: 0, attempt: attempt)
     }

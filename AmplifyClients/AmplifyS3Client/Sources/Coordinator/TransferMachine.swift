@@ -37,6 +37,13 @@ protocol TransferMachine: Sendable {
     /// file while its move waits for the device to be unlocked, or `uploadData`'s staged bytes; `nil` for none.
     var ownedFile: URL? { get }
 
+    /// When a request that failed for a reason that may pass is sent again, while it waits for its backoff to end: an
+    /// attempt's, or a multipart upload's part's, Complete's or ListParts'; `nil` otherwise. A part retries only once
+    /// it also has a part slot. `deadline` is no later. A `handleBackgroundEvents` call whose bound is later waits
+    /// until then, and then for the retry's task or request if it starts. A download's move that waits for the device
+    /// to be unlocked isn't a retry.
+    var retryDeadline: UInt64? { get }
+
     /// How many of the coordinator's part slots it holds; only a multipart upload holds any.
     var partSlots: Int { get }
 
@@ -61,6 +68,11 @@ protocol TransferMachine: Sendable {
 
 extension TransferMachine {
     var ownedFile: URL? {
+        nil
+    }
+
+    /// A machine that never retries has none.
+    var retryDeadline: UInt64? {
         nil
     }
 

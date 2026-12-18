@@ -408,7 +408,7 @@ final class FakeSession: TransferSession, @unchecked Sendable {
             identifier.flatMap { tasks[$0] }?.markFinished()
         case .invalidated:
             hasReportedInvalidation = true
-        case .progress:
+        case .progress, .finishedBackgroundEvents:
             break
         }
         lock.unlock()
@@ -588,6 +588,8 @@ extension SessionEvent {
             .completed(tag, result, task: identifier)
         case .invalidated:
             .invalidated
+        case .finishedBackgroundEvents:
+            .finishedBackgroundEvents
         }
     }
 }

@@ -8,7 +8,7 @@
 import Foundation
 
 /// The wake task: one per coordinator, asleep until the earliest deadline of any transfer, whether a stall watchdog's,
-/// a retry backoff's, an abort's bound or a record's age.
+/// a retry backoff's, an abort's bound or a record's age, or of a `handleBackgroundEvents` call's wait.
 ///
 /// Each step arms it, by cancelling it and starting another, only if the transfer it stepped now has a deadline earlier
 /// than the armed one: a check of one transfer, so an input's cost doesn't grow with the transfers. A tick steps the
@@ -34,7 +34,8 @@ extension TransferCoordinator {
         let generation = lastWakeGeneration
         let clock = environment.clock
         let events = inbox
-        let task = Task {
+        // Detached, at the coordinator's priority: a waiting `handleBackgroundEvents` call arms it from the app's task.
+        let task = Task.detached(priority: Self.taskPriority) {
             do {
                 try await clock.sleep(until: deadline)
             } catch {
@@ -45,16 +46,19 @@ extension TransferCoordinator {
         wake = Wake(generation: generation, deadline: deadline, task: task)
     }
 
-    /// Scans every transfer's deadline and arms the wake task for the earliest, if any; a tick's one scan.
+    /// Scans every transfer's deadline, and every waiting `handleBackgroundEvents` call's, and arms the wake task for
+    /// the earliest, if any; a tick's one scan.
     private func armWakeForEarliestDeadline() {
         wakeScanCount += 1
-        if let earliest = transfers.values.compactMap(\.activeDeadline).min() {
+        let deadlines = transfers.values.compactMap(\.activeDeadline) + backgroundEventsWaiters.map(\.deadline)
+        if let earliest = deadlines.min() {
             armWake(for: earliest)
         }
     }
 
-    /// Gives `.due` to every transfer whose deadline has passed, earliest first, at the time the wake task woke, and
-    /// then arms it for the next deadline. A stale tick does nothing.
+    /// Gives `.due` to every transfer whose deadline has passed, earliest first, at the time the wake task woke, ends
+    /// the background-events waits that reached their bound, and then arms it for the next deadline. A stale tick does
+    /// nothing.
     func applyTick(generation: UInt64, now: UInt64) {
         tickCount += 1
         guard wake?.generation == generation else {
@@ -72,6 +76,7 @@ extension TransferCoordinator {
                 log("transfer \(id.stringValue) kept a deadline that has passed; it waits for its next event.")
             }
         }
+        endBackgroundEventsWaits(reaching: now)
         wake = nil
         armWakeForEarliestDeadline()
     }

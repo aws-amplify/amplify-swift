@@ -27,11 +27,15 @@ import Foundation
 ///   pool. A transfer's own staged file goes once its result is delivered.
 /// - **Part slots.** Its multipart uploads run at most `partSlotLimit` parts at once between them; see
 ///   `TransferCoordinator+Multipart.swift`.
-/// - **Time.** One wake task sleeps until the earliest deadline of any transfer. Each step arms it for an earlier one,
-///   and a tick scans every deadline once for the next.
+/// - **Time.** One wake task sleeps until the earliest deadline of any transfer, or of a
+///   `handleBackgroundEvents(identifier:)` call's wait. Each step arms it for an earlier one, and a tick scans every
+///   deadline once for the next.
 /// - **Drain.** Once its scope has no lease and nothing else keeps it, the coordinator closes its store and session
 ///   and leaves the registry. That tail runs on the actor in a task of its own, outside the effects map, and
 ///   `quiesce()` doesn't wait for it; see `TransferCoordinator+Drain.swift`.
+/// - **Background events.** After a relaunch, `handleBackgroundEvents(identifier:)` leases it, with or without a
+///   client, and waits, bounded, while it reattaches and opens its session, in a task of their own, then for the end of
+///   the session's events and the work they started; see `TransferCoordinator+BackgroundEvents.swift`.
 /// - **Reattach.** Before its session first opens, or `listTransfers` first lists, it reads its store's records, then
 ///   links their tasks as the session opens, so transfers from earlier launches and earlier coordinators go on; see
 ///   `TransferCoordinator+Reattach.swift`. `listTransfers` hands them out, with this coordinator's own; see
@@ -117,6 +121,10 @@ actor TransferCoordinator {
     var deferredRemovals: Set<URL> = []
     /// How far reattaching to the store's transfers has come (§5.9).
     var reattach: Reattach
+    /// Whether the last read of the store gave reattach no records, not even an empty store's: the store keeps its
+    /// records in memory, since another holder has its file, or it couldn't be opened or read. A later read that gives
+    /// the records clears it.
+    var isStoreOutOfReach = false
     var loadWaiters: [CheckedContinuation<Void, Never>] = []
     /// The transfers taken in before the store's records were applied, whose records the load may have read: never
     /// reattached, though one may have finished meanwhile.
@@ -128,6 +136,14 @@ actor TransferCoordinator {
     /// `heldEvents`, in order.
     var awaitingLink: Set<TransferID> = []
     var heldEvents: [SessionEvent] = []
+    /// The `handleBackgroundEvents(identifier:)` calls waiting for the reattach and session opening they started, for
+    /// the end of the session's background events, or for the work they started (§5.10); the calls whose reattach and
+    /// opening still run, waited for or not; the ID of the latest call to reach the coordinator; and how many times the
+    /// session reported that end.
+    var backgroundEventsWaiters: [BackgroundEventsWaiter] = []
+    var backgroundEventsOpenings: Set<UInt64> = []
+    var lastBackgroundEventsCall: UInt64 = 0
+    var backgroundEventsReports: UInt64 = 0
     /// Finished transfers no handle got, which `listTransfers` returns once, by ID. A write of such a record must update
     /// or remove its entry, which the list's write follows.
     var undelivered: [TransferID: UndeliveredTransfer] = [:]
@@ -206,10 +222,12 @@ actor TransferCoordinator {
         settle()
     }
 
-    /// After every input: grants the free part slots, decides a pending drain again, and lets `quiesce` return once
-    /// nothing is in flight. It scans no deadline: each step arms the wake.
+    /// After every input: grants the free part slots, lets the background-events calls waiting for the work their
+    /// events started return once it is done, decides a pending drain again, and lets `quiesce` return once nothing is
+    /// in flight. It scans no deadline: each step arms the wake.
     private func settle() {
         grantPartSlots()
+        endSettlingWaits()
         drainIfIdle()
         guard isSettled, !settledWaiters.isEmpty else {
             return

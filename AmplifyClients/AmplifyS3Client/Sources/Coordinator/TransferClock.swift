@@ -8,10 +8,14 @@
 import Foundation
 
 /// The time transfers are scheduled by, in nanoseconds of system uptime, which stops while the device sleeps, as it
-/// does for `DispatchTime`. Tests move a manual clock by hand.
+/// does for `DispatchTime`. Tests move a manual clock by hand. Its continuous reading counts the sleep too.
 protocol TransferClock: Sendable {
     /// The current time; it never goes back.
     func now() -> UInt64
+
+    /// Nanoseconds from an arbitrary start that keep counting while the device sleeps, never going back. Compare it
+    /// only with its own readings, never with `now()` or a deadline.
+    func continuousNow() -> UInt64
 
     /// The wall-clock time, for the dates records carry.
     func date() -> Date
@@ -33,6 +37,11 @@ struct LiveTransferClock: TransferClock {
 
     func now() -> UInt64 {
         DispatchTime.now().uptimeNanoseconds
+    }
+
+    func continuousNow() -> UInt64 {
+        // `mach_continuous_time` in nanoseconds, which `ContinuousClock` reads on Darwin, but that needs iOS 16.
+        clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
     }
 
     func date() -> Date {

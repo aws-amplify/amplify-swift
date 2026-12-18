@@ -13,6 +13,8 @@ import Foundation
 ///   coordinator drains only if `markInvalidating` agrees that no lease came since. A lease of an invalidating
 ///   coordinator builds a successor, which waits for it.
 /// - A context is held weakly, so registering never keeps a client alive.
+/// - A background session's report of the end of its events that no call waits for is kept by scope, for the next
+///   call, so it outlives a coordinator that drains before the call comes (§5.10).
 ///
 /// No user code runs under its lock. The lock order is a client's lifecycle lock, then this one.
 final class CoordinatorRegistry: @unchecked Sendable {
@@ -47,9 +49,13 @@ final class CoordinatorRegistry: @unchecked Sendable {
         let isInvalidating: Bool
     }
 
-    // `@unchecked Sendable`: `contexts`, `entries` and `lastLeaseID` are only touched while holding `lock`.
+    // `@unchecked Sendable`: `contexts`, `finishedBackgroundEvents`, `entries` and `lastLeaseID` are only touched while
+    // holding `lock`.
     private let lock = NSLock()
     private var contexts: [TransferScope: [WeakContext]] = [:]
+    /// When each scope's session reported the end of its background events with no call waiting, on its clock's
+    /// continuous reading.
+    private var finishedBackgroundEvents: [TransferScope: UInt64] = [:]
     private var entries: [TransferScope: Entry] = [:]
     private var lastLeaseID: UInt64 = 0
     private let didLoadEntry: (@Sendable () -> Void)?
@@ -228,5 +234,30 @@ final class CoordinatorRegistry: @unchecked Sendable {
         }
         lock.unlock()
         return false
+    }
+
+    // MARK: - Background events
+
+    /// Keeps the end of `scope`'s background events, which its session reported at `time`, the clock's continuous
+    /// reading, with no call waiting, for the next call, in place of an earlier one.
+    func keepFinishedBackgroundEvents(of scope: TransferScope, at time: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        finishedBackgroundEvents[scope] = time
+    }
+
+    /// Takes the end of `scope`'s background events kept for the next call: when it was reported, or `nil` if none is.
+    func takeFinishedBackgroundEvents(of scope: TransferScope) -> UInt64? {
+        lock.lock()
+        defer { lock.unlock() }
+        return finishedBackgroundEvents.removeValue(forKey: scope)
+    }
+
+    /// When the end of `scope`'s background events kept for the next call was reported, without taking it; tests check
+    /// that a call took it.
+    func keptFinishedBackgroundEvents(of scope: TransferScope) -> UInt64? {
+        lock.lock()
+        defer { lock.unlock() }
+        return finishedBackgroundEvents[scope]
     }
 }

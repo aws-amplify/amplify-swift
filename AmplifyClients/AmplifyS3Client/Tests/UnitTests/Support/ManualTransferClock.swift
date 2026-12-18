@@ -8,10 +8,11 @@
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import Foundation
 
-/// A transfer clock that moves only when a test advances it, its date with it. A sleeper wakes once the time reaches its
-/// deadline; a cancelled one is removed at once and throws `CancellationError`, as `Task.sleep` does (probe C3).
+/// A transfer clock that moves only when a test advances it, its date and its continuous reading with it; the device's
+/// sleep moves only the continuous reading. A sleeper wakes once the time reaches its deadline; a cancelled one is
+/// removed at once and throws `CancellationError`, as `Task.sleep` does (probe C3).
 ///
-/// - Note: `@unchecked Sendable`: `time`, `lastID` and `sleepers` are only touched while holding `lock`.
+/// - Note: `@unchecked Sendable`: `time`, `slept`, `lastID` and `sleepers` are only touched while holding `lock`.
 final class ManualTransferClock: TransferClock, @unchecked Sendable {
     private struct Sleeper {
         let deadline: UInt64
@@ -22,6 +23,8 @@ final class ManualTransferClock: TransferClock, @unchecked Sendable {
     private let startTime: UInt64
     private let startDate: Date
     private var time: UInt64
+    /// How long the device slept, which only the continuous reading counts.
+    private var slept: UInt64 = 0
     private var lastID: UInt64 = 0
     private var sleepers: [UInt64: Sleeper] = [:]
 
@@ -36,6 +39,12 @@ final class ManualTransferClock: TransferClock, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return time
+    }
+
+    func continuousNow() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return time + slept
     }
 
     func date() -> Date {
@@ -87,6 +96,13 @@ final class ManualTransferClock: TransferClock, @unchecked Sendable {
         for (_, sleeper) in due {
             sleeper.continuation.resume()
         }
+    }
+
+    /// Moves only the continuous reading on by `nanoseconds`, as the device's sleep does; it wakes no sleeper.
+    func deviceSleeps(for nanoseconds: UInt64) {
+        lock.lock()
+        slept += nanoseconds
+        lock.unlock()
     }
 
     /// The deadlines of the tasks asleep, earliest first.
