@@ -1,7 +1,7 @@
 # AmplifyS3Client integration tests
 
 `AmplifyS3ClientIntegrationTests` runs inside this host app on iOS and tvOS. The app gives the Cognito plugin a
-keychain and, once transfers land, lets background `URLSession`s work.
+keychain and lets background `URLSession`s work.
 
 ## Backend
 
@@ -11,9 +11,11 @@ can use. The harness reads the bucket and region from `storage.plugins.awsS3Stor
 is under `public/s3-client-integ/<UUID>/`. Paths built from the identity ID use the guest's, under that same prefix,
 since guests can only reach `public/`.
 
-Tests remove what they write when they end, but a run that crashes or times out leaves its objects behind. So the
-bucket needs a lifecycle rule on `public/s3-client-integ/` that expires objects, and aborts incomplete multipart
-uploads, after a day. On CI that is the V2 storage backend's bucket, which its owners configure.
+Tests remove what they write when they end, but a run that crashes or times out leaves its objects behind. So the bucket
+needs a lifecycle rule on `public/s3-client-integ/` that expires objects, and aborts incomplete multipart uploads, after
+a day. If the bucket has versioning on, a removal, a test's own included, only adds a delete marker and keeps the
+object's versions, so the rule must also expire noncurrent versions, and remove expired object delete markers, under
+that prefix. On CI that is the V2 storage backend's bucket, which its owners configure.
 
 ## Running locally
 

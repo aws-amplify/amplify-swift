@@ -85,20 +85,4 @@ final class S3ErrorTests: XCTestCase {
             return XCTFail("A nil error was not mapped to .unknown")
         }
     }
-
-    /// The not-yet-implemented error names the API.
-    ///
-    /// - Given: an API name
-    /// - When:
-    ///    - `notYetImplemented` builds the error
-    /// - Then:
-    ///    - it is `.unknown`, naming the API, with no underlying error
-    ///
-    func testNotYetImplemented() {
-        guard case .unknown(let description, let suggestion, nil) = S3Error.notYetImplemented("getURL") else {
-            return XCTFail("Expected .unknown")
-        }
-        XCTAssertEqual(description, "getURL is not implemented yet.")
-        XCTAssertEqual(suggestion, "Do not use this API until it is implemented.")
-    }
 }

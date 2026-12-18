@@ -13,7 +13,8 @@ import SmithyHTTPAPI
 import XCTest
 
 /// `listTransfers` against the test bucket: a client hands a paused upload to another through the bucket's transfer
-/// store. A real kill and relaunch can't run here; PR 30's README will describe the device procedure for it. Before it
+/// store. A real kill and relaunch can't run here; "Testing background transfers on a device" in the client's README,
+/// `AmplifyClients/AmplifyS3Client/README.md`, not the host app's, describes the device procedure for it. Before it
 /// uploads, the test registers the abort of any multipart upload S3 still lists under its prefix and the removal of its
 /// object, then the cancel of its transfer, by a new client, if that client still lists it, so all of them run when the
 /// test ends, whether it passes or fails: the cancel first, which aborts the upload and lets its record go. It waits on
