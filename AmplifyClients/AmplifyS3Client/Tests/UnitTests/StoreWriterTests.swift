@@ -294,14 +294,15 @@ final class StoreWriterTests: XCTestCase {
 
     /// A store none of whose calls has succeeded holds nothing this writer wrote, so its failures aren't tried again.
     ///
-    /// - Given: a store that fails transfer a's upsert at revision 1 and a's first delete, before any call succeeded
+    /// - Given: a store that can't be opened, and fails transfer a's upsert at revision 1 and a's first delete, before
+    ///   any call succeeded
     /// - When:
     ///    - a is written at revisions 1 to 3, and the writer is closed
     /// - Then:
     ///    - after the failed upsert and its delete, a's later writes made no store call, and the store was closed
     ///
     func testAStoreThatNeverOpenedIsNotRetried() async {
-        let store = ScriptedTransferStore(failing: ["a@1"], failingDeletes: ["a": 1])
+        let store = ScriptedTransferStore(failing: ["a@1"], failingDeletes: ["a": 1], failsOpen: true)
         let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
         for revision in 1 ... 3 {
             let token = StoreToken(transfer: TransferID("a"), write: UInt64(revision))
@@ -311,6 +312,29 @@ final class StoreWriterTests: XCTestCase {
 
         let calls = await store.calls
         XCTAssertEqual(calls, ["upsert a 1", "delete a", "close"])
+    }
+
+    /// A store that opened holding its file as the writer first used it, to forget its tombstones, counts as open: it
+    /// may hold an earlier launch's record of the transfer, so a delete that fails after a failed write is tried again.
+    ///
+    /// - Given: a store that opens, and fails transfer a's upsert at revision 1 and a's first delete
+    /// - When:
+    ///    - a is written at revisions 1 to 3, and the writer is closed
+    /// - Then:
+    ///    - after the failed upsert and its delete, the delete is tried again in place of the next write, and succeeds;
+    ///      the last write makes no store call, and the store was closed
+    ///
+    func testAStoreThatOpenedAtFirstUseTriesAFailedDeleteAgain() async {
+        let store = ScriptedTransferStore(failing: ["a@1"], failingDeletes: ["a": 1])
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        for revision in 1 ... 3 {
+            let token = StoreToken(transfer: TransferID("a"), write: UInt64(revision))
+            XCTAssertTrue(writer.enqueue(.upsert(.make("a", revision: Int64(revision))), token: token))
+        }
+        await writer.close()
+
+        let calls = await store.calls
+        XCTAssertEqual(calls, ["upsert a 1", "delete a", "delete a", "close"])
     }
 
     /// A load that read the store's records counts as a call that succeeded: from then on the store holds what this
@@ -356,6 +380,81 @@ final class StoreWriterTests: XCTestCase {
         XCTAssertFalse(writer.enqueue(.delete, token: StoreToken(transfer: TransferID("a"), write: 2)))
         await writer.flush()
     }
+
+    /// A store that holds its file forgets its tombstones as the writer first uses it, before any write: they are of
+    /// earlier coordinators' deletes, whose stores are closed, so none of their writes can still arrive.
+    ///
+    /// - Given: a store's file holding the tombstone of a transfer deleted at revision 2, for which it refuses a write
+    ///   at revision 1
+    /// - When:
+    ///    - a writer over a new store of that file writes the transfer at revision 1, then loads the records
+    /// - Then:
+    ///    - the write is taken: the load has the transfer
+    ///
+    func testAStoreThatHoldsItsFileForgetsItsTombstonesFirst() async throws {
+        let base = try makeTemporaryDirectory(for: self)
+        let earlier = SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: testHome)
+        try await earlier.upsert(.make("deleted", revision: 1))
+        try await earlier.delete(TransferID("deleted"))
+        let refused = try await earlier.upsert(.make("deleted", revision: 1))
+        XCTAssertFalse(refused)
+        await earlier.close()
+        let writer = StoreWriter(
+            predecessor: nil,
+            makeStore: { SQLiteTransferStore(scope: .photos, baseDirectory: base, homeDirectory: testHome) },
+            acknowledge: { _ in }
+        )
+        let loaded = Locked<StoreWriter.Loaded?>(nil)
+
+        XCTAssertTrue(writer.enqueue(.upsert(.make("deleted", revision: 1)), token: StoreToken(transfer: TransferID("deleted"), write: 1)))
+        writer.load { result in loaded.update { $0 = result } }
+        await writer.flush()
+
+        guard case .records(let records)? = loaded.value else {
+            return XCTFail("The load gave \(String(describing: loaded.value)), not records.")
+        }
+        XCTAssertEqual(records.map(\.record.id), [TransferID("deleted")])
+        await writer.close()
+    }
+
+    /// A store that can't be opened as the writer first uses it, as before the device is first unlocked, forgets its
+    /// tombstones once a later call has opened it, so they don't wait for the next coordinator, and a store that keeps
+    /// failing to open is asked nothing more for them.
+    ///
+    /// - Given: a store holding the tombstone of a transfer deleted at revision 2, which refuses a write of it at
+    ///   revision 1, and which can't be opened yet
+    /// - When:
+    ///    - a writer loads the store's records; the store can then be opened; the writer writes another transfer, then
+    ///      the deleted one at revision 1, and loads again
+    /// - Then:
+    ///    - the first load gives `.unreadable`; the second has both transfers: the tombstone was forgotten once the
+    ///      first write had opened the store
+    ///
+    func testAStoreThatOpensAfterItsFirstUseForgetsItsTombstonesThen() async throws {
+        let locked = Locked(false)
+        let store = RecordingTransferStore(locked: locked)
+        _ = try await store.upsert(.make("deleted", revision: 1))
+        _ = try await store.delete(TransferID("deleted"))
+        locked.update { $0 = true }
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        let first = Locked<StoreWriter.Loaded?>(nil)
+        writer.load { result in first.update { $0 = result } }
+        await writer.flush()
+        XCTAssertEqual(first.value, .unreadable)
+        locked.update { $0 = false }
+
+        XCTAssertTrue(writer.enqueue(.upsert(.make("other", revision: 1)), token: StoreToken(transfer: TransferID("other"), write: 1)))
+        XCTAssertTrue(writer.enqueue(.upsert(.make("deleted", revision: 1)), token: StoreToken(transfer: TransferID("deleted"), write: 2)))
+        let second = Locked<StoreWriter.Loaded?>(nil)
+        writer.load { result in second.update { $0 = result } }
+        await writer.flush()
+
+        guard case .records(let records)? = second.value else {
+            return XCTFail("The load gave \(String(describing: second.value)), not records.")
+        }
+        XCTAssertEqual(Set(records.map(\.record.id)), [TransferID("other"), TransferID("deleted")])
+        await writer.close()
+    }
 }
 
 /// The acknowledgements a writer made, in order.
@@ -386,16 +485,27 @@ actor ScriptedTransferStore: TransferStore {
     private let failing: Set<String>
     private var failingDeletes: [String: Int]
     private let onClose: (@Sendable () -> Void)?
+    private let failsOpen: Bool
     private(set) var calls: [String] = []
 
-    init(failing: Set<String> = [], failingDeletes: [String: Int] = [:], onClose: (@Sendable () -> Void)? = nil) {
+    /// - Parameter failsOpen: Whether `open()` throws, as a store that can't be opened does; the other calls don't open.
+    init(
+        failing: Set<String> = [],
+        failingDeletes: [String: Int] = [:],
+        failsOpen: Bool = false,
+        onClose: (@Sendable () -> Void)? = nil
+    ) {
         self.failing = failing
         self.failingDeletes = failingDeletes
+        self.failsOpen = failsOpen
         self.onClose = onClose
     }
 
     func open() throws -> TransferStoreMode {
-        .persistent
+        if failsOpen {
+            throw TransferStoreFailure.open(FixtureError())
+        }
+        return .persistent
     }
 
     func load() throws -> [StoredTransfer] {
@@ -410,9 +520,9 @@ actor ScriptedTransferStore: TransferStore {
         return table.upsert(record)
     }
 
-    func upsert(_ part: PartRecord, revision: Int64) throws -> Bool {
+    func upsert(_ part: PartRecord, revision: Int64, updatedAt: Date) throws -> Bool {
         calls.append("part \(part.transferID.stringValue) \(part.number) \(revision)")
-        return table.upsert(part, revision: revision)
+        return table.upsert(part, revision: revision, updatedAt: updatedAt)
     }
 
     func delete(_ id: TransferID) throws -> Int64 {

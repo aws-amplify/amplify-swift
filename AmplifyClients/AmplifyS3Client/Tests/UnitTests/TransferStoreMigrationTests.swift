@@ -215,8 +215,8 @@ final class TransferStoreMigrationTests: XCTestCase {
         var record = TransferRecord.make("upload")
         record.uploadId = "upload-1"
         try await store.upsert(record)
-        try await store.upsert(.make("upload", 1, eTag: "\"etag-1\""), revision: 2)
-        try await store.upsert(.make("upload", 2, eTag: "\"etag-2\""), revision: 3)
+        try await store.upsert(.make("upload", 1, eTag: "\"etag-1\""), revision: 2, updatedAt: partWritten)
+        try await store.upsert(.make("upload", 2, eTag: "\"etag-2\""), revision: 3, updatedAt: partWritten)
         await store.close()
         let rebuild: TransferStoreSchema.Migration = { connection in
             guard let create = try connection.scalar("SELECT sql FROM sqlite_schema WHERE name = 'transfers'") as? String else {

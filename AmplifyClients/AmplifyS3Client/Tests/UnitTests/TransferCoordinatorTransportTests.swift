@@ -13,14 +13,16 @@ import XCTest
 /// invalid as it opened, and deletes the staged file of a download whose completion is stale.
 final class TransferCoordinatorTransportTests: XCTestCase {
 
-    /// The coordinator opens its session with its scope's staging directory, in the client's base directory.
+    /// The coordinator opens its session with its scope's staging directory, in the client's base directory, held by
+    /// the coordinator's staging lock, which the session's delegate takes through it as it stages a download or a
+    /// response body.
     ///
     /// - Given: a client whose base directory is a temporary one
     /// - When:
     ///    - it submits a transfer, which opens the session
     /// - Then:
     ///    - the transport was asked once, with `<base>/<hash16>/` for the default bucket and region, which nothing has
-    ///      created
+    ///      created, held by the coordinator's staging lock
     ///
     func testTheSessionOpensWithTheScopesStagingDirectory() async throws {
         let base = try makeTemporaryDirectory(for: self)
@@ -34,6 +36,7 @@ final class TransferCoordinatorTransportTests: XCTestCase {
 
         let staging = StagingDirectory(scope: .test, baseDirectory: base)
         XCTAssertEqual(harness.transport.stagingDirectories, [staging])
+        XCTAssertTrue(harness.transport.stagingDirectories.first?.lock === transfer.coordinator.stagingLock)
         XCTAssertEqual(staging.url, base.appendingPathComponent("2fb793783d5b04bc", isDirectory: true))
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.url.path))
     }
@@ -548,6 +551,10 @@ private struct HeldFirstTaskTransport: TransferTransport {
 private struct HeldTaskSession: TransferSession {
     let base: any TransferSession
     let made: Gate
+
+    var keepsEarlierLaunchesTasks: Bool {
+        base.keepsEarlierLaunchesTasks
+    }
 
     func makeTask(for request: TransportRequest, tag: TaskTag) async throws -> any TransferTask {
         let task = try await base.makeTask(for: request, tag: tag)

@@ -164,8 +164,8 @@ extension TransferCoordinator {
     /// finished record loaded from the store is, unless `undeliveredLimit` are kept; the list then settles it as any
     /// other.
     ///
-    /// - Returns: Whether it is kept for a list.
-    func failUnrebuilt(_ record: TransferRecord) -> Bool {
+    /// - Returns: The failed copy, which startup cleanup also acts on, and whether it is kept for a list.
+    func failUnrebuilt(_ record: TransferRecord) -> (record: TransferRecord, isKept: Bool) {
         let error = Self.cannotResume(record)
         var failed = record
         failed.state = .failed
@@ -175,7 +175,7 @@ extension TransferCoordinator {
         failed.updatedAt = environment.clock.date()
         _ = enqueue(.upsert(failed), of: record.id)
         guard undelivered.count < Self.undeliveredLimit else {
-            return false
+            return (failed, false)
         }
         lastSequence += 1
         // The error itself, not the stored one, which would drop the failure underneath.
@@ -186,7 +186,7 @@ extension TransferCoordinator {
             revision: failed.revision,
             sequence: lastSequence
         )
-        return true
+        return (failed, true)
     }
 
     /// The failure of `record`'s transfer, which reattach can't go on from: with an upload ID, its multipart upload is

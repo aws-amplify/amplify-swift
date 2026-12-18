@@ -183,7 +183,7 @@ struct MultipartUploadMachine: Sendable {
             return attemptEvent(event, context: context)
         case .taskCreated, .taskFailed, .progress, .completed:
             return taskEvent(event, context: context)
-        case .linked, .partsListed, .listPartsFailed:
+        case .linked, .partsListed, .listPartsFailed, .fail:
             return reattachEvent(event, context: context)
         }
     }

@@ -98,12 +98,12 @@ actor SQLiteTransferStore: TransferStore {
     }
 
     @discardableResult
-    func upsert(_ part: PartRecord, revision: Int64) throws -> Bool {
+    func upsert(_ part: PartRecord, revision: Int64, updatedAt: Date) throws -> Bool {
         guard let file = try openFile() else {
-            return memory.upsert(part, revision: revision)
+            return memory.upsert(part, revision: revision, updatedAt: updatedAt)
         }
         return try run(TransferStoreFailure.save, "could not save a part of transfer \(part.transferID.stringValue)") {
-            try file.upsert(part, revision: revision)
+            try file.upsert(part, revision: revision, updatedAt: updatedAt)
         }
     }
 

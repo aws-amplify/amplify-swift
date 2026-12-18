@@ -194,21 +194,22 @@ final class MultipartUploadFailureTests: XCTestCase {
     }
 
     /// A failed abort logs a warning that names the upload ID, which is neither a key nor a path, and says a later
-    /// launch aborts the upload only if its record was saved, as a store that failed a write saves nothing more.
+    /// launch aborts the upload only if its record was saved, as a store that failed a write saves nothing more, and for
+    /// at most 7 days.
     ///
-    /// - Given: a transfer whose machine, as it starts, asks for the abort of an upload, which S3 refuses with 403
-    ///   `AccessDenied`
+    /// - Given: a transfer whose machine, as it starts, asks for the abort of an upload, which S3 fails with 503
+    ///   `SlowDown`
     /// - When:
     ///    - it is submitted to a client's coordinator
     /// - Then:
     ///    - the coordinator logged one warning that names the upload ID: S3 keeps its parts until a later launch
-    ///      aborts it, if its record was saved, or the bucket's lifecycle rule removes them
+    ///      aborts it, if its record was saved, for at most 7 days, or the bucket's lifecycle rule removes them
     ///
     func testAFailedAbortWarnsWithItsUploadId() async throws {
         let sink = RecordingLogSink.shared
         let harness = try MultipartUploadHarness(for: self)
         harness.s3.always("AbortMultipartUpload") { (_: AbortMultipartUploadInput) -> AbortMultipartUploadOutput in
-            throw TransferResponseFailure(statusCode: 403, s3ErrorCode: "AccessDenied")
+            throw TransferResponseFailure(statusCode: 503, s3ErrorCode: "SlowDown")
         }
         let uploadId = "mpu-\(UUID().uuidString)"
 
@@ -220,7 +221,7 @@ final class MultipartUploadFailureTests: XCTestCase {
         XCTAssertEqual(
             warnings.first?.hasSuffix(
                 "could not abort multipart upload \(uploadId), whose parts S3 keeps until a later launch aborts it, if "
-                    + "its record was saved, or the bucket's lifecycle rule removes them."
+                    + "its record was saved, for at most 7 days, or the bucket's lifecycle rule removes them."
             ),
             true,
             "\(warnings)"

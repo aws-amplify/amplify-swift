@@ -17,20 +17,19 @@ import Foundation
 /// - **Staged files.** A part's copy is staged in the scope's staging directory, as are `uploadData`'s bytes. Either,
 ///   once an upload task is being made from it, is removed only after every task being made from it is made or
 ///   refused: a background session raises for an upload of a missing file.
-/// - **The abort (T4).** At most one AbortMultipartUpload is in flight per upload ID. A failed or cancelled upload's
-///   record keeps its upload ID until its abort clears.
+/// - **The abort (T4).** See `TransferCoordinator+Abort.swift`.
 extension TransferCoordinator {
     // MARK: - Actions
 
-    /// Carries out a multipart upload's action that launches no effect.
-    func carryOutMultipart(_ action: TransferAction, for id: TransferID) {
+    /// Carries out a multipart upload's action that launches no effect; a part's write is dated `date`.
+    func carryOutMultipart(_ action: TransferAction, for id: TransferID, date: Date) {
         switch action {
         case .stopTask(let tag):
             stopTask(tag)
         case .removeFile(let file):
             removeFile(file)
         case .persistPart(let part):
-            persistPart(part, for: id)
+            persistPart(part, for: id, date: date)
         case .abortUpload(let request):
             requestAbort(request, for: id)
         default:
@@ -48,7 +47,7 @@ extension TransferCoordinator {
                 .multipart(.create(id, request, $0))
             }
         case .slicePart(let tag, let slice):
-            launch(.multipart(.slice(tag, slice, environment.stagingDirectory(scope))))
+            launch(.multipart(.slice(tag, slice, staging)))
         case .presignPart(let tag, let request):
             launch(for: id) { .multipart(.presignPart(tag, request, $0)) }
         case .completeUpload(let request):
@@ -110,15 +109,16 @@ extension TransferCoordinator {
         return deferredRemovals.remove(file)
     }
 
-    /// Enqueues a write of `part` at the transfer's next revision, unless the transfer isn't persisted or the coordinator
-    /// is draining.
-    private func persistPart(_ part: PartRecord, for id: TransferID) {
+    /// Enqueues a write of `part` at the transfer's next revision, which dates the transfer's record `date`, as startup
+    /// cleanup reads a record's age, unless the transfer isn't persisted or the coordinator is draining.
+    private func persistPart(_ part: PartRecord, for id: TransferID, date: Date) {
         guard part.transferID == id, let entry = transfers[id], entry.isPersisted, phase == .live else {
             return
         }
         let revision = entry.revision + 1
-        if enqueue(.part(part, revision: revision), of: id) {
+        if enqueue(.part(part, revision: revision, updatedAt: date), of: id) {
             transfers[id]?.revision = revision
+            transfers[id]?.record?.updatedAt = date
         }
     }
 
@@ -166,85 +166,6 @@ extension TransferCoordinator {
             }
         }
         return next?.id
-    }
-
-    // MARK: - The abort
-
-    /// Sends the abort of `request`'s upload unless one is in flight (T4). When it is transfer `id`'s own upload, the
-    /// transfer's record waits for it; see `closeRecord(of:)`. A transfer found in the store with no client's context
-    /// yet sends it once it has one, even after it has finished.
-    private func requestAbort(_ request: MultipartUploadMachine.AbortRequest, for id: TransferID) {
-        if transfers[id]?.record?.uploadId == request.uploadId {
-            transfers[id]?.abort = .pending(uploadId: request.uploadId)
-        }
-        guard !abortsInFlight.contains(request.uploadId), transfers[id] != nil else {
-            return
-        }
-        abortsInFlight.insert(request.uploadId)
-        launch(for: id, outlivesTransfer: true) { .multipart(.abort(request, $0)) }
-    }
-
-    /// S3 answered the abort of `uploadId`: `cleared` if it aborted the upload or has no such upload. A record that
-    /// waits for it is settled once its transfer's result is delivered too.
-    func abortEnded(_ uploadId: String, cleared: Bool) {
-        abortsInFlight.remove(uploadId)
-        if !cleared {
-            // The upload ID, which is neither a key nor a path, so that the upload can be found.
-            warn("could not abort multipart upload \(uploadId), whose parts S3 keeps until a later launch aborts it, if its "
-                + "record was saved, or the bucket's lifecycle rule removes them.")
-        }
-        let waiting = transfers.values.filter { $0.abort == .pending(uploadId: uploadId) }.map(\.id)
-        for id in waiting {
-            transfers[id]?.abort = cleared ? .cleared : .failed
-            closeRecord(of: id)
-        }
-    }
-
-    /// Settles a delivered transfer's record, then forgets the transfer. A record a handle got goes, and one none got
-    /// stays, undelivered, for `listTransfers`, which this coordinator also keeps it for, in memory. A failed or
-    /// cancelled multipart upload's record waits for its abort: until then it keeps the upload's ID, and is marked
-    /// delivered if a handle got it, so a relaunch meanwhile aborts the upload and doesn't report it again. Once the
-    /// abort clears, a delivered record goes and an undelivered one loses the upload's ID; if it fails, the record keeps
-    /// the ID for a later launch's cleanup.
-    func closeRecord(of id: TransferID) {
-        guard let entry = transfers[id], let delivered = entry.deliveredToHandle else {
-            return
-        }
-        switch entry.abort {
-        case .pending:
-            if delivered {
-                rewriteRecord(of: id) { $0.delivered = true }
-            }
-            // Kept until the abort ends.
-            return
-        case .failed:
-            if delivered {
-                rewriteRecord(of: id) { $0.delivered = true }
-            }
-        case .cleared where !delivered:
-            rewriteRecord(of: id) { $0.uploadId = nil }
-        case nil, .cleared:
-            // A revision means a record was written. The writer skips this if the transfer's store failed.
-            if delivered, entry.revision > 0 {
-                _ = enqueue(.delete, of: id)
-            }
-        }
-        if !delivered {
-            keepUndelivered(id)
-        }
-        transfers[id] = nil
-    }
-
-    /// Writes transfer `id`'s last record again, with `change`, unless that changes nothing.
-    func rewriteRecord(of id: TransferID, _ change: (inout TransferRecord) -> Void) {
-        guard let record = transfers[id]?.record else {
-            return
-        }
-        var changed = record
-        change(&changed)
-        if changed != record {
-            persist(changed, for: id, date: environment.clock.date())
-        }
     }
 
     // MARK: - Effects

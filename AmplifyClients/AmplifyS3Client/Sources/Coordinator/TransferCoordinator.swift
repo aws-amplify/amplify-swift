@@ -35,7 +35,7 @@ import Foundation
 /// - **Reattach.** Before its session first opens, or `listTransfers` first lists, it reads its store's records, then
 ///   links their tasks as the session opens, so transfers from earlier launches and earlier coordinators go on; see
 ///   `TransferCoordinator+Reattach.swift`. `listTransfers` hands them out, with this coordinator's own; see
-///   `TransferCoordinator+List.swift`.
+///   `TransferCoordinator+List.swift`. Then, once, it cleans up what they left; see `TransferCoordinator+Cleanup.swift`.
 ///
 /// Its tasks run at `taskPriority`, whatever the priority of the call that built it.
 actor TransferCoordinator {
@@ -67,6 +67,8 @@ actor TransferCoordinator {
     /// Where the coordinator stages `uploadData`'s bytes, inspects uploads' local files, copies multipart uploads'
     /// parts, and reads, moves and deletes staged files, off the cooperative pool.
     nonisolated let blockingIO: BlockingIO
+    /// Its hold on the scope's staging directory, from the first file it stages until it drains.
+    nonisolated let stagingLock: StagingLock
 
     let environment: CoordinatorEnvironment
     /// The signal of the coordinator this one succeeds, which it waits for before it opens a session or its store.
@@ -132,6 +134,13 @@ actor TransferCoordinator {
     /// The effects of transfers loaded from the store that wait for a client's context, in the order they were asked
     /// for.
     var awaitingContext: [ContextWait] = []
+    /// How far startup cleanup has come (§5.9).
+    var cleanup = Cleanup.idle
+    /// The finished records startup cleanup aborts the multipart uploads of, by upload ID, until each abort ends.
+    var cleanupAborts: [String: [FinishedAbort]] = [:]
+    /// Startup cleanup's aborts that wait their turn, in order, and the upload IDs of those it has in flight.
+    var queuedCleanupAborts: ArraySlice<QueuedAbort> = []
+    var cleanupAbortsInFlight: Set<String> = []
     private var settledWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// Builds the coordinator and starts its pump. It does no I/O and builds no store or session.
@@ -141,6 +150,7 @@ actor TransferCoordinator {
         self.inbox = inbox
         self.control = CoordinatorControl(inbox: inbox)
         self.blockingIO = BlockingIO(label: "\(scope.sessionIdentifier).io", protection: environment.fileProtection)
+        self.stagingLock = StagingLock(file: environment.stagingDirectory(scope).lockFile)
         self.environment = environment
         self.predecessor = predecessor
         self.registry = registry
@@ -336,6 +346,11 @@ actor TransferCoordinator {
         "This process is an app extension, and AmplifyS3Client does not support transfers from app extensions.",
         "Start the transfer from the containing app."
     )
+
+    /// The scope's staging directory, whose `create()` takes the coordinator's hold on it.
+    var staging: StagingDirectory {
+        environment.stagingDirectory(scope).held(by: stagingLock)
+    }
 
     /// Logs `message` after "Transfer coordinator <hash16>"; it names no key and no path.
     func log(_ message: String) {

@@ -38,9 +38,9 @@ actor InMemoryTransferStore: TransferStore {
     }
 
     @discardableResult
-    func upsert(_ part: PartRecord, revision: Int64) throws -> Bool {
+    func upsert(_ part: PartRecord, revision: Int64, updatedAt: Date) throws -> Bool {
         try checkOpen()
-        return table.upsert(part, revision: revision)
+        return table.upsert(part, revision: revision, updatedAt: updatedAt)
     }
 
     @discardableResult

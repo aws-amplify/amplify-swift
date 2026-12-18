@@ -18,8 +18,9 @@ enum CoordinatorInput: Sendable {
     /// (§5.9), and again after a read that failed: the records, or why there are none.
     case loaded(StoreWriter.Loaded)
     /// The tasks the scope's session listed as it first opened, to link to the loaded transfers, with the names of the
-    /// part copies staged then; the opening returns the session to no caller until `applied` runs.
-    case listed([SessionTask], partCopies: Set<String>, applied: @Sendable () -> Void)
+    /// part copies staged then and whether the session keeps an earlier launch's tasks; the opening returns the session
+    /// to no caller until `applied` runs.
+    case listed([SessionTask], partCopies: Set<String>, keepsEarlierLaunchesTasks: Bool, applied: @Sendable () -> Void)
     /// `listTransfers`: the scope's persisted transfers, each with its operation, for `reply`.
     case list(@Sendable ([S3Transfer]) -> Void)
     /// A handle's pause, resume or cancel, in the order the app called them. It holds `sender`, the handle, until it is
@@ -82,6 +83,8 @@ enum TransferEffect: Sendable {
     case moveFile(TaskTag, URL, destination: URL)
     /// A multipart upload's SDK call, or its part's copy or presign.
     case multipart(MultipartEffect)
+    /// Startup cleanup's file work on the blocking-I/O queue.
+    case cleanup(CleanupEffect)
 
     /// The result of an effect refused because the coordinator is draining.
     func refused(with error: Error) -> EffectOutcome {
@@ -104,6 +107,9 @@ enum TransferEffect: Sendable {
             .moveFailed(tag, error)
         case .multipart(let effect):
             effect.refused(with: error)
+        case .cleanup(let effect):
+            // A refused cleanup checks and deletes nothing.
+            .cleanup(effect.nothingFound)
         }
     }
 }
@@ -149,9 +155,11 @@ enum EffectOutcome: Sendable {
     case moveFailed(TaskTag, any Error)
     /// What a multipart upload's SDK call or part copy came back with.
     case multipart(MultipartOutcome)
+    /// What startup cleanup's file work found.
+    case cleanup(CleanupOutcome)
 
     /// The transfer the outcome is for, and the event its machine is given; `.taskCreated`'s once the task is kept.
-    /// `nil` for an abort's, which the coordinator settles itself.
+    /// `nil` for an abort's or startup cleanup's, which the coordinator settles itself.
     var routed: (transfer: TransferID, event: TransferEvent)? {
         switch self {
         case .fileInspected(let id, let attributes):
@@ -186,6 +194,8 @@ enum EffectOutcome: Sendable {
             (tag.transfer, .moveFailed(tag, error))
         case .multipart(let outcome):
             outcome.routed
+        case .cleanup:
+            nil
         }
     }
 }

@@ -61,6 +61,17 @@ enum UploadSource {
     ///
     /// - Throws: `Failure`, or the `POSIXError` of a file the app can't reach or read.
     static func inspect(_ file: URL) throws -> Attributes {
+        let found = try attributes(of: file)
+        try openForReading(file)
+        return found
+    }
+
+    /// The size, modification date and inode number of `file`, once it is found to be a regular file, as `inspect`
+    /// checks it but without opening it, so a file the device's lock keeps closed passes. Run it on the blocking-I/O
+    /// queue.
+    ///
+    /// - Throws: `Failure`, or the `POSIXError` of a file the app can't reach.
+    static func attributes(of file: URL) throws -> Attributes {
         var info = stat()
         let code = file.withUnsafeFileSystemRepresentation { path in
             stat(path, &info) == 0 ? 0 : errno
@@ -81,7 +92,6 @@ enum UploadSource {
         default:
             throw Failure.notAFile
         }
-        try openForReading(file)
         let modified = info.st_mtimespec
         return Attributes(
             size: Int64(info.st_size),
@@ -127,7 +137,7 @@ enum UploadSource {
     /// refusal of a missing file is one too.
     static func sendFailure(_ error: Error, of kind: TransferKind = .uploadFile) -> S3Error? {
         if kind == .uploadData, case .localFile? = error as? S3Error {
-            // An upload's only such refusal (`TransferSession.makeTask`).
+            // An upload's refusals (`TransferSession.makeTask`).
             return dataCopyFailure(Failure.missing)
         }
         let nsError = error as NSError

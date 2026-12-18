@@ -76,6 +76,16 @@ struct BlockingIO: Sendable {
         }
     }
 
+    /// Deletes the file at `file`, if there is one, on the queue, as `unlink(2)` does, so never a directory, and
+    /// returns at once.
+    func removeFile(_ file: URL) {
+        queue.async {
+            _ = file.withUnsafeFileSystemRepresentation { path in
+                path.map { unlink($0) }
+            }
+        }
+    }
+
     /// Returns once the work queued before the call has run; tests wait for deletions with it.
     func flush() async {
         await withCheckedContinuation { continuation in

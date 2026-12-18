@@ -62,11 +62,12 @@ extension UploadMachine {
     }
 
     /// Adopts the task of the latest attempt if the session still has it, or reported its end; otherwise starts the next
-    /// attempt, past every one seen, with the check of the local file. A pause meanwhile then applies. A paused upload
-    /// adopts that task only to pause it again: its pause may not have reached the task before the app went away, so a
-    /// 2xx the task reports completes the upload (T7). The record is already saved paused. An adopted task's bytes sent
-    /// count, and it is watched for a stall only while it has sent some of its body but not all: URLSession may still
-    /// hold back one that has sent none.
+    /// attempt, past every one seen, with the check of the local file, and saves the record, so startup cleanup counts
+    /// its age from this launch. A pause meanwhile then applies. A paused upload adopts that task only to pause it
+    /// again: its pause may not have reached the task before the app went away, so a 2xx the task reports completes the
+    /// upload (T7). The record is already saved paused. An adopted task's bytes sent count, and it is watched for a
+    /// stall only while it has sent some of its body but not all: URLSession may still hold back one that has sent
+    /// none.
     mutating func linked(_ tasks: LinkedTasks, context: TransferMachineContext) -> [TransferAction] {
         attempt = max(attempt, tasks.lastAttempts[0] ?? 0)
         if phase == .paused, let tag = tasks.current(ofPart: 0) {
@@ -86,7 +87,8 @@ extension UploadMachine {
             }
             actions = [.resumeTask(tag)]
         } else {
-            actions = beginAttempt()
+            // A pause meanwhile saves the record itself.
+            actions = paused ? beginAttempt() : beginAttemptAndPersist()
         }
         if paused {
             actions += transition(.command(.pause), context: context)

@@ -32,20 +32,28 @@ actor RecordingTransferStore: TransferStore {
         self.locked = locked
     }
 
-    /// Holds `records` and their `parts`, as an earlier launch left them, without logging them as writes.
+    /// Holds `records` and their `parts`, as an earlier launch left them, without logging them as writes. Each part was
+    /// written when its record was, so it keeps the record's date.
     func seed(_ records: [TransferRecord], parts: [PartRecord] = []) {
         for record in records {
             _ = table.upsert(record)
         }
         for part in parts {
-            let revision = (table.load().first { $0.record.id == part.transferID }?.record.revision ?? 0) + 1
-            _ = table.upsert(part, revision: revision)
+            guard let record = table.load().first(where: { $0.record.id == part.transferID })?.record else {
+                continue
+            }
+            _ = table.upsert(part, revision: record.revision + 1, updatedAt: record.updatedAt)
         }
     }
 
     /// The records it holds, with their parts, as a load gives them, without counting a load.
     var records: [StoredTransfer] {
         table.load()
+    }
+
+    /// The records a load would return now, oldest first, without counting it as a load.
+    var stored: [TransferRecord] {
+        table.load().map(\.record)
     }
 
     /// The records upserted, in order.
@@ -92,10 +100,10 @@ actor RecordingTransferStore: TransferStore {
         return table.upsert(record)
     }
 
-    func upsert(_ part: PartRecord, revision: Int64) throws -> Bool {
+    func upsert(_ part: PartRecord, revision: Int64, updatedAt: Date) throws -> Bool {
         try checkUnlocked()
         writes.append(.part(part, revision: revision))
-        return table.upsert(part, revision: revision)
+        return table.upsert(part, revision: revision, updatedAt: updatedAt)
     }
 
     func delete(_ id: TransferID) throws -> Int64 {

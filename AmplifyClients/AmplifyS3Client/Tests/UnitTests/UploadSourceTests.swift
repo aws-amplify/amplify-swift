@@ -230,6 +230,35 @@ final class UploadSourceTests: XCTestCase {
         }
     }
 
+    /// The attributes are read as the inspection reads them, without opening the file, so a file the app can't open now
+    /// still has them; a missing file or a directory fails as the inspection does.
+    ///
+    /// - Given: a file of 8 bytes whose permissions were then made 000, a URL with nothing there, and a directory
+    /// - When:
+    ///    - the attributes of each are read
+    /// - Then:
+    ///    - the file's are its size and modification date, though inspecting it throws; the others throw `.missing` and
+    ///      `.directory`
+    ///
+    func testTheAttributesAreReadWithoutOpeningTheFile() throws {
+        let locals = try LocalFiles(for: self)
+        let file = try locals.file("photo.jpg", holding: objectBytes(8))
+        let readable = try UploadSource.inspect(file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        }
+
+        XCTAssertEqual(try UploadSource.attributes(of: file), readable)
+        XCTAssertThrowsError(try UploadSource.inspect(file))
+        XCTAssertThrowsError(try UploadSource.attributes(of: locals.url("missing.jpg"))) { error in
+            XCTAssertEqual(error as? UploadSource.Failure, .missing)
+        }
+        XCTAssertThrowsError(try UploadSource.attributes(of: locals.directory)) { error in
+            XCTAssertEqual(error as? UploadSource.Failure, .directory)
+        }
+    }
+
     /// The blocking-I/O queue inspects a file as `UploadSource` does.
     ///
     /// - Given: a file of 10 bytes, and a URL with nothing there

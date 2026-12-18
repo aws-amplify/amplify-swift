@@ -137,7 +137,7 @@ final class MultipartUploadPersistenceTests: XCTestCase {
     /// the coordinator lets the transfer go.
     ///
     /// - Given: a store that records its writes, and an upload of two parts whose tasks run, whose AbortMultipartUpload
-    ///   throws S3's 403 `AccessDenied`
+    ///   throws S3's 503 `SlowDown`, which a later try may get past
     /// - When:
     ///    - its operation is cancelled
     /// - Then:
@@ -150,7 +150,7 @@ final class MultipartUploadPersistenceTests: XCTestCase {
         let harness = try MultipartUploadHarness(for: self, store: store)
         harness.scriptCreate()
         harness.s3.always("AbortMultipartUpload") { (_: AbortMultipartUploadInput) -> AbortMultipartUploadOutput in
-            throw TransferResponseFailure(statusCode: 403, s3ErrorCode: "AccessDenied")
+            throw TransferResponseFailure(statusCode: 503, s3ErrorCode: "SlowDown")
         }
         let local = try harness.locals.file("video.mov", size: 5 * mebibyte + 1)
         let operation = harness.client.uploadFile(path: .fromString("public/video.mov"), local: local)
@@ -171,6 +171,40 @@ final class MultipartUploadPersistenceTests: XCTestCase {
         XCTAssertTrue(record.hasPendingAbort)
         let count = await harness.coordinator.transferCount
         XCTAssertEqual(count, 0)
+        harness.s3.assertConsumed()
+    }
+
+    /// An abort S3 refuses with 403 `AccessDenied`, as without `s3:AbortMultipartUpload`, would be refused again, so
+    /// the record lets go of the upload as after a cleared abort: the delivered record goes, and no later launch's
+    /// cleanup sends the abort again.
+    ///
+    /// - Given: a store that records its writes, and an upload of two parts whose tasks run, whose AbortMultipartUpload
+    ///   throws S3's 403 `AccessDenied`
+    /// - When:
+    ///    - its operation is cancelled
+    /// - Then:
+    ///    - the value throws `.cancelled`; S3 got one abort; the store's last write is a delete, and it holds nothing
+    ///
+    func testARecordWhoseAbortS3RefusesGoes() async throws {
+        let store = RecordingTransferStore()
+        let harness = try MultipartUploadHarness(for: self, store: store)
+        harness.scriptCreate()
+        harness.s3.always("AbortMultipartUpload") { (_: AbortMultipartUploadInput) -> AbortMultipartUploadOutput in
+            throw TransferResponseFailure(statusCode: 403, s3ErrorCode: "AccessDenied")
+        }
+        let local = try harness.locals.file("video.mov", size: 5 * mebibyte + 1)
+        let operation = harness.client.uploadFile(path: .fromString("public/video.mov"), local: local)
+        await harness.coordinator.quiesce()
+
+        operation.cancel()
+        assertS3Error(try await uploadFailure(of: operation), cancelled)
+        await harness.coordinator.quiesce()
+
+        XCTAssertEqual(harness.abortedUploads, ["mpu-1"])
+        let log = await store.log
+        XCTAssertEqual(log.last, "delete")
+        let left = try await store.load()
+        XCTAssertEqual(left, [])
         harness.s3.assertConsumed()
     }
 

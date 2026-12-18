@@ -29,12 +29,21 @@ public extension AmplifyS3Client {
     ///   through S3 Transfer Acceleration. CompleteMultipartUpload then makes the object from the parts. With SSE-KMS
     ///   and a customer managed key, the credentials need `kms:GenerateDataKey` and `kms:Decrypt` on the key, as for
     ///   any multipart upload with it.
-    /// - It is saved in the bucket's transfer store once its key is known, and again when it pauses, resumes and ends,
-    ///   a multipart upload also with S3's upload ID and each part's ETag as S3 takes it, so that `listTransfers` can
-    ///   return it after the app restarts. If the store can't save it, it runs on in memory only. Once its operation
-    ///   has the result, it is forgotten. While no operation of it is held it runs on, and its result stays in the
-    ///   store for `listTransfers`, also when a progress stream outlives the operation: a stream ends with the final
-    ///   snapshot, but carries no value or error.
+    /// - It is saved in the bucket's transfer store once its key is known, and again when it pauses, resumes, starts
+    ///   again after a restart, and ends, a multipart upload also with S3's upload ID and each part's ETag as S3 takes
+    ///   it, so that `listTransfers` can return it after the app restarts. If the store can't save it, it runs on in
+    ///   memory only. Once its operation has the result, it is forgotten. While no operation of it is held it runs on,
+    ///   and its result stays in the store for `listTransfers`, for 7 days after it was saved, also when a progress
+    ///   stream outlives the operation: a stream ends with the final snapshot, but carries no value or error. After a
+    ///   restart, an upload that isn't paused and was last saved more than 7 days before fails with `S3Error.transfer`
+    ///   instead of starting again if it has nothing in S3 to go on with: a single-part upload whose PUT no longer
+    ///   runs, or a multipart upload that S3 hadn't given an upload ID. On iOS, tvOS and watchOS, whose background
+    ///   session may report an earlier launch's PUT's end only after it lists its tasks, only the multipart upload
+    ///   fails so, and a single-part upload starts again. A multipart upload with an upload ID is never failed for its
+    ///   age: it is checked with ListParts and goes on with the parts S3 lacks, or completes or fails as HeadObject
+    ///   decides, paused or not, as `listTransfers` describes. A paused upload waits for `resume()`, also when its file
+    ///   is missing, as on a drive that isn't connected: `resume()` then fails it with `S3Error.localFile`, and aborts
+    ///   its multipart upload, if the file is still missing. One whose file changed fails when the store is read.
     /// - A pause cancels the PUT, and a resume sends the whole file again, with a new URL. A pause can't stop a PUT
     ///   that URLSession has finished: the upload shows paused, and is saved as paused, until S3's response is handled,
     ///   then completes with it, and a PUT a resume started meanwhile is cancelled. A cancel in that time ends the
@@ -46,13 +55,17 @@ public extension AmplifyS3Client {
     ///   cancels its parts' PUTs, and keeps the parts S3 has, which a resume doesn't send again; a pause can't stop its
     ///   CompleteMultipartUpload.
     /// - A cancel, a stall or a part that fails ends a multipart upload once its parts' PUTs have ended, after 30 s at
-    ///   most, and `value` throws then. AbortMultipartUpload, which frees the parts S3 has, is sent at the same time,
-    ///   and `value` doesn't wait for it. If it fails, the parts stay in S3 until a later launch aborts them, or the
-    ///   bucket's lifecycle rule removes them, so give the bucket an AbortIncompleteMultipartUpload rule. A cancel
-    ///   while CreateMultipartUpload is in flight ends the upload only once the Create returns, which has no such
-    ///   bound, so that the upload it makes is aborted. A cancel while CompleteMultipartUpload is in flight lets it
-    ///   decide, and the HeadObject that checks its `NoSuchUpload`: the upload completes if it succeeds. A cancel while
-    ///   the Complete waits to be sent again ends the upload at once.
+    ///   most, and `value` throws then. AbortMultipartUpload, which frees the parts S3 has and needs
+    ///   `s3:AbortMultipartUpload`, is sent at the same time, and `value` doesn't wait for it. If it fails, the parts
+    ///   stay in S3 until it is sent again, the next time the bucket's store is read, in a later launch or by a client
+    ///   created once the store has closed, or until the bucket's lifecycle rule removes them, so give the bucket an
+    ///   AbortIncompleteMultipartUpload rule. It isn't sent again for an upload the store didn't save, which ran in
+    ///   memory only, nor once S3 has refused it with `AccessDenied`, as without `s3:AbortMultipartUpload`, nor once
+    ///   the upload was last saved more than 7 days before: the lifecycle rule removes what is left. A cancel while
+    ///   CreateMultipartUpload is in flight ends the upload only once the Create returns, which has no such bound, so
+    ///   that the upload it makes is aborted. A cancel while CompleteMultipartUpload is in flight lets it decide, and
+    ///   the HeadObject that checks its `NoSuchUpload`: the upload completes if it succeeds. A cancel while the
+    ///   Complete waits to be sent again ends the upload at once.
     /// - A failed attempt is retried after a backoff when S3, the network or the credentials provider may let the next
     ///   one succeed: up to 3 times, up to 7 when S3 asks for fewer requests, and up to 9 over 45 to 90 seconds when
     ///   the device has no network connection or loses it; a resume starts the count again, and each part has a count
@@ -116,19 +129,21 @@ public extension AmplifyS3Client {
     /// a file too large for 10,000 parts of 5 GiB; `S3Error.localFile` if nothing is at `local`, a directory, whether
     /// or not `local` ends in "/", or something else that is not a regular file is there, the app can't read it, it
     /// can't be read during the upload, an attempt after the first or a part's copy finds another file there, or one of
-    /// another size or modification date, or a part's copy could not be written to the staging directory, as on a
-    /// device with no room left, or read from it; `S3Error.configuration` after `close()`, for a `fromIdentityID` path
-    /// on a client without an identity ID provider, for a region, bucket or acceleration setting that S3's endpoint
-    /// rules refuse, or in an app extension; `S3Error.credentials` if the identity ID provider fails, or the
-    /// credentials provider does, after its retries when the provider's error says to retry with backoff;
+    /// another size or modification date, or, after the app restarts, it is missing, is another file, or has another
+    /// size or modification date than when the upload started, or a part's copy could not be written to the staging
+    /// directory, as on a device with no room left, or read from it; `S3Error.configuration` after `close()`, for a
+    /// `fromIdentityID` path on a client without an identity ID provider, for a region, bucket or acceleration setting
+    /// that S3's endpoint rules refuse, or in an app extension; `S3Error.credentials` if the identity ID provider
+    /// fails, or the credentials provider does, after its retries when the provider's error says to retry with backoff;
     /// `S3Error.accessDenied` if the credentials may not write the object, or, with SSE-KMS and a customer managed key,
     /// may not use the key with `kms:GenerateDataKey` and `kms:Decrypt`; `S3Error.notFound` if the bucket does not
     /// exist, if S3 no longer has a multipart upload's upload, as after a lifecycle rule aborted it while it was
     /// paused, and the upload must start again, or if S3 answered its CompleteMultipartUpload with `NoSuchUpload` and
     /// HeadObject, which needs `s3:GetObject`, can't show that the upload made the object; `S3Error.service` for other
     /// S3 errors, such as an accelerated upload to a bucket without Transfer Acceleration; `S3Error.transfer` if the
-    /// upload stalled; `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a
-    /// network failure on the last attempt.
+    /// upload stalled, or, after the app restarts, had not run for more than 7 days and had no multipart upload in S3;
+    /// `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the
+    /// last attempt.
     @discardableResult
     func uploadFile(path: S3Path, local: URL, options: S3UploadFileOptions = S3UploadFileOptions()) -> S3Operation<S3UploadResult> {
         core.upload(path, from: local, options: options)

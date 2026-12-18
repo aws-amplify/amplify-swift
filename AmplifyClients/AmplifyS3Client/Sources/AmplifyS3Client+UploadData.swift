@@ -27,9 +27,12 @@ public extension AmplifyS3Client {
     ///   `completeUntilFirstUserAuthentication`, whatever the app's default, so the upload can run while the device is
     ///   locked.
     /// - It is saved in the bucket's transfer store once its file is written, with the client's file as the file to
-    ///   upload, so that `listTransfers` can return it after the app restarts, and resume it from that file.
+    ///   upload, so that `listTransfers` can return it after the app restarts, and resume it from that file, with
+    ///   `uploadFile`'s rules for an upload that had not run for 7 days and for a result no list has returned.
     /// - The client's file is deleted once the upload has ended, whether it completed, failed or was cancelled, and its
-    ///   result is saved. A paused upload keeps it until it ends.
+    ///   result is saved. A paused upload keeps it until it ends. A file of the client's that no transfer needs, as one
+    ///   an ended launch left, is deleted the next time the bucket's store is read, unless another process of the app
+    ///   uses the bucket's files then, as `listTransfers` describes.
     /// - `progress` counts the bytes sent out of `data.count`, from the first snapshot on. Its state is `.waiting`
     ///   while its key resolves and the data is written, or `.paused` if the upload is paused meanwhile; a pause or a
     ///   resume then carries over to the upload, and a cancel ends it at once and stops the write.
@@ -77,8 +80,8 @@ public extension AmplifyS3Client {
     /// paused, and the upload must start again, or if S3 answered its CompleteMultipartUpload with `NoSuchUpload` and
     /// HeadObject, which needs `s3:GetObject`, can't show that the upload made the object; `S3Error.service` for other
     /// S3 errors, such as an accelerated upload to a bucket without Transfer Acceleration; `S3Error.transfer` if the
-    /// upload stalled; `S3Error.cancelled` after `cancel()`; and `S3Error.unknown` for other failures, such as a
-    /// network failure on the last attempt.
+    /// upload stalled, or, after the app restarts, had not run for more than 7 days; `S3Error.cancelled` after
+    /// `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the last attempt.
     @discardableResult
     func uploadData(path: S3Path, data: Data, options: S3UploadDataOptions = S3UploadDataOptions()) -> S3Operation<S3UploadResult> {
         core.upload(path, data: data, options: options)

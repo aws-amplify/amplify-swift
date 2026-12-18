@@ -61,7 +61,7 @@ extension TransferCoordinator {
 
     /// The first open context bound to the coordinator, then the first registered for its scope. A client bound by a
     /// lease, or registered while the coordinator runs, is bound; one released or closed is skipped.
-    private var availableContext: ServiceContext? {
+    var availableContext: ServiceContext? {
         if let bound = boundContexts.lazy.compactMap(\.context).first(where: { !$0.isClosed }) {
             return bound
         }
@@ -93,9 +93,9 @@ extension TransferCoordinator {
         awaitingContext.removeAll { $0.transfer == id && !$0.outlivesTransfer }
     }
 
-    /// After transfer `id`'s cancel: drops each effect of it that waits for a context and whose result the cancel waits
-    /// for, never sent, and gives the machine what it would hear in its place. So a multipart upload whose
-    /// CreateMultipartUpload waits for a context ends at once, with no upload to abort.
+    /// After transfer `id`'s cancel, or startup cleanup's `.fail`: drops each effect of it that waits for a context and
+    /// whose result the cancel waits for, never sent, and gives the machine what it would hear in its place. So a
+    /// multipart upload whose CreateMultipartUpload waits for a context ends at once, with no upload to abort.
     func cancelEffectsWaitingForContext(of id: TransferID) {
         let cancelled = awaitingContext.filter { $0.transfer == id && $0.ifCancelled != nil }
         guard !cancelled.isEmpty else {

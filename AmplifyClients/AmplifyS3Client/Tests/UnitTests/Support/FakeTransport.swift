@@ -47,6 +47,9 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
     fileprivate let responseETag: @Sendable (TaskTag) -> String?
     /// The bytes of its body a task has sent, as URLSession's `countOfBytesSent` counts them; none by default.
     fileprivate let bytesSent: @Sendable (TaskTag) -> Int64
+    /// Whether its sessions keep an earlier launch's tasks, as a background session does; `false` by default, as on
+    /// macOS, so a test's age rule is the same on every platform.
+    let keepsEarlierLaunchesTasks: Bool
 
     private let lock = NSLock()
     private var live: [String: Int] = [:]
@@ -83,7 +86,8 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         onResume: @escaping @Sendable (TaskTag) -> [SessionEvent] = { _ in [] },
         resumeData: @escaping @Sendable (TaskTag) -> Data? = { _ in nil },
         responseETag: @escaping @Sendable (TaskTag) -> String? = { _ in nil },
-        bytesSent: @escaping @Sendable (TaskTag) -> Int64 = { _ in 0 }
+        bytesSent: @escaping @Sendable (TaskTag) -> Int64 = { _ in 0 },
+        keepsEarlierLaunchesTasks: Bool = false
     ) {
         self.openGate = openGate
         self.invalidationGate = invalidationGate
@@ -97,6 +101,7 @@ final class FakeTransport: TransferTransport, @unchecked Sendable {
         self.resumeData = resumeData
         self.responseETag = responseETag
         self.bytesSent = bytesSent
+        self.keepsEarlierLaunchesTasks = keepsEarlierLaunchesTasks
     }
 
     /// A transport whose every task succeeds with HTTP 200 once it is resumed, as an upload does: with an ETag, and no
@@ -356,6 +361,10 @@ final class FakeSession: TransferSession, @unchecked Sendable {
         return unfinishedTasks()
             .sorted { ($0.tag.transfer.stringValue, $0.tag.part, $0.tag.attempt, $0.identifier) < ($1.tag.transfer.stringValue, $1.tag.part, $1.tag.attempt, $1.identifier) }
             .map { SessionTask(taskDescription: $0.taskDescription, task: $0) }
+    }
+
+    var keepsEarlierLaunchesTasks: Bool {
+        transport?.keepsEarlierLaunchesTasks ?? false
     }
 
     private func unfinishedTasks() -> [FakeTask] {

@@ -21,13 +21,14 @@ import Foundation
 ///    of a transfer this coordinator took in before is never reattached, though it may have finished since the writer
 ///    read it.
 /// 3. The session's first opening waits for that, lists the session's tasks and links them by tag: each loaded transfer
-///    adopts its latest attempt's task, if the session has it, and starts over, or stays paused, otherwise. The rest
-///    are cancelled: one with no tag, and one whose transfer isn't live or whose attempt isn't current, checked against
-///    the live transfers, so one submitted meanwhile is never cancelled, nor, in a relink, any live transfer's. The
-///    session reports the ends of tasks that finished while the app was gone as soon as it opens, so until the link a
-///    loaded transfer's events wait, and are applied after it, in order. `ensureSession()` returns to no caller before.
-///    A later event of a task the session neither listed nor reported is stale by its `taskIdentifier`, even if a
-///    restart repeats its tag.
+///    adopts its latest attempt's task, if the session has it, and starts over, or stays paused, otherwise; one startup
+///    cleanup finds stale fails instead of starting over. The rest are cancelled: one with no tag, and one whose
+///    transfer isn't live or whose attempt isn't current, checked against the live transfers, so one submitted
+///    meanwhile is never cancelled, nor, in a relink, any live transfer's. The session reports the ends of tasks that
+///    finished while the app was gone as soon as it opens, so until the link a loaded transfer's events wait, and are
+///    applied after it, in order. `ensureSession()` returns to no caller before. A later event of a task the session
+///    neither listed nor reported is stale by its `taskIdentifier`, even if a restart repeats its tag. Startup cleanup
+///    follows, once a client's context is available.
 ///
 /// A loaded transfer runs with the context of a client it takes once it needs credentials; see
 /// `TransferCoordinator+Context.swift`.
@@ -52,8 +53,8 @@ extension TransferCoordinator {
             bind(context)
         case .loaded(let records):
             reattach(records)
-        case .listed(let tasks, let partCopies, let applied):
-            link(tasks, partCopies: partCopies)
+        case .listed(let tasks, let partCopies, let keeps, let applied):
+            link(tasks, partCopies: partCopies, keepsEarlierLaunchesTasks: keeps)
             applied()
         case .list(let reply):
             reply(listedTransfers())
@@ -64,7 +65,7 @@ extension TransferCoordinator {
     }
 
     /// Binds `context`, once. Then each loaded upload that runs an adopted task without a context takes the first open
-    /// one, and the effects that waited for a client's context launch.
+    /// one, the effects that waited for a client's context launch, and startup cleanup starts if it waited for one.
     private func bind(_ context: ServiceContext) {
         boundContexts.removeAll { $0.context == nil }
         if !boundContexts.contains(where: { $0.context === context }) {
@@ -74,6 +75,7 @@ extension TransferCoordinator {
             takeContextForAdoptedTask(of: id)
         }
         launchEffectsWaitingForContext()
+        startCleanupIfDue()
     }
 
     // MARK: - The store's records
@@ -95,8 +97,9 @@ extension TransferCoordinator {
 
     /// Applies a read of the store (step 2), oldest first. A memory-only store leaves nothing to reattach to; after one
     /// that failed, the next read reattaches, sparing the transfers taken in until then. Past `undeliveredLimit` kept
-    /// results, a finished record stays in the store alone. An unfinished record it can't rebuild fails, and only a
-    /// finished one with no result to give is skipped.
+    /// results, a finished record stays in the store alone, and one last written more than `staleAge` ago is left to
+    /// startup cleanup, which removes it. An unfinished record it can't rebuild fails, and only a finished one with no
+    /// result to give is skipped.
     func reattach(_ loaded: StoreWriter.Loaded) {
         guard reattach == .loading else {
             return
@@ -125,15 +128,17 @@ extension TransferCoordinator {
         takenInBeforeLoad = []
         reattach = .linking
         let target = scope.target
+        let now = environment.clock.date()
         var skipped = 0
         var failed = 0
         var left = 0
+        var failedCopies: [TransferID: TransferRecord] = [:]
         for stored in records where !takenIn.contains(stored.record.id) && transfers[stored.record.id] == nil
             && undelivered[stored.record.id] == nil {
             let record = stored.record
             if record.isTerminal {
-                // A delivered one only waits for its abort, which startup cleanup sends.
-                guard !record.delivered else {
+                // A delivered one only waits for its abort, and a stale one goes: startup cleanup sees to both.
+                guard !record.delivered, now.timeIntervalSince(record.updatedAt) <= Self.staleAge else {
                     continue
                 }
                 guard undelivered.count < Self.undeliveredLimit else {
@@ -149,7 +154,9 @@ extension TransferCoordinator {
             } else {
                 guard let machine = Self.machine(reattaching: stored, in: target) else {
                     failed += 1
-                    left += failUnrebuilt(record) ? 0 : 1
+                    let unrebuilt = failUnrebuilt(record)
+                    failedCopies[record.id] = unrebuilt.record
+                    left += unrebuilt.isKept ? 0 : 1
                     continue
                 }
                 lastSequence += 1
@@ -158,6 +165,8 @@ extension TransferCoordinator {
                 settleOutsideStep(record.id)
             }
         }
+        // Cleanup sees an unrebuilt record as its failed copy, whose abort it sends.
+        prepareCleanup(records.map { failedCopies[$0.record.id] ?? $0.record }, skipping: takenIn)
         let skippedNote = (failed > 0 ? ", and failed \(failed) it can't resume" : "") + (skipped > 0 ? ", and skipped \(skipped) with no result" : "")
         let leftNote = left > 0 ? "; it left \(left) finished ones in its store, past the \(Self.undeliveredLimit) it keeps" : ""
         log("loaded \(awaitingLink.count) unfinished and \(undelivered.count) finished transfers from its store\(skippedNote)\(leftNote).")
@@ -196,9 +205,10 @@ extension TransferCoordinator {
 
     // MARK: - The session's tasks
 
-    /// Links the session's tasks to the loaded transfers (step 5), cancels the rest, and then applies the events that
-    /// waited for the link, in order. `partCopies` names the part copies staged as the session opened.
-    func link(_ tasks: [SessionTask], partCopies: Set<String>) {
+    /// Links the session's tasks to the loaded transfers (step 5), cancels the rest, applies the events that waited for
+    /// the link, in order, and then starts startup cleanup if a client's context is available. `partCopies` names the
+    /// part copies staged as the session opened; `keeps` whether the session keeps an earlier launch's tasks.
+    func link(_ tasks: [SessionTask], partCopies: Set<String>, keepsEarlierLaunchesTasks keeps: Bool) {
         guard reattach == .linking else {
             return
         }
@@ -224,28 +234,35 @@ extension TransferCoordinator {
         let linking = awaitingLink.sorted { (transfers[$0]?.sequence ?? 0) < (transfers[$1]?.sequence ?? 0) }
         heldEvents = []
         awaitingLink = []
+        var stale = 0
         for id in linking {
-            link(id, listed: listed[id] ?? [], held: held, partCopies: partCopies)
+            stale += link(id, listed: listed[id] ?? [], held: held, partCopies: partCopies, keeps: keeps) ? 1 : 0
         }
         for event in held {
             apply(event)
         }
-        log("linked \(linking.count) loaded transfers to the session's \(tasks.count) tasks, \(cancelled) of which were of no transfer.")
+        log("linked \(linking.count) loaded transfers to the session's \(tasks.count) tasks, \(cancelled) of which were of no transfer; "
+            + "\(stale) that had not run for more than \(Self.staleDays) days failed.")
+        startCleanupIfDue()
     }
 
     /// Gives transfer `id` the tasks the session listed for it, and those whose end the session reported before it
-    /// listed them, each as made: the step cancels any its machine doesn't adopt. A part's task sends the newest copy of
-    /// its part staged for its attempt or an earlier one, since an attempt that presigns its URL again keeps the copy.
-    /// A restart still goes past every attempt seen, since staged files are named by tag.
+    /// listed them, each as made: the step cancels any its machine doesn't adopt. A part's task sends the newest copy
+    /// of its part staged for its attempt or an earlier one, since an attempt that presigns its URL again keeps the
+    /// copy. A restart still goes past every attempt seen, since staged files are named by tag. A stale one fails
+    /// instead, before it starts over (`staleFailure(of:linking:)`).
+    ///
+    /// - Returns: Whether it failed as stale.
     private func link(
         _ id: TransferID,
         listed: [(tag: TaskTag, task: any TransferTask)],
         held: [SessionEvent],
-        partCopies: Set<String>
-    ) {
+        partCopies: Set<String>,
+        keeps: Bool
+    ) -> Bool {
         guard transfers[id]?.outcome == nil, transfers[id] != nil else {
             listed.forEach { $0.task.cancel() }
-            return
+            return false
         }
         let staging = environment.stagingDirectory(scope)
         var tags: Set<TaskTag> = []
@@ -279,8 +296,10 @@ extension TransferCoordinator {
         let identifiers = tags.compactMap { transfers[id]?.createdTasks[$0]?.taskIdentifier }.sorted().map(String.init)
         log("links transfer \(id.stringValue) to the earlier launch's tasks [\(identifiers.joined(separator: ", "))].")
         let linked = LinkedTasks(tags: tags, lastAttempts: lastAttempts, partFiles: partFiles, bytesSent: bytesSent)
-        step(.linked(linked), for: id, now: environment.clock.now())
+        let stale = staleFailure(of: id, linking: linked, keepsEarlierLaunchesTasks: keeps)
+        step(stale.map(TransferEvent.fail) ?? .linked(linked), for: id, now: environment.clock.now())
         takeContextForAdoptedTask(of: id)
+        return stale != nil
     }
 
     /// Gives loaded upload `id`, if it runs a task it adopted and has no context, the first available, with its
@@ -293,7 +312,6 @@ extension TransferCoordinator {
         _ = context(for: id)
     }
 }
-
 /// Stands in for a task whose end the session reported before it listed its tasks, which then no longer named it, until
 /// that end is applied.
 private struct EndedTask: TransferTask {

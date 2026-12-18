@@ -81,6 +81,15 @@ struct LiveSession: TransferSession {
         await session.allTasks.map { SessionTask(taskDescription: $0.taskDescription, task: LiveTask(task: $0)) }
     }
 
+    var keepsEarlierLaunchesTasks: Bool {
+        Self.keepsEarlierLaunchesTasks(session.configuration)
+    }
+
+    /// Whether a session of `configuration` keeps an earlier launch's tasks: a background one, which has an identifier.
+    static func keepsEarlierLaunchesTasks(_ configuration: URLSessionConfiguration) -> Bool {
+        configuration.identifier != nil
+    }
+
     func invalidateAndCancel() {
         validity.invalidate()
         session.invalidateAndCancel()

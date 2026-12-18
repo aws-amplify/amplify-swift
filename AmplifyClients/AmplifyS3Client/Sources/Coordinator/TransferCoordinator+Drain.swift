@@ -12,9 +12,9 @@ import Foundation
 /// The scope's last release yields `.drain` under the registry's lock, so drains reach the inbox in generation order,
 /// FIFO with every other input. The coordinator drains only once nothing keeps it, and it decides that and marks itself
 /// invalidating in the registry in one synchronous step, so no submit, command or effect result can come between them.
-/// After the mark it opens nothing and makes no task; it closes its store and its session, waits for its predecessor,
-/// and only then resolves its own signal, so that a successor never runs beside a live session or an open store
-/// (probes C1 and C8).
+/// After the mark it opens nothing and makes no task; it closes its store and its session, lets go of its staging
+/// directory, waits for its predecessor, and only then resolves its own signal, so that a successor never runs beside a
+/// live session or an open store (probes C1 and C8).
 extension TransferCoordinator {
     /// Whether anything keeps the coordinator from draining: an effect in flight, its store's records still loading or
     /// being linked by a relink, its session opening, or a transfer with a result to deliver, still running, with a
@@ -61,6 +61,8 @@ extension TransferCoordinator {
             }
         }
         session = .closed
+        // Nothing stages a file now; a successor's sweep may run once this lets go.
+        stagingLock.release()
         await predecessor?.wait()
         signal.resolve()
         registry.didFinishInvalidating(scope, coordinator: self)
@@ -143,7 +145,7 @@ extension TransferCoordinator {
     private func makeOpening() -> Task<any TransferSession, Error> {
         let transport = environment.transport
         let target = scope
-        let staging = environment.stagingDirectory(scope)
+        let staging = staging
         let previous = predecessor
         let events = inbox
         let blockingIO = blockingIO
@@ -182,8 +184,8 @@ extension TransferCoordinator {
         relinking = nil
     }
 
-    /// Lists `session`'s tasks and the part copies staged now, yields them for the link (§5.9, step 5), and returns
-    /// once the link is applied.
+    /// Lists `session`'s tasks and the part copies staged now, yields them for the link (§5.9, step 5), with whether
+    /// the session keeps an earlier launch's tasks, and returns once the link is applied.
     private nonisolated static func listTasks(
         of session: any TransferSession,
         staging: StagingDirectory,
@@ -192,8 +194,10 @@ extension TransferCoordinator {
     ) async {
         let tasks = await session.allTasks()
         let copies = (try? await blockingIO.run { staging.partCopies() }) ?? []
+        let keeps = session.keepsEarlierLaunchesTasks
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            if case .terminated = events.yield(.listed(tasks, partCopies: copies, applied: { continuation.resume() })) {
+            let listed = CoordinatorInput.listed(tasks, partCopies: copies, keepsEarlierLaunchesTasks: keeps) { continuation.resume() }
+            if case .terminated = events.yield(listed) {
                 continuation.resume()
             }
         }
