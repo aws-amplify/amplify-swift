@@ -7,6 +7,7 @@
 
 @_spi(AmplifyExperimental) import AmplifyFoundation
 import Foundation
+import SmithySerialization
 
 /// How a presigned transfer request whose attempt failed is retried. A request is one part of a multipart upload, or a
 /// whole single-part upload or download, and each has its own `RetryBudget`.
@@ -34,6 +35,10 @@ import Foundation
 ///   such as a lost network connection a custom provider threw, keeps its class when a retry may help; any other, or
 ///   none, is permanent.
 /// - Any other failure fails the request at once with its error.
+/// - A presign that fails for a reason that may pass, as `classify(sdkCallError:)` has it, and a task the session
+///   refuses count in the request's budget too, and its next attempt starts over: `decision(afterSDKCallError:budget:)`
+///   and `decision(afterRefusal:budget:)`.
+/// - A multipart upload's CompleteMultipartUpload, an SDK call, has a budget of its own: `completeDecision`.
 struct RetryPolicy: Sendable {
     /// What a failed attempt's error says about the next one.
     enum Classification: Sendable, Equatable {
@@ -226,4 +231,89 @@ enum RetryDecision: Sendable {
     case retry(after: TimeInterval)
     /// Fail the request with `error`, the last attempt's.
     case fail(any Error)
+}
+
+// MARK: - SDK calls
+
+extension RetryPolicy {
+    /// Attempts of a multipart upload's CompleteMultipartUpload, the first included: 1 + 9, whose backoffs wait 45.75
+    /// to 91.5 s in all.
+    static let maximumCompleteAttempts = 10
+
+    /// What to do after a multipart upload's CompleteMultipartUpload failed with `error`, as `ClientCore.perform` maps
+    /// it, counting it in `budget`. A failure that may pass, as `classify(sdkCallError:)` has it, throttling and a
+    /// lost connection included, counts toward the one maximum and is sent again after an equal-jitter backoff, half
+    /// to all of each bound, so a short loss of the network doesn't spend every attempt; the tenth fails, and so does
+    /// any other failure, at once. It never presigns.
+    func completeDecision(after error: Error, budget: inout RetryBudget) -> RetryDecision {
+        switch Self.classify(sdkCallError: error) {
+        case .transient, .throttled, .connectivity:
+            budget.failures += 1
+            guard budget.failures < Self.maximumCompleteAttempts else {
+                return .fail(error)
+            }
+            let bound = Self.backoffBound(afterFailures: budget.failures)
+            return .retry(after: bound / 2 + random() * bound / 2)
+        case .expiredURL, .permanent:
+            return .fail(error)
+        }
+    }
+
+    /// What to do after an SDK call that a request's attempt needs, such as its presign, failed with `error`, as
+    /// `ClientCore.perform` maps it, counting it in `budget` as `classify(sdkCallError:)` classes it; never
+    /// `.represign`.
+    func decision(afterSDKCallError error: Error, budget: inout RetryBudget) -> RetryDecision {
+        backoff(after: error, as: Self.classify(sdkCallError: error), budget: &budget)
+    }
+
+    /// What to do after the session refused to make a request's task with `error`, counting the refusal in `budget` as
+    /// a transient failure: the request's next attempt starts over, with a new task.
+    func decision(afterRefusal error: Error, budget: inout RetryBudget) -> RetryDecision {
+        backoff(after: error, as: .transient, budget: &budget)
+    }
+
+    /// How an SDK call's failure, as `ClientCore.perform` maps it, bears on calling again; never `.expiredURL`.
+    ///
+    /// - With S3's answer, as a transfer's attempt with that answer is classified, but an expired token is transient,
+    ///   since the next call signs again.
+    /// - A credentials failure as `classify(_:)` has it, by the error its provider threw, as for a transfer's presign.
+    /// - Otherwise by the error and those under it, through `underlyingError` and `NSUnderlyingErrorKey`, at most four
+    ///   deep. A `CredentialsError` ends the walk, and its disposition decides; a response that couldn't be read is
+    ///   transient, and an error a transfer's attempt would retry keeps its class, such as a lost connection's. Nothing
+    ///   else is retried, so a cancellation, a refusal of the client's own and any other S3 answer are permanent.
+    static func classify(sdkCallError error: Error) -> Classification {
+        if let details = (error as? S3Error)?.responseDetails {
+            let answer = TransferResponseFailure(statusCode: details.statusCode, s3ErrorCode: details.errorCode, message: details.message)
+            let classification = classify(answer)
+            return classification == .expiredURL ? .transient : classification
+        }
+        if case .credentials? = error as? S3Error {
+            return classify(error)
+        }
+        var next: Error? = error
+        for _ in 0 ... maximumUnderlyingDepth {
+            guard let current = next else {
+                break
+            }
+            if let credentialsError = current as? CredentialsError {
+                return credentialsError.disposition == .retryWithBackoff ? .transient : .permanent
+            }
+            if current is ResponseDecodingError {
+                return .transient
+            }
+            switch classify(current) {
+            case .permanent:
+                next = (current as? AmplifyError)?.underlyingError
+                    ?? (current as NSError).userInfo[NSUnderlyingErrorKey] as? Error
+            case .expiredURL:
+                return .transient
+            case let classification:
+                return classification
+            }
+        }
+        return .permanent
+    }
+
+    /// How many errors under an SDK call's failure `classify(sdkCallError:)` reads.
+    private static let maximumUnderlyingDepth = 4
 }
