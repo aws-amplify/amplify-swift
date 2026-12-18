@@ -270,7 +270,7 @@ final class SessionEventRecorder: @unchecked Sendable {
 
     /// The response of the completion of `tag`, the first if there are several.
     func response(of tag: TaskTag) -> TaskResponse? {
-        for case .completed(tag, .success(let response)) in events {
+        for case .completed(tag, .success(let response), _) in events {
             return response
         }
         return nil
@@ -278,7 +278,7 @@ final class SessionEventRecorder: @unchecked Sendable {
 
     /// The error of the completion of `tag`, the first if there are several.
     func error(of tag: TaskTag) -> Error? {
-        for case .completed(tag, .failure(let error)) in events {
+        for case .completed(tag, .failure(let error), _) in events {
             return error
         }
         return nil
@@ -290,15 +290,15 @@ final class SessionEventRecorder: @unchecked Sendable {
 /// "resumable" for a `ResumableDownloadFailure`, or "invalidated".
 func describe(_ event: SessionEvent) -> String {
     switch event {
-    case .progress(let tag, let bytes, let total):
+    case .progress(let tag, let bytes, let total, _):
         "progress \(tag.part).\(tag.attempt) \(bytes)/\(total.map(String.init) ?? "?")"
-    case .completed(let tag, .success(let response)):
+    case .completed(let tag, .success(let response), _):
         "completed \(tag.part).\(tag.attempt) \(response.statusCode)"
-    case .completed(let tag, .failure(let failure as ResumableDownloadFailure)):
+    case .completed(let tag, .failure(let failure as ResumableDownloadFailure), _):
         "completed \(tag.part).\(tag.attempt) error \((failure.error as NSError).domain) \((failure.error as NSError).code) resumable"
-    case .completed(let tag, .failure(let error as S3Error)):
+    case .completed(let tag, .failure(let error as S3Error), _):
         "completed \(tag.part).\(tag.attempt) \(error.caseName)"
-    case .completed(let tag, .failure(let error)):
+    case .completed(let tag, .failure(let error), _):
         "completed \(tag.part).\(tag.attempt) error \((error as NSError).domain) \((error as NSError).code)"
     case .invalidated:
         "invalidated"

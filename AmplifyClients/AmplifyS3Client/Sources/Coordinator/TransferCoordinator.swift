@@ -32,6 +32,10 @@ import Foundation
 /// - **Drain.** Once its scope has no lease and nothing else keeps it, the coordinator closes its store and session
 ///   and leaves the registry. That tail runs on the actor in a task of its own, outside the effects map, and
 ///   `quiesce()` doesn't wait for it; see `TransferCoordinator+Drain.swift`.
+/// - **Reattach.** Before its session first opens, or `listTransfers` first lists, it reads its store's records, then
+///   links their tasks as the session opens, so transfers from earlier launches and earlier coordinators go on; see
+///   `TransferCoordinator+Reattach.swift`. `listTransfers` hands them out, with this coordinator's own; see
+///   `TransferCoordinator+List.swift`.
 ///
 /// Its tasks run at `taskPriority`, whatever the priority of the call that built it.
 actor TransferCoordinator {
@@ -109,6 +113,25 @@ actor TransferCoordinator {
     var startingUploadFiles: [TaskTag: URL] = [:]
     /// Staged files to remove once every task being made from them is made or refused.
     var deferredRemovals: Set<URL> = []
+    /// How far reattaching to the store's transfers has come (§5.9).
+    var reattach: Reattach
+    var loadWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The transfers taken in before the store's records were applied, whose records the load may have read: never
+    /// reattached, though one may have finished meanwhile.
+    var takenInBeforeLoad: Set<TransferID> = []
+    /// The listing of the session's tasks that links the loaded transfers when the session opened before the store was
+    /// read, while it runs.
+    var relinking: Task<Void, Never>?
+    /// The transfers loaded from the store whose earlier launch's tasks aren't linked yet; their session events wait in
+    /// `heldEvents`, in order.
+    var awaitingLink: Set<TransferID> = []
+    var heldEvents: [SessionEvent] = []
+    /// Finished transfers no handle got, which `listTransfers` returns once, by ID. A write of such a record must update
+    /// or remove its entry, which the list's write follows.
+    var undelivered: [TransferID: UndeliveredTransfer] = [:]
+    /// The effects of transfers loaded from the store that wait for a client's context, in the order they were asked
+    /// for.
+    var awaitingContext: [ContextWait] = []
     private var settledWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// Builds the coordinator and starts its pump. It does no I/O and builds no store or session.
@@ -126,6 +149,8 @@ actor TransferCoordinator {
             makeStore: { environment.makeStore(scope) },
             acknowledge: { inbox.yield(.persisted($0)) }
         )
+        // An app extension runs no transfer, so it has none to reattach to.
+        self.reattach = environment.bundle.isAppExtension ? .done : .idle
         // Detached, so the first caller's priority and task-locals don't last the coordinator's life.
         Task.detached(priority: Self.taskPriority) {
             await self.pump(inputs)
@@ -144,11 +169,10 @@ actor TransferCoordinator {
         switch input {
         case .submit(let request):
             submit(request)
-        case .bind(let context):
-            boundContexts.removeAll { $0.context == nil }
-            boundContexts.append(BoundContext(context: context))
+        case .bind, .loaded, .listed, .list:
+            applyReattach(input)
         case .command(let id, let command, _):
-            step(.command(command), for: id, now: environment.clock.now())
+            apply(command, for: id)
         case .session(let event):
             apply(event)
         case .effect(let result):
@@ -187,6 +211,15 @@ actor TransferCoordinator {
         }
     }
 
+    /// Gives transfer `id`'s machine `command`. After a cancel, an effect of it that still waits for a client's context
+    /// and whose result the cancel waits for is never sent: see `cancelEffectsWaitingForContext(of:)`.
+    private func apply(_ command: TransferCommand, for id: TransferID) {
+        step(.command(command), for: id, now: environment.clock.now())
+        if case .cancel = command {
+            cancelEffectsWaitingForContext(of: id)
+        }
+    }
+
     private func submit(_ request: TransferRequest) {
         // Before the transfer writes, presigns or resolves credentials, so the limitation is what it reports.
         guard !environment.bundle.isAppExtension else {
@@ -202,6 +235,9 @@ actor TransferCoordinator {
         }
         lastSequence += 1
         transfers[request.id] = TransferEntry(request, createdAt: environment.clock.date(), sequence: lastSequence)
+        if reattach == .idle || reattach == .loading {
+            takenInBeforeLoad.insert(request.id)
+        }
         step(.start, for: request.id, now: environment.clock.now())
     }
 
@@ -215,9 +251,9 @@ actor TransferCoordinator {
 
     // MARK: - Quiescence
 
-    /// Whether no effect is in flight and the writer has acknowledged every write.
+    /// Whether no effect is in flight, the writer has acknowledged every write, and the store's records are loaded.
     var isSettled: Bool {
-        effects.isEmpty && pendingWrites == 0
+        effects.isEmpty && pendingWrites == 0 && reattach != .loading
     }
 
     /// Returns once every input yielded before the call has been applied, or at once after the coordinator closed.
@@ -254,6 +290,11 @@ actor TransferCoordinator {
     /// The contexts bound and still alive, oldest first.
     var liveBoundContexts: [ServiceContext] {
         boundContexts.compactMap(\.context)
+    }
+
+    /// How many effects wait for a client's context.
+    var effectsWaitingForContext: Int {
+        awaitingContext.count
     }
 
     /// The deadline the wake task is armed for.

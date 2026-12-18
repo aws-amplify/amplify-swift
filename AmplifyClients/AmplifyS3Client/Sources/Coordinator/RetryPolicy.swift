@@ -39,6 +39,9 @@ import SmithySerialization
 ///   refuses count in the request's budget too, and its next attempt starts over: `decision(afterSDKCallError:budget:)`
 ///   and `decision(afterRefusal:budget:)`.
 /// - A multipart upload's CompleteMultipartUpload, an SDK call, has a budget of its own: `completeDecision`.
+/// - The ListParts that checks a multipart upload found in the store counts as a presign's failure does, but once its
+///   budget is spent a failure that may pass is sent again every 10 to 20 s, until S3 answers or refuses it:
+///   `checkDecision(afterSDKCallError:budget:)`.
 struct RetryPolicy: Sendable {
     /// What a failed attempt's error says about the next one.
     enum Classification: Sendable, Equatable {
@@ -264,6 +267,18 @@ extension RetryPolicy {
     /// `.represign`.
     func decision(afterSDKCallError error: Error, budget: inout RetryBudget) -> RetryDecision {
         backoff(after: error, as: Self.classify(sdkCallError: error), budget: &budget)
+    }
+
+    /// What to do after the ListParts that checks a multipart upload found in the store failed with `error`, as
+    /// `decision(afterSDKCallError:budget:)` says, but for a failure that may pass once `budget` is spent: it is sent
+    /// again after half to all of `maximumDelay`, 10 to 20 s, for as long as it lasts, so the check ends only with S3's
+    /// answer or a refusal; never `.represign`.
+    func checkDecision(afterSDKCallError error: Error, budget: inout RetryBudget) -> RetryDecision {
+        let decision = decision(afterSDKCallError: error, budget: &budget)
+        guard case .fail = decision, Self.classify(sdkCallError: error) != .permanent else {
+            return decision
+        }
+        return .retry(after: Self.maximumDelay / 2 + random() * Self.maximumDelay / 2)
     }
 
     /// What to do after the session refused to make a request's task with `error`, counting the refusal in `budget` as

@@ -10,7 +10,8 @@ import Foundation
 @_spi(AmplifyExperimental)
 public extension AmplifyS3Client {
     /// Closes the client: from then on its APIs fail and start nothing, while the calls and transfers it had started
-    /// run on with its credentials. It lets go of the transfer store and URLSession of each bucket it transferred in.
+    /// run on with its credentials. It lets go of the transfer store and URLSession of each bucket it transferred or
+    /// listed transfers in.
     ///
     /// - After `close()`, every request API, `listTransfers` included, throws `S3Error.configuration`, "This
     ///   AmplifyS3Client is closed.", before it checks anything else, and sends nothing. Every transfer API returns an
@@ -23,6 +24,14 @@ public extension AmplifyS3Client {
     ///   operations before calling `close()`. A cancelled multipart upload still sends AbortMultipartUpload after its
     ///   `value` throws, signed with this client's credentials provider, retries included, and `close()` doesn't wait
     ///   for it.
+    /// - A paused transfer whose operation and progress streams the app has released doesn't keep the bucket's store
+    ///   and session open. Before iOS 15.4, macOS 12.3 and tvOS 15.4, one with a progress stream that was dropped or
+    ///   broken out of still keeps them open until it ends, since that stream stays attached as if its consumer still
+    ///   read it; `listTransfers` returns it, to resume or cancel. Once they close, it waits in the store: the next
+    ///   client of the bucket with this client's `cacheIdentifier` to call `listTransfers` lists it, whenever that
+    ///   client was created, and it then runs with the credentials and SDK configuration of the client `listTransfers`
+    ///   describes, which may be another such client. A per-user `cacheIdentifier` keeps one user's transfers from the
+    ///   next; without one, cancel them before calling `close()`.
     /// - It returns once the client has let go, without waiting for a request or a transfer to end, or for a bucket's
     ///   store and session to close. They close once no client uses them and none of the bucket's transfers is running,
     ///   has a result to deliver or a multipart upload to abort, or is paused while its operation, or one of its
@@ -30,12 +39,14 @@ public extension AmplifyS3Client {
     ///   or broken out of stays attached until its transfer ends, as if its consumer still read it, so it counts as
     ///   held: cancel a paused transfer you no longer want before releasing its operation. The bucket's clients with
     ///   this client's `cacheIdentifier` share them, and a client with another, such as another user's, has its own.
-    ///   Another such client that has started a transfer in the bucket keeps them open until it is closed or released,
-    ///   and one that transfers there later shares them, or opens them again.
+    ///   Another such client that has started a transfer, or listed transfers, in the bucket keeps them open until it
+    ///   is closed or released, and one that uses the bucket later shares them, or opens them again.
     /// - Calls from several tasks share one close, and each returns once it is done; a call after that returns at once.
     ///
-    /// A client released without `close()` lets go in the same way, as it deinitializes. The static APIs, such as
-    /// `handleBackgroundEvents(identifier:)`, belong to no client, so `close()` doesn't affect them.
+    /// A client released without `close()` lets go in the same way, as it deinitializes: from then on no transfer it
+    /// didn't start takes its credentials, but one found in the store that took them before keeps them, as after
+    /// `close()`. The static APIs, such as `handleBackgroundEvents(identifier:)`, belong to no client, so `close()`
+    /// doesn't affect them.
     func close() async {
         await core.lifecycle.close()
     }

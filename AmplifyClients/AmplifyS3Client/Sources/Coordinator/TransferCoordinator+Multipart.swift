@@ -43,14 +43,20 @@ extension TransferCoordinator {
     func launchMultipartEffect(of action: TransferAction, for id: TransferID) {
         switch action {
         case .createUpload(let request):
-            launch(for: id) { .multipart(.create(id, request, $0)) }
+            // A cancel waits for its result (T8); one that comes before it is sent ends the upload at once.
+            launch(for: id, ifCancelled: .multipart(.createFailed(id, MultipartUploadMachine.cancelled))) {
+                .multipart(.create(id, request, $0))
+            }
         case .slicePart(let tag, let slice):
             launch(.multipart(.slice(tag, slice, environment.stagingDirectory(scope))))
         case .presignPart(let tag, let request):
             launch(for: id) { .multipart(.presignPart(tag, request, $0)) }
         case .completeUpload(let request):
             launch(for: id) { .multipart(.complete(id, request, $0)) }
+        case .listParts(let request):
+            launch(for: id) { .multipart(.listParts(id, request, $0)) }
         case .headObject(let request):
+            // It follows a Complete, ListParts or part presign that took the context, so it never waits for one.
             launch(for: id) { .multipart(.head(id, request, $0)) }
         default:
             // `launchEffect` launches the rest.
@@ -63,7 +69,7 @@ extension TransferCoordinator {
         guard let task = transfers[tag.transfer]?.liveTasks.removeValue(forKey: tag) else {
             return
         }
-        transfers[tag.transfer]?.stoppingTasks.insert(tag)
+        transfers[tag.transfer]?.stoppingTasks[tag] = task
         task.cancel()
     }
 
@@ -165,16 +171,17 @@ extension TransferCoordinator {
     // MARK: - The abort
 
     /// Sends the abort of `request`'s upload unless one is in flight (T4). When it is transfer `id`'s own upload, the
-    /// transfer's record waits for it; see `closeRecord(of:)`.
+    /// transfer's record waits for it; see `closeRecord(of:)`. A transfer found in the store with no client's context
+    /// yet sends it once it has one, even after it has finished.
     private func requestAbort(_ request: MultipartUploadMachine.AbortRequest, for id: TransferID) {
         if transfers[id]?.record?.uploadId == request.uploadId {
             transfers[id]?.abort = .pending(uploadId: request.uploadId)
         }
-        guard !abortsInFlight.contains(request.uploadId), let context = transfers[id]?.context else {
+        guard !abortsInFlight.contains(request.uploadId), transfers[id] != nil else {
             return
         }
         abortsInFlight.insert(request.uploadId)
-        launch(.multipart(.abort(request, context)))
+        launch(for: id, outlivesTransfer: true) { .multipart(.abort(request, $0)) }
     }
 
     /// S3 answered the abort of `uploadId`: `cleared` if it aborted the upload or has no such upload. A record that
@@ -194,10 +201,11 @@ extension TransferCoordinator {
     }
 
     /// Settles a delivered transfer's record, then forgets the transfer. A record a handle got goes, and one none got
-    /// stays, undelivered, for `listTransfers`. A failed or cancelled multipart upload's record waits for its abort:
-    /// until then it keeps the upload's ID, and is marked delivered if a handle got it, so a relaunch meanwhile aborts the
-    /// upload and doesn't report it again. Once the abort clears, a delivered record goes and an undelivered one loses
-    /// the upload's ID; if it fails, the record keeps the ID for a later launch's cleanup.
+    /// stays, undelivered, for `listTransfers`, which this coordinator also keeps it for, in memory. A failed or
+    /// cancelled multipart upload's record waits for its abort: until then it keeps the upload's ID, and is marked
+    /// delivered if a handle got it, so a relaunch meanwhile aborts the upload and doesn't report it again. Once the
+    /// abort clears, a delivered record goes and an undelivered one loses the upload's ID; if it fails, the record keeps
+    /// the ID for a later launch's cleanup.
     func closeRecord(of id: TransferID) {
         guard let entry = transfers[id], let delivered = entry.deliveredToHandle else {
             return
@@ -221,11 +229,14 @@ extension TransferCoordinator {
                 _ = enqueue(.delete, of: id)
             }
         }
+        if !delivered {
+            keepUndelivered(id)
+        }
         transfers[id] = nil
     }
 
     /// Writes transfer `id`'s last record again, with `change`, unless that changes nothing.
-    private func rewriteRecord(of id: TransferID, _ change: (inout TransferRecord) -> Void) {
+    func rewriteRecord(of id: TransferID, _ change: (inout TransferRecord) -> Void) {
         guard let record = transfers[id]?.record else {
             return
         }
@@ -251,6 +262,8 @@ extension TransferCoordinator {
             await complete(request, for: id, with: context)
         case .abort(let request, let context):
             await abort(request, with: context)
+        case .listParts(let id, let request, let context):
+            await listParts(request, for: id, with: context)
         case .head(let id, let request, let context):
             await head(request, for: id, with: context)
         }

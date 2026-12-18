@@ -142,6 +142,11 @@ extension TransferCoordinator {
         inbox.yield(.submit(request))
     }
 
+    /// Whether transfer `id`'s result went to a handle; `nil` before it is delivered, and once the transfer is gone.
+    func delivery(of id: TransferID) -> Bool? {
+        transfers[id]?.deliveredToHandle
+    }
+
     var isOpeningSession: Bool {
         if case .opening = session {
             return true

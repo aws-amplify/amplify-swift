@@ -26,6 +26,8 @@ import Foundation
 ///   stall. A stall fails the upload with reason `.stall`.
 /// - It is persisted (D15): its record is written once its key is known, then when it pauses, when it resumes, and when
 ///   it ends, before its handle gets the result (T3). `uploadData`'s upload of its staged file owns that file.
+/// - After a relaunch it goes on from its record (`UploadMachine+Reattach.swift`). A task it adopts that has already
+///   sent some of its body, but not all, is watched from the link.
 struct UploadMachine: TransferMachine {
     /// What the upload asks S3 to store with the file's bytes, and where. A multipart upload sends the content type,
     /// the metadata and the server-side encryption only as headers of its CreateMultipartUpload (D19).
@@ -49,8 +51,8 @@ struct UploadMachine: TransferMachine {
         case inspecting(paused: Bool)
         /// Waiting for the key; `paused` once paused meanwhile.
         case resolving(paused: Bool)
-        /// Checking, before an attempt after the first, that the local file still has the attributes the upload
-        /// inspected.
+        /// Checking, before an attempt after the first, or the first since it was loaded from the store, that the local
+        /// file still has the attributes the upload inspected, or its record has.
         case verifying
         case presigning(TaskTag)
         case starting(TaskTag)
@@ -62,6 +64,9 @@ struct UploadMachine: TransferMachine {
         case finished(S3TransferState)
         /// Handed to `multipart`, which gets every event from then on.
         case multipart
+        /// Loaded from the store unfinished, waiting for its earlier launch's tasks (`.linked`); `paused` once paused
+        /// meanwhile.
+        case reattaching(paused: Bool)
     }
 
     /// The fixed phrase the error mapper's texts and logs use, after "could not".
@@ -80,7 +85,7 @@ struct UploadMachine: TransferMachine {
     let multipartUploadThreshold: Int64
     /// The configured part size, which a multipart upload's parts start from.
     let multipartUploadPartSize: Int64
-    // Its state, which only its own handlers change, here and in its `+Attempts` and `+Multipart` files.
+    // Its state, which only its own handlers change, here and in its `+Attempts`, `+Multipart` and `+Reattach` files.
     var phase = Phase.idle
     /// The local file's attributes, once inspected.
     var attributes: UploadSource.Attributes?
@@ -161,11 +166,11 @@ struct UploadMachine: TransferMachine {
 
     private var state: S3TransferState {
         switch phase {
-        case .inspecting(paused: true), .resolving(paused: true), .pausing(_, resumes: false), .paused:
+        case .inspecting(paused: true), .resolving(paused: true), .pausing(_, resumes: false), .paused, .reattaching(paused: true):
             .paused
         case .running:
             .inProgress
-        case .idle, .inspecting, .resolving, .verifying, .presigning, .starting, .backingOff, .pausing, .multipart:
+        case .idle, .inspecting, .resolving, .verifying, .presigning, .starting, .backingOff, .pausing, .multipart, .reattaching:
             // No bytes move: it waits for its file's checks, the identity ID, credentials, a task or its next attempt.
             .waiting
         case .finished(let state):
@@ -191,8 +196,11 @@ struct UploadMachine: TransferMachine {
             return due(context)
         case .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed, .taskPaused:
             return attemptEvent(event, context: context)
+        case .linked(let tasks):
+            return linked(tasks, context: context)
         case .dataStaged, .stageFailed, .fileRead, .readFailed, .fileMoved, .moveFailed, .created, .createFailed, .slotGranted,
-             .partSliced, .sliceFailed, .uploadCompleted, .completeFailed, .objectHeaded, .headFailed:
+             .partSliced, .sliceFailed, .uploadCompleted, .completeFailed, .partsListed, .listPartsFailed, .objectHeaded,
+             .headFailed:
             // `uploadData` stages its file before it starts, only a download reads or moves a staged file, and only a
             // multipart upload has the rest.
             return []
@@ -249,6 +257,10 @@ private extension UploadMachine {
             // check of the local file in flight is ignored, and made again by the next attempt.
             phase = .paused
             return persist()
+        case .reattaching:
+            // Applied once its tasks are linked.
+            phase = .reattaching(paused: true)
+            return []
         case .running(let tag):
             // An upload task keeps no resume data, so the pause is saved at once.
             watchdog?.disarm()
@@ -278,13 +290,18 @@ private extension UploadMachine {
         case .paused:
             budget = RetryBudget()
             return beginAttemptAndPersist()
-        case .idle, .inspecting, .resolving, .verifying, .presigning, .starting, .running, .backingOff, .finished, .multipart:
+        case .reattaching(paused: true):
+            phase = .reattaching(paused: false)
+            return []
+        case .idle, .inspecting, .resolving, .verifying, .presigning, .starting, .running, .backingOff, .finished, .multipart,
+             .reattaching:
             return []
         }
     }
 
-    /// The steps before the first attempt: the local file's checks, then the path; or, before a later attempt, the
-    /// check of the local file against the first inspection.
+    /// The steps before the first attempt: the local file's checks, then the path; or, before a later attempt or the
+    /// first since the upload was loaded from the store, the check of the local file against the first inspection or
+    /// its record.
     mutating func prepare(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction] {
         if phase == .verifying {
             return verify(event)
@@ -357,43 +374,5 @@ private extension UploadMachine {
         default:
             return []
         }
-    }
-}
-
-// MARK: - Shared with the attempt handlers
-
-extension UploadMachine {
-    /// Starts an attempt after the first, a resume's, a retry's or a re-presign's, which sends the whole file again: it
-    /// checks the local file first (`verify(_:)`).
-    mutating func beginAttempt() -> [TransferAction] {
-        watchdog?.disarm()
-        phase = .verifying
-        return [.inspectFile(local)]
-    }
-
-    /// Starts an attempt after a pause, and saves the record with the state it starts in.
-    mutating func beginAttemptAndPersist() -> [TransferAction] {
-        let attempt = beginAttempt()
-        return persist() + attempt
-    }
-
-    mutating func fail(with error: Error) -> [TransferAction] {
-        finish(.failure(Self.map(error, of: kind)))
-    }
-
-    /// Ends the upload, after saving its terminal record, so its handle gets the outcome only once that is saved (T3).
-    mutating func finish(_ outcome: TransferOutcome) -> [TransferAction] {
-        let state: S3TransferState = switch outcome {
-        case .success: .completed
-        case .failure(.cancelled): .cancelled
-        case .failure: .failed
-        }
-        let error: S3Error? = switch outcome {
-        case .success: nil
-        case .failure(let error): error
-        }
-        watchdog?.disarm()
-        phase = .finished(state)
-        return persist(error: error) + [.finish(outcome)]
     }
 }

@@ -12,9 +12,10 @@ struct TransferFailure: Error, Sendable {
     enum Reason: Sendable, Equatable {
         /// The upload made no progress for its stall timeout.
         case stall
-        /// The multipart upload was aborted. Nothing fails with it yet: a failed part's error is the upload's, a cancel
-        /// is `.cancelled`, and an upload S3 no longer has, its 404 `NoSuchUpload`, is `.notFound`, with the response
-        /// underneath. Kept for the startup cleanup's abort of an upload a relaunch can't resume (PR 27).
+        /// The multipart upload is to be aborted: a multipart upload found in the transfer store that the client can't
+        /// resume fails with it, and its abort is left to startup cleanup (PR 27). A failed part's error is the
+        /// upload's, a cancel is `.cancelled`, and an upload S3 no longer has, its 404 `NoSuchUpload`, is `.notFound`,
+        /// with the response underneath.
         case multipartAborted
     }
 

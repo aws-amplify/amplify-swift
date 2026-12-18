@@ -103,13 +103,13 @@ final class TransferCoordinatorRefusalTests: XCTestCase {
     }
 
     /// A transfer that isn't persisted, as a `downloadData` transfer isn't, writes no record, so its result reaches its
-    /// handle at once.
+    /// handle at once. The session it opens reads the store once, for the transfers of earlier launches.
     ///
     /// - Given: a transfer whose machine asks to write its record on start and on finishing, submitted as not persisted
     /// - When:
     ///    - it runs, and its task completes
     /// - Then:
-    ///    - the handle has its result; no write was enqueued, and no store was built
+    ///    - the handle has its result; no write was enqueued, and the store was built once, for its records
     ///
     func testATransferThatIsNotPersistedWritesNoRecord() async throws {
         let builds = Counter()
@@ -127,7 +127,7 @@ final class TransferCoordinatorRefusalTests: XCTestCase {
         XCTAssertEqual(harness.log.lines(for: transfer.id), ["start", "created 1", "completed 1 200"])
         let writes = await transfer.coordinator.lastWrite
         XCTAssertEqual(writes, 0)
-        XCTAssertEqual(builds.value, 0)
+        XCTAssertEqual(builds.value, 1)
     }
 
     /// What a machine asks for after its finish, breaking its contract, is dropped: a second finish doesn't replace the

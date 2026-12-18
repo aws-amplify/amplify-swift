@@ -22,8 +22,10 @@ struct TransferEntry {
 
     let id: TransferID
     var machine: any TransferMachine
-    /// The client that submitted it, whose credentials it runs with.
-    let context: ServiceContext
+    /// The client whose credentials it runs with: the one that submitted it, even once closed (D16). One loaded from
+    /// the store has none until an effect of it needs one or, for an upload running a task it adopted, until it is
+    /// linked or a client binds; it then keeps the one it takes (`context(for:)`).
+    var context: ServiceContext?
     /// Its handle. Once the app lets go of it, a persisted transfer runs on unobserved, and one that isn't is cancelled.
     weak var handle: (any TransferHandleRef)?
     /// The `S3Operation` around the handle, which `listTransfers` returns while it lives. A result counts as delivered,
@@ -37,12 +39,13 @@ struct TransferEntry {
     let sequence: UInt64
     /// Tasks just made and not resumed yet, by tag.
     var createdTasks: [TaskTag: any TransferTask] = [:]
-    /// Its resumed tasks, by tag. Events of any other task are stale, and dropped (T5).
+    /// Its resumed tasks, by tag. Events of any other task are stale, and dropped (T5), an earlier launch's task of the
+    /// same tag included, which its `taskIdentifier` tells apart.
     var liveTasks: [TaskTag: any TransferTask] = [:]
     /// Its tasks paused for their resume data whose completion hasn't come: a 2xx one still reaches the machine (T7).
-    var pausedTasks: Set<TaskTag> = []
+    var pausedTasks: [TaskTag: any TransferTask] = [:]
     /// Its multipart upload's stopped tasks whose completion hasn't come: each still reaches the machine (T6).
-    var stoppingTasks: Set<TaskTag> = []
+    var stoppingTasks: [TaskTag: any TransferTask] = [:]
     /// The progress its handle was last given.
     var reported: S3TransferProgress
     /// The revision of its latest record write.
@@ -74,6 +77,62 @@ struct TransferEntry {
         self.createdAt = createdAt
         self.sequence = sequence
         self.reported = request.machine.progress
+    }
+
+    /// A transfer an earlier launch, or a coordinator before this one, saved unfinished as `record`, which `machine` goes
+    /// on with: its writes go on from the record's revision and creation date. No handle has it until `listTransfers`
+    /// returns it.
+    init(reattaching record: TransferRecord, machine: any TransferMachine, sequence: UInt64) {
+        self.id = record.id
+        self.machine = machine
+        self.isPersisted = true
+        self.createdAt = record.createdAt
+        self.sequence = sequence
+        self.reported = machine.progress
+        self.revision = record.revision
+        self.record = record
+    }
+
+    /// Whether `tag`'s task is one the coordinator keeps for it: made, resumed, paused or stopped.
+    func has(_ tag: TaskTag) -> Bool {
+        keptTask(for: tag) != nil
+    }
+
+    /// The task the coordinator keeps for `tag`: made, resumed, paused or stopped.
+    func keptTask(for tag: TaskTag) -> (any TransferTask)? {
+        createdTasks[tag] ?? liveTasks[tag] ?? pausedTasks[tag] ?? stoppingTasks[tag]
+    }
+
+    /// Where the task a completion ends was kept.
+    enum KeptTask {
+        case live, stopping, paused
+    }
+
+    /// Takes the running, stopping or paused task kept for `tag` that a completion from the task with `identifier`
+    /// ends; `nil`, taking nothing, if no task is kept for `tag` or the kept one is another task, such as an earlier
+    /// launch's with the same tag, whose completion is stale (T5).
+    mutating func takeTask(endedBy tag: TaskTag, identifier: Int?) -> KeptTask? {
+        if let task = liveTasks[tag], Self.isTask(task, identifiedBy: identifier) {
+            liveTasks[tag] = nil
+            return .live
+        }
+        if let task = stoppingTasks[tag], Self.isTask(task, identifiedBy: identifier) {
+            stoppingTasks[tag] = nil
+            return .stopping
+        }
+        if let task = pausedTasks[tag], Self.isTask(task, identifiedBy: identifier) {
+            pausedTasks[tag] = nil
+            return .paused
+        }
+        return nil
+    }
+
+    /// Whether `task` is the task with `identifier`: an unknown identifier, of either, matches by tag alone.
+    static func isTask(_ task: any TransferTask, identifiedBy identifier: Int?) -> Bool {
+        guard let identifier, let own = task.taskIdentifier else {
+            return true
+        }
+        return own == identifier
     }
 
     /// Whether it keeps the coordinator from draining: it has a result to deliver or an abort to wait for, work left

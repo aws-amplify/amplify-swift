@@ -218,6 +218,64 @@ final class RetryPolicySDKCallTests: XCTestCase {
         }
     }
 
+    /// The ListParts that checks a multipart upload found in the store counts its failures as a presign's: a timeout
+    /// against the transient budget, a 503 `SlowDown` against the throttling one and a missing connection against the
+    /// connectivity one. Once a budget is spent, a failure that may pass is sent again after 10 to 20 s, as often as
+    /// it comes; a refusal fails at once.
+    ///
+    /// - Given: policies whose jitter is 0, and 0.999
+    /// - When:
+    ///    - ListParts times out 10 times, gets a 503 `SlowDown` 8 times, finds no network connection 11 times, and gets
+    ///      a 403 `AccessDenied`, a 404 `NoSuchUpload` or a credentials failure of an expired session
+    /// - Then:
+    ///    - the 4th and 10th timeout, the 8th `SlowDown` and the 10th and 11th missing connections are sent again after
+    ///      10 to 20 s, the earlier ones after their own backoffs; each counts in its own budget; the refusals fail at
+    ///      once, counting nothing; nothing asks to presign
+    ///
+    func testAListPartsThatMayPassIsSentAgainEveryTenToTwentySecondsOnceItsBudgetIsSpent() {
+        let timeout = mapped(URLError(.timedOut))
+        let slowDown = mapped(failure(503, "SlowDown"))
+        let offline = mapped(URLError(.notConnectedToInternet))
+        for random in [0, 0.999] {
+            let policy = RetryPolicy(random: { random })
+            for (name, error, count, last, counted) in [
+                ("timeout", timeout, 10, RetryPolicy.maximumAttempts, \RetryBudget.failures),
+                ("SlowDown", slowDown, 8, RetryPolicy.maximumThrottledAttempts, \RetryBudget.throttles),
+                ("offline", offline, 11, RetryPolicy.maximumConnectivityAttempts, \RetryBudget.connectivityFailures)
+            ] {
+                var budget = RetryBudget()
+                var presignBudget = RetryBudget()
+                for attempt in 1 ... count {
+                    let checked = policy.checkDecision(afterSDKCallError: error, budget: &budget)
+                    let presigned = policy.decision(afterSDKCallError: error, budget: &presignBudget)
+                    guard let delay = checked.delay else {
+                        return XCTFail("\(name) \(attempt) at \(random): \(checked)")
+                    }
+                    if attempt < last {
+                        XCTAssertEqual(delay, presigned.delay, "\(name) \(attempt) at \(random)")
+                    } else {
+                        XCTAssertNil(presigned.delay, "\(name) \(attempt) at \(random)")
+                        XCTAssertTrue((10 ... 20).contains(delay), "\(name) \(attempt) at \(random): \(delay)")
+                    }
+                }
+                XCTAssertEqual(budget[keyPath: counted], count, name)
+                XCTAssertFalse(budget.hasRepresigned, name)
+            }
+            let refusals: [(String, Error)] = [
+                ("403", mapped(failure(403, "AccessDenied"))),
+                ("NoSuchUpload", mapped(failure(404, "NoSuchUpload"))),
+                ("session expired", credentials(CredentialsError.sessionExpired("Expired.", "Sign in again.")))
+            ]
+            for (name, error) in refusals {
+                var budget = RetryBudget()
+                guard case .fail = policy.checkDecision(afterSDKCallError: error, budget: &budget) else {
+                    return XCTFail("Expected \(name) to fail at once")
+                }
+                XCTAssertEqual(budget, RetryBudget(), name)
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private func failure(_ status: Int, _ code: String? = nil, _ message: String? = nil) -> TransferResponseFailure {

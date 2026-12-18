@@ -211,6 +211,44 @@ private extension UploadMachine {
     }
 }
 
+// MARK: - Shared with the upload's other handlers
+
+extension UploadMachine {
+    /// Starts an attempt after the first, a resume's, a retry's or a re-presign's, which sends the whole file again: it
+    /// checks the local file first (`verify(_:)`).
+    mutating func beginAttempt() -> [TransferAction] {
+        watchdog?.disarm()
+        phase = .verifying
+        return [.inspectFile(local)]
+    }
+
+    /// Starts an attempt after a pause, and saves the record with the state it starts in.
+    mutating func beginAttemptAndPersist() -> [TransferAction] {
+        let attempt = beginAttempt()
+        return persist() + attempt
+    }
+
+    mutating func fail(with error: Error) -> [TransferAction] {
+        finish(.failure(Self.map(error, of: kind)))
+    }
+
+    /// Ends the upload, after saving its terminal record, so its handle gets the outcome only once that is saved (T3).
+    mutating func finish(_ outcome: TransferOutcome) -> [TransferAction] {
+        let state: S3TransferState = switch outcome {
+        case .success: .completed
+        case .failure(.cancelled): .cancelled
+        case .failure: .failed
+        }
+        let error: S3Error? = switch outcome {
+        case .success: nil
+        case .failure(let error): error
+        }
+        watchdog?.disarm()
+        phase = .finished(state)
+        return persist(error: error) + [.finish(outcome)]
+    }
+}
+
 // MARK: - Errors
 
 extension UploadMachine {

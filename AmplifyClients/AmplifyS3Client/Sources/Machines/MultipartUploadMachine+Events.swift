@@ -52,6 +52,12 @@ extension MultipartUploadMachine {
         case completeFailed(any Error)
         /// `deadline` has passed.
         case due
+        /// As the session first opens after a relaunch: the tasks of the upload's earlier launch.
+        case linked(LinkedTasks)
+        /// ListParts listed the parts S3 has of the upload.
+        case partsListed([ListedPart])
+        /// ListParts failed; with S3's `NoSuchUpload`, S3 has no such upload.
+        case listPartsFailed(any Error)
         /// HeadObject read the object the upload would have made.
         case objectHeaded(HeadedObject)
         /// HeadObject failed.
@@ -93,6 +99,9 @@ extension MultipartUploadMachine {
         case persistPart(PartRecord)
         /// Ends the upload. Its handle gets `outcome` once the transfer's writes so far are saved, or failed.
         case finish(TransferOutcome)
+        /// Lists the parts S3 has of the upload, with the credentials of the client it runs with; `.partsListed` or
+        /// `.listPartsFailed` follows.
+        case listParts(ListPartsRequest)
         /// Reads the headers of the object the upload would have made; `.objectHeaded` or `.headFailed` follows.
         case headObject(HeadRequest)
     }

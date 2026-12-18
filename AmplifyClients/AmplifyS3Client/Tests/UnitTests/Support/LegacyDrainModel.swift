@@ -107,7 +107,7 @@ actor LegacyCoordinator {
                 return
             }
             task?.resume()
-        case .session(.completed(let tag, _)):
+        case .session(.completed(let tag, _, _)):
             let done = S3UploadResult(item: S3Item(path: "public/test.txt"))
             transfers.removeValue(forKey: tag.transfer)?.finish(.success(done), final: .completed)
         case .session:

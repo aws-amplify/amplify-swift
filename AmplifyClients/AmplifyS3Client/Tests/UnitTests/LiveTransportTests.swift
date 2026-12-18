@@ -361,7 +361,7 @@ final class LiveTransportTests: XCTestCase {
         _ = await waitUntil { recorder.descriptions.count(where: { $0.hasPrefix("completed") }) == 2 }
 
         let completions = recorder.events.compactMap { event -> Error? in
-            guard case .completed(tag, .failure(let error)) = event else {
+            guard case .completed(tag, .failure(let error), _) = event else {
                 return nil
             }
             return error
@@ -1011,6 +1011,42 @@ final class LiveTransportTests: XCTestCase {
         XCTAssertEqual(videosEvents.response(of: tag)?.file, videos.downloadFile(for: tag))
         XCTAssertEqual(try Data(contentsOf: photos.downloadFile(for: tag)), Data("photo".utf8))
         XCTAssertEqual(try Data(contentsOf: videos.downloadFile(for: tag)), Data("video".utf8))
+    }
+
+    /// A session lists its tasks with the descriptions they were made with, as reattach reads them back, and a listed
+    /// task is the session's own: cancelling it cancels the download.
+    ///
+    /// - Given: a live session with a download the stub answered and never finishes, and a task never resumed, which a
+    ///   default session doesn't list
+    /// - When:
+    ///    - the session lists its tasks, and the listed task is cancelled
+    /// - Then:
+    ///    - it lists the download alone, with its tag's description, which reads back as that tag, around the same
+    ///      URLSession task, with the made task's `taskIdentifier`; the download then completes with
+    ///      `NSURLErrorCancelled`, of that identifier
+    ///
+    func testASessionListsItsTasksWithTheirDescriptions() async throws {
+        let recorder = SessionEventRecorder()
+        let session = try await openStubSession(for: self, staging: try makeStaging(), recorder: recorder)
+        let url = StubURLProtocol.uniqueURL("video.mp4")
+        StubURLProtocol.reply(to: url, with: .init(headers: ["Content-Length": "100"], holds: true))
+        let running = try await session.makeTask(for: .download(URLRequest(url: url)), tag: tag(part: 0))
+        running.resume()
+        _ = try await session.makeTask(for: .download(URLRequest(url: url)), tag: tag(part: 0, attempt: 2))
+        let answered = await waitUntil { !StubURLProtocol.received(at: url).isEmpty }
+        XCTAssertTrue(answered)
+
+        let listed = await session.allTasks()
+
+        XCTAssertEqual(listed.map(\.taskDescription), [tag(part: 0).taskDescription])
+        XCTAssertEqual(listed.first.flatMap { TaskTag(taskDescription: $0.taskDescription) }, tag(part: 0))
+        XCTAssertTrue(listed.first?.task.urlSessionTask === running.urlSessionTask)
+        XCTAssertNotNil(running.taskIdentifier)
+        XCTAssertEqual(listed.first?.task.taskIdentifier, running.taskIdentifier)
+        listed.first?.task.cancel()
+        let cancelled = await recorder.wait(for: "completed 0.1 error NSURLErrorDomain -999")
+        XCTAssertTrue(cancelled)
+        XCTAssertEqual(recorder.events.last?.taskIdentifier, running.taskIdentifier)
     }
 
     // MARK: - Helpers

@@ -47,6 +47,7 @@ import Foundation
 ///   pauses, at once and again with the resume data and the pinned `ETag`, when it resumes, when a failure first pins
 ///   its version, when it starts again for a changed object, without the pin, and when it ends, before its handle gets
 ///   the result (T3). A result in memory has no one to go to after a relaunch.
+/// - After a relaunch it goes on from its record (`DownloadMachine+Reattach.swift`).
 struct DownloadMachine: TransferMachine {
     /// Where a finished download goes.
     enum Destination: Equatable {
@@ -75,6 +76,9 @@ struct DownloadMachine: TransferMachine {
         /// Waiting for the staged file to be moved to the local file, or, while `moveRetryAt` is set, to move it again.
         case moving(TaskTag)
         case finished(S3TransferState)
+        /// Loaded from the store unfinished, waiting for its earlier launch's tasks (`.linked`); `paused` once paused
+        /// meanwhile.
+        case reattaching(paused: Bool)
     }
 
     /// The fixed phrase the error mapper's texts and logs use, after "could not".
@@ -89,7 +93,7 @@ struct DownloadMachine: TransferMachine {
     let accelerate: Bool
     let range: S3ByteRange?
     let destination: Destination
-    // Its state, which only its own handlers change, here and in `DownloadMachine+Attempts.swift`.
+    // Its state, which only its own handlers change, here and in its `+Attempts` and `+Reattach` files.
     var phase = Phase.idle
     /// The resolved key, once known.
     var key: String?
@@ -162,11 +166,11 @@ struct DownloadMachine: TransferMachine {
 
     private var state: S3TransferState {
         switch phase {
-        case .resolving(paused: true), .pausing(_, resumes: false), .paused:
+        case .resolving(paused: true), .pausing(_, resumes: false), .paused, .reattaching(paused: true):
             .paused
         case .running, .reading, .moving:
             .inProgress
-        case .idle, .resolving, .presigning, .starting, .backingOff, .pausing:
+        case .idle, .resolving, .presigning, .starting, .backingOff, .pausing, .reattaching:
             // No task is resumed: it waits for its turn, the identity ID, credentials, a task or its next attempt.
             .waiting
         case .finished(let state):
@@ -192,8 +196,10 @@ struct DownloadMachine: TransferMachine {
         case .presigned, .presignFailed, .taskCreated, .taskFailed, .progress, .completed, .taskPaused, .fileRead,
              .readFailed, .fileMoved, .moveFailed:
             return attemptEvent(event, context: context)
+        case .linked(let tasks):
+            return linked(tasks, context: context)
         case .fileInspected, .inspectFailed, .dataStaged, .stageFailed, .created, .createFailed, .slotGranted, .partSliced,
-             .sliceFailed, .uploadCompleted, .completeFailed, .objectHeaded, .headFailed:
+             .sliceFailed, .uploadCompleted, .completeFailed, .partsListed, .listPartsFailed, .objectHeaded, .headFailed:
             // Only an upload inspects or stages a local file, and only a multipart upload has the rest.
             return []
         }
@@ -262,6 +268,10 @@ private extension DownloadMachine {
             // A resume meanwhile saved it waiting.
             phase = .pausing(tag, resumes: false)
             return resumes ? persist() : []
+        case .reattaching:
+            // Applied once its tasks are linked.
+            phase = .reattaching(paused: true)
+            return []
         case .idle, .paused, .reading, .moving, .finished:
             // Reading or moving the file is the download's last step, which a pause doesn't stop (T7).
             return []
@@ -280,7 +290,10 @@ private extension DownloadMachine {
         case .paused:
             budget = RetryBudget()
             return beginAttemptAndPersist()
-        case .idle, .resolving, .presigning, .starting, .running, .backingOff, .reading, .moving, .finished:
+        case .reattaching(paused: true):
+            phase = .reattaching(paused: false)
+            return []
+        case .idle, .resolving, .presigning, .starting, .running, .backingOff, .reading, .moving, .finished, .reattaching:
             return []
         }
     }

@@ -12,8 +12,9 @@ import Foundation
 
 /// S3 answers a Complete with `NoSuchUpload` once it has no such upload, which it has also when it completed the upload
 /// and its first answer was lost. So the machine asks HeadObject whether the object is there: an object the upload made
-/// completes it, and anything else fails it with the `NoSuchUpload`, or cancels it if a cancel came meanwhile. No
-/// abort is sent either way, since S3 has no upload to abort.
+/// completes it, and anything else fails it with the `NoSuchUpload`, or cancels it if a cancel came meanwhile. No abort
+/// is sent either way, since S3 has no upload to abort. After a relaunch, ListParts' `NoSuchUpload` leads here too, and
+/// so does a part's PUT's (`+Reattach`).
 extension MultipartUploadMachine {
     /// How much earlier than the upload's start, by the device's clock, S3 may date the object the upload made: the
     /// clock skew S3 allows a signed request.
@@ -48,6 +49,19 @@ extension MultipartUploadMachine {
             return false
         }
         return lastModified >= startedAt.addingTimeInterval(-Self.clockSkewAllowance)
+    }
+
+    /// S3 has no such upload, as its `NoSuchUpload`, `error`, to a Complete or ListParts, or to a part of an upload
+    /// found in the store, says: the parts' tasks are stopped, since S3 has nothing to take their parts, and HeadObject
+    /// is asked whether the upload completed; `error` is what the upload ends with otherwise. While completing, no part
+    /// runs.
+    mutating func confirmGone(_ error: Error, paused: Bool, cancelRequested: Bool, _ context: TransferMachineContext) -> [Action] {
+        guard let key else {
+            return []
+        }
+        ending = UploadMachine.map(error)
+        phase = .confirming(paused: paused, cancelRequested: cancelRequested)
+        return stopParts(context) + [.headObject(HeadRequest(key: key, target: request.target))]
     }
 
     /// S3 has no such upload, so none is aborted: an object the upload made completes it, with that object's ETag and

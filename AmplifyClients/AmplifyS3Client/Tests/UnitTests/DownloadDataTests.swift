@@ -1213,19 +1213,21 @@ final class DownloadDataTests: XCTestCase {
         XCTAssertEqual(files.remaining, [])
     }
 
-    /// A download is never persisted (D15): it writes no record and builds no store, finished or paused.
+    /// A download is never persisted (D15): it writes no record, finished or paused. Its session's first opening reads
+    /// the store, for reattach, and that is all.
     ///
-    /// - Given: a coordinator whose stores are persistent and counted
+    /// - Given: a coordinator whose stores are persistent and record their writes, and counted
     /// - When:
     ///    - one download completes, and another is paused
     /// - Then:
-    ///    - no store was built and no write is pending
+    ///    - one store was built, for reattach; it got no write and holds no record, and no write is pending
     ///
     func testADownloadIsNeverPersisted() async throws {
         let storesMade = Locked(0)
+        let store = RecordingTransferStore()
         let harness = CoordinatorHarness { _, _ in
             storesMade.update { $0 += 1 }
-            return InMemoryTransferStore(mode: .persistent)
+            return store
         }
         let client = try harness.makeClient()
         let files = try StagedFiles(for: self)
@@ -1240,7 +1242,11 @@ final class DownloadDataTests: XCTestCase {
         await coordinator.quiesce()
 
         XCTAssertEqual(paused.state, .paused)
-        XCTAssertEqual(storesMade.value, 0)
+        XCTAssertEqual(storesMade.value, 1)
+        let writes = await store.log
+        XCTAssertEqual(writes, [])
+        let saved = try await store.load()
+        XCTAssertEqual(saved, [])
         let pending = await coordinator.pendingWrites
         XCTAssertEqual(pending, 0)
     }

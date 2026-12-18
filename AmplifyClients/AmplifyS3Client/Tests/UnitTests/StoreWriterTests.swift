@@ -83,6 +83,90 @@ final class StoreWriterTests: XCTestCase {
         XCTAssertEqual(saved.map(\.record.id), [TransferID("a")])
     }
 
+    /// A load reads the store in order with the writes: it sees every write queued before it and none queued after.
+    ///
+    /// - Given: a writer over an in-memory store that holds its file
+    /// - When:
+    ///    - a record is written, the store is loaded, and another record is written
+    /// - Then:
+    ///    - the load has the first record alone; the store then holds both
+    ///
+    func testALoadReadsTheStoreInOrderWithTheWrites() async throws {
+        let store = InMemoryTransferStore(mode: .persistent)
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        let loaded = Locked<StoreWriter.Loaded?>(nil)
+
+        XCTAssertTrue(writer.enqueue(.upsert(.make("a")), token: StoreToken(transfer: TransferID("a"), write: 1)))
+        writer.load { result in loaded.update { $0 = result } }
+        XCTAssertTrue(writer.enqueue(.upsert(.make("b")), token: StoreToken(transfer: TransferID("b"), write: 2)))
+        await writer.flush()
+
+        guard case .records(let records)? = loaded.value else {
+            return XCTFail("The load gave \(String(describing: loaded.value)), not records.")
+        }
+        XCTAssertEqual(records.map(\.record.id), [TransferID("a")])
+        let saved = try await store.load()
+        XCTAssertEqual(saved.map(\.record.id), [TransferID("a"), TransferID("b")])
+    }
+
+    /// A load has no records to give from a store that keeps its records in memory, or once the writer is closed, for
+    /// good, and from a store that can't be opened or read, this time.
+    ///
+    /// - Given: writers over a memory-only store holding a record, over a store that can't read its records, over a
+    ///   store that can't be opened, and over a store, closed
+    /// - When:
+    ///    - each loads
+    /// - Then:
+    ///    - the memory-only store's and the closed writer's give `.memoryOnly`, and the other two `.unreadable`
+    ///
+    func testALoadGivesNothingFromAStoreThatHasNoRecordsToGive() async throws {
+        let memoryOnly = InMemoryTransferStore(mode: .memoryOnly)
+        try await memoryOnly.upsert(.make("a"))
+        let lockedStore = RecordingTransferStore(locked: Locked(true))
+        let closed = StoreWriter(predecessor: nil, makeStore: { InMemoryTransferStore(mode: .persistent) }, acknowledge: { _ in })
+        await closed.close()
+        let writers: [(StoreWriter, StoreWriter.Loaded)] = [
+            (StoreWriter(predecessor: nil, makeStore: { memoryOnly }, acknowledge: { _ in }), .memoryOnly),
+            (StoreWriter(predecessor: nil, makeStore: { UnreadableTransferStore() }, acknowledge: { _ in }), .unreadable),
+            (StoreWriter(predecessor: nil, makeStore: { lockedStore }, acknowledge: { _ in }), .unreadable),
+            (closed, .memoryOnly)
+        ]
+
+        for (index, (writer, expected)) in writers.enumerated() {
+            let loaded = Locked<StoreWriter.Loaded?>(nil)
+            writer.load { result in loaded.update { $0 = result } }
+            await writer.flush()
+            XCTAssertEqual(loaded.value, expected, "writer \(index)")
+        }
+    }
+
+    /// A load after one that failed reads the store again, so a store that can be opened by then gives its records.
+    ///
+    /// - Given: a writer over a store that holds a record and can't be opened yet, as before the device is first
+    ///   unlocked
+    /// - When:
+    ///    - it loads, the store becomes one it can open, and it loads again
+    /// - Then:
+    ///    - the first load gives `.unreadable`, and the second the record
+    ///
+    func testALoadAfterOneThatFailedReadsTheStoreAgain() async throws {
+        let locked = Locked(true)
+        let store = RecordingTransferStore(locked: locked)
+        await store.seed([.make("a")])
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        let loads = Locked<[StoreWriter.Loaded]>([])
+
+        writer.load { result in loads.update { $0.append(result) } }
+        await writer.flush()
+        locked.update { $0 = false }
+        writer.load { result in loads.update { $0.append(result) } }
+        await writer.flush()
+
+        let records = await store.records
+        XCTAssertEqual(loads.value, [.unreadable, .records(records)])
+        XCTAssertEqual(records.map(\.record.id), [TransferID("a")])
+    }
+
     /// After a failed write the transfer runs memory-only: its record is deleted and its later writes skipped.
     ///
     /// - Given: a store that fails transfer b's upsert at revision 2
@@ -227,6 +311,30 @@ final class StoreWriterTests: XCTestCase {
 
         let calls = await store.calls
         XCTAssertEqual(calls, ["upsert a 1", "delete a", "close"])
+    }
+
+    /// A load that read the store's records counts as a call that succeeded: from then on the store holds what this
+    /// writer wrote, so a cleanup delete that fails is tried again before the store closes.
+    ///
+    /// - Given: a store that fails transfer a's upsert at revision 1 and a's first delete
+    /// - When:
+    ///    - the writer loads the store's records, a is written at revision 1, and the writer is closed
+    /// - Then:
+    ///    - the load gives the store's records, none; after the failed upsert and its delete, the delete is tried once
+    ///      more before the store closes
+    ///
+    func testALoadThatReadTheStoreCountsAsOpen() async {
+        let store = ScriptedTransferStore(failing: ["a@1"], failingDeletes: ["a": 1])
+        let writer = StoreWriter(predecessor: nil, makeStore: { store }, acknowledge: { _ in })
+        let loaded = await withCheckedContinuation { continuation in
+            writer.load { continuation.resume(returning: $0) }
+        }
+        XCTAssertTrue(writer.enqueue(.upsert(.make("a", revision: 1)), token: StoreToken(transfer: TransferID("a"), write: 1)))
+        await writer.close()
+
+        XCTAssertEqual(loaded, .records([]))
+        let calls = await store.calls
+        XCTAssertEqual(calls, ["upsert a 1", "delete a", "delete a", "close"])
     }
 
     /// `close` finishes the queued writes, closes the store, and refuses later writes.

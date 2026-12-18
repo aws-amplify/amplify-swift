@@ -75,6 +75,12 @@ struct LiveSession: TransferSession {
         return LiveTask(task: task)
     }
 
+    /// URLSession's `getAllTasks`, each task with its `taskDescription`. A background session lists its suspended tasks
+    /// too; a default one lists only those resumed.
+    func allTasks() async -> [SessionTask] {
+        await session.allTasks.map { SessionTask(taskDescription: $0.taskDescription, task: LiveTask(task: $0)) }
+    }
+
     func invalidateAndCancel() {
         validity.invalidate()
         session.invalidateAndCancel()
@@ -197,6 +203,15 @@ struct LiveTask: TransferTask {
     // URLSessionTask's `response` is an atomic property, so any thread may read it.
     var responseETag: String? {
         (task.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
+    }
+
+    var taskIdentifier: Int? {
+        task.taskIdentifier
+    }
+
+    // Atomic, as `response` is.
+    var bytesSent: Int64 {
+        task.countOfBytesSent
     }
 }
 

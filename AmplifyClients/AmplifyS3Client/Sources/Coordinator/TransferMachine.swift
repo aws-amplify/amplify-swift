@@ -18,10 +18,13 @@ import Foundation
 ///   next attempt (T5);
 /// - progress is cumulative and never decreases (T9);
 /// - after `.due`, `deadline` is `nil` or later than `context.now`, and a paused machine's is `nil`, but for a
-///   multipart upload's stopped tasks' bounds (T6). The coordinator arms the wake for no deadline left at or before the
-///   `.due` it last gave, until the machine's next event.
+///   multipart upload's stopped tasks' bounds (T6) and, after a relaunch, its ListParts' backoff. The coordinator arms
+///   the wake for no deadline left at or before the `.due` it last gave, until the machine's next event.
 /// - a multipart upload starts a part only with a part slot, which the coordinator grants with `.slotGranted` while
 ///   its uploads hold fewer than its cap; a machine that wants one starts a part with it.
+/// - a machine rebuilt from a record, after a relaunch, starts from its record instead of `.start`, and is given
+///   `.linked` once, with the tasks of its earlier launch: it resumes those it adopts, and its new attempts go past
+///   every one the link names.
 protocol TransferMachine: Sendable {
     /// What the transfer's handle shows.
     var progress: S3TransferProgress { get }
@@ -48,6 +51,10 @@ protocol TransferMachine: Sendable {
 
     /// Whether it still waits for `uploadData`'s bytes to be written, which otherwise stop before their next step.
     var wantsStaging: Bool { get }
+
+    /// A machine rebuilt from a record, as it takes a client's context: an upload takes that client's stall watchdog,
+    /// armed at `now` if its task runs and has sent some of its body but not all. Only uploads have one (D14).
+    mutating func takeStallWatchdog(_ watchdog: StallWatchdog, now: UInt64)
 
     mutating func transition(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction]
 }
@@ -76,6 +83,8 @@ extension TransferMachine {
     var wantsStaging: Bool {
         false
     }
+
+    mutating func takeStallWatchdog(_ watchdog: StallWatchdog, now: UInt64) {}
 }
 
 /// What a machine works with besides its own state.
@@ -162,6 +171,37 @@ enum TransferEvent: Sendable {
     case headFailed(any Error)
     /// `deadline` has passed.
     case due
+    /// As the session first opens after a relaunch: the tasks of the transfer's earlier launch, which it may adopt.
+    /// Only a transfer the coordinator loaded from its store is given it, once.
+    case linked(LinkedTasks)
+    /// ListParts listed the parts S3 has of a multipart upload found in the store.
+    case partsListed([MultipartUploadMachine.ListedPart])
+    /// ListParts failed.
+    case listPartsFailed(any Error)
+}
+
+/// The tasks of a transfer's earlier launch, as its session first opens after a relaunch (§5.9).
+struct LinkedTasks: Sendable, Equatable {
+    /// The tasks it may adopt: those the session lists, and those whose end the session reported before it listed them.
+    /// It resumes each it adopts, which runs on; the coordinator cancels the others.
+    let tags: Set<TaskTag>
+    /// The latest attempt of each part that a listed task or a reported event showed: a new attempt goes past it, so an
+    /// old task's late event is stale (T5).
+    let lastAttempts: [Int: Int]
+    /// The staged file each multipart upload's part task sends.
+    let partFiles: [TaskTag: URL]
+    /// The bytes of its body each task had sent as it was linked, as URLSession counts them; 0, or none, for one whose
+    /// end the session reported before it listed it. An adopted upload task is watched for a stall only once it has
+    /// sent some.
+    let bytesSent: [TaskTag: Int64]
+
+    /// The task of `part`'s latest attempt, if it may adopt it; an older attempt's is stale.
+    func current(ofPart part: Int) -> TaskTag? {
+        guard let attempt = lastAttempts[part] else {
+            return nil
+        }
+        return tags.first { $0.part == part && $0.attempt == attempt }
+    }
 }
 
 /// What a machine asks of the coordinator.
@@ -218,6 +258,9 @@ enum TransferAction: Sendable {
     case abortUpload(MultipartUploadMachine.AbortRequest)
     /// Writes the record of a part S3 has, unless the transfer is not persisted.
     case persistPart(PartRecord)
+    /// Lists the parts S3 has of a multipart upload found in the store, every page, with the credentials of the client
+    /// it runs with; `.partsListed` or `.listPartsFailed` follows.
+    case listParts(MultipartUploadMachine.ListPartsRequest)
     /// Reads, with HeadObject, the object a multipart upload S3 no longer has would have made; `.objectHeaded` or
     /// `.headFailed` follows.
     case headObject(MultipartUploadMachine.HeadRequest)
@@ -231,7 +274,7 @@ extension TransferAction {
             taken == file
         case .inspectFile, .stageData, .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist,
              .finish, .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload,
-             .persistPart, .headObject:
+             .persistPart, .listParts, .headObject:
             false
         }
     }
