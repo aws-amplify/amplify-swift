@@ -7,10 +7,10 @@
 
 import Foundation
 
-/// A coordinator's serial queue for blocking file work: mapping a staged download into memory, moving one to its local
-/// file, and deleting staged files. Work there waits for the disk on a dispatch thread, never on one of the cooperative
-/// pool's few threads, as in Cognito's `runBlocking`. It is the second of the two queues the client makes, beside each
-/// session's delegate queue.
+/// A coordinator's serial queue for blocking file work: inspecting an upload's local file, mapping a staged download
+/// into memory, moving one to its local file, and deleting staged files. Work there waits for the disk on a dispatch
+/// thread, never on one of the cooperative pool's few threads, as in Cognito's `runBlocking`. It is the second of the
+/// two queues the client makes, beside each session's delegate queue.
 struct BlockingIO: Sendable {
     let queue: DispatchQueue
     /// How a move reads and sets protection classes: the file system's, unless a test gives its own.
@@ -27,6 +27,15 @@ struct BlockingIO: Sendable {
             queue.async {
                 continuation.resume(with: Result { try work() })
             }
+        }
+    }
+
+    /// The attributes of `file`, an upload's local file, as `UploadSource.inspect` checks and reads them. It runs
+    /// before an upload's first attempt and each later one, after the work queued here before it, so it waits for a
+    /// download's copy to another volume, however large.
+    func inspect(_ file: URL) async throws -> UploadSource.Attributes {
+        try await run {
+            try UploadSource.inspect(file)
         }
     }
 

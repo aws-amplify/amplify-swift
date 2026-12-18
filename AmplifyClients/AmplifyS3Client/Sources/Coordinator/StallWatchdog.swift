@@ -58,7 +58,7 @@ struct StallWatchdog: Sendable, Equatable {
         min(interval, Self.maximumWindow)
     }
 
-    /// Starts a full interval at `now`: when a task starts or resumes, and on progress.
+    /// Starts a full interval at `now`: on progress, from a task's first report.
     mutating func arm(now: UInt64) {
         let waiting = interval - window
         isObserving = waiting == 0

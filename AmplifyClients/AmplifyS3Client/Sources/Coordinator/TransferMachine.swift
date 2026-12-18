@@ -65,6 +65,10 @@ enum TransferEvent: Sendable {
     case start
     /// Its handle paused, resumed or cancelled it.
     case command(TransferCommand)
+    /// The upload's local file is a regular file the app can read, with these attributes.
+    case fileInspected(UploadSource.Attributes)
+    /// The upload's local file failed its checks, or could not be inspected.
+    case inspectFailed(any Error)
     /// The transfer's path resolved to `key`.
     case resolved(key: String)
     /// The transfer's path could not be resolved; the error is an `S3Error`.
@@ -101,6 +105,9 @@ enum TransferEvent: Sendable {
 
 /// What a machine asks of the coordinator.
 enum TransferAction: Sendable {
+    /// Checks that `file`, an upload's local file, is a regular file the app can read, and reads its size, modification
+    /// date and inode number, on the coordinator's blocking-I/O queue; `.fileInspected` or `.inspectFailed` follows.
+    case inspectFile(URL)
     /// Resolves `path` to its object key with the identity ID provider of the client that submitted the transfer;
     /// `.resolved` or `.resolveFailed` follows.
     case resolveKey(S3Path)
@@ -135,7 +142,7 @@ extension TransferAction {
         switch self {
         case .readFile(_, let taken), .moveFile(_, let taken, _):
             taken == file
-        case .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist, .finish:
+        case .inspectFile, .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist, .finish:
             false
         }
     }
@@ -149,4 +156,6 @@ struct PresignRequest: Sendable, Equatable {
     let accelerate: Bool
     /// For a GET, the `Content-Encoding` S3 is to answer with, which the URL signs; `nil` for the stored one.
     var responseContentEncoding: String?
+    /// A PUT's user metadata, which the URL carries as `x-amz-meta-` query items; a GET has none.
+    var metadata: [String: String] = [:]
 }

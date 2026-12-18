@@ -54,6 +54,8 @@ struct EffectID: Hashable, Sendable {
 /// Work that suspends. It runs off the actor in a task of its own, reaches the coordinator only through its async
 /// methods, and yields one result.
 enum TransferEffect: Sendable {
+    /// Checks and reads the attributes of transfer `id`'s local file on the blocking-I/O queue.
+    case inspectFile(TransferID, URL)
     /// Resolves transfer `id`'s path with `context`'s identity ID provider, that of the client that submitted it.
     case resolveKey(TransferID, S3Path, ServiceContext)
     /// Presigns `request` with `context`, the credentials and SDK configurations of the client that submitted the
@@ -71,6 +73,8 @@ enum TransferEffect: Sendable {
     /// The result of an effect refused because the coordinator is draining.
     func refused(with error: Error) -> EffectOutcome {
         switch self {
+        case .inspectFile(let id, _):
+            .inspectFailed(id, error)
         case .resolveKey(let id, _, _):
             .resolveFailed(id, error)
         case .presign(let tag, _, _):
@@ -95,6 +99,10 @@ struct EffectResult: Sendable {
 
 /// What an effect came back with.
 enum EffectOutcome: Sendable {
+    /// Transfer `id`'s local file is a regular file the app can read, with these attributes.
+    case fileInspected(TransferID, UploadSource.Attributes)
+    /// Transfer `id`'s local file failed its checks, or could not be inspected.
+    case inspectFailed(TransferID, any Error)
     /// Transfer `id`'s path resolved to `key`.
     case resolved(TransferID, key: String)
     /// Transfer `id`'s path could not be resolved; the error is an `S3Error`.
@@ -122,6 +130,10 @@ enum EffectOutcome: Sendable {
     /// The transfer the outcome is for, and the event its machine is given; `.taskCreated`'s once the task is kept.
     var routed: (transfer: TransferID, event: TransferEvent) {
         switch self {
+        case .fileInspected(let id, let attributes):
+            (id, .fileInspected(attributes))
+        case .inspectFailed(let id, let error):
+            (id, .inspectFailed(error))
         case .resolved(let id, let key):
             (id, .resolved(key: key))
         case .resolveFailed(let id, let error):

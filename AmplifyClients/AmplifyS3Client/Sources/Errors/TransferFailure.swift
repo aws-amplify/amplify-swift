@@ -28,12 +28,12 @@ struct TransferFailure: Error, Sendable {
 }
 
 extension S3Error {
-    /// An upload its stall watchdog stopped after `timeout` seconds without progress.
+    /// An upload its stall watchdog stopped after `timeout` seconds without progress while it was sending.
     static func stalled(after timeout: TimeInterval) -> S3Error {
         .transfer(
             "The upload made no progress for \(describe(seconds: timeout)), so it was stopped.",
             "Check the network connection, then upload again. progressStallTimeout sets how long an upload may go "
-                + "without progress.",
+                + "without progress while it is sending.",
             TransferFailure(reason: .stall)
         )
     }

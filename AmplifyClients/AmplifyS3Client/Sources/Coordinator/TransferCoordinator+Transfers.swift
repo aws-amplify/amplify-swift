@@ -151,26 +151,39 @@ extension TransferCoordinator {
 
     private func carryOut(_ action: TransferAction, for id: TransferID, date: Date) {
         switch action {
-        case .resolveKey(let path):
-            launch(for: id) { .resolveKey(id, path, $0) }
-        case .presign(let tag, let request):
-            launch(for: id) { .presign(tag, request, $0) }
-        case .startTask(let tag, let request):
-            launch(.startTask(tag, request))
         case .resumeTask(let tag):
             resumeTask(tag)
         case .cancelTask(let tag):
             cancelTask(tag)
         case .pauseTask(let tag):
             pauseTask(tag)
-        case .readFile(let tag, let file):
-            launch(.readFile(tag, file))
-        case .moveFile(let tag, let file, let destination):
-            launch(.moveFile(tag, file, destination: destination))
         case .persist(let record):
             persist(record, for: id, date: date)
         case .finish(let outcome):
             finish(id, with: outcome)
+        case .inspectFile, .resolveKey, .presign, .startTask, .readFile, .moveFile:
+            launchEffect(of: action, for: id)
+        }
+    }
+
+    /// Launches the effect that `action`, of transfer `id`, asks for.
+    private func launchEffect(of action: TransferAction, for id: TransferID) {
+        switch action {
+        case .inspectFile(let file):
+            launch(.inspectFile(id, file))
+        case .resolveKey(let path):
+            launch(for: id) { .resolveKey(id, path, $0) }
+        case .presign(let tag, let request):
+            launch(for: id) { .presign(tag, request, $0) }
+        case .startTask(let tag, let request):
+            launch(.startTask(tag, request))
+        case .readFile(let tag, let file):
+            launch(.readFile(tag, file))
+        case .moveFile(let tag, let file, let destination):
+            launch(.moveFile(tag, file, destination: destination))
+        case .resumeTask, .cancelTask, .pauseTask, .persist, .finish:
+            // `carryOut` carries these out itself.
+            break
         }
     }
 
@@ -278,121 +291,5 @@ extension TransferCoordinator {
         }
         transfers[id]?.reported = entry.machine.progress
         entry.handle?.update(entry.machine.progress)
-    }
-
-    // MARK: - Effects
-
-    /// Launches the effect `make` builds with the context of the client that submitted transfer `id`.
-    private func launch(for id: TransferID, _ make: (ServiceContext) -> TransferEffect) {
-        guard let context = transfers[id]?.context else {
-            return
-        }
-        launch(make(context))
-    }
-
-    /// Runs `effect` in a task of its own, tracked until its result is applied. A draining coordinator runs none: the
-    /// transfer hears it was refused, as it would have from the effect.
-    private func launch(_ effect: TransferEffect) {
-        lastEffectID += 1
-        let id = EffectID(rawValue: lastEffectID)
-        guard phase == .live else {
-            abandon(effect)
-            inbox.yield(.effect(EffectResult(id: id, outcome: effect.refused(with: Self.stoppedTransfers))))
-            return
-        }
-        effects[id] = Task {
-            await Self.perform(effect, id: id, on: self)
-        }
-    }
-
-    /// Lets go of what a refused effect would have taken: the task it was to pause, or the file it was to read or move.
-    private func abandon(_ effect: TransferEffect) {
-        switch effect {
-        case .pauseTask(_, let task):
-            task?.cancel()
-        case .readFile(_, let file), .moveFile(_, let file, _):
-            blockingIO.remove(file)
-        case .resolveKey, .presign, .startTask:
-            break
-        }
-    }
-
-    /// Runs `effect` off the actor and yields its one result. Being static, it reaches the coordinator only through its
-    /// nonisolated members and its async methods.
-    private nonisolated static func perform(_ effect: TransferEffect, id: EffectID, on coordinator: TransferCoordinator) async {
-        let outcome: EffectOutcome = switch effect {
-        case .resolveKey(let transfer, let path, let context):
-            await resolve(path, of: transfer, with: context)
-        case .presign(let tag, let request, let context):
-            await presign(request, for: tag, with: context)
-        case .startTask(let tag, let request):
-            await startTask(request, for: tag, on: coordinator)
-        case .pauseTask(let tag, let task):
-            await pause(task, for: tag)
-        case .readFile(let tag, let file):
-            await read(file, for: tag, on: coordinator.blockingIO)
-        case .moveFile(let tag, let file, let destination):
-            await move(file, to: destination, for: tag, on: coordinator.blockingIO)
-        }
-        coordinator.inbox.yield(.effect(EffectResult(id: id, outcome: outcome)))
-    }
-
-    /// Resolves `path` as the request APIs do: the identity ID provider, user code, runs here and never in `apply`.
-    private nonisolated static func resolve(_ path: S3Path, of transfer: TransferID, with context: ServiceContext) async -> EffectOutcome {
-        do {
-            var paths = context.pathResolver()
-            return try await .resolved(transfer, key: paths.key(for: path))
-        } catch {
-            return .resolveFailed(transfer, error)
-        }
-    }
-
-    private nonisolated static func presign(_ request: PresignRequest, for tag: TaskTag, with context: ServiceContext) async -> EffectOutcome {
-        do {
-            let url = try await ClientCore.perform("presign the transfer request") {
-                try await context.presigner.url(
-                    request.method,
-                    key: request.key,
-                    in: request.target,
-                    seconds: presignedURLLifetime,
-                    accelerate: request.accelerate,
-                    responseContentEncoding: request.responseContentEncoding
-                )
-            }
-            return .presigned(tag, url)
-        } catch {
-            return .presignFailed(tag, error)
-        }
-    }
-
-    private nonisolated static func startTask(_ request: TransportRequest, for tag: TaskTag, on coordinator: TransferCoordinator) async -> EffectOutcome {
-        do {
-            let session = try await coordinator.ensureSession()
-            return try await .taskCreated(tag, session.makeTask(for: request, tag: tag))
-        } catch {
-            return .taskFailed(tag, error)
-        }
-    }
-
-    /// Cancels `task` for its resume data, then reads the `ETag` its response had, if one came.
-    private nonisolated static func pause(_ task: (any TransferTask)?, for tag: TaskTag) async -> EffectOutcome {
-        let resumeData = await task?.cancelProducingResumeData()
-        return .taskPaused(tag, resumeData: resumeData, eTag: task?.responseETag)
-    }
-
-    private nonisolated static func read(_ file: URL, for tag: TaskTag, on blockingIO: BlockingIO) async -> EffectOutcome {
-        do {
-            return try await .fileRead(tag, blockingIO.readAndRemove(file))
-        } catch {
-            return .readFailed(tag, error)
-        }
-    }
-
-    private nonisolated static func move(_ file: URL, to destination: URL, for tag: TaskTag, on blockingIO: BlockingIO) async -> EffectOutcome {
-        do {
-            return try await .fileMoved(tag, size: blockingIO.moveOrRemove(file, to: destination, for: tag.transfer))
-        } catch {
-            return .moveFailed(tag, error)
-        }
     }
 }

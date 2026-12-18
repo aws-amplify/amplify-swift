@@ -103,7 +103,7 @@ final class TransferCoordinatorWakeTests: XCTestCase {
                 caseName: "transfer",
                 description: "The upload made no progress for 60 seconds, so it was stopped.",
                 suggestion: "Check the network connection, then upload again. progressStallTimeout sets how long an upload "
-                    + "may go without progress."
+                    + "may go without progress while it is sending."
             ))
             XCTAssertEqual(((error as? S3Error)?.underlyingError as? TransferFailure)?.reason, .stall)
         }

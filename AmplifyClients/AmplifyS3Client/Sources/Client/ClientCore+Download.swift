@@ -31,19 +31,6 @@ extension ClientCore {
             range: range,
             destination: destination
         )
-        return withCoordinator(for: context.scope(of: target)) { coordinator in
-            let handle = TransferHandle<Value>(id: machine.id, initial: machine.progress, control: coordinator.control)
-            let operation = S3Operation(handle: handle)
-            let request = TransferRequest(
-                id: machine.id,
-                machine: machine,
-                handle: handle,
-                operation: operation,
-                context: context,
-                isPersisted: machine.isPersisted
-            )
-            coordinator.inbox.yield(.submit(request))
-            return operation
-        }
+        return submit(machine, id: machine.id, to: target, isPersisted: machine.isPersisted)
     }
 }

@@ -26,7 +26,8 @@ public struct AmplifyS3ClientOptions {
     /// The multipart part size in bytes, from 5 MiB to 5 GiB; it doubles while an upload would need 10,000 parts or more.
     public let multipartUploadPartSize: Int64
     /// Fails an upload that makes no progress for this long: `.seconds(_:)`, finite and greater than 0, or `.disabled`,
-    /// the default, to turn it off. An upload's options can override it.
+    /// the default, to turn it off. An upload's options can override it. It counts from the request's first bytes sent,
+    /// so a request URLSession holds back, such as one past its connections per host, isn't a stall.
     public let progressStallTimeout: S3StallTimeout
     /// Keeps this client's transfers apart from other clients' in the same bucket and region: it lists, resumes and
     /// cleans up only transfers that clients with the same identifier started, or, if `nil`, the default, clients with

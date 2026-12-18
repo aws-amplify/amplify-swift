@@ -38,6 +38,8 @@ struct Presigner: Sendable {
     ///     on a negative or NaN value.
     ///   - responseContentEncoding: For a GET, the `Content-Encoding` S3 answers with, signed into the URL as
     ///     `response-content-encoding`; ignored for a PUT.
+    ///   - metadata: For a PUT, user metadata the URL carries and signs as `x-amz-meta-` query items, which S3 stores
+    ///     with the object; a GET ignores it. The `Content-Type` an upload sends is not signed, so it needs none.
     /// - Throws: What the SDK throws, such as the credentials provider's error or an `EndpointError`, or
     ///   `unbuildableURL`.
     func url(
@@ -46,7 +48,8 @@ struct Presigner: Sendable {
         in target: BucketTarget,
         seconds: TimeInterval,
         accelerate: Bool,
-        responseContentEncoding: String? = nil
+        responseContentEncoding: String? = nil,
+        metadata: [String: String] = [:]
     ) async throws -> URL {
         let configuration = clients.configuration(for: ServiceClientCache.Key(region: target.region, accelerate: accelerate))
         let presigned: URL? = switch method {
@@ -54,7 +57,7 @@ struct Presigner: Sendable {
             try await GetObjectInput(bucket: target.bucketName, key: key, responseContentEncoding: responseContentEncoding)
                 .presignURL(config: configuration, expiration: seconds)
         case .put:
-            try await PutObjectInput(bucket: target.bucketName, key: key)
+            try await PutObjectInput(bucket: target.bucketName, key: key, metadata: metadata)
                 .presignURL(config: configuration, expiration: seconds)
         }
         guard let presigned, let url = Self.normalized(presigned) else {

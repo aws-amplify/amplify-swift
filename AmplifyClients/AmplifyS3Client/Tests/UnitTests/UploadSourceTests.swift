@@ -1,0 +1,409 @@
+//
+// Copyright Amazon.com Inc. or its affiliates.
+// All Rights Reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+@_spi(AmplifyExperimental) @testable import AmplifyS3Client
+import XCTest
+
+/// The local file `uploadFile` reads, on the file system: the checks on its URL and on the file, the attributes read
+/// from it, and the errors a check fails with.
+final class UploadSourceTests: XCTestCase {
+
+    // MARK: - The file
+
+    /// A regular file's size, modification date and inode number are read.
+    ///
+    /// - Given: a file of 300 bytes whose modification date is set to a known time, with a fraction of a second
+    /// - When:
+    ///    - it is inspected
+    /// - Then:
+    ///    - its attributes have the size, 300, the modification date, to the millisecond, and the inode number
+    ///      `FileManager` gives as its system file number
+    ///
+    func testInspectReadsTheSizeAndModificationDate() throws {
+        let file = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(300))
+        let modified = Date(timeIntervalSince1970: 1_800_000_000.25)
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+
+        let attributes = try UploadSource.inspect(file)
+
+        XCTAssertEqual(attributes.size, 300)
+        XCTAssertEqual(attributes.modificationDate.timeIntervalSince1970, modified.timeIntervalSince1970, accuracy: 0.001)
+        let number = try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? NSNumber
+        XCTAssertEqual(attributes.inode, try XCTUnwrap(number).uint64Value)
+    }
+
+    /// Another file moved into a file's place is another file, though it has the same size and modification date: only
+    /// the inode number tells them apart.
+    ///
+    /// - Given: a file of 300 bytes modified at a known time, inspected; another file of 300 bytes beside it, given the
+    ///   same modification date
+    /// - When:
+    ///    - the second is moved over the first, and the first's URL is inspected again
+    /// - Then:
+    ///    - the attributes have the same size and modification date, another inode number, and so aren't equal
+    ///
+    func testAReplacedFileOfTheSameSizeAndDateIsAnotherFile() throws {
+        let locals = try LocalFiles(for: self)
+        let file = try locals.file("photo.jpg", holding: objectBytes(300))
+        let replacement = try locals.file("photo.jpg.new", holding: objectBytes(300))
+        let modified = Date(timeIntervalSince1970: 1_800_000_000)
+        for url in [file, replacement] {
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        }
+        let inspected = try UploadSource.inspect(file)
+
+        XCTAssertEqual(rename(replacement.path, file.path), 0, "\(errno)")
+        let found = try UploadSource.inspect(file)
+
+        XCTAssertEqual(found.size, inspected.size)
+        XCTAssertEqual(found.modificationDate, inspected.modificationDate)
+        XCTAssertNotEqual(found.inode, inspected.inode)
+        XCTAssertNotEqual(found, inspected)
+    }
+
+    /// An empty file is a file to upload, and so is a symbolic link to a file, which is read through.
+    ///
+    /// - Given: an empty file, and a symbolic link to a file of 64 bytes
+    /// - When:
+    ///    - each is inspected
+    /// - Then:
+    ///    - the empty file's size is 0, and the link's attributes are its file's
+    ///
+    func testAnEmptyFileAndALinkToAFileAreFiles() throws {
+        let locals = try LocalFiles(for: self)
+        let empty = try locals.file("empty.txt", holding: Data())
+        let target = try locals.file("photo.jpg", holding: objectBytes(64))
+        let link = locals.url("link.jpg")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        XCTAssertEqual(try UploadSource.inspect(empty).size, 0)
+        XCTAssertEqual(try UploadSource.inspect(link), try UploadSource.inspect(target))
+    }
+
+    /// Nothing at the URL, or a path that goes through a file, is a missing file.
+    ///
+    /// - Given: a URL with nothing there, and a URL under a file, as if the file were a directory
+    /// - When:
+    ///    - each is inspected
+    /// - Then:
+    ///    - each throws `.missing`
+    ///
+    func testAMissingFileFailsAsMissing() throws {
+        let locals = try LocalFiles(for: self)
+        let file = try locals.file("photo.jpg", holding: objectBytes(8))
+
+        for url in [locals.url("missing.jpg"), file.appendingPathComponent("inner.jpg", isDirectory: false)] {
+            XCTAssertThrowsError(try UploadSource.inspect(url), url.lastPathComponent) { error in
+                XCTAssertEqual(error as? UploadSource.Failure, .missing)
+            }
+        }
+    }
+
+    /// A directory, and something else that is not a regular file, such as a named pipe or a socket, are not files to
+    /// upload.
+    ///
+    /// - Given: a directory, named by a file URL with a trailing slash and by one without, a named pipe, and a
+    ///   Unix-domain socket, where its path fits in a socket address, as the macOS temporary directory's does
+    /// - When:
+    ///    - each is inspected
+    /// - Then:
+    ///    - the directory throws `.directory` for both URLs, and the pipe and the socket `.notAFile`, from their
+    ///      `stat`: an open of the socket, which `open(2)` refuses, would make it a file the app can't read
+    ///
+    func testADirectoryOrANamedPipeIsNotAFile() throws {
+        let locals = try LocalFiles(for: self)
+        let path = locals.url("photos").path
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        let pipe = locals.url("pipe")
+        XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+        let socket = locals.url("socket")
+        let hasSocket = try bindSocket(at: socket)
+
+        for directory in [URL(fileURLWithPath: path, isDirectory: true), URL(fileURLWithPath: path, isDirectory: false)] {
+            XCTAssertThrowsError(try UploadSource.inspect(directory), directory.absoluteString) { error in
+                XCTAssertEqual(error as? UploadSource.Failure, .directory)
+            }
+        }
+        XCTAssertThrowsError(try UploadSource.inspect(pipe)) { error in
+            XCTAssertEqual(error as? UploadSource.Failure, .notAFile)
+        }
+        if hasSocket {
+            XCTAssertThrowsError(try UploadSource.inspect(socket)) { error in
+                XCTAssertEqual(error as? UploadSource.Failure, .notAFile, "\(error)")
+            }
+        }
+    }
+
+    /// Opening a file for reading doesn't wait for a writer, so a named pipe that takes a file's place between its
+    /// `stat` and its open can't hold the blocking-I/O queue.
+    ///
+    /// - Given: a named pipe with no writer
+    /// - When:
+    ///    - it is opened for reading, on another thread
+    /// - Then:
+    ///    - the open returns at once, without an error
+    ///
+    func testOpeningANamedPipeDoesNotWaitForAWriter() throws {
+        let pipe = try LocalFiles(for: self).url("pipe")
+        XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+        let opened = expectation(description: "The pipe was opened")
+
+        DispatchQueue.global().async {
+            do {
+                try UploadSource.openForReading(pipe)
+            } catch {
+                XCTFail("The open failed: \(error)")
+            }
+            opened.fulfill()
+        }
+
+        wait(for: [opened], timeout: 2)
+        // On a regression the open still waits: a writer lets it go. Without a waiting reader this fails, harmlessly.
+        close(open(pipe.path, O_WRONLY | O_NONBLOCK))
+    }
+
+    /// A file that is gone by the time it is opened is missing, as one gone at its `stat` is, not a file the app can't
+    /// read.
+    ///
+    /// - Given: a URL with nothing there, and a URL under a file, as if the file were a directory
+    /// - When:
+    ///    - each is opened for reading, as the inspection does after its `stat`
+    /// - Then:
+    ///    - each throws `.missing`, which maps to "The file to upload is missing."
+    ///
+    func testAFileGoneBeforeItsOpenIsMissing() throws {
+        let locals = try LocalFiles(for: self)
+        let file = try locals.file("photo.jpg", holding: objectBytes(8))
+
+        for url in [locals.url("missing.jpg"), file.appendingPathComponent("inner.jpg", isDirectory: false)] {
+            XCTAssertThrowsError(try UploadSource.openForReading(url), url.lastPathComponent) { error in
+                XCTAssertEqual(error as? UploadSource.Failure, .missing, "\(error)")
+                XCTAssertEqual(UploadSource.failure(error).errorDescription, "The file to upload is missing.")
+            }
+        }
+    }
+
+    /// A file the app can't open for reading fails with the file system's error.
+    ///
+    /// - Given: a file whose permissions were then made 000
+    /// - When:
+    ///    - it is inspected
+    /// - Then:
+    ///    - it throws POSIX's `EACCES`
+    ///
+    func testAFileTheAppCantReadFailsWithTheFileSystemsError() throws {
+        let file = try LocalFiles(for: self).file("photo.jpg", holding: objectBytes(8))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        }
+
+        XCTAssertThrowsError(try UploadSource.inspect(file)) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .EACCES, "\(error)")
+        }
+    }
+
+    /// A file under a directory the app can't search fails with the file system's error, not as missing.
+    ///
+    /// - Given: a file in a directory whose permissions were then made 000
+    /// - When:
+    ///    - it is inspected
+    /// - Then:
+    ///    - it throws POSIX's `EACCES`, not `.missing`
+    ///
+    func testAFileInADirectoryTheAppCantSearchIsNotReportedMissing() throws {
+        let locked = try LocalFiles(for: self).url("locked")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: false)
+        let file = locked.appendingPathComponent("photo.jpg", isDirectory: false)
+        try objectBytes(8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+        }
+
+        XCTAssertThrowsError(try UploadSource.inspect(file)) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .EACCES, "\(error)")
+        }
+    }
+
+    /// The blocking-I/O queue inspects a file as `UploadSource` does.
+    ///
+    /// - Given: a file of 10 bytes, and a URL with nothing there
+    /// - When:
+    ///    - the coordinator's queue inspects each
+    /// - Then:
+    ///    - the first gives its size, and the second throws `.missing`
+    ///
+    func testTheBlockingIOQueueInspectsAFile() async throws {
+        let blockingIO = BlockingIO(label: "com.amazonaws.amplify.storage.test.io")
+        let locals = try LocalFiles(for: self)
+        let file = try locals.file("photo.jpg", holding: objectBytes(10))
+
+        let attributes = try await blockingIO.inspect(file)
+        do {
+            _ = try await blockingIO.inspect(locals.url("missing.jpg"))
+            XCTFail("Expected the file to be missing")
+        } catch {
+            XCTAssertEqual(error as? UploadSource.Failure, .missing)
+        }
+
+        XCTAssertEqual(attributes.size, 10)
+    }
+
+    // MARK: - The URL
+
+    /// A local URL that can't name a file to read is `.validation`, before the file is looked at; a file URL with an
+    /// absolute path passes, a directory's too, since the file system tells a directory.
+    ///
+    /// - Given: an `https` URL, a `file:` URL with a relative path, a file's URL, and a directory's file URL
+    /// - When:
+    ///    - each is checked
+    /// - Then:
+    ///    - the first two are `.validation` with their own texts, and the last two pass, though nothing is there
+    ///
+    func testTheURLChecks() throws {
+        let cases: [(URL, String, String)] = [
+            (
+                try XCTUnwrap(URL(string: "https://example.com/photo.jpg")),
+                "The local URL is not a file URL.",
+                "Pass the file URL of the file to upload, such as "
+                    + "FileManager.default.temporaryDirectory.appendingPathComponent(\"photo.jpg\")."
+            ),
+            (
+                try XCTUnwrap(URL(string: "file:photo.jpg")),
+                "The local URL's path is not absolute.",
+                "Pass a file URL with an absolute path, such as "
+                    + "FileManager.default.temporaryDirectory.appendingPathComponent(\"photo.jpg\")."
+            )
+        ]
+
+        for (url, description, suggestion) in cases {
+            guard let error = UploadSource.validate(url) else {
+                XCTFail("Expected \(description)")
+                continue
+            }
+            assertValidation(error, description, suggestion: suggestion)
+        }
+        let missing = "/tmp/missing-\(UUID().uuidString)"
+        XCTAssertNil(UploadSource.validate(URL(fileURLWithPath: missing + ".jpg", isDirectory: false)))
+        XCTAssertNil(UploadSource.validate(URL(fileURLWithPath: missing, isDirectory: true)))
+    }
+
+    // MARK: - The errors
+
+    /// Each failure is `.localFile` with its own texts, which name no path; the file system's error stays underneath,
+    /// and an `S3Error` passes through.
+    ///
+    /// - Given: the four failures, POSIX's `EACCES`, and an `S3Error`
+    /// - When:
+    ///    - each is mapped
+    /// - Then:
+    ///    - a missing file has the texts of one the session refuses; a directory, a file that isn't a regular file, a
+    ///      file that changed and the `EACCES`, which is underneath, have theirs; the `S3Error` is unchanged
+    ///
+    func testEachFailuresTexts() {
+        let cases: [(Error, ExpectedS3Error)] = [
+            (UploadSource.Failure.missing, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload is missing.",
+                suggestion: "Check that the file exists, then start the upload again."
+            )),
+            (UploadSource.Failure.directory, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The local URL is a directory, which can't be uploaded.",
+                suggestion: "Pass the URL of a file, then start the upload again."
+            )),
+            (UploadSource.Failure.notAFile, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The local URL is not a regular file.",
+                suggestion: "Pass the URL of a regular file, such as one the app wrote, then start the upload again."
+            )),
+            (UploadSource.Failure.changed, ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload changed after the upload started.",
+                suggestion: "Start the upload again once nothing is writing to the file."
+            )),
+            (POSIXError(.EACCES), ExpectedS3Error(
+                caseName: "localFile",
+                description: "The file to upload could not be read.",
+                suggestion: "Check that the app can read the file, and that its protection lets it be read when the upload "
+                    + "runs, then start the upload again."
+            ))
+        ]
+
+        for (error, expected) in cases {
+            assertS3Error(UploadSource.failure(error), expected)
+        }
+        XCTAssertEqual((UploadSource.failure(POSIXError(.EACCES)).underlyingError as? POSIXError)?.code, .EACCES)
+        let passed = UploadSource.failure(TransferCoordinator.stoppedTransfers)
+        XCTAssertEqual(passed.errorDescription, TransferCoordinator.stoppedTransfers.errorDescription)
+    }
+
+    /// URLSession's errors for a file it couldn't send have the texts the inspection gives the same problem, with the
+    /// URL error underneath; its other errors aren't the file's.
+    ///
+    /// - Given: URLSession's errors for a missing file, a directory and a file it can't read; a network failure; and
+    ///   POSIX's `EACCES`
+    /// - When:
+    ///    - each is mapped as a send failure
+    /// - Then:
+    ///    - the first three are `.localFile` with the texts of `.missing`, `.directory` and `EACCES`, each with its URL
+    ///      error underneath; the network failure and the POSIX error are not mapped
+    ///
+    func testURLSessionsFileErrorsHaveTheInspectionsTexts() {
+        let cases: [(URLError.Code, Error)] = [
+            (.fileDoesNotExist, UploadSource.Failure.missing),
+            (.fileIsDirectory, UploadSource.Failure.directory),
+            (.noPermissionsToReadFile, POSIXError(.EACCES))
+        ]
+
+        for (code, inspected) in cases {
+            guard let mapped = UploadSource.sendFailure(URLError(code)) else {
+                XCTFail("Expected \(code.rawValue) to be the file's")
+                continue
+            }
+            let expected = UploadSource.failure(inspected)
+            assertS3Error(mapped, ExpectedS3Error(
+                caseName: "localFile",
+                description: expected.errorDescription,
+                suggestion: expected.recoverySuggestion
+            ))
+            XCTAssertEqual((mapped.underlyingError as? URLError)?.code, code)
+        }
+        XCTAssertNil(UploadSource.sendFailure(URLError(.notConnectedToInternet)))
+        XCTAssertNil(UploadSource.sendFailure(POSIXError(.EACCES)))
+    }
+
+    // MARK: - Helpers
+
+    /// Binds a Unix-domain socket at `url`, closed when the test ends; `false`, binding nothing, if the path doesn't
+    /// fit in a socket address, as a simulator's temporary directory's doesn't.
+    private func bindSocket(at url: URL) throws -> Bool {
+        var address = sockaddr_un()
+        let path = Array(url.path.utf8)
+        guard path.count < MemoryLayout.size(ofValue: address.sun_path) else {
+            return false
+        }
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
+        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        addTeardownBlock { close(descriptor) }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bound == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return true
+    }
+}

@@ -9,11 +9,79 @@ import Foundation
 
 @_spi(AmplifyExperimental)
 public extension AmplifyS3Client {
-    /// Uploads a local file, with multipart upload above `multipartUploadThreshold`.
+    /// Uploads a local file to an object, with one PUT when the file is at most `multipartUploadThreshold` bytes.
     ///
-    /// Errors, including validation errors, arrive through the returned operation's `value`.
+    /// It returns at once. The transfer runs on the bucket's transfer URLSession, which on iOS, tvOS and watchOS is a
+    /// background one, and the file is first checked off the cooperative thread pool. An upload is a PUT with a URL
+    /// presigned for 50 minutes, which carries the metadata as `x-amz-meta-` query items; the content type is a header.
+    ///
+    /// - Multipart upload, for a file larger than `multipartUploadThreshold`, and `serverSideEncryption` are not
+    ///   implemented yet: such an upload fails, with `S3Error.unknown`.
+    /// - It is saved in the bucket's transfer store once its key is known, and again when it pauses, resumes and ends,
+    ///   so that `listTransfers` can return it after the app restarts. If the store can't save it, it runs on in memory
+    ///   only. Once its operation has the result, it is forgotten. While no operation of it is held it runs on, and its
+    ///   result stays in the store for `listTransfers`, also when a progress stream outlives the operation: a stream
+    ///   ends with the final snapshot, but carries no value or error.
+    /// - A pause cancels the PUT, and a resume sends the whole file again, with a new URL. A pause can't stop a PUT
+    ///   that URLSession has finished: the upload shows paused, and is saved as paused, until S3's response is handled,
+    ///   then completes with it, and a PUT a resume started meanwhile is cancelled. A cancel in that time ends the
+    ///   upload as `.cancelled`, and a resume that finds the file changed fails it with `S3Error.localFile`, though S3
+    ///   has the object. A cancelled PUT may be stored too, if it reached S3 before the cancel: one a pause or a cancel
+    ///   stops after its last byte leaves the upload paused or cancelled, and a resume then stores the file again, as a
+    ///   second version in a versioned bucket; one a resume started may be stored after the PUT the upload completes
+    ///   with, and is then the current version, while the result has the earlier version ID.
+    /// - A failed attempt is retried after a backoff when S3, the network or the credentials provider may let the next
+    ///   one succeed: up to 3 times, up to 7 when S3 asks for fewer requests, and up to 9 over 45 to 90 seconds when
+    ///   the device has no network connection or loses it; a resume starts the count again. An expired URL is presigned
+    ///   again at once.
+    ///   That isn't counted the first time, nor ever when the PUT waited longer than its URL's 50 minutes to be sent,
+    ///   as one URLSession holds back can.
+    /// - With a stall timeout, the upload's `progressStallTimeout`, else the client's, a PUT that has started sending
+    ///   and then sends no bytes for that long fails the upload with `S3Error.transfer`. One that URLSession holds back,
+    ///   past the session's connections per host, or in a background session that starts it later or waits until the
+    ///   device is online, isn't a stall. Once the PUT has sent the whole file, URLSession's request timeout bounds the
+    ///   wait for S3's response instead, and a timeout is retried.
+    /// - `progress` counts the bytes sent out of the file's size. The count never decreases: after a resume, which sends
+    ///   the file again from its first byte, it stays until the new PUT passes it. Its state is `.waiting` until the
+    ///   PUT's task is resumed, after a resume too, and while a retry waits; then `.inProgress`, even while URLSession
+    ///   holds the PUT back.
+    ///
+    /// - Parameters:
+    ///   - path: The object's key, or a resolver that builds it from the identity ID.
+    ///   - local: The file to upload: a file URL with an absolute path. URLSession reads the file again for each
+    ///     attempt, so it must stay there, unchanged and readable, until the upload ends; keep a security-scoped URL's
+    ///     access until then. Each attempt sends it through a hard link the client makes as the attempt starts, so
+    ///     deleting it doesn't stop an attempt that has started, and its storage is freed once that attempt ends; a file
+    ///     on another volume is sent as it is. Each attempt after the first checks it first, and the upload fails if
+    ///     another file is there, or it has another size or modification date than when the upload started.
+    ///   - options: The metadata, without the `x-amz-meta-` prefix, sent as given: ASCII is the portable choice, since
+    ///     S3 may return other text RFC 2047-encoded. The bucket, when it is not `clientConfiguration.bucket`; the
+    ///     content type, `application/octet-stream` when `nil`; whether to use S3 Transfer Acceleration instead of the
+    ///     client's `useAccelerateEndpoint`; and the stall timeout, the client's when `nil`, none for `.disabled`.
+    /// - Returns: The transfer's operation. Its `value` is the object as the upload made it: its key as `path`, the
+    ///   file's size when the upload started, the ETag, quotes included, and the version ID from S3's response, and
+    ///   the content type and the metadata as sent. Its `lastModified` is `nil`, since S3's response has none.
+    ///   `getProperties` reads the object as S3 stores it: with its date, and the metadata names in lowercase.
+    ///
+    /// Errors, including validation errors, arrive through the returned operation's `value`. The bucket is checked
+    /// first, then the stall timeout, and one that is not valid fails the operation before it returns. `local` is
+    /// checked next, then the file there, then the path, so an invalid one presigns and sends nothing. `value` throws
+    /// `S3Error.validation` for a `fromOutputs` name that `buckets` does not have, a `fromBucketInfo` bucket whose name
+    /// or region is not valid, a `progressStallTimeout` of `.seconds(_:)` that isn't finite and greater than 0, a
+    /// `local` that is not a file URL or has a relative path, or a key that is empty, starts with "/" or is longer than
+    /// 1,024 bytes in UTF-8; `S3Error.localFile` if nothing is at `local`, a directory, whether or not `local` ends in
+    /// "/", or something else that is not a regular file is there, the app can't read it, it can't be read during the
+    /// upload, or an attempt after the first finds another file there, or one of another size or modification date;
+    /// `S3Error.configuration` for a `fromIdentityID` path on a client without an identity ID provider, for a region,
+    /// bucket or acceleration setting that S3's endpoint rules refuse, or in an app extension; `S3Error.credentials` if
+    /// the identity ID provider fails, or the credentials provider does, after its retries when the provider's error
+    /// says to retry with backoff; `S3Error.accessDenied` if the credentials may not write the object;
+    /// `S3Error.notFound` if the bucket does not exist; `S3Error.service` for other S3 errors, such as an accelerated
+    /// upload to a bucket without Transfer Acceleration; `S3Error.transfer` if the upload stalled; `S3Error.cancelled`
+    /// after `cancel()`; and `S3Error.unknown` for other failures, such as a network failure on the last attempt, and
+    /// for the uploads not implemented yet.
     @discardableResult
     func uploadFile(path: S3Path, local: URL, options: S3UploadFileOptions = S3UploadFileOptions()) -> S3Operation<S3UploadResult> {
-        S3Operation(failedWith: .notYetImplemented("uploadFile"))
+        core.upload(path, from: local, options: options)
     }
 }
