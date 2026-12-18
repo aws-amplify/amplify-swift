@@ -20,9 +20,35 @@ extension TransferScope {
         return SHA256.hash(data: Data(canonical.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// A `hash16`. Only a scope or a byte check makes one, so a file name made from it is one path component.
+    struct Hash16: Hashable, Sendable {
+        let stringValue: String
+
+        init(of scope: TransferScope) {
+            self.stringValue = scope.hash16
+        }
+
+        /// `nil` unless `utf8` is exactly 16 lowercase hex characters.
+        init?(utf8: some Collection<UInt8>) {
+            guard utf8.count == 16, utf8.allSatisfy(Self.isLowercaseHexDigit) else {
+                return nil
+            }
+            self.stringValue = String(decoding: utf8, as: UTF8.self)
+        }
+
+        private static func isLowercaseHexDigit(_ byte: UInt8) -> Bool {
+            (UInt8(ascii: "0") ... UInt8(ascii: "9")).contains(byte) || (UInt8(ascii: "a") ... UInt8(ascii: "f")).contains(byte)
+        }
+    }
+
     /// `awss3transfer_<hash16>.db`.
     var storeFileName: String {
-        "awss3transfer_\(hash16).db"
+        Self.storeFileName(hash16: Hash16(of: self))
+    }
+
+    /// The store file name of the scope whose `hash16` is `hash16`.
+    static func storeFileName(hash16: Hash16) -> String {
+        "awss3transfer_\(hash16.stringValue).db"
     }
 
     /// The scope's background `URLSession` identifier, `com.amazonaws.amplify.storage.<hash16>`.

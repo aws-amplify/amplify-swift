@@ -16,9 +16,16 @@ struct TransferStoreLocation: Sendable, Equatable {
     let lockFile: URL
 
     init(scope: TransferScope, baseDirectory: URL) {
+        self.init(hash16: TransferScope.Hash16(of: scope), baseDirectory: baseDirectory)
+    }
+
+    /// The location of the store of the scope whose `hash16` is `hash16`, which is all a background session's
+    /// identifier says of its scope. A `Hash16` is 16 lowercase hex characters, so the files stay in `baseDirectory`.
+    init(hash16: TransferScope.Hash16, baseDirectory: URL) {
+        let name = TransferScope.storeFileName(hash16: hash16)
         self.directory = baseDirectory
-        self.storeFile = baseDirectory.appendingPathComponent(scope.storeFileName, isDirectory: false)
-        self.lockFile = baseDirectory.appendingPathComponent(scope.storeFileName + ".lock", isDirectory: false)
+        self.storeFile = baseDirectory.appendingPathComponent(name, isDirectory: false)
+        self.lockFile = baseDirectory.appendingPathComponent(name + ".lock", isDirectory: false)
     }
 
     /// The base directory when the client is given none; finding it creates nothing.

@@ -325,6 +325,128 @@ final class CoordinatorRegistryTests: XCTestCase {
         XCTAssertEqual(registry.state(of: .test)?.generation, 2)
         withExtendedLifetime(second) {}
     }
+
+    // MARK: - Scopes by hash
+
+    /// A scope is found by its hash while it has a coordinator, live or invalidating, or a live context.
+    ///
+    /// - Given: a registry with a coordinator for the default scope, a live client registered for a second scope, a
+    ///   released client's registration, not yet forgotten, for a third, and nothing for a fourth
+    /// - When:
+    ///    - each scope's hash is looked up, and the default scope's again once its coordinator is invalidating
+    /// - Then:
+    ///    - the first two are found, the first also while invalidating, and the third and fourth are not
+    ///
+    func testAScopeIsFoundByItsHashWhileItHasACoordinatorOrALiveContext() throws {
+        let harness = CoordinatorHarness()
+        let registry = CoordinatorRegistry()
+        var lease: CoordinatorLease? = registry.lease(.test) { harness.makeCoordinator(predecessor: $0) }
+        let coordinator = try XCTUnwrap(lease).coordinator
+        let client = try AmplifyS3Client.test(
+            configuration: AmplifyS3ClientConfiguration(region: "eu-west-1", bucket: "my-photos"),
+            dependencies: .test(registry: registry)
+        )
+        let released = TransferScope(bucket: "my-videos", region: "eu-west-1")
+        func registerAndRelease() throws {
+            _ = try AmplifyS3Client.test(
+                configuration: AmplifyS3ClientConfiguration(region: released.region, bucket: released.bucket),
+                dependencies: .test(registry: registry)
+            )
+        }
+        try registerAndRelease()
+
+        XCTAssertEqual(registry.scope(withHash16: TransferScope.test.hash16), .test)
+        XCTAssertEqual(registry.scope(withHash16: photosScope.hash16), photosScope)
+        XCTAssertNil(registry.scope(withHash16: released.hash16))
+        XCTAssertNil(registry.scope(withHash16: TransferScope(bucket: "my-music", region: "eu-west-1").hash16))
+        XCTAssertEqual(registry.contextEntryCount, 2)
+
+        lease = nil
+        XCTAssertNotNil(registry.markInvalidating(.test, generation: 1, coordinator: coordinator))
+        XCTAssertEqual(registry.scope(withHash16: TransferScope.test.hash16), .test)
+        withExtendedLifetime((lease, client)) {}
+    }
+
+    /// A context whose last owner lets go while a lookup by hash loads it deinitializes outside the registry's lock.
+    ///
+    /// - Given: a client whose identity ID provider owns an object, and a registry that drops the client's last
+    ///   reference right after a lookup by hash loads the client's context
+    /// - When:
+    ///    - the client's scope is looked up by its hash
+    /// - Then:
+    ///    - the scope is found, and the owned object deinitializes during the lookup, with the registry's lock free
+    ///
+    func testAContextReleasedDuringALookupByHashDeinitializesOutsideTheLock() throws {
+        let holder = ClientList()
+        let registry = CoordinatorRegistry(didLoadEntry: { holder.removeAll() })
+        let observation = DeinitObservation()
+        func makeClientOwningACanary() throws {
+            let canary = Canary(registry: registry, observation: observation)
+            let options = AmplifyS3ClientOptions(identityIDProvider: { [canary] in
+                _ = canary
+                return "us-east-1:identity"
+            })
+            holder.append(try AmplifyS3Client.test(options: options, dependencies: .test(registry: registry)))
+        }
+        try makeClientOwningACanary()
+        XCTAssertFalse(observation.deinitialized)
+
+        let found = registry.scope(withHash16: defaultScope.hash16)
+
+        XCTAssertEqual(found, defaultScope)
+        XCTAssertEqual(holder.count, 0)
+        XCTAssertTrue(observation.deinitialized)
+        XCTAssertEqual(observation.lockWasHeld, false)
+    }
+
+    /// A lookup by hash survives a context whose last owner lets go of it on another thread while the lookup runs.
+    ///
+    /// - Given: a thread that, for half a second, registers a new context for a scope and lets go of it up to 20 µs
+    ///   later, outside the registry's lock, as releasing a client does, again and again
+    /// - When:
+    ///    - the test's thread looks the scope up by its hash all the while, up to 10 µs apart, so that the other thread
+    ///      gets the lock too
+    /// - Then:
+    ///    - every lookup returns, whether or not it finds the scope
+    ///
+    func testALookupByHashSurvivesAContextReleasedOnAnotherThread() throws {
+        let registry = CoordinatorRegistry()
+        let client = try AmplifyS3Client.test(dependencies: .test(registry: registry))
+        let context = client.core.context
+        let scope = photosScope
+        let hash16 = scope.hash16
+        let deadline = DispatchTime.now() + 0.5
+        let done = DispatchSemaphore(value: 0)
+        // A thread, not a task: under the test plan's strict pool, tasks would run one after another.
+        Thread {
+            while DispatchTime.now() < deadline {
+                let released = ServiceContext(settings: context.settings, clients: context.clients, identityIDProvider: nil)
+                registry.register(released, for: [scope])
+                // Held for a while, so that it goes at any point of a lookup.
+                withExtendedLifetime(released) {
+                    spin(upToNanoseconds: 20_000)
+                }
+            }
+            done.signal()
+        }.start()
+
+        var lookups = 0
+        while DispatchTime.now() < deadline {
+            _ = registry.scope(withHash16: hash16)
+            lookups += 1
+            spin(upToNanoseconds: 10_000)
+        }
+
+        XCTAssertEqual(done.wait(timeout: .now() + 10), .success)
+        XCTAssertGreaterThan(lookups, 0)
+        withExtendedLifetime(client) {}
+    }
+}
+
+/// Busy-waits for a random time below `bound`, so that two threads' steps interleave at random.
+private func spin(upToNanoseconds bound: UInt64) {
+    let until = DispatchTime.now().uptimeNanoseconds + UInt64.random(in: 0 ..< bound)
+    while DispatchTime.now().uptimeNanoseconds < until {}
 }
 
 /// Leases a test holds, from any thread.
