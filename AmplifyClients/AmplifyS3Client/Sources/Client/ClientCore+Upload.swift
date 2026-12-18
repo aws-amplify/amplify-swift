@@ -9,8 +9,9 @@ import Foundation
 
 extension ClientCore {
     /// Starts an upload of the file at `local` on its bucket's coordinator, and returns its operation at once: the
-    /// transfer behind `uploadFile`. A bucket that is not valid, then a stall timeout that is not, fails the operation
-    /// before it returns, with no coordinator; the upload checks everything else itself. It is persisted (D15).
+    /// transfer behind `uploadFile`, with one PUT or as a multipart upload. A bucket that is not valid, then a stall
+    /// timeout that is not, fails the operation before it returns, with no coordinator; the upload checks everything
+    /// else itself. It is persisted (D15).
     func upload(_ path: S3Path, from local: URL, options: S3UploadFileOptions) -> S3Operation<S3UploadResult> {
         let target: BucketTarget
         do {
@@ -33,6 +34,7 @@ extension ClientCore {
                 serverSideEncryption: options.serverSideEncryption
             ),
             multipartUploadThreshold: settings.multipartUploadThreshold,
+            multipartUploadPartSize: settings.multipartUploadPartSize,
             watchdog: StallWatchdog(clientTimeout: settings.progressStallTimeout, uploadTimeout: options.progressStallTimeout)
         )
         return submit(machine, id: machine.id, to: target, isPersisted: true)

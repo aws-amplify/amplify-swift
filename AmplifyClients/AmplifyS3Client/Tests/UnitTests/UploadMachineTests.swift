@@ -8,7 +8,8 @@
 @_spi(AmplifyExperimental) @testable import AmplifyS3Client
 import XCTest
 
-/// The single-part upload machine on its own, given events in orders a coordinator test can't fix.
+/// The single-part upload machine on its own, given events in orders a coordinator test can't fix, and its route to a
+/// multipart upload.
 final class UploadMachineTests: XCTestCase {
     private let context = TransferMachineContext(
         now: 0,
@@ -88,6 +89,338 @@ final class UploadMachineTests: XCTestCase {
 
             XCTAssertEqual(describe(actions), ["resolve key"], "threshold \(threshold)")
         }
+    }
+
+    // MARK: - The multipart route
+
+    /// A file over the threshold goes to a multipart upload, which gets every event from then on: it resolves the key,
+    /// then sends CreateMultipartUpload, then wants part slots.
+    ///
+    /// - Given: a machine with a threshold of 100 bytes, uploading as `image/jpeg` with the metadata `camera: X100`
+    /// - When:
+    ///    - its file is inspected at 101 bytes, its key resolves, and S3 creates upload `mpu-1`
+    /// - Then:
+    ///    - it asks to resolve the key; then to persist a waiting record and send a Create of the key with the content
+    ///      type and the metadata; then to persist the record again, with the upload ID and the part size, and it
+    ///      wants a part slot, which starts part 1's copy; it shows 0 of 101 bytes, waiting
+    ///
+    func testAFileOverTheThresholdGoesToAMultipartUpload() throws {
+        var machine = makeMachine(threshold: 100, metadata: ["camera": "X100"])
+        _ = machine.transition(.start, context: context)
+
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 101)), context: context)), ["resolve key"])
+        let resolved = machine.transition(.resolved(key: "public/photo.jpg"), context: context)
+        XCTAssertEqual(describe(resolved), ["persist waiting", "create"])
+        guard case .createUpload(let create)? = resolved.last else {
+            return XCTFail("Expected a Create: \(describe(resolved))")
+        }
+        XCTAssertEqual(create, MultipartUploadMachine.CreateRequest(
+            key: "public/photo.jpg",
+            target: BucketTarget(bucketName: "my-app-bucket", region: "us-east-1"),
+            contentType: "image/jpeg",
+            metadata: ["camera": "X100"],
+            serverSideEncryption: nil
+        ))
+        XCTAssertFalse(machine.wantsPartSlot)
+        let created = machine.transition(.created(key: "public/photo.jpg", uploadId: "mpu-1"), context: context)
+        XCTAssertEqual(describe(created), ["persist waiting"])
+        let record = try XCTUnwrap(records(created).first)
+        XCTAssertEqual(record.uploadId, "mpu-1")
+        XCTAssertEqual(record.partSize, 5 * 1_024 * 1_024)
+        XCTAssertTrue(machine.wantsPartSlot)
+        XCTAssertEqual(describe(machine.transition(.slotGranted, context: context)), ["slice 1.1"])
+        XCTAssertEqual(machine.partSlots, 1)
+
+        XCTAssertEqual(machine.progress, S3TransferProgress(transferredBytes: 0, totalBytes: 101, state: .waiting))
+    }
+
+    /// An upload with server-side encryption is a multipart upload whatever its size: one part of up to 5 GiB at or
+    /// below the threshold, D19's one-part route, and the configured part size above it.
+    ///
+    /// - Given: machines with a threshold of 5 MiB and a part size of 5 MiB, uploading with `.aes256`
+    /// - When:
+    ///    - their files are inspected at 10 bytes, at no bytes, at 5 MiB, and at 12 MiB
+    /// - Then:
+    ///    - each goes to a multipart upload: the first three as one part of a 5 GiB plan, the last as three parts of
+    ///      5 MiB; each Create carries `AES256`
+    ///
+    func testAnUploadWithEncryptionIsAMultipartUpload() throws {
+        let mebibyte: Int64 = 1_024 * 1_024
+        let cases: [(Int64, Int64, Int)] = [
+            (10, 5 * 1_024 * mebibyte, 1),
+            (0, 5 * 1_024 * mebibyte, 1),
+            (5 * mebibyte, 5 * 1_024 * mebibyte, 1),
+            (12 * mebibyte, 5 * mebibyte, 3)
+        ]
+        for (size, partSize, count) in cases {
+            var machine = makeMachine(encryption: .aes256)
+            _ = machine.transition(.start, context: context)
+            _ = machine.transition(.fileInspected(attributes(size: size)), context: context)
+
+            let resolved = machine.transition(.resolved(key: "public/photo.jpg"), context: context)
+
+            XCTAssertEqual(machine.multipart?.plan?.partSize, partSize, "\(size) bytes")
+            XCTAssertEqual(machine.multipart?.plan?.count, count, "\(size) bytes")
+            guard case .createUpload(let create)? = resolved.last else {
+                return XCTFail("Expected a Create: \(describe(resolved))")
+            }
+            XCTAssertEqual(create.serverSideEncryption, .aes256)
+        }
+    }
+
+    /// A file over the threshold is split with the client's part size, which its plan and its records keep; an upload
+    /// with server-side encryption at or below the threshold is still one part of up to 5 GiB.
+    ///
+    /// - Given: machines with a threshold of 100 bytes and a part size of 6 MiB
+    /// - When:
+    ///    - the first's file is inspected at 12 MiB, its key resolves, and S3 creates upload `mpu-1`; the second's,
+    ///      with `.aes256`, is inspected at 100 bytes
+    /// - Then:
+    ///    - the first plans two parts of 6 MiB, and its record with the upload ID has the part size 6 MiB; the second
+    ///      plans one part of 5 GiB
+    ///
+    func testAFileOverTheThresholdIsSplitWithTheClientsPartSize() throws {
+        let mebibyte: Int64 = 1_024 * 1_024
+        var machine = makeMachine(threshold: 100, partSize: 6 * mebibyte)
+        _ = machine.transition(.start, context: context)
+        _ = machine.transition(.fileInspected(attributes(size: 12 * mebibyte)), context: context)
+        _ = machine.transition(.resolved(key: "public/photo.jpg"), context: context)
+
+        let created = machine.transition(.created(key: "public/photo.jpg", uploadId: "mpu-1"), context: context)
+
+        XCTAssertEqual(machine.multipart?.plan?.partSize, 6 * mebibyte)
+        XCTAssertEqual(machine.multipart?.plan?.count, 2)
+        let record = try XCTUnwrap(records(created).first)
+        XCTAssertEqual(record.uploadId, "mpu-1")
+        XCTAssertEqual(record.partSize, 6 * mebibyte)
+        var encrypted = makeMachine(threshold: 100, partSize: 6 * mebibyte, encryption: .aes256)
+        _ = encrypted.transition(.start, context: context)
+        _ = encrypted.transition(.fileInspected(attributes(size: 100)), context: context)
+        XCTAssertEqual(encrypted.multipart?.plan?.partSize, 5 * 1_024 * mebibyte)
+        XCTAssertEqual(encrypted.multipart?.plan?.count, 1)
+    }
+
+    /// A pause while the file is inspected carries over to the multipart upload: it saves the record paused once the
+    /// key is known, and sends the Create only after a resume.
+    ///
+    /// - Given: a machine with a threshold of 100 bytes, paused while its file is inspected
+    /// - When:
+    ///    - its file is inspected at 101 bytes, its key resolves, and it is resumed
+    /// - Then:
+    ///    - it shows paused; the key's resolution asks only to persist a paused record; the resume asks to persist a
+    ///      waiting one and to send the Create
+    ///
+    func testAPauseWhileTheFileIsInspectedCarriesOverToTheMultipartUpload() {
+        var machine = makeMachine(threshold: 100)
+        _ = machine.transition(.start, context: context)
+        XCTAssertEqual(describe(machine.transition(.command(.pause), context: context)), [])
+
+        XCTAssertEqual(describe(machine.transition(.fileInspected(attributes(size: 101)), context: context)), ["resolve key"])
+        XCTAssertEqual(machine.progress.state, .paused)
+        XCTAssertEqual(describe(machine.transition(.resolved(key: "public/photo.jpg"), context: context)), ["persist paused"])
+
+        XCTAssertEqual(describe(machine.transition(.command(.resume), context: context)), ["persist waiting", "create"])
+    }
+
+    /// A multipart upload sends its metadata and content type as headers of its Create, so a metadata name or a content
+    /// type a header can't carry fails it with `.validation` once the file is inspected, before its key resolves. One
+    /// PUT, which sends the metadata as query items, goes on.
+    ///
+    /// - Given: machines with a threshold of 100 bytes and the metadata name `café`, the metadata name `my key`, or the
+    ///   content type `text/plain; name=résumé`
+    /// - When:
+    ///    - each one's file is inspected at 101 bytes, and at 10 bytes with `.aes256`; and one with the metadata name
+    ///      `café` has its file inspected at 10 bytes, without encryption
+    /// - Then:
+    ///    - each multipart upload finishes with `.validation`, which names the character, U+00E9 or U+0020, and asks for
+    ///      nothing else; the one-PUT upload resolves its key
+    ///
+    func testAMultipartUploadFailsForANameOrContentTypeItsHeadersCantCarry() {
+        let cases: [([String: String], String, String)] = [
+            (["café": "Paris"], "image/jpeg", "U+00E9"),
+            (["my key": "x"], "image/jpeg", "U+0020"),
+            (["camera": "X100"], "text/plain; name=résumé", "U+00E9")
+        ]
+        let routes: [(Int64, S3ServerSideEncryption?)] = [(101, nil), (10, .aes256)]
+        for (metadata, contentType, codePoint) in cases {
+            for (size, encryption) in routes {
+                var machine = makeMachine(threshold: 100, metadata: metadata, contentType: contentType, encryption: encryption)
+                _ = machine.transition(.start, context: context)
+
+                let actions = machine.transition(.fileInspected(attributes(size: size)), context: context)
+
+                XCTAssertEqual(describe(actions), ["finish validation"], "\(metadata), \(contentType), \(size) bytes")
+                guard case .finish(.failure(let error))? = actions.last else {
+                    continue
+                }
+                XCTAssertTrue(error.errorDescription.contains(codePoint), error.errorDescription)
+                XCTAssertEqual(machine.progress.state, .failed)
+            }
+        }
+        var single = makeMachine(threshold: 100, metadata: ["café": "Paris"])
+        _ = single.transition(.start, context: context)
+        XCTAssertEqual(describe(single.transition(.fileInspected(attributes(size: 10)), context: context)), ["resolve key"])
+    }
+
+    /// S3 takes at most 2,048 bytes of metadata, and counts an RFC 2047-encoded value at its encoded size, so a
+    /// multipart upload whose metadata is over that as its Create sends it fails with `.validation` once the file is
+    /// inspected, before its key resolves; one of exactly 2,048 bytes goes on. One PUT, whose query items carry the
+    /// UTF-8, goes on too.
+    ///
+    /// - Given: machines with a threshold of 100 bytes and the metadata `description` of 560 "東" (1,691 bytes of UTF-8,
+    ///   2,263 as sent), `note` of 508 "東" (2,048 as sent) and of 509 (2,052), and `a` of 1,000 "x" with `b` of 1,046
+    ///   "y" (2,048) and of 1,047 (2,049)
+    /// - When:
+    ///    - each one's file is inspected at 101 bytes, and at 10 bytes with `.aes256`; and the first one's at 10 bytes,
+    ///      without encryption
+    /// - Then:
+    ///    - each multipart upload over 2,048 bytes finishes with `.validation`, whose description gives the size as
+    ///      sent but not the metadata; those of 2,048 bytes, and the one PUT, resolve their keys
+    ///
+    func testAMultipartUploadFailsForMetadataOverS3sLimitAsItSendsIt() {
+        let east = "東"
+        let description = ["description": String(repeating: east, count: 560)]
+        let cases: [([String: String], Int?)] = [
+            (description, 2_263),
+            (["note": String(repeating: east, count: 508)], nil),
+            (["note": String(repeating: east, count: 509)], 2_052),
+            (["a": String(repeating: "x", count: 1_000), "b": String(repeating: "y", count: 1_046)], nil),
+            (["a": String(repeating: "x", count: 1_000), "b": String(repeating: "y", count: 1_047)], 2_049)
+        ]
+        let routes: [(Int64, S3ServerSideEncryption?)] = [(101, nil), (10, .aes256)]
+        for (metadata, sent) in cases {
+            for (size, encryption) in routes {
+                var machine = makeMachine(threshold: 100, metadata: metadata, encryption: encryption)
+                _ = machine.transition(.start, context: context)
+
+                let actions = machine.transition(.fileInspected(attributes(size: size)), context: context)
+
+                let label = "\(metadata.mapValues(\.utf8.count)), \(size) bytes"
+                guard let sent else {
+                    XCTAssertEqual(describe(actions), ["resolve key"], label)
+                    continue
+                }
+                XCTAssertEqual(describe(actions), ["finish validation"], label)
+                guard case .finish(.failure(let error))? = actions.last else {
+                    continue
+                }
+                XCTAssertTrue(error.errorDescription.contains("is \(sent) bytes as"), error.errorDescription)
+                XCTAssertFalse(error.errorDescription.contains(east), label)
+            }
+        }
+        var single = makeMachine(threshold: 100, metadata: description)
+        _ = single.transition(.start, context: context)
+        XCTAssertEqual(describe(single.transition(.fileInspected(attributes(size: 10)), context: context)), ["resolve key"])
+    }
+
+    /// The SDK sends a multipart upload's metadata as headers, and keeps only one of two names equal but for case,
+    /// which one varying with the dictionary's order, so such names fail a multipart upload with `.validation` once the
+    /// file is inspected. One PUT, which sends each name as a query item of its own, goes on.
+    ///
+    /// - Given: machines with a threshold of 100 bytes and the metadata `Camera: X100` and `camera: Z9`
+    /// - When:
+    ///    - the file is inspected at 101 bytes, at 10 bytes with `.aes256`, and at 10 bytes without encryption
+    /// - Then:
+    ///    - both multipart uploads finish with `.validation`, which says the names differ only in case; the one PUT
+    ///      resolves its key
+    ///
+    func testAMultipartUploadFailsForMetadataNamesEqualButForCase() {
+        let metadata = ["Camera": "X100", "camera": "Z9"]
+        let routes: [(Int64, S3ServerSideEncryption?)] = [(101, nil), (10, .aes256)]
+        for (size, encryption) in routes {
+            var machine = makeMachine(threshold: 100, metadata: metadata, encryption: encryption)
+            _ = machine.transition(.start, context: context)
+
+            let actions = machine.transition(.fileInspected(attributes(size: size)), context: context)
+
+            XCTAssertEqual(describe(actions), ["finish validation"], "\(size) bytes")
+            guard case .finish(.failure(let error))? = actions.last else {
+                continue
+            }
+            XCTAssertEqual(
+                error.errorDescription,
+                "Two metadata names differ only in case, and a multipart upload sends its metadata as headers, whose "
+                    + "names ignore case, so it would send only one of them."
+            )
+        }
+        var single = makeMachine(threshold: 100, metadata: metadata)
+        _ = single.transition(.start, context: context)
+        XCTAssertEqual(describe(single.transition(.fileInspected(attributes(size: 10)), context: context)), ["resolve key"])
+    }
+
+    /// A multipart upload sends a customer managed key's ID as a signed header of its Create, so a key ID that is
+    /// empty, or has a character other than printable ASCII, such as a pasted curly quote, fails it with `.validation`
+    /// once the file is inspected, instead of S3's SignatureDoesNotMatch, reported as `.accessDenied`.
+    ///
+    /// - Given: machines uploading with SSE-KMS and the key IDs `alias/my’key`, an empty one, and `alias/my-key`
+    /// - When:
+    ///    - each one's file is inspected at 10 bytes
+    /// - Then:
+    ///    - the first finishes with `.validation` naming U+2019, the second with `.validation` for an empty key ID; the
+    ///      third resolves its key
+    ///
+    func testAMultipartUploadFailsForAKMSKeyIDItsCreateCantCarry() {
+        let cases: [(String, String?)] = [
+            (
+                "alias/my\u{2019}key",
+                "The KMS key ID has the character U+2019, which a multipart upload can't send: CreateMultipartUpload "
+                    + "sends the key ID as a signed header, which carries printable ASCII only."
+            ),
+            ("", "The KMS key ID is empty."),
+            ("alias/my-key", nil)
+        ]
+        for (keyID, description) in cases {
+            var machine = makeMachine(threshold: 100, encryption: .awsKMS(keyID: keyID))
+            _ = machine.transition(.start, context: context)
+
+            let actions = machine.transition(.fileInspected(attributes(size: 10)), context: context)
+
+            guard let description else {
+                XCTAssertEqual(describe(actions), ["resolve key"], keyID)
+                continue
+            }
+            XCTAssertEqual(describe(actions), ["finish validation"], keyID)
+            guard case .finish(.failure(let error))? = actions.last else {
+                continue
+            }
+            XCTAssertEqual(error.errorDescription, description)
+        }
+    }
+
+    /// The coordinator asks before each step of a part's copy whether it is still wanted: only the copy of the part's
+    /// current attempt is, while it is copied, and not once a pause or a cancel drops it.
+    ///
+    /// - Given: a multipart upload of a file of 101 bytes, with a threshold of 100, whose part 1's first attempt is
+    ///   being copied
+    /// - When:
+    ///    - it is asked about that attempt's copy, another attempt's and another part's; then it is paused; then it is
+    ///      resumed and given a slot; then it is cancelled
+    /// - Then:
+    ///    - only part 1's first attempt's copy is wanted, and none once paused; after the resume, the slot copies part
+    ///      1 as attempt 2, and only that attempt's copy is wanted; once cancelled, none is
+    ///
+    func testOnlyTheCopyOfAPartsCurrentAttemptIsWanted() {
+        var machine = makeMachine(threshold: 100)
+        _ = machine.transition(.start, context: context)
+        _ = machine.transition(.fileInspected(attributes(size: 101)), context: context)
+        _ = machine.transition(.resolved(key: "public/photo.jpg"), context: context)
+        _ = machine.transition(.created(key: "public/photo.jpg", uploadId: "mpu-1"), context: context)
+        XCTAssertEqual(describe(machine.transition(.slotGranted, context: context)), ["slice 1.1"])
+        let copying = TaskTag(transfer: TransferID("upload-1"), part: 1, attempt: 1)
+        let again = TaskTag(transfer: TransferID("upload-1"), part: 1, attempt: 2)
+
+        XCTAssertTrue(machine.wantsCopy(for: copying))
+        XCTAssertFalse(machine.wantsCopy(for: again))
+        XCTAssertFalse(machine.wantsCopy(for: TaskTag(transfer: TransferID("upload-1"), part: 2, attempt: 1)))
+        _ = machine.transition(.command(.pause), context: context)
+        XCTAssertFalse(machine.wantsCopy(for: copying))
+        _ = machine.transition(.command(.resume), context: context)
+        XCTAssertEqual(describe(machine.transition(.slotGranted, context: context)), ["slice 1.2"])
+        XCTAssertFalse(machine.wantsCopy(for: copying))
+        XCTAssertTrue(machine.wantsCopy(for: again))
+        _ = machine.transition(.command(.cancel), context: context)
+        XCTAssertFalse(machine.wantsCopy(for: copying))
+        XCTAssertFalse(machine.wantsCopy(for: again))
     }
 
     /// A file that fails its checks fails the upload with `.localFile`, before its key resolves, and saves nothing.
@@ -719,6 +1052,15 @@ final class UploadMachineTests: XCTestCase {
             .readFailed(tag(1), FixtureError()),
             .fileMoved(tag(1), size: 1),
             .moveFailed(tag(1), FixtureError()),
+            .created(key: "public/photo.jpg", uploadId: "mpu-1"),
+            .createFailed(FixtureError()),
+            .slotGranted,
+            .partSliced(tag(1), local),
+            .sliceFailed(tag(1), FixtureError()),
+            .uploadCompleted(eTag: "\"etag-1\"", versionID: nil),
+            .completeFailed(FixtureError()),
+            .objectHeaded(MultipartFixture.object(parts: 1, size: 1)),
+            .headFailed(FixtureError()),
             .due
         ]
         for event in events {
@@ -962,8 +1304,11 @@ final class UploadMachineTests: XCTestCase {
     private func makeMachine(
         local: URL? = nil,
         threshold: Int64 = 5 * 1_024 * 1_024,
+        partSize: Int64 = 5 * 1_024 * 1_024,
         metadata: [String: String] = [:],
+        contentType: String = "image/jpeg",
         accelerate: Bool = false,
+        encryption: S3ServerSideEncryption? = nil,
         watchdog: StallWatchdog? = nil
     ) -> UploadMachine {
         UploadMachine(
@@ -972,12 +1317,13 @@ final class UploadMachineTests: XCTestCase {
             local: local ?? self.local,
             request: UploadMachine.Request(
                 target: BucketTarget(bucketName: "my-app-bucket", region: "us-east-1"),
-                contentType: "image/jpeg",
+                contentType: contentType,
                 metadata: metadata,
                 accelerate: accelerate,
-                serverSideEncryption: nil
+                serverSideEncryption: encryption
             ),
             multipartUploadThreshold: threshold,
+            multipartUploadPartSize: partSize,
             watchdog: watchdog
         )
     }
@@ -1044,7 +1390,9 @@ final class UploadMachineTests: XCTestCase {
     }
 
     /// Each action as "inspect file", "resolve key", "presign 1", "start task 1", "resume task 1", "pause task 1",
-    /// "cancel task 1", "read file 1", "move file 1", "persist <state>", "finish completed" or "finish <S3Error case>".
+    /// "cancel task 1", "read file 1", "move file 1", "persist <state>", "finish completed" or "finish <S3Error case>";
+    /// a multipart upload's as "create", "slice 1.1" (part 1's attempt 1), "presign part 1.1", "stop task 1.1",
+    /// "remove part-1.1", "complete 1,2", "abort mpu-1" or "persist part 1".
     private func describe(_ actions: [TransferAction]) -> [String] {
         actions.map { action in
             switch action {
@@ -1072,6 +1420,24 @@ final class UploadMachineTests: XCTestCase {
                 "finish completed"
             case .finish(.failure(let error)):
                 "finish \(error.caseName)"
+            case .createUpload:
+                "create"
+            case .slicePart(let tag, _):
+                "slice \(tag.part).\(tag.attempt)"
+            case .presignPart(let tag, _):
+                "presign part \(tag.part).\(tag.attempt)"
+            case .stopTask(let tag):
+                "stop task \(tag.part).\(tag.attempt)"
+            case .removeFile(let file):
+                "remove \(file.lastPathComponent)"
+            case .completeUpload(let request):
+                "complete \(request.parts.map { String($0.number) }.joined(separator: ","))"
+            case .abortUpload(let request):
+                "abort \(request.uploadId)"
+            case .persistPart(let part):
+                "persist part \(part.number)"
+            case .headObject:
+                "head object"
             }
         }
     }

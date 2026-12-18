@@ -21,7 +21,10 @@ public struct AmplifyS3ClientOptions {
     public let defaultURLExpiration: TimeInterval
     /// Whether presigned data requests use S3 Transfer Acceleration.
     public let useAccelerateEndpoint: Bool
-    /// Uploads larger than this many bytes use multipart upload; from 0 to 5 GiB, the largest single upload.
+    /// Uploads larger than this many bytes use multipart upload; from 0 to 5 GiB, the largest single upload. So do
+    /// uploads with server-side encryption, as one part at or below it. A multipart upload sends the metadata as
+    /// headers, RFC 2047-encoding a value that isn't printable ASCII, which counts at its encoded size against S3's
+    /// 2 KB metadata limit; see `S3UploadFileOptions.metadata`.
     public let multipartUploadThreshold: Int64
     /// The multipart part size in bytes, from 5 MiB to 5 GiB; it doubles while an upload would need 10,000 parts or more.
     public let multipartUploadPartSize: Int64

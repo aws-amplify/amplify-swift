@@ -39,7 +39,8 @@ extension TransferCoordinator {
             task?.cancel()
         case .readFile(_, let file), .moveFile(_, let file, _):
             blockingIO.remove(file)
-        case .inspectFile, .resolveKey, .presign, .startTask:
+        case .inspectFile, .resolveKey, .presign, .startTask, .multipart:
+            // A refused part copy made no file.
             break
         }
     }
@@ -62,6 +63,8 @@ extension TransferCoordinator {
             await read(file, for: tag, on: coordinator.blockingIO)
         case .moveFile(let tag, let file, let destination):
             await move(file, to: destination, for: tag, on: coordinator.blockingIO)
+        case .multipart(let effect):
+            await perform(effect, on: coordinator)
         }
         coordinator.inbox.yield(.effect(EffectResult(id: id, outcome: outcome)))
     }

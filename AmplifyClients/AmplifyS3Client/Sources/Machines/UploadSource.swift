@@ -138,16 +138,20 @@ enum UploadSource {
         }
     }
 
-    /// `S3Error.localFile` for what a part's copy threw: as `failure(_:)` maps it, but for a staged copy the device had
-    /// no storage for, which has a text of its own, with the error underneath.
+    /// `S3Error.localFile` for what a part's copy threw: as `failure(_:)` maps the file's errors, but the staged copy's,
+    /// a `StagingFailure` or a write that found no storage, have a text of their own, with the error underneath.
     static func copyFailure(_ error: Error) -> S3Error {
-        guard isOutOfStorage(error) else {
+        let staged = (error as? StagingFailure)?.underlying
+        guard staged != nil || isOutOfStorage(error) else {
             return failure(error)
         }
+        let underlying = staged ?? error
         return .localFile(
             "A part of the file to upload could not be copied into the transfer's staging directory.",
-            "Check that the device has free storage, then start the upload again.",
-            error
+            isOutOfStorage(underlying)
+                ? "Check that the device has free storage, then start the upload again."
+                : "Start the upload again.",
+            underlying
         )
     }
 

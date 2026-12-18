@@ -69,6 +69,8 @@ enum TransferEffect: Sendable {
     case readFile(TaskTag, URL)
     /// Moves a staged download to its local file on the blocking-I/O queue, or deletes it if it can't.
     case moveFile(TaskTag, URL, destination: URL)
+    /// A multipart upload's SDK call, or its part's copy or presign.
+    case multipart(MultipartEffect)
 
     /// The result of an effect refused because the coordinator is draining.
     func refused(with error: Error) -> EffectOutcome {
@@ -87,6 +89,8 @@ enum TransferEffect: Sendable {
             .readFailed(tag, error)
         case .moveFile(let tag, _, _):
             .moveFailed(tag, error)
+        case .multipart(let effect):
+            effect.refused(with: error)
         }
     }
 }
@@ -126,9 +130,12 @@ enum EffectOutcome: Sendable {
     case fileMoved(TaskTag, size: Int64)
     /// `tag`'s staged download could not be moved to its local file.
     case moveFailed(TaskTag, any Error)
+    /// What a multipart upload's SDK call or part copy came back with.
+    case multipart(MultipartOutcome)
 
     /// The transfer the outcome is for, and the event its machine is given; `.taskCreated`'s once the task is kept.
-    var routed: (transfer: TransferID, event: TransferEvent) {
+    /// `nil` for an abort's, which the coordinator settles itself.
+    var routed: (transfer: TransferID, event: TransferEvent)? {
         switch self {
         case .fileInspected(let id, let attributes):
             (id, .fileInspected(attributes))
@@ -156,6 +163,8 @@ enum EffectOutcome: Sendable {
             (tag.transfer, .fileMoved(tag, size: size))
         case .moveFailed(let tag, let error):
             (tag.transfer, .moveFailed(tag, error))
+        case .multipart(let outcome):
+            outcome.routed
         }
     }
 }

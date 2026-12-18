@@ -22,6 +22,10 @@ struct S3IntegrationEnvironment: Sendable {
     let credentialsProvider: SDKToFoundationCredentialsAdapter
     /// The guest's identity ID. Guests can only reach `public/`, so a path must put it under `makePrefix()`.
     let identityIDProvider: AmplifyS3ClientIdentityIDProvider
+    /// A customer-managed KMS key on which the test role has `kms:GenerateDataKey` and `kms:Decrypt`, which a multipart
+    /// upload with the key needs. Only backend (a) has one, so the Gen1 backend's is `nil`, and the tests that need it
+    /// skip.
+    let customerManagedKeyID: String?
 
     /// Configures Amplify once per process; later calls return the same environment, or throw the same error.
     static func shared() throws -> S3IntegrationEnvironment {
@@ -46,7 +50,8 @@ struct S3IntegrationEnvironment: Sendable {
             credentialsProvider: SDKToFoundationCredentialsAdapter(
                 resolver: AWSAuthService().getCredentialIdentityResolver()
             ),
-            identityIDProvider: { try await guestIdentityID() }
+            identityIDProvider: { try await guestIdentityID() },
+            customerManagedKeyID: nil
         )
     }
 

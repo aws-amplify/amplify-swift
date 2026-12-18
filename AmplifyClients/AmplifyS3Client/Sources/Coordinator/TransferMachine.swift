@@ -17,8 +17,11 @@ import Foundation
 /// - every attempt has a new tag, which its presign and its task carry: a retry, a presign again or a resume starts the
 ///   next attempt (T5);
 /// - progress is cumulative and never decreases (T9);
-/// - after `.due`, `deadline` is `nil` or later than `context.now`, and a paused machine's is `nil`. The coordinator
-///   arms the wake for no deadline left at or before the `.due` it last gave, until the machine's next event.
+/// - after `.due`, `deadline` is `nil` or later than `context.now`, and a paused machine's is `nil`, but for a
+///   multipart upload's stopped tasks' bounds (T6). The coordinator arms the wake for no deadline left at or before the
+///   `.due` it last gave, until the machine's next event.
+/// - a multipart upload starts a part only with a part slot, which the coordinator grants with `.slotGranted` while
+///   its uploads hold fewer than its cap; a machine that wants one starts a part with it.
 protocol TransferMachine: Sendable {
     /// What the transfer's handle shows.
     var progress: S3TransferProgress { get }
@@ -30,12 +33,40 @@ protocol TransferMachine: Sendable {
     /// result: a download's staged file while its move waits for the device to be unlocked; `nil` for none.
     var ownedFile: URL? { get }
 
+    /// How many of the coordinator's part slots it holds; only a multipart upload holds any.
+    var partSlots: Int { get }
+
+    /// Whether it has a part to start with a slot the coordinator grants it.
+    var wantsPartSlot: Bool { get }
+
+    /// Whether it still waits for the copy of `tag`'s part, which otherwise stops before its next step.
+    func wantsCopy(for tag: TaskTag) -> Bool
+
+    /// Whether it still waits for the end of `tag`'s stopped task, which it takes as ended after 30 s (T6).
+    func awaitsStop(of tag: TaskTag) -> Bool
+
     mutating func transition(_ event: TransferEvent, context: TransferMachineContext) -> [TransferAction]
 }
 
 extension TransferMachine {
     var ownedFile: URL? {
         nil
+    }
+
+    var partSlots: Int {
+        0
+    }
+
+    var wantsPartSlot: Bool {
+        false
+    }
+
+    func wantsCopy(for tag: TaskTag) -> Bool {
+        false
+    }
+
+    func awaitsStop(of tag: TaskTag) -> Bool {
+        false
     }
 }
 
@@ -83,9 +114,9 @@ enum TransferEvent: Sendable {
     case taskFailed(TaskTag, any Error)
     /// A resumed task has moved `bytes` so far.
     case progress(TaskTag, bytes: Int64, total: Int64?)
-    /// A resumed task ended, or one paused for its resume data had finished first, with a 2xx. A staged file the machine
-    /// doesn't take with `.readFile` or `.moveFile` is deleted. A download's failure after which URLSession kept its
-    /// bytes is a `ResumableDownloadFailure`.
+    /// A resumed task ended; one paused for its resume data had finished first, with a 2xx; or one `.stopTask` stopped
+    /// ended, whatever its result. A staged file the machine doesn't take with `.readFile` or `.moveFile` is deleted. A
+    /// download's failure after which URLSession kept its bytes is a `ResumableDownloadFailure`.
     case completed(TaskTag, Result<TaskResponse, any Error>)
     /// The task for `tag` was cancelled for a pause; `resumeData` is `nil` when URLSession kept none, and `eTag` is that
     /// of its response. A task made from resume data has its own response, which names only the bytes it brought.
@@ -99,6 +130,24 @@ enum TransferEvent: Sendable {
     /// The file `tag`'s download staged could not be moved; it was deleted, unless the move must wait for its
     /// protection class (`DownloadDestination.Failure.protectionUnavailable`), which changed nothing.
     case moveFailed(TaskTag, any Error)
+    /// CreateMultipartUpload made the upload `uploadId`; `key` is the CreateRequest's.
+    case created(key: String, uploadId: String)
+    /// CreateMultipartUpload failed.
+    case createFailed(any Error)
+    /// One of the coordinator's part slots is free for the transfer's next part.
+    case slotGranted
+    /// The bytes of `tag`'s part were copied to `file`, which the machine then owns.
+    case partSliced(TaskTag, URL)
+    /// The bytes of `tag`'s part could not be copied.
+    case sliceFailed(TaskTag, any Error)
+    /// CompleteMultipartUpload made the object, with this ETag and version ID.
+    case uploadCompleted(eTag: String?, versionID: String?)
+    /// CompleteMultipartUpload failed.
+    case completeFailed(any Error)
+    /// HeadObject read the object a multipart upload S3 no longer has would have made.
+    case objectHeaded(MultipartUploadMachine.HeadedObject)
+    /// That HeadObject failed.
+    case headFailed(any Error)
     /// `deadline` has passed.
     case due
 }
@@ -134,6 +183,28 @@ enum TransferAction: Sendable {
     case persist(TransferRecord)
     /// Ends the transfer. Its handle gets `outcome` once the transfer's writes so far are saved, or failed.
     case finish(TransferOutcome)
+    /// Sends CreateMultipartUpload with the credentials of the client that submitted the transfer; `.created` or
+    /// `.createFailed` follows.
+    case createUpload(MultipartUploadMachine.CreateRequest)
+    /// Copies a part's bytes to a staged file of its own on the coordinator's blocking-I/O queue; `.partSliced` or
+    /// `.sliceFailed` follows.
+    case slicePart(TaskTag, MultipartUploadMachine.PartSlice)
+    /// Presigns an UploadPart for `tag`'s attempt; `.presigned` or `.presignFailed` follows.
+    case presignPart(TaskTag, MultipartUploadMachine.PartRequest)
+    /// Cancels a running task, whose completion still follows, whatever it is (T6).
+    case stopTask(TaskTag)
+    /// Deletes a staged part file on the coordinator's blocking-I/O queue, once no task is being made from it.
+    case removeFile(URL)
+    /// Sends CompleteMultipartUpload; `.uploadCompleted` or `.completeFailed` follows.
+    case completeUpload(MultipartUploadMachine.CompleteRequest)
+    /// Aborts an upload, with at most one abort in flight per upload ID (T4); nothing follows. A finished transfer's
+    /// record keeps its own upload's ID until the abort clears.
+    case abortUpload(MultipartUploadMachine.AbortRequest)
+    /// Writes the record of a part S3 has, unless the transfer is not persisted.
+    case persistPart(PartRecord)
+    /// Reads, with HeadObject, the object a multipart upload S3 no longer has would have made; `.objectHeaded` or
+    /// `.headFailed` follows.
+    case headObject(MultipartUploadMachine.HeadRequest)
 }
 
 extension TransferAction {
@@ -142,7 +213,9 @@ extension TransferAction {
         switch self {
         case .readFile(_, let taken), .moveFile(_, let taken, _):
             taken == file
-        case .inspectFile, .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist, .finish:
+        case .inspectFile, .resolveKey, .presign, .startTask, .resumeTask, .cancelTask, .pauseTask, .persist, .finish,
+             .createUpload, .slicePart, .presignPart, .stopTask, .removeFile, .completeUpload, .abortUpload, .persistPart,
+             .headObject:
             false
         }
     }
