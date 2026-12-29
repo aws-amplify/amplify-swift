@@ -38,7 +38,7 @@ class RetryWithJitterTests: XCTestCase, @unchecked Sendable {
     ///
     /// - Given: A `RetryWithJitter` with the default base and cap
     /// - When: `next()` is called 100 times in a row
-    /// - Then: Every interval is below the cap
+    /// - Then: Every interval is below the cap, and the retry count stops where the limit reaches the cap
     func testNext_manyRetriesWithoutReset_doNotBreachMaxCap() async {
         let max: UInt = 6_400
         let retryWithJitter = RetryWithJitter()
@@ -47,6 +47,9 @@ class RetryWithJitterTests: XCTestCase, @unchecked Sendable {
             await values.append(retryWithJitter.next())
         }
         XCTAssert(values.allSatisfy { $0 < max })
+        // 25 ms * 2^8 is the 6,400 ms cap.
+        let retryCount = await retryWithJitter.retryCount
+        XCTAssertEqual(retryCount, 8)
     }
 
     func testExecute_operationFailed_retryToMaxRetryCount() async {
