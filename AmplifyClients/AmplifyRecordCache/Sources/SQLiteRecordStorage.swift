@@ -257,7 +257,9 @@ package actor SQLiteRecordStorage: RecordStorage {
             var recordsByStream: [String: [Record]] = [:]
 
             let expectedColumns = hasPartitionKey ? 7 : 6
-            for row: Statement.Element in try database.prepare(query, bindings) {
+            // Not for-in: SQLite.swift's `next()` uses `try!`, so a failed step would crash instead of throwing.
+            let statement = try database.prepare(query, bindings)
+            while let row = try statement.failableNext() {
                 guard row.count >= expectedColumns else {
                     throw RecordCacheError.database(
                         "Unexpected row format: expected \(expectedColumns) columns, got \(row.count)",
