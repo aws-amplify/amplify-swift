@@ -34,6 +34,21 @@ class RetryWithJitterTests: XCTestCase, @unchecked Sendable {
         XCTAssert(values.allSatisfy { $0 < max})
     }
 
+    /// Verifies that a long outage, with many retries and no `reset()`, does not overflow the backoff.
+    ///
+    /// - Given: A `RetryWithJitter` with the default base and cap
+    /// - When: `next()` is called 100 times in a row
+    /// - Then: Every interval is below the cap
+    func testNext_manyRetriesWithoutReset_doNotBreachMaxCap() async {
+        let max: UInt = 6_400
+        let retryWithJitter = RetryWithJitter()
+        var values = [UInt]()
+        for _ in 0 ..< 100 {
+            await values.append(retryWithJitter.next())
+        }
+        XCTAssert(values.allSatisfy { $0 < max })
+    }
+
     func testExecute_operationFailed_retryToMaxRetryCount() async {
         let maxRetryCount = 3
         let retryAttempts = expectation(description: "Total retry attempts")
