@@ -26,7 +26,10 @@ public actor RetryWithJitter {
     // Returns: retry backoff time interval in millisecond
     func next() -> UInt {
         let expo = min(max, powerOf2(count: retryCount) * base)
-        retryCount += 1
+        // Stop counting at the cap: the interval no longer grows, but the product above would, until it overflows.
+        if expo < max {
+            retryCount += 1
+        }
         return UInt.random(in: 0 ..< expo)
     }
 
