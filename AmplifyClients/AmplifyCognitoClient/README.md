@@ -1012,6 +1012,9 @@ An app client with a secret works too: an `AmplifyCognitoClientConfiguration.Use
 and `oauth` sends the secret with the hosted UI's token exchange (`Authorization: Basic`), as the plugin does.
 `amplify_outputs` carries no secret.
 
+A redirect URI can be an `https` URL, such as a universal link, on iOS 17.4, macOS 14.4 and visionOS 1.1 or later. Its
+host must be one of the app's associated domains, as `webcredentials:<host>`. Earlier systems need a custom scheme.
+
 ### AmplifyCognitoClientWebUIOptions
 
 | Option | Default | Plugin equivalent |

@@ -21,7 +21,7 @@ final class MockHostedUISession: HostedUISessionBehavior, @unchecked Sendable {
 
     func showHostedUI(
         url: URL,
-        callbackScheme: String,
+        callbackURL: URL,
         inPrivate: Bool,
         presentationAnchor: AuthUIPresentationAnchor?
     ) async throws -> [URLQueryItem] {

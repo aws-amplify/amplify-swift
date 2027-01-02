@@ -175,7 +175,7 @@ final class HostedUIPresenterCancellationTests: XCTestCase, @unchecked Sendable 
         presenter.cancel()
         let items = try await presenter.showHostedUI(
             url: URL(string: "https://test.com")!,
-            callbackScheme: "https",
+            callbackURL: URL(string: "myapp://callback")!,
             inPrivate: false,
             presentationAnchor: nil
         )
@@ -201,7 +201,7 @@ final class HostedUIPresenterCancellationTests: XCTestCase, @unchecked Sendable 
 private struct NonCancellablePresenter: HostedUISessionBehavior {
     func showHostedUI(
         url: URL,
-        callbackScheme: String,
+        callbackURL: URL,
         inPrivate: Bool,
         presentationAnchor: EnginePresentationAnchor?
     ) async throws -> [URLQueryItem] {
@@ -227,7 +227,7 @@ final class HostedUIPresenterCancellationTests: XCTestCase {
         do {
             _ = try await presenter.showHostedUI(
                 url: URL(string: "https://test.com")!,
-                callbackScheme: "https",
+                callbackURL: URL(string: "myapp://callback")!,
                 inPrivate: false,
                 presentationAnchor: nil
             )

@@ -249,6 +249,97 @@ class HostedUIASWebAuthenticationSessionTests: XCTestCase, @unchecked Sendable {
         XCTAssertNil(session.authenticationSession)
     }
 
+    /// Given: A system that can match an `https` callback by host and path
+    /// When: showHostedUI is invoked with an `https` callback URL, whatever the case of its scheme
+    /// Then: The session is created for the URL's host and decoded path, and its callback's query items are returned
+    func testShowHostedUI_withHTTPSCallbackURL_shouldMatchHostAndPath() async throws {
+        let callbackURLs = [
+            ("https://example.com/auth/signin", "/auth/signin"),
+            ("HTTPS://example.com/auth/signin?foo=bar", "/auth/signin"),
+            ("https://example.com/my%20app", "/my app"),
+            ("https://example.com/auth/signin/", "/auth/signin"),
+            ("https://example.com:8443/auth/signin#fragment", "/auth/signin"),
+            ("https://example.com/", "/"),
+            ("https://example.com", "")
+        ]
+        for (callbackURL, expectedPath) in callbackURLs {
+            useHTTPSFactory()
+            factory.mockedURL = createURL(queryItems: [.init(name: "code", value: "123")])
+
+            let queryItems = try await session.showHostedUI(callbackURL: callbackURL)
+
+            XCTAssertEqual(queryItems.first?.value, "123", callbackURL)
+            XCTAssertEqual(factory.lastHTTPSCallback?.host, "example.com", callbackURL)
+            XCTAssertEqual(factory.lastHTTPSCallback?.path, expectedPath, callbackURL)
+            XCTAssertNil(factory.lastCallbackURLScheme, callbackURL)
+        }
+    }
+
+    /// Given: A system that can match an `https` callback by host and path
+    /// When: showHostedUI is invoked with a callback URL whose scheme is not `https`
+    /// Then: The session is created for the scheme alone
+    func testShowHostedUI_withCustomSchemeCallbackURL_shouldMatchScheme() async throws {
+        let callbackURLs = [
+            ("myapp://example.com/auth/signin", "myapp"),
+            ("http://localhost:3000/callback", "http")
+        ]
+        for (callbackURL, expectedScheme) in callbackURLs {
+            useHTTPSFactory()
+            factory.mockedURL = createURL()
+
+            _ = try await session.showHostedUI(callbackURL: callbackURL)
+
+            XCTAssertEqual(factory.lastCallbackURLScheme, expectedScheme, callbackURL)
+            XCTAssertNil(factory.lastHTTPSCallback, callbackURL)
+        }
+    }
+
+    /// Given: A system that cannot match an `https` callback by host and path
+    /// When: showHostedUI is invoked with an `https` callback URL
+    /// Then: The session is created for the scheme alone
+    func testShowHostedUI_withHTTPSCallbackURL_onOlderSystem_shouldMatchScheme() async throws {
+        session.httpsAuthenticationSessionFactory = nil
+        factory.mockedURL = createURL()
+
+        _ = try await session.showHostedUI(callbackURL: "https://example.com/auth/signin")
+
+        XCTAssertEqual(factory.lastCallbackURLScheme, "https")
+    }
+
+    /// Given: A system that can match an `https` callback by host and path
+    /// When: showHostedUI is invoked with an `https` callback URL that has no host, or an empty one
+    /// Then: The session is created for the scheme alone
+    func testShowHostedUI_withHTTPSCallbackURL_withoutHost_shouldMatchScheme() async throws {
+        for callbackURL in ["https:///auth/signin", "https://:443/auth/signin"] {
+            useHTTPSFactory()
+            factory.mockedURL = createURL()
+
+            _ = try await session.showHostedUI(callbackURL: callbackURL)
+
+            XCTAssertEqual(factory.lastCallbackURLScheme, "https", callbackURL)
+            XCTAssertNil(factory.lastHTTPSCallback, callbackURL)
+        }
+    }
+
+    /// Given: A HostedUIASWebAuthenticationSession with its default factories
+    /// When: The `https` factory is invoked on a system that has `ASWebAuthenticationSession.Callback`
+    /// Then: It creates a session, which is not shown
+    func testHTTPSFactory_onSupportedSystem_shouldCreateSession() throws {
+        guard #available(iOS 17.4, macOS 14.4, visionOS 1.1, *) else {
+            throw XCTSkip("ASWebAuthenticationSession.Callback is not available")
+        }
+        let makeSession = try XCTUnwrap(HostedUIASWebAuthenticationSession().httpsAuthenticationSessionFactory)
+        let url = try XCTUnwrap(URL(string: "https://test.com"))
+
+        let authenticationSession = makeSession(url, "example.com", "/auth/signin") { _, _ in }
+
+        XCTAssertNil(authenticationSession.presentationContextProvider)
+    }
+
+    private func useHTTPSFactory() {
+        session.httpsAuthenticationSessionFactory = factory.createSession(url:host:path:completionHandler:)
+    }
+
     private func createURL(queryItems: [URLQueryItem] = []) -> URL {
         var components = URLComponents(string: "https://test.com")!
         components.queryItems = queryItems
@@ -269,8 +360,29 @@ final class ASWebAuthenticationSessionFactory: @unchecked Sendable {
     /// Runs as each session is created, before the adapter queues its `start()`.
     var onCreate: ((MockASWebAuthenticationSession) -> Void)?
     private(set) var lastSession: MockASWebAuthenticationSession?
+    private(set) var lastCallbackURLScheme: String?
+    private(set) var lastHTTPSCallback: (host: String, path: String)?
 
     func createSession(
+        url URL: URL,
+        host: String,
+        path: String,
+        completionHandler: @escaping ASWebAuthenticationSession.CompletionHandler
+    ) -> ASWebAuthenticationSession {
+        lastHTTPSCallback = (host, path)
+        return createMockSession(url: URL, callbackURLScheme: nil, completionHandler: completionHandler)
+    }
+
+    func createSession(
+        url URL: URL,
+        callbackURLScheme: String?,
+        completionHandler: @escaping ASWebAuthenticationSession.CompletionHandler
+    ) -> ASWebAuthenticationSession {
+        lastCallbackURLScheme = callbackURLScheme
+        return createMockSession(url: URL, callbackURLScheme: callbackURLScheme, completionHandler: completionHandler)
+    }
+
+    private func createMockSession(
         url URL: URL,
         callbackURLScheme: String?,
         completionHandler: @escaping ASWebAuthenticationSession.CompletionHandler
@@ -352,10 +464,10 @@ final class MockASWebAuthenticationSession: ASWebAuthenticationSession, @uncheck
 }
 
 extension HostedUIASWebAuthenticationSession {
-    func showHostedUI() async throws -> [URLQueryItem] {
+    func showHostedUI(callbackURL: String = "myapp://callback") async throws -> [URLQueryItem] {
         return try await showHostedUI(
             url: URL(string: "https://test.com")!,
-            callbackScheme: "https",
+            callbackURL: URL(string: callbackURL)!,
             inPrivate: false,
             presentationAnchor: nil
         )
@@ -374,7 +486,7 @@ class HostedUIASWebAuthenticationSessionTests: XCTestCase, @unchecked Sendable {
         do {
             _ = try await session.showHostedUI(
                 url: URL(string: "https://test.com")!,
-                callbackScheme: "https",
+                callbackURL: URL(string: "myapp://callback")!,
                 inPrivate: false,
                 presentationAnchor: nil
             )

@@ -143,23 +143,31 @@ class HostedUISignOutPrivacyTests: XCTestCase, @unchecked Sendable {
     }
 }
 
-/// A hosted-UI session that records the privacy it was asked for, and succeeds.
+/// A hosted-UI session that records the privacy and the callback URL it was asked for, and succeeds.
 final class RecordingHostedUISession: HostedUISessionBehavior, @unchecked Sendable {
 
     private let lock = NSLock()
     private var recorded: [Bool] = []
+    private var recordedCallbackURLs: [URL] = []
 
     var inPrivateValues: [Bool] {
         lock.withLock { recorded }
     }
 
+    var callbackURLs: [URL] {
+        lock.withLock { recordedCallbackURLs }
+    }
+
     func showHostedUI(
         url: URL,
-        callbackScheme: String,
+        callbackURL: URL,
         inPrivate: Bool,
         presentationAnchor: EnginePresentationAnchor?
     ) async throws -> [URLQueryItem] {
-        lock.withLock { recorded.append(inPrivate) }
+        lock.withLock {
+            recorded.append(inPrivate)
+            recordedCallbackURLs.append(callbackURL)
+        }
         return []
     }
 }

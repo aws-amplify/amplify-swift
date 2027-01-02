@@ -36,7 +36,7 @@ package final class ShowHostedUISignIn: NSObject, Action, @unchecked Sendable {
         let hostedUIConfig = hostedUIEnvironment.configuration
 
         guard let callbackURL = URL(string: hostedUIConfig.oauth.signInRedirectURI),
-              let callbackURLScheme = callbackURL.scheme else {
+              callbackURL.scheme != nil else {
             let event = HostedUIEvent(eventType: .throwError(.hostedUI(.signInURI)))
             logVerbose("\(#fileID) Sending event \(event)", environment: environment)
             await dispatcher.send(event)
@@ -50,7 +50,7 @@ package final class ShowHostedUISignIn: NSObject, Action, @unchecked Sendable {
             let sessionAdapter = hostedUIEnvironment.hostedUISessionFactory()
             let queryItems = try await sessionAdapter.showHostedUI(
                 url: url,
-                callbackScheme: callbackURLScheme,
+                callbackURL: callbackURL,
                 inPrivate: signingInData.options.preferPrivateSession,
                 presentationAnchor: signingInData.presentationAnchor
             )

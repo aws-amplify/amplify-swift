@@ -734,7 +734,7 @@ final class PresenterSpy: HostedUISessionBehavior, @unchecked Sendable {
 
     func showHostedUI(
         url: URL,
-        callbackScheme: String,
+        callbackURL: URL,
         inPrivate: Bool,
         presentationAnchor: EnginePresentationAnchor?
     ) async throws -> [URLQueryItem] {
