@@ -151,7 +151,7 @@ package final class HostedUIASWebAuthenticationSession: NSObject, HostedUISessio
         completionHandler: @escaping ASWebAuthenticationSession.CompletionHandler
     ) -> ASWebAuthenticationSession {
         if callbackURL.scheme?.lowercased() == "https",
-           let host = callbackURL.host,
+           let host = callbackURL.host, !host.isEmpty,
            let httpsAuthenticationSessionFactory {
             return httpsAuthenticationSessionFactory(url, host, callbackURL.path, completionHandler)
         }

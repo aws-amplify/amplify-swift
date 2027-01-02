@@ -257,6 +257,9 @@ class HostedUIASWebAuthenticationSessionTests: XCTestCase, @unchecked Sendable {
             ("https://example.com/auth/signin", "/auth/signin"),
             ("HTTPS://example.com/auth/signin?foo=bar", "/auth/signin"),
             ("https://example.com/my%20app", "/my app"),
+            ("https://example.com/auth/signin/", "/auth/signin"),
+            ("https://example.com:8443/auth/signin#fragment", "/auth/signin"),
+            ("https://example.com/", "/"),
             ("https://example.com", "")
         ]
         for (callbackURL, expectedPath) in callbackURLs {
@@ -273,16 +276,22 @@ class HostedUIASWebAuthenticationSessionTests: XCTestCase, @unchecked Sendable {
     }
 
     /// Given: A system that can match an `https` callback by host and path
-    /// When: showHostedUI is invoked with a custom scheme callback URL
+    /// When: showHostedUI is invoked with a callback URL whose scheme is not `https`
     /// Then: The session is created for the scheme alone
     func testShowHostedUI_withCustomSchemeCallbackURL_shouldMatchScheme() async throws {
-        useHTTPSFactory()
-        factory.mockedURL = createURL()
+        let callbackURLs = [
+            ("myapp://example.com/auth/signin", "myapp"),
+            ("http://localhost:3000/callback", "http")
+        ]
+        for (callbackURL, expectedScheme) in callbackURLs {
+            useHTTPSFactory()
+            factory.mockedURL = createURL()
 
-        _ = try await session.showHostedUI(callbackURL: "myapp://example.com/auth/signin")
+            _ = try await session.showHostedUI(callbackURL: callbackURL)
 
-        XCTAssertEqual(factory.lastCallbackURLScheme, "myapp")
-        XCTAssertNil(factory.lastHTTPSCallback)
+            XCTAssertEqual(factory.lastCallbackURLScheme, expectedScheme, callbackURL)
+            XCTAssertNil(factory.lastHTTPSCallback, callbackURL)
+        }
     }
 
     /// Given: A system that cannot match an `https` callback by host and path
@@ -297,14 +306,34 @@ class HostedUIASWebAuthenticationSessionTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(factory.lastCallbackURLScheme, "https")
     }
 
+    /// Given: A system that can match an `https` callback by host and path
+    /// When: showHostedUI is invoked with an `https` callback URL that has no host, or an empty one
+    /// Then: The session is created for the scheme alone
+    func testShowHostedUI_withHTTPSCallbackURL_withoutHost_shouldMatchScheme() async throws {
+        for callbackURL in ["https:///auth/signin", "https://:443/auth/signin"] {
+            useHTTPSFactory()
+            factory.mockedURL = createURL()
+
+            _ = try await session.showHostedUI(callbackURL: callbackURL)
+
+            XCTAssertEqual(factory.lastCallbackURLScheme, "https", callbackURL)
+            XCTAssertNil(factory.lastHTTPSCallback, callbackURL)
+        }
+    }
+
     /// Given: A HostedUIASWebAuthenticationSession with its default factories
-    /// When: The system has `ASWebAuthenticationSession.Callback`
-    /// Then: `https` callbacks can be matched by host and path
-    func testHTTPSFactory_onSupportedSystem_shouldBeAvailable() throws {
+    /// When: The `https` factory is invoked on a system that has `ASWebAuthenticationSession.Callback`
+    /// Then: It creates a session, which is not shown
+    func testHTTPSFactory_onSupportedSystem_shouldCreateSession() throws {
         guard #available(iOS 17.4, macOS 14.4, visionOS 1.1, *) else {
             throw XCTSkip("ASWebAuthenticationSession.Callback is not available")
         }
-        XCTAssertNotNil(HostedUIASWebAuthenticationSession().httpsAuthenticationSessionFactory)
+        let makeSession = try XCTUnwrap(HostedUIASWebAuthenticationSession().httpsAuthenticationSessionFactory)
+        let url = try XCTUnwrap(URL(string: "https://test.com"))
+
+        let authenticationSession = makeSession(url, "example.com", "/auth/signin") { _, _ in }
+
+        XCTAssertNil(authenticationSession.presentationContextProvider)
     }
 
     private func useHTTPSFactory() {
