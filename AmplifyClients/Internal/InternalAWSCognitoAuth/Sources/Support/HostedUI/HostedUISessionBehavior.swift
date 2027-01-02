@@ -12,9 +12,10 @@ import Foundation
 ///   `@Sendable` factory on the HostedUI environment.
 package protocol HostedUISessionBehavior: Sendable {
 
+    /// - Parameter callbackURL: The redirect URI the browser is sent to when the flow ends. It must have a scheme.
     func showHostedUI(
         url: URL,
-        callbackScheme: String,
+        callbackURL: URL,
         inPrivate: Bool,
         presentationAnchor: EnginePresentationAnchor?
     ) async throws -> [URLQueryItem]

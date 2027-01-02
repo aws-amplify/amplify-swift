@@ -23,7 +23,7 @@ package final class HostedUIASWebAuthenticationSession: NSObject, HostedUISessio
 
     package func showHostedUI(
         url: URL,
-        callbackScheme: String,
+        callbackURL: URL,
         inPrivate: Bool,
         presentationAnchor: EnginePresentationAnchor?
     ) async throws -> [URLQueryItem] {
@@ -53,7 +53,7 @@ package final class HostedUIASWebAuthenticationSession: NSObject, HostedUISessio
 
             let aswebAuthenticationSession = createAuthenticationSession(
                 url: url,
-                callbackURLScheme: callbackScheme,
+                callbackURL: callbackURL,
                 completionHandler: { [weak self] url, error in
                     guard let self else { return }
                     resume(result(ofCallback: url, error: error))
@@ -120,12 +120,42 @@ package final class HostedUIASWebAuthenticationSession: NSObject, HostedUISessio
 
     var authenticationSessionFactory = ASWebAuthenticationSession.init(url:callbackURLScheme:completionHandler:)
 
+    typealias HTTPSAuthenticationSessionFactory = (
+        _ url: URL,
+        _ host: String,
+        _ path: String,
+        _ completionHandler: @escaping ASWebAuthenticationSession.CompletionHandler
+    ) -> ASWebAuthenticationSession
+
+    /// Creates a session that ends on an `https` URL with the given host and path. `nil` where the system has no
+    /// `ASWebAuthenticationSession.Callback`.
+    var httpsAuthenticationSessionFactory: HTTPSAuthenticationSessionFactory? = {
+        guard #available(iOS 17.4, macOS 14.4, visionOS 1.1, *) else {
+            return nil
+        }
+        return { url, host, path, completionHandler in
+            ASWebAuthenticationSession(
+                url: url,
+                callback: .https(host: host, path: path),
+                completionHandler: completionHandler
+            )
+        }
+    }()
+
+    /// A session matches a custom scheme by the scheme alone, but never ends on a bare `https` scheme: an `https`
+    /// redirect URI, such as a universal link, has to be matched by its host and path. The system requires that
+    /// host to be one of the app's associated `webcredentials` domains.
     private func createAuthenticationSession(
         url: URL,
-        callbackURLScheme: String?,
+        callbackURL: URL,
         completionHandler: @escaping ASWebAuthenticationSession.CompletionHandler
     ) -> ASWebAuthenticationSession {
-        return authenticationSessionFactory(url, callbackURLScheme, completionHandler)
+        if callbackURL.scheme?.lowercased() == "https",
+           let host = callbackURL.host,
+           let httpsAuthenticationSessionFactory {
+            return httpsAuthenticationSessionFactory(url, host, callbackURL.path, completionHandler)
+        }
+        return authenticationSessionFactory(url, callbackURL.scheme, completionHandler)
     }
 
     /// What the session's completion handler ends the flow with: the callback URL's query items, the

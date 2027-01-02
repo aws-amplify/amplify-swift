@@ -33,7 +33,7 @@ package final class ShowHostedUISignOut: NSObject, Action, @unchecked Sendable {
         }
         let hostedUIConfig = hostedUIEnvironment.configuration
         guard let callbackURL = URL(string: hostedUIConfig.oauth.signOutRedirectURI),
-              let callbackURLScheme = callbackURL.scheme
+              callbackURL.scheme != nil
         else {
             await sendEvent(with: HostedUIError.signOutRedirectURI, dispatcher: dispatcher, environment: environment)
             return
@@ -44,7 +44,7 @@ package final class ShowHostedUISignOut: NSObject, Action, @unchecked Sendable {
             let sessionAdapter = hostedUIEnvironment.hostedUISessionFactory()
             _ = try await sessionAdapter.showHostedUI(
                 url: logoutURL,
-                callbackScheme: callbackURLScheme,
+                callbackURL: callbackURL,
                 // Always the browser's shared cookie jar: `InitiateSignOut` only comes here for a sign-in that
                 // shared it (`signOutPresentsBrowser`), and a private sign-in's sign-out shows nothing. The
                 // stored `signInData` is not consulted, so a record replaced by another writer (say, with a private
